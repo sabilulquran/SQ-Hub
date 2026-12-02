@@ -100,6 +100,16 @@ describe("Kerja shell and pages", () => {
     expect(reviewer).not.toContain("Pengaturan");
   });
 
+  it("lets a phone pick any column from one picker with counts, not a strip that hides the last ones", () => {
+    const html = renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />);
+    expect(html).not.toContain('role="tablist"');
+    const picker = html.slice(html.indexOf("<select", html.indexOf(">Kolom</span>")));
+    const options = picker.slice(0, picker.indexOf("</select>"));
+    expect(options).toContain("Akan dikerjakan (1)");
+    expect(options).toContain("Selesai (0)");
+    expect(options).toMatch(/<option value="0" selected="">/);
+  });
+
   it("shows card actions by role", () => {
     const pj = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: detail("pj"), papan: board("pj") }} />);
     expect(pj).toContain("Tutup kartu");

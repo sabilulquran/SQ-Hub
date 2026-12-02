@@ -122,9 +122,12 @@ export function MailboxPage() {
         <Panel>
           <h2 className="font-display text-base font-bold text-brand-heading">Belum ada kotak tujuan</h2>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            Setiap mailbox menaruh suratnya ke satu kotak di Sekretariat, dan belum ada kotak yang dapat dipilih. Siapkan penerbit dan petugasnya dulu di Pengaturan.
+            Setiap mailbox menaruh suratnya ke satu kotak di Sekretariat, dan belum ada kotak yang dapat dipilih. Kotak dibuat bersama penerbitnya: tambahkan penerbit dulu, lalu tunjuk petugasnya.
           </p>
-          <Link href="/pengaturan" className={`${secondaryButton} mt-3`}>Ke Pengaturan</Link>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Link href="/pengaturan/penerbit" className={secondaryButton}>Ke Penerbit</Link>
+            <Link href="/pengaturan/petugas" className={secondaryButton}>Ke Petugas</Link>
+          </div>
         </Panel>
       ) : null}
 
@@ -204,9 +207,12 @@ export function MailboxPage() {
       <Panel>
         <h2 className="font-display text-base font-bold text-brand-heading">Siapa yang membaca</h2>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          Surat dari mailbox ini dibaca oleh petugas kotak tujuannya dan pemegang disposisi. Keduanya diatur di Pengaturan, bukan di layar ini.
+          Surat dari mailbox ini dibaca oleh petugas kotak tujuannya dan pemberi disposisi. Keduanya diatur di bagian masing-masing, bukan di layar ini.
         </p>
-        <Link href="/pengaturan" className={`${secondaryButton} mt-3`}>Atur petugas dan pemegang disposisi</Link>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link href="/pengaturan/petugas" className={secondaryButton}>Atur petugas</Link>
+          <Link href="/pengaturan/disposisi" className={secondaryButton}>Atur pemberi disposisi</Link>
+        </div>
       </Panel>
 
       {form ? (

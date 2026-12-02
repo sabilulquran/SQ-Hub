@@ -91,6 +91,7 @@ export function KotakPage({ kotakId, kotak, context, onChanged }: {
   const ini = kotak?.find((item) => item.id === kotakId);
   const judul = ini ? kotakLabel(ini) : "Kotak masuk";
   const refresh = () => { void reload(); onChanged(); };
+  const saring = (value: StatusSaring) => { setStatus(value); setPage(1); };
 
   if (state.status === "error" && state.code === "tidak_ditemukan") {
     return (
@@ -124,14 +125,23 @@ export function KotakPage({ kotakId, kotak, context, onChanged }: {
               className="sq-admin-input !mt-0 w-full !pl-9"
             />
           </label>
-          <div role="tablist" aria-label="Saring status" className="flex shrink-0 gap-1 overflow-x-auto">
+          {/* Phones: one picker with every status; five tabs did not fit at 320–390 px and hid Selesai and Spam. */}
+          <select
+            aria-label="Saring status"
+            className="sq-admin-input !mt-0 sm:hidden"
+            value={status}
+            onChange={(event) => saring(event.target.value as StatusSaring)}
+          >
+            {SARING.map((item) => <option key={item.value || "semua"} value={item.value}>{item.label}</option>)}
+          </select>
+          <div role="tablist" aria-label="Saring status" className="hidden shrink-0 gap-1 sm:flex">
             {SARING.map((item) => (
               <button
                 key={item.value || "semua"}
                 type="button"
                 role="tab"
                 aria-selected={status === item.value}
-                onClick={() => { setStatus(item.value); setPage(1); }}
+                onClick={() => saring(item.value)}
                 className={[
                   "min-h-9 shrink-0 rounded-lg px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   status === item.value ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted hover:text-foreground",
