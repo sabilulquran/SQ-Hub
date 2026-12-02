@@ -367,18 +367,19 @@ export function NomorView({ state, onOpen, onRetry, onAddNumber, busy = false }:
             {state.list.modules.length === 0 && !state.list.gerbang ? (
               <StateCard kind="empty" title="Belum ada aplikasi yang memakai WhatsApp" body="Aplikasi muncul di sini begitu ditandai bisa memakai WhatsApp di registry aplikasi SQ Hub." />
             ) : (
-              <ul className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+              // grid-cols-1 = minmax(0, 1fr): without it the implicit phone column grows to the cards' min-content and the page scrolls sideways.
+              <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
                 {state.list.modules.map((card) => (
-                  <li key={card.application_key}><ModuleCard card={card} onOpen={onOpen} /></li>
+                  <li key={card.application_key} className="min-w-0"><ModuleCard card={card} onOpen={onOpen} /></li>
                 ))}
                 {/* Owner 2026-11-17: each outside number is its own card, beside the application cards. */}
                 {(state.list.gerbang?.nomor ?? []).map((nomor) => (
-                  <li key={nomor.kode}>
+                  <li key={nomor.kode} className="min-w-0">
                     <NomorLuarCard nomor={nomor} onDevice={onOpen} onKeys={() => onOpen({ kind: "kunci", kode: nomor.kode })} />
                   </li>
                 ))}
                 {state.list.gerbang && onAddNumber ? (
-                  <li key="tambah-nomor-luar"><TambahNomorLuarTile busy={busy} onAdd={onAddNumber} /></li>
+                  <li key="tambah-nomor-luar" className="min-w-0"><TambahNomorLuarTile busy={busy} onAdd={onAddNumber} /></li>
                 ) : null}
               </ul>
             )}
@@ -421,7 +422,8 @@ export function ModuleCard({ card, onOpen }: { card: KirimModuleCard; onOpen: (d
       <div className="flex items-start gap-3">
         <ModuleIcon applicationKey={card.application_key} />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-display text-lg font-bold text-brand-heading">{card.nama}</h2>
+          {/* Phones wrap the title beside the status badge instead of cutting it to "Aplikasi …"; from sm up it stays one line. */}
+          <h2 className="font-display text-lg font-bold text-brand-heading [overflow-wrap:anywhere] sm:truncate">{card.nama}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">{owner ? `Pemilik ${device.label}` : `Memakai nomor milik ${card.pemilik_nomor ?? device.pemilik}`}</p>
         </div>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${deviceStatusTone[device.status]}`}>{deviceStatusLabel[device.status]}</span>
@@ -433,7 +435,7 @@ export function ModuleCard({ card, onOpen }: { card: KirimModuleCard; onOpen: (d
       {!owner ? (
         <p className="mt-3 rounded-xl bg-info-soft px-3 py-2 text-sm text-info-ink">Nomor bersama. Jam kirim, laju, dan jeda diatur dari kartu <strong>{card.pemilik_nomor ?? device.pemilik}</strong>.</p>
       ) : null}
-      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere]">
         <div><dt className="text-xs text-muted-foreground">Nomor</dt><dd className="font-semibold">{device.nomor_tersamar ?? "—"}</dd></div>
         {owner ? (
           <div>

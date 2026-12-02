@@ -1,6 +1,12 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { parseSender, tanggalRingkas } from "@/sekretariat/format";
+import { KotakPage } from "@/sekretariat/KotakPages";
 import { isSekretariatHost, resolveSekretariatRoute } from "@/sekretariat/routes";
 
 describe("Sekretariat routes (SEK-IMPL-001 §9, SEK-IMPL-003)", () => {
@@ -25,6 +31,16 @@ describe("Sekretariat routes (SEK-IMPL-001 §9, SEK-IMPL-003)", () => {
     expect(resolveSekretariatRoute("/pengaturan/rahasia")).toEqual({ name: "not-found" });
   });
 
+  it("sends every link on Pengaturan › Kotak masuk somewhere other than that page itself", async () => {
+    const source = await readFile(fileURLToPath(new URL("./MailboxPage.tsx", import.meta.url)), "utf8");
+    const hrefs = [...source.matchAll(/href="([^"]+)"/g)].map((match) => match[1]!);
+    expect(hrefs).toEqual(expect.arrayContaining(["/pengaturan/penerbit", "/pengaturan/petugas", "/pengaturan/disposisi"]));
+    for (const href of hrefs) {
+      expect(resolveSekretariatRoute(href)).not.toEqual({ name: "pengaturan", bagian: "kotak-masuk" });
+      expect(resolveSekretariatRoute(href)).not.toEqual({ name: "not-found" });
+    }
+  });
+
   it("matches only the sekretariat host", () => {
     expect(isSekretariatHost("sekretariat.sabilulquran.or.id")).toBe(true);
     expect(isSekretariatHost("kerja.sabilulquran.or.id")).toBe(false);
@@ -33,6 +49,15 @@ describe("Sekretariat routes (SEK-IMPL-001 §9, SEK-IMPL-003)", () => {
 });
 
 describe("Sekretariat inbox rows read like a mail client (SEK-IMPL-003)", () => {
+  it("offers every status filter on phones in one picker, keeping the tabs from 640 px", () => {
+    const context = { displayName: "Petugas", orang: null, directoryTersedia: true, pengelola: false, peran: null };
+    const html = renderToStaticMarkup(createElement(KotakPage, { kotakId: "00000000-0000-4000-8000-000000000001", kotak: null, context, onChanged: () => undefined }));
+    const picker = html.slice(html.indexOf('<select aria-label="Saring status"'), html.indexOf("</select>"));
+    for (const label of ["Semua", "Baru", "Didisposisi", "Selesai", "Spam"]) expect(picker).toContain(`>${label}</option>`);
+    expect(picker).toContain('class="sq-admin-input !mt-0 sm:hidden"');
+    expect(html).toContain('role="tablist" aria-label="Saring status" class="hidden shrink-0 gap-1 sm:flex"');
+  });
+
   it("splits a sender into name and address", () => {
     expect(parseSender("\"cPanel on sabilulquran.or.id\" <cpanel@sabilulquran.or.id>")).toEqual({ nama: "cPanel on sabilulquran.or.id", alamat: "cpanel@sabilulquran.or.id" });
     expect(parseSender("Dinas Pendidikan <dinas@example.go.id>")).toEqual({ nama: "Dinas Pendidikan", alamat: "dinas@example.go.id" });

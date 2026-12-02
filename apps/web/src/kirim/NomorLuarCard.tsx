@@ -74,13 +74,13 @@ export function NomorLuarCard({ nomor, onDevice, onKeys }: {
           <Globe className="h-5 w-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-display text-lg font-bold text-brand-heading">{nomor.label}</h2>
+          <h2 className="font-display text-lg font-bold text-brand-heading [overflow-wrap:anywhere] sm:truncate">{nomor.label}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">Nomor aplikasi luar · <span className="font-mono">{nomor.kode}</span></p>
         </div>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${deviceStatusTone[nomor.status]}`}>{deviceStatusLabel[nomor.status]}</span>
       </div>
 
-      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere]">
         <div><dt className="text-xs text-muted-foreground">Nomor</dt><dd className="font-semibold">{nomor.nomor_tersamar ?? "—"}</dd></div>
         <div>
           <dt className="text-xs text-muted-foreground">Kunci API</dt>
@@ -159,13 +159,13 @@ function NomorLuarPemakaiCard({ nomor, onDevice, onKeys }: {
           <Globe className="h-5 w-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-display text-lg font-bold text-brand-heading">{gatewayCardTitle(nomor)}</h2>
+          <h2 className="font-display text-lg font-bold text-brand-heading [overflow-wrap:anywhere] sm:truncate">{gatewayCardTitle(nomor)}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">Aplikasi luar · memakai {nomor.label}</p>
         </div>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${deviceStatusTone[nomor.status]}`}>{deviceStatusLabel[nomor.status]}</span>
       </div>
 
-      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere]">
         <div><dt className="text-xs text-muted-foreground">Nomor</dt><dd className="font-semibold">{nomor.nomor_tersamar ?? "—"}</dd></div>
         <div>
           <dt className="text-xs text-muted-foreground">Kunci API</dt>

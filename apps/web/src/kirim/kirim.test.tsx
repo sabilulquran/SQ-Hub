@@ -333,6 +333,16 @@ describe("KIRIM-IMPL-002 §12 screens", () => {
     expect(html).toContain("Pilih nomor dari halaman Aplikasi");
   });
 
+  it("gives phones one section picker with every destination instead of five tabs wider than 320 px", () => {
+    const html = renderToStaticMarkup(<KirimAppView state={ready} route="impor" preview={{ impor: { status: "missing" } }} />);
+    const picker = html.slice(html.indexOf("<select"), html.indexOf("</select>"));
+    for (const href of ["/nomor", "/antrean", "/jangan-hubungi", "/aktivitas", "/dokumentasi-api"]) expect(picker).toContain(`value="${href}"`);
+    // Impor riwayat belongs to Aplikasi, as on the tabs.
+    expect(picker).toMatch(/<option value="\/nomor" selected="">Aplikasi<\/option>/);
+    // The phone tabs no longer squeeze into one row: the tab row is hidden below 640 px.
+    expect(html).toContain('class="hidden gap-1 sm:flex"');
+  });
+
   it("lists opt-outs masked and lets the admin remove only its own", () => {
     const filterAll: OptoutFilter = { cakupan: "", sumber: "", page: 1 };
     const state: JanganHubungiState = {

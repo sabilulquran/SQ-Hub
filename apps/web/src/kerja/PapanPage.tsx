@@ -214,11 +214,20 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
           </div>
         </div>
         {data.papanRuang.length > 1 ? (
-          <nav aria-label="Papan di ruang ini" className="mb-3 flex gap-1 overflow-x-auto">
-            {data.papanRuang.map((item) => (
-              <Link key={item.id} href={`/papan/${item.id}`} ariaCurrent={item.id === data.id} className={`shrink-0 rounded-xl px-3 py-1.5 text-sm ${item.id === data.id ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted"}`}>{item.nama}</Link>
-            ))}
-          </nav>
+          <>
+            {/* Phones: one picker lists every board of this space (the link strip scrolled boards out of sight); it opens /papan/{id} through the same navigate() as the links. */}
+            <label className="mb-3 flex items-center gap-2 sm:hidden">
+              <span className="shrink-0 text-xs font-bold text-brand-heading">Papan</span>
+              <select aria-label="Papan di ruang ini" className="sq-admin-input min-w-0 flex-1" value={data.id} onChange={(event) => navigate(`/papan/${event.target.value}`)}>
+                {data.papanRuang.map((item) => <option key={item.id} value={item.id}>{item.nama}</option>)}
+              </select>
+            </label>
+            <nav aria-label="Papan di ruang ini" className="mb-3 hidden gap-1 overflow-x-auto sm:flex">
+              {data.papanRuang.map((item) => (
+                <Link key={item.id} href={`/papan/${item.id}`} ariaCurrent={item.id === data.id} className={`shrink-0 rounded-xl px-3 py-1.5 text-sm ${item.id === data.id ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted"}`}>{item.nama}</Link>
+              ))}
+            </nav>
+          </>
         ) : null}
         <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:justify-start">
           <div className="w-full sm:w-44"><select aria-label="Saring label" className="sq-admin-input" value={labelFilter} onChange={(event) => setLabelFilter(event.target.value)}>
@@ -233,21 +242,33 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
         <ErrorNote message={error} />
         {totalCards === 0 && canWork ? <p className="mb-3 rounded-xl bg-info-soft px-3 py-2 text-sm text-info-ink">Papan ini masih kosong. Buat kartu pertama di kolom paling kiri, lalu tugaskan kepada anggota ruang.</p> : null}
 
-        {/* Phones: one column at a time; the tabs are also drop targets. */}
-        <div className="mb-2 flex gap-1 overflow-x-auto sm:hidden" role="tablist" aria-label="Kolom">
-          {columns.map((column, index) => (
-            <button
-              key={column.id}
-              type="button"
-              role="tab"
-              aria-selected={index === mobileColumn}
-              data-kolom-tab={column.id}
-              onClick={() => setMobileColumn(index)}
-              className={`shrink-0 rounded-xl px-3 py-2 text-sm ${index === mobileColumn ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground"} ${drag?.active && drag.target?.kolomId === column.id ? "ring-2 ring-brand-primary" : ""}`}
-            >
-              {column.nama} <span className="text-xs">({column.kartu.filter(visible).length})</span>
-            </button>
-          ))}
+        {/*
+          Phones: one column at a time, chosen from one picker that lists every column with its
+          count (a tab strip hid the last columns at 320–390 px). While a card is dragged the picker
+          gives way to one drop zone per column, all in a single row.
+        */}
+        <div className="mb-2 sm:hidden">
+          {drag?.active ? (
+            <div className="grid min-h-11 gap-1" style={{ gridTemplateColumns: `repeat(${Math.max(columns.length, 1)}, minmax(0, 1fr))` }} aria-label="Pindahkan ke kolom">
+              {columns.map((column) => (
+                <div
+                  key={column.id}
+                  data-kolom-tab={column.id}
+                  title={column.nama}
+                  className={`flex min-w-0 items-center justify-center rounded-xl border border-dashed border-border px-1 text-center text-xs font-semibold ${drag.target?.kolomId === column.id ? "bg-brand-primary-pale text-brand-primary-deep ring-2 ring-brand-primary" : "text-muted-foreground"}`}
+                >
+                  <span className="truncate">{column.nama}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <label className="flex items-center gap-2">
+              <span className="shrink-0 text-xs font-bold text-brand-heading">Kolom</span>
+              <select className="sq-admin-input min-w-0 flex-1" value={Math.min(mobileColumn, Math.max(columns.length - 1, 0))} onChange={(event) => setMobileColumn(Number(event.target.value))}>
+                {columns.map((column, index) => <option key={column.id} value={index}>{`${column.nama} (${column.kartu.filter(visible).length})`}</option>)}
+              </select>
+            </label>
+          )}
         </div>
 
         <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4 sm:snap-none" aria-label={`Papan ${data.nama}`}>

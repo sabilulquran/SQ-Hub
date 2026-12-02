@@ -19,9 +19,15 @@ const navItems: Array<{ key: Exclude<KirimRoute, "not-found" | "impor">; label: 
   { key: "dokumentasi-api", label: "Dokumentasi API", href: "/dokumentasi-api", icon: BookOpen },
 ];
 
+/** Impor riwayat is opened from a number's card, so Aplikasi stays the current section. */
+function currentNavKey(active: KirimRoute): string | null {
+  if (active === "impor") return "nomor";
+  return navItems.some((item) => item.key === active) ? active : null;
+}
+
 /**
- * SQ Core shell for Kirim SQ (KIRIM-IMPL-001 §8): "Kirim SQ" lockup, two sections, the same
- * design tokens and light/dark theme as Hub. Tabs stay in one row at 390 px.
+ * SQ Core shell for Kirim SQ (KIRIM-IMPL-001 §8): "Kirim SQ" lockup, the same design tokens and
+ * light/dark theme as Hub. Tabs from 640 px; below that a section picker lists every destination.
  */
 export function KirimShell({
   active,
@@ -40,6 +46,7 @@ export function KirimShell({
   children: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
+  const currentKey = currentNavKey(active);
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-40 border-b border-border bg-surface-raised">
@@ -74,26 +81,43 @@ export function KirimShell({
             ) : null}
           </div>
         </div>
-        <nav aria-label="Navigasi Kirim SQ" className="mx-auto flex w-full max-w-6xl gap-1 px-4 pb-2 sm:px-6 lg:px-8">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            // Impor riwayat is opened from a number's card, so Aplikasi stays highlighted.
-            const current = item.key === active || (item.key === "nomor" && active === "impor");
-            return (
-              <a
-                key={item.key}
-                href={item.href}
-                aria-current={current ? "page" : undefined}
-                className={[
-                  "inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-1.5 text-center text-xs leading-tight sm:flex-none sm:gap-2 sm:px-3 sm:text-sm",
-                  current ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted",
-                ].join(" ")}
-              >
-                <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
-                {item.label}
-              </a>
-            );
-          })}
+        <nav aria-label="Navigasi Kirim SQ" className="mx-auto w-full max-w-6xl px-4 pb-2 sm:px-6 lg:px-8">
+          {/*
+            Phones: one section picker with every destination (Desain C "Cek antarmuka"). Five tabs in
+            one row cannot shrink below their longest word ("Dokumentasi"), which pushed the page
+            40 px wider than a 320 px screen on every Kirim route.
+          */}
+          <label className="flex items-center gap-2 sm:hidden">
+            <span className="shrink-0 text-xs font-bold text-brand-heading">Bagian</span>
+            <select
+              className="sq-admin-input min-w-0 flex-1"
+              value={navItems.find((item) => item.key === currentKey)?.href ?? ""}
+              onChange={(event) => window.location.assign(event.target.value)}
+            >
+              {currentKey ? null : <option value="" disabled>Pilih bagian</option>}
+              {navItems.map((item) => <option key={item.key} value={item.href}>{item.label}</option>)}
+            </select>
+          </label>
+          <div className="hidden gap-1 sm:flex">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const current = item.key === currentKey;
+              return (
+                <a
+                  key={item.key}
+                  href={item.href}
+                  aria-current={current ? "page" : undefined}
+                  className={[
+                    "inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 text-center text-sm leading-tight",
+                    current ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted",
+                  ].join(" ")}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {item.label}
+                </a>
+              );
+            })}
+          </div>
         </nav>
       </header>
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">{children}</main>
@@ -115,9 +139,10 @@ export function Field({ label, helper, children }: { label: string; helper?: str
   );
 }
 
-export const primaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)] disabled:cursor-not-allowed disabled:opacity-50";
-export const secondaryButton = "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface-raised px-3 py-2 text-sm font-bold text-brand-primary-deep disabled:cursor-not-allowed disabled:opacity-50";
-export const dangerButton = "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-destructive/30 bg-danger-soft px-3 py-2 text-sm font-bold text-destructive disabled:cursor-not-allowed disabled:opacity-50";
+// max-w-full + text-center: a long label ("Putuskan dari Aplikasi Audit") wraps inside the card on a phone instead of widening it; the icon keeps its size.
+export const primaryButton = "inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-center text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)] disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:shrink-0";
+export const secondaryButton = "inline-flex min-h-10 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface-raised px-3 py-2 text-center text-sm font-bold text-brand-primary-deep disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:shrink-0";
+export const dangerButton = "inline-flex min-h-10 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-destructive/30 bg-danger-soft px-3 py-2 text-center text-sm font-bold text-destructive disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:shrink-0";
 
 /** Loading, empty, error and forbidden states share one card (§8: every screen checks them). */
 export function StateCard({ kind, title, body, action }: { kind: "loading" | "empty" | "error" | "forbidden"; title: string; body?: string; action?: ReactNode }) {

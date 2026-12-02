@@ -412,7 +412,7 @@ Dibangun di repository pada 2026-11-10. Butir di bawah adalah keputusan teknis y
 | Unduh | `inline` hanya untuk PDF dan gambar, dengan `Content-Security-Policy: sandbox`; selain itu `attachment`. `X-Content-Type-Options: nosniff` selalu |
 | Komposer | Tempel selalu sebagai teks polos; server tetap membersihkan HTML saat simpan dan saat tampil. Pembersih berjalan dalam waktu linear (tanpa pindai ulang per `<` yang tidak ditutup) |
 | Disk Mi8 | Pada 2026-11-10 sisa disk 8,4 GB, di bawah 10 GiB; production memakai `KERJA_MIN_FREE_DISK_BYTES` 5 GiB (`DRAFT`) sampai disk dilonggarkan |
-| Geser kartu | Pointer events tanpa pustaka: mouse langsung, sentuh setelah tekan 250 ms sehingga halaman tetap bisa digulir; di ponsel tab kolom menjadi sasaran lepas. Cadangan: tombol *Pindahkan* di panel kartu |
+| Geser kartu | Pointer events tanpa pustaka: mouse langsung, sentuh setelah tekan 250 ms sehingga halaman tetap bisa digulir; di ponsel kolom dipilih dari satu pemilih kolom (semua kolom beserta jumlah kartunya), dan selama kartu digeser pemilih itu berganti menjadi satu baris sasaran lepas, satu per kolom. Cadangan: tombol *Pindahkan* di panel kartu |
 | Pratinjau pengembangan | `?preview=kerja` (hanya saat pratinjau Vite aktif) memasang data contoh di peramban tanpa Keycloak dan basis data |
 | Klien Keycloak | `infra/keycloak/clients/kerja-sq.json` + `scripts/reconcile-kerja-clients.sh`, diuji dua kali jalan di workflow `keycloak-infra`. Scope bawaan `basic acr profile email`, karena kode login bersama (hub-auth) selalu meminta `openid profile email` |
 
