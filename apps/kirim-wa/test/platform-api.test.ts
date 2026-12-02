@@ -140,6 +140,20 @@ describe.skipIf(!DATABASE_URL)("platform contract", () => {
     return undefined;
   };
 
+  /**
+   * The registry answers from memory and writes the row in the background (`put` -> `flush`), so a
+   * 200 does not promise the row is already on disk. Polling asserts what actually matters — that
+   * the change does reach the database — instead of racing the flush.
+   */
+  const untilParked = async (code: string, parked: boolean) => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const row = await pool.query<{ parked: boolean }>("SELECT parked FROM kirim_wa_devices WHERE kode = $1", [code]);
+      if (row.rows[0]?.parked === parked) return true;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    return false;
+  };
+
   const call = (path: string, init: RequestInit = {}) =>
     fetch(`${worker.url}/api/v1/platform/tenants${path}`, {
       ...init,
@@ -337,8 +351,7 @@ describe.skipIf(!DATABASE_URL)("platform contract", () => {
 
     expect((await call("/luar/device/park", { method: "POST" })).status).toBe(200);
     expect(services.get("luar")!.connected).toBe(false);
-    const parked = await pool.query<{ parked: boolean }>("SELECT parked FROM kirim_wa_devices WHERE kode = 'luar'");
-    expect(parked.rows[0]!.parked).toBe(true);
+    expect(await untilParked("luar", true)).toBe(true);
     // While parked, connecting is refused in the shape Kirim SQ reads as "not now".
     expect((await call("/luar/device/connect", { method: "POST" })).status).toBe(409);
 

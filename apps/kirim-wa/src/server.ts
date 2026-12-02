@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 
+import { DEFAULT_CONNECTION_CONFIG } from "@whiskeysockets/baileys";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
 import pg from "pg";
@@ -71,7 +72,14 @@ export async function startWorker(env: NodeJS.ProcessEnv = process.env, override
   await app.listen({ port: config.port, host: config.host });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : config.port;
-  log({ event: "kirim_wa.listening", port }, "kirim-wa is listening on loopback");
+  // KIRIM-IMPL-005 §19.4. WhatsApp refuses a handshake from a client build it has retired, and the
+  // refusal arrives as a plain 405 that looks exactly like throttling. The only way to tell the two
+  // apart afterwards is to know which WhatsApp Web build this engine announced, so it is logged at
+  // every start; Baileys pins it per release, so it changes only when the dependency is upgraded.
+  log(
+    { event: "kirim_wa.listening", port, waWebVersion: DEFAULT_CONNECTION_CONFIG.version.join(".") },
+    "kirim-wa is listening on loopback",
+  );
 
   // Reconnecting the numbers happens after the port is open, and is not awaited. The Mi8 watchdog
   // gives a service 90 seconds to answer `/health` before it kills and relaunches it, and one
