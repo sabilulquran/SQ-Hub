@@ -6,9 +6,15 @@
 
 **Source:** owner-reviewed mockup "SQ Core Design System Mockup" (private design canvas, 2026-10-16). It covers the foundation, components, login, and the desktop and mobile shell, each in light and dark.
 
-**Shell:** header, sidebar, account menu, app launcher and space switcher are specified in [sq-core-app-shell.md](sq-core-app-shell.md).
+Mulai dari [cek antarmuka](#cek-antarmuka), lalu gunakan [shell aplikasi](sq-core-app-shell.md) dan [satu langkah per layar](sq-step-flow.md) untuk pola rinci.
 
-[Pedoman antarmuka SQ Suite](sq-ui-guidelines.md) menjelaskan penerapan desain ini sejak spesifikasi dan bukti yang dicatat sebelum merge.
+## Cek antarmuka
+
+1. **Rancang.** Di spesifikasi, catat pengguna, tugas utama, dan rute, termasuk detail, pengaturan, dialog, dan langkah formulir. Pakai pola SQ yang tersedia dan jelaskan bila perlu pola baru. Uji satu alur utuh di HP dan desktop sebelum mengulang polanya di halaman lain.
+2. **Bangun.** Beri tiap layar satu aksi utama yang mudah ditemukan. Gunakan teks, badge, dan ikon yang membantu tugas pengguna. Untuk menu yang bertumpuk atau terpotong di HP, pakai pemilih bagian yang menampilkan semua tujuan sesuai hak akses.
+3. **Uji sebelum merge.** Cocokkan inventaris aplikasi baru dengan router dan uji rute terdampak pada 320, sekitar 390, dan 1440 px memakai data sintetis. Coba aksi utama, tautan langsung, dan Kembali. Cek fokus keyboard, label, luapan, serta kondisi kosong, memuat, dan galat. Jika ada paginasi, tekan Berikutnya dan cek rentang serta isi tabel. Catat rute, ukuran layar, kondisi data, hasil, dan alasan pengecualian di PR. Lampirkan bukti browser.
+
+Diadaptasi dari [Unslop oleh Damir Sokolovsky](https://heydamir.design/unslop), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Decisions
 
