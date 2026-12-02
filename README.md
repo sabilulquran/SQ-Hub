@@ -49,9 +49,7 @@ Mulai dari:
 - [`docs/security/security-baseline.md`](docs/security/security-baseline.md) — security baseline.
 - [`docs/security/staff-authentication-policy.md`](docs/security/staff-authentication-policy.md) — login, password, MFA, session, logout, dan recovery policy Staff.
 - [`docs/migration/hcis-auth-cutover-plan.md`](docs/migration/hcis-auth-cutover-plan.md) — executable migration/cutover runbook untuk HCIS -> SQ Identity.
-- [`docs/design/design-system-direction.md`](docs/design/design-system-direction.md) — arah SQ Design System.
-- [`docs/design/hcis-baseline.md`](docs/design/hcis-baseline.md) — snapshot/ringkasan visual HCIS yang menjadi baseline SQ.
-- [`docs/design/sq-step-flow.md`](docs/design/sq-step-flow.md) — UX-FLOW-001: satu langkah per layar untuk semua alur bertahap di SQ Suite.
+- [Desain C](docs/design/sq-core-design-system-c.md) — acuan antarmuka SQ Suite.
 - [`docs/operations/operational-baseline.md`](docs/operations/operational-baseline.md) — environment, observability, backup, dan recovery minimum.
 - [`docs/development/ai-assisted-workflow.md`](docs/development/ai-assisted-workflow.md) — workflow pengembangan AI-assisted.
 

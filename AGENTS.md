@@ -55,7 +55,7 @@ Untuk task identity/auth, minimum baca:
 - `docs/security/security-baseline.md`;
 - cutover plan bila task memengaruhi provisioning/migration/deployment.
 
-Untuk task visual lintas aplikasi, baca `docs/design/hcis-baseline.md` sebelum membuka seluruh frontend HCIS.
+Untuk perubahan visual, mulai dari §8.
 
 ## 4. Platform boundaries
 - SQ Suite adalah ekosistem aplikasi yang berdampingan, bukan ERP monolith. Platform SQ Hub adalah shared digital foundation-nya.
@@ -107,12 +107,10 @@ Untuk task visual lintas aplikasi, baca `docs/design/hcis-baseline.md` sebelum m
 - Jangan membuat shared package sebelum ada consumer/reuse nyata dan distribution strategy yang diterima.
 
 ## 8. Design system
-- Untuk aplikasi baru dan perubahan antarmuka, ikuti [Pedoman antarmuka SQ Suite](docs/design/sq-ui-guidelines.md) sejak spesifikasi. Lampirkan bukti pemeriksaan browser untuk rute yang terdampak di PR.
-- HCIS visual system pada snapshot yang ditetapkan ADR-0004 adalah baseline awal SQ Design System.
-- Semua aplikasi di SQ Suite harus menggunakan prinsip visual, semantic tokens, dan shared UI patterns yang senada dengan baseline tersebut.
+- Ikuti [cek antarmuka Desain C](docs/design/sq-core-design-system-c.md#cek-antarmuka) sejak spesifikasi untuk aplikasi baru dan perubahan antarmuka.
+- [Snapshot HCIS](docs/design/hcis-baseline.md) mencatat baseline awal dari ADR-0004.
 - SQ Identity/Keycloak harus ditheme mengikuti SQ design language; jangan menerima default provider UI sebagai final product experience.
-- Jangan menciptakan pola UI baru jika pola HCIS/SQ yang sesuai sudah ada.
-- Alur bertahap mengikuti **satu langkah per layar** (`docs/design/sq-step-flow.md`, UX-FLOW-001, keputusan owner 2026-11-20): langkah berikutnya menggantikan layar langkah sebelumnya dan tidak pernah ditumpuk di bawahnya; langkah disimpan di `?langkah=` agar tombol Kembali mundur satu langkah.
+- Untuk alur bertahap, ikuti [satu langkah per layar](docs/design/sq-step-flow.md) (UX-FLOW-001).
 - Jangan menyalin business-specific HCIS component lalu menganggapnya generic shared component.
 - Komponen shared baru dibuat saat reuse nyata atau kebutuhan lintas aplikasi terbukti.
 - Business-specific UI tetap berada di aplikasi domain.
