@@ -8,6 +8,8 @@
 
 **Shell:** header, sidebar, account menu, app launcher and space switcher are specified in [sq-core-app-shell.md](sq-core-app-shell.md).
 
+[Pedoman antarmuka SQ Suite](sq-ui-guidelines.md) menjelaskan penerapan desain ini sejak spesifikasi dan bukti yang dicatat sebelum merge.
+
 ## Decisions
 
 - **Direction C, multi-accent.** Teal stays the primary brand and action colour. Each service category has its own accent for icons, labels, and markers only.

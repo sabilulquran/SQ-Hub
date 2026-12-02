@@ -14,12 +14,15 @@
 
 ## Design-system impact
 
+For UI changes, link the relevant [SQ Suite UI guidelines](https://github.com/sabilulquran/SQ-Hub/blob/main/docs/design/sq-ui-guidelines.md) and note the patterns reused or any justified new pattern.
+
 ## Verification evidence
 - [ ] typecheck (when available)
 - [ ] lint (when available)
 - [ ] tests (when available)
 - [ ] build (when available)
 - [ ] browser/E2E smoke test when relevant
+- [ ] For UI changes, record affected routes (including nested routes), screen widths, data states, and browser results. Link screenshots or test evidence using synthetic data.
 
 ## AI slop review
 - [ ] no invented requirement
