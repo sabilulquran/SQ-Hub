@@ -757,15 +757,17 @@ export class DeviceManager {
     const revived: string[] = [];
 
     for (const device of this.devices.list()) {
-      if (device.parked || device.requiresSessionReset) continue;
-      const service = this.getOrCreateService(device.id);
-      if (!service.hasStoredCredentials()) continue;
-      if (service.hasActiveSocket() || service.isReconnecting?.()) continue;
-      const state = service.getState();
-      if (state.loggedOut || state.requiresReset) continue;
-      if (state.status === "connected" || state.status === "qr") continue;
-
+      // Every number is inside the try: one row the manager refuses to open — an id its auth
+      // folder check rejects, say — must not end the sweep for the numbers after it.
       try {
+        if (device.parked || device.requiresSessionReset) continue;
+        const service = this.getOrCreateService(device.id);
+        if (!service.hasStoredCredentials()) continue;
+        if (service.hasActiveSocket() || service.isReconnecting?.()) continue;
+        const state = service.getState();
+        if (state.loggedOut || state.requiresReset) continue;
+        if (state.status === "connected" || state.status === "qr") continue;
+
         if (revived.length > 0 && this.options.connectStaggerMs) {
           await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
         }

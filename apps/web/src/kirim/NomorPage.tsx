@@ -668,6 +668,7 @@ function SambungkanDialog({ device, onClose, onPasangUlang }: {
   onClose: () => void;
   onPasangUlang: () => void;
 }) {
+  const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<
     | { step: "working" }
     | { step: "done"; status: LiveStatus["status"] }
@@ -676,11 +677,13 @@ function SambungkanDialog({ device, onClose, onPasangUlang }: {
 
   useEffect(() => {
     let cancelled = false;
+    setView({ step: "working" });
     void kirimFetch<LiveStatus>(`/devices/${device.kode}/sambungkan`, { method: "POST", body: {} })
       .then((status) => { if (!cancelled) setView({ step: "done", status: status.status }); })
       .catch((failure: unknown) => { if (!cancelled) setView({ step: "error", message: messageFor(failure) }); });
     return () => { cancelled = true; };
-  }, [device.kode]);
+  }, [device.kode, attempt]);
+  const onRetry = () => setAttempt((value) => value + 1);
 
   const needsQr = view.step === "done" && (view.status === "menunggu_pairing" || view.status === "belum_dipasang");
   return (
@@ -700,8 +703,16 @@ function SambungkanDialog({ device, onClose, onPasangUlang }: {
       {view.step === "error" ? <p role="alert" className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{view.message}</p> : null}
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <button type="button" className={secondaryButton} onClick={onClose}>{view.step === "working" ? "Tutup" : "Selesai"}</button>
-        {needsQr || view.step === "error" ? (
+        {/*
+          Only a mesin that says the session is gone leads to Pasang ulang. A request that merely
+          failed — the engine restarting, say — must never put "throw the session away" under the
+          cursor: that is the mistake this whole change exists to stop.
+        */}
+        {needsQr ? (
           <button type="button" className={primaryButton} onClick={onPasangUlang}><QrCode className="h-4 w-4" aria-hidden="true" /> Pasang ulang</button>
+        ) : null}
+        {view.step === "error" ? (
+          <button type="button" className={primaryButton} onClick={onRetry}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Coba lagi</button>
         ) : null}
       </div>
     </DialogFrame>
