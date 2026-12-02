@@ -414,8 +414,37 @@ export function syncSpyLogger(onAction: (action: { index: unknown; value: unknow
   return spy;
 }
 
-export const MAX_AUTO_RECONNECT_ATTEMPTS = 3;
-const AUTO_RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000] as const;
+/**
+ * WhatsApp closes the handshake with 405 when it refuses the connection — usually because this
+ * client has been reconnecting too often. It is not in Baileys' `DisconnectReason`, so it used to
+ * fall through as an ordinary `connection_lost` and be retried within seconds, which is exactly
+ * what deepens the refusal. It is named, and retried slowly, instead.
+ */
+export const WHATSAPP_THROTTLED_STATUS = 405;
+
+/**
+ * KIRIM-IMPL-005 §19.1. The ladder a number climbs while it is away. It never ends: a number whose
+ * phone lost signal for a minute must come back by itself, and before 2026-12-02 it did not —
+ * three tries over fourteen seconds, then silence until somebody pressed a button. The last step
+ * repeats for as long as the number stays down.
+ */
+export const AUTO_RECONNECT_DELAYS_MS = [2_000, 5_000, 15_000, 60_000, 300_000, 900_000] as const;
+export const AUTO_RECONNECT_MAX_DELAY_MS = 1_800_000;
+/** A refused handshake (405) is never retried sooner than this, wherever the ladder stands. */
+export const AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS = 60_000;
+/**
+ * How many attempts a number may spend reading "connecting" before the pages say "terputus". The
+ * engine keeps trying either way; this only stops Kirim SQ from showing a hopeful status for half
+ * an hour while a phone is off.
+ */
+export const AUTO_RECONNECT_VISIBLE_ATTEMPTS = 3;
+
+export function autoReconnectDelayMs(attempt: number, lastDisconnectCode: number | null): number {
+  const ladder = AUTO_RECONNECT_DELAYS_MS[attempt - 1] ?? AUTO_RECONNECT_MAX_DELAY_MS;
+  return lastDisconnectCode === WHATSAPP_THROTTLED_STATUS
+    ? Math.max(ladder, AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS)
+    : ladder;
+}
 
 export interface WhatsAppServiceDependencies {
   createSocket: typeof makeWASocket;
@@ -469,6 +498,9 @@ export function classifyDisconnect(code: number | null): DisconnectDiagnostic {
         autoReconnect: false,
         loggedOut: false,
       };
+    case WHATSAPP_THROTTLED_STATUS:
+      // Recoverable, but only slowly: see `autoReconnectDelayMs`.
+      return recoverableDisconnect("connection_throttled", code);
     case DisconnectReason.restartRequired:
       return recoverableDisconnect("restart_required", code);
     case DisconnectReason.connectionClosed:
@@ -501,7 +533,12 @@ export class WhatsAppService {
   private autoReconnectPromise: Promise<void> | null = null;
   private autoReconnectEpoch = 0;
   private pendingAutoReconnect = false;
-  private readonly handledCloseGenerations = new Set<number>();
+  /**
+   * Baileys can emit `close` twice for one socket. Only the current generation reaches the
+   * handler, so remembering the last one handled is enough — and, unlike the set this replaced,
+   * it does not grow once a number starts reconnecting every half hour for days.
+   */
+  private handledCloseGeneration = -1;
   /** The cover photo this engine set last, for removing it when the profile read does not name one. */
   private coverPhotoId: string | null = null;
   private state: DeviceState = {
@@ -538,6 +575,11 @@ export class WhatsAppService {
 
   hasActiveSocket(): boolean {
     return this.socket !== null || this.starting;
+  }
+
+  /** True while the backoff ladder is still working on this number, so a sweep can leave it alone. */
+  isReconnecting(): boolean {
+    return this.autoReconnectPromise !== null;
   }
 
   hasStoredCredentials(): boolean {
@@ -1162,8 +1204,8 @@ export class WhatsAppService {
       }
 
       if (connection === "close") {
-        if (this.handledCloseGenerations.has(generation)) return;
-        this.handledCloseGenerations.add(generation);
+        if (this.handledCloseGeneration === generation) return;
+        this.handledCloseGeneration = generation;
         const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
         const diagnostic = classifyDisconnect(statusCode ?? null);
 
@@ -1206,17 +1248,27 @@ export class WhatsAppService {
     return this.autoReconnectPromise;
   }
 
+  /**
+   * Keeps climbing `AUTO_RECONNECT_DELAYS_MS` until the number is back or something cancels it:
+   * a stop, a park, a logout, a reset, or a session WhatsApp told us to re-pair. There is no
+   * attempt limit. Everything that must end it bumps `autoReconnectEpoch`, which this loop reads
+   * before and after every sleep, so an abandoned loop stops at its next tick instead of racing
+   * the socket that replaced it.
+   */
   private async runAutoReconnect(epoch: number): Promise<void> {
     while (
       epoch === this.autoReconnectEpoch &&
       !this.socket &&
       !this.starting &&
-      !this.state.requiresReset &&
-      this.state.reconnectAttempts < MAX_AUTO_RECONNECT_ATTEMPTS
+      !this.state.requiresReset
     ) {
       const attempt = this.state.reconnectAttempts + 1;
-      this.updateState({ status: "connecting", reconnectAttempts: attempt });
-      await this.dependencies.sleep(AUTO_RECONNECT_DELAYS_MS[attempt - 1] ?? 10_000);
+      const delay = autoReconnectDelayMs(attempt, this.state.lastDisconnectCode);
+      this.updateState({
+        status: attempt <= AUTO_RECONNECT_VISIBLE_ATTEMPTS ? "connecting" : "disconnected",
+        reconnectAttempts: attempt,
+      });
+      await this.dependencies.sleep(delay);
       if (
         epoch !== this.autoReconnectEpoch ||
         this.socket ||
@@ -1231,16 +1283,11 @@ export class WhatsAppService {
         await this.start();
         return;
       } catch {
-        if (attempt >= MAX_AUTO_RECONNECT_ATTEMPTS) {
-          this.updateState({ status: "disconnected" });
-        }
+        // A socket that cannot even be built is the same as one that closed: wait longer and
+        // try again. `reconnectAttempts` already carries the number of tries into the next delay.
       } finally {
         this.starting = false;
       }
-    }
-
-    if (!this.socket && this.state.reconnectAttempts >= MAX_AUTO_RECONNECT_ATTEMPTS) {
-      this.updateState({ status: "disconnected" });
     }
   }
 

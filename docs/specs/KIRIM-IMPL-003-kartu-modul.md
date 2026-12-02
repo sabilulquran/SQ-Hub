@@ -163,7 +163,25 @@ Akar masalah: layar tidak punya cara memindai ulang nomor yang sudah ada, **Pasa
 - `perangkat_baru: true` (pilihan lanjutan, "bila Sambungkan ulang biasa tetap gagal"): Kirim SQ memilih tenant `<kode>-2`, `-3`, … yang tidak dipakai nomor lain dan belum dikenal mesin, menyiapkannya, lalu mengganti `provider_ref` nomor yang sama di akhir transaksi, persis seperti perbaikan manual 5 November. Tenant lama dibiarkan di mesin (dibersihkan operator bila perlu).
 - Mesin restart (`engine_unavailable`): server mencoba lagi dua kali (jeda 1,5 dan 3 detik); layar lalu mencoba lagi sendiri tiga kali dengan hitung mundur 15 detik dan teks "Mesin WhatsApp sedang dinyalakan ulang … Jangan Nonaktifkan nomor ini", lalu tombol **Coba lagi**. Pesan galat `engine_unavailable` di admin API menjadi "Mesin WhatsApp sedang tidak tersedia, mungkin sedang dinyalakan ulang. Tunggu sekitar satu menit lalu coba lagi." dan `session_reset_required` menunjuk ke Sambungkan ulang.
 - Audit `nomor.sambung_ulang` (berhasil/gagal) dengan `mode`, `perangkat_baru`, `alasan`, `status_sebelumnya`, dan `tenant_lama`/`tenant_baru` bila berganti tenant.
-- Layar: kartu pemilik menampilkan **Pasang** hanya untuk `belum_dipasang`, dan **Sambungkan ulang** untuk tiga status di atas. Dialog menjelaskan bahwa tidak ada nomor baru yang dibuat dan memperingatkan bila nomor sedang tersambung.
+- Layar: kartu pemilik menampilkan **Pasang** hanya untuk `belum_dipasang`, dan **Pasang ulang** untuk tiga status di atas (namanya diubah 2026-12-02, lihat §11.1a). Dialog menjelaskan bahwa tidak ada nomor baru yang dibuat dan memperingatkan bila nomor sedang tersambung.
+
+### 11.1a Sambungkan ulang yang benar-benar menyambungkan (2026-12-02)
+
+`POST /devices/:kode/sambungkan` (tanpa isi), `Cache-Control: no-store`.
+
+**Masalahnya.** Tombol **Sambungkan ulang** di §11.1 tidak menyambungkan apa pun: ia memanggil `/device/reset`, yang **menghapus kunci sesi WhatsApp** nomor itu dan meminta pindai QR baru — dan melakukannya **tanpa logout**, sehingga WhatsApp tidak pernah tahu dan perangkat tertaut tetap terdaftar di HP. Runbook mesin §4 bahkan menjanjikan sebaliknya ("memakai kunci sesi yang sudah ada; tidak perlu memindai apa pun"). Akibatnya, tiap usaha perbaikan membuang sesi yang masih sehat, menyisakan perangkat tertaut yatim di HP, dan memakan satu dari **empat** slot perangkat tertaut yang diizinkan WhatsApp. Per 2026-12-02 satu akun WhatsApp yayasan memegang tiga sesi tersimpan milik kita sekaligus, dan penghitung perangkatnya sudah mencapai `:98`.
+
+**Perbaikannya.** Dua perbaikan dipisahkan, dengan nama yang jujur:
+
+| Tombol | Jalur | Yang terjadi pada sesi | Perlu QR |
+| --- | --- | --- | --- |
+| **Sambungkan ulang** | `POST /devices/:kode/sambungkan` → mesin `POST /device/connect` | dipakai apa adanya | tidak |
+| **Pasang ulang** | `POST /devices/:kode/sambung-ulang` (§11.1) → mesin `POST /device/reset` | dibuang | ya |
+
+- Berlaku untuk nomor mesin (`jalurpesan`/`wa`) yang pernah dipasang. `belum_dipasang` → `409 belum_dipasang` (pakai **Pasang**); `nonaktif` → `422 device_inactive`; `log` → `409 pairing_not_applicable`. **Tanpa alasan**: tidak ada yang diputus atau dibuang.
+- Jawaban: status langsung nomor itu, sama bentuknya dengan `GET /devices/:kode/status`. Bila mesin menjawab bahwa sesinya memang sudah tidak ada, statusnya `menunggu_pairing` dan layar menawarkan **Pasang ulang**.
+- Audit `nomor.sambungkan` (berhasil/gagal) dengan `status_sebelumnya`.
+- Layar: **Sambungkan ulang** hanya muncul untuk nomor berstatus `terputus` — nomor yang sedang hidup tidak perlu diperbaiki. **Pasang ulang** muncul untuk ketiga status di §11.1. Dialognya berjalan sendiri begitu dibuka dan hanya melaporkan hasilnya; tidak ada yang perlu diputuskan.
 
 ### 11.2 Nonaktifkan memperingatkan dan meminta konfirmasi
 

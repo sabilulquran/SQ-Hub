@@ -329,6 +329,12 @@ export interface KirimProvider {
    * logout cannot: a phone that already unlinked the session, or a session marked for reset.
    */
   resetSession(device: DeviceRef): Promise<void>;
+  /**
+   * KIRIM-IMPL-003 §11.1a "Sambungkan ulang", as of 2026-12-02: opens a socket again with the
+   * WhatsApp session this tenant already holds (`POST /device/connect`). Nothing is scanned and
+   * nothing is thrown away — the opposite of `resetSession`, which is what the button used to do.
+   */
+  resumeSession(device: DeviceRef): Promise<ProviderDeviceStatus>;
   pullEvents(device: DeviceRef, cursor: number, limit: number): Promise<ProviderEventPage>;
   /** Copies an inbound engine media file; `null` when it is larger than `maxBytes`. */
   downloadMedia(device: DeviceRef, providerMediaId: string, maxBytes: number): Promise<Buffer | null>;

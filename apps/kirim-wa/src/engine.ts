@@ -80,7 +80,24 @@ export class WaEngine {
       (deviceId, receipt) => void this.onReceipt(deviceId, receipt).catch((error: unknown) => this.failed("receipt", deviceId, error)),
       (deviceId, event) => void this.onMetadata(deviceId, event).catch((error: unknown) => this.failed("metadata", deviceId, error)),
       (deviceId, event) => void this.onHistory(deviceId, event).catch((error: unknown) => this.failed("history", deviceId, error)),
-      { maxActiveDevices: config.maxDevices, connectStaggerMs: config.connectStaggerMs },
+      {
+        maxActiveDevices: config.maxDevices,
+        connectStaggerMs: config.connectStaggerMs,
+        onDisconnect: (deviceId, state) =>
+          this.log(
+            {
+              event: "kirim_wa.disconnected",
+              device: deviceId,
+              reason: state.lastDisconnectReason,
+              code: state.lastDisconnectCode,
+              attempt: state.reconnectAttempts,
+              status: state.status,
+              requiresReset: state.requiresReset,
+              loggedOut: state.loggedOut,
+            },
+            "number is not connected",
+          ),
+      },
     );
   }
 
@@ -311,6 +328,24 @@ export class WaEngine {
       },
       "numbers restored from stored credentials",
     );
+  }
+
+  /**
+   * KIRIM-IMPL-005 §19.2. Connects every number that is down with its WhatsApp session intact.
+   * Runs on its own short beat: the per-number backoff is what normally heals a number, and this
+   * only picks up the ones no backoff is working on.
+   */
+  async reviveNumbers(): Promise<void> {
+    try {
+      const revived = await this.devices.reviveDisconnectedDevices();
+      if (revived.length === 0) return;
+      this.log(
+        { event: "kirim_wa.revived", revived: revived.length, devices: revived },
+        "numbers connected again by the sweep",
+      );
+    } catch (error) {
+      this.failed("revive", null, error);
+    }
   }
 
   /** Housekeeping, on the slow beat; each step is independent and a failure is only logged. */

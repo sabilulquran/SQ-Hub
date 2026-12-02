@@ -63,6 +63,11 @@ export class LogProvider implements KirimProvider {
 
   async resetSession(): Promise<void> {}
 
+  /** A `log` number has no socket; it is always reported as connected. */
+  async resumeSession(): Promise<ProviderDeviceStatus> {
+    return { status: "tersambung", qr: null, phoneDigits: null, engineDeviceId: null };
+  }
+
   async pullEvents() {
     return { events: [], nextCursor: 0, hasMore: false };
   }

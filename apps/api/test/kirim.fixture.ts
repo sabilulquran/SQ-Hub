@@ -113,6 +113,12 @@ export class JalurPesanStub {
   provisionResponse: { status: number; body: Record<string, unknown> } | null = null;
   /** Next responses for POST …/device/reset, consumed in order; default resets the session (200). */
   resetQueue: Array<{ status: number; body: Record<string, unknown> }> = [];
+  /**
+   * KIRIM-IMPL-003 §11.1a: `/device/connect` on a tenant whose session is still good opens it and
+   * the number is connected. Off by default so the pairing flows keep showing a QR, as they do on
+   * a tenant with no session.
+   */
+  connectRestoresSession = false;
   private server: Server | null = null;
   baseUrl = "";
 
@@ -185,6 +191,7 @@ export class JalurPesanStub {
     this.sendQueue = [];
     this.provisionResponse = null;
     this.resetQueue = [];
+    this.connectRestoresSession = false;
   }
 
   addTenant(tenant: string, state: Partial<StubTenant> = {}): StubTenant {
@@ -315,7 +322,7 @@ export class JalurPesanStub {
       };
     }
     if (request.method === "POST" && path === "/device/connect") {
-      tenant.live = "qr";
+      tenant.live = this.connectRestoresSession ? "connected" : "qr";
       return { status: 200, body: {} };
     }
     if (request.method === "POST" && path === "/device/pairing-code") {

@@ -20,6 +20,7 @@ import { PhoneStateStore } from "./store/phone-state.js";
 /** KIRIM-IMPL-005 §2: the worker process. One Node process for every number, loopback only. */
 
 const HOUSEKEEPING_INTERVAL_MS = 15 * 60 * 1000;
+const RECONNECT_SWEEP_INTERVAL_MS = 2 * 60 * 1000;
 /** A send is given a minute by Baileys; a pending key older than this was left by a dead process. */
 const STALE_IDEMPOTENCY_MINUTES = 10;
 
@@ -81,6 +82,13 @@ export async function startWorker(env: NodeJS.ProcessEnv = process.env, override
     .start()
     .catch((error: unknown) => log({ event: "kirim_wa.restore.failed", errorType: error instanceof Error ? error.name : "unknown" }, "restoring numbers failed"));
 
+  // KIRIM-IMPL-005 §19.2: short beat, so a number that nothing else is working on is never more
+  // than a couple of minutes away from being tried again.
+  const reconnectSweep = setInterval(() => {
+    void engine.reviveNumbers();
+  }, RECONNECT_SWEEP_INTERVAL_MS);
+  reconnectSweep.unref();
+
   const housekeeping = setInterval(() => {
     void (async () => {
       await idempotency.releaseStale(STALE_IDEMPOTENCY_MINUTES).catch(() => 0);
@@ -94,6 +102,7 @@ export async function startWorker(env: NodeJS.ProcessEnv = process.env, override
     url: `http://${config.host}:${port}`,
     async stop() {
       clearInterval(housekeeping);
+      clearInterval(reconnectSweep);
       await restored;
       await app.close().catch(() => undefined);
       // The sockets' listeners write in the background, so the queued writes are let through

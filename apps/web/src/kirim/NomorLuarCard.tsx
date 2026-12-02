@@ -1,4 +1,4 @@
-import { BookOpen, Copy, Eye, EyeOff, Globe, KeyRound, Merge, Plus, QrCode, RotateCcw, Settings2, Trash2, Unplug } from "lucide-react";
+import { BookOpen, Copy, Eye, EyeOff, Globe, KeyRound, Merge, Plus, QrCode, RefreshCw, RotateCcw, Settings2, Trash2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import {
@@ -30,6 +30,7 @@ export const DOCS_PATH = "/dokumentasi-api";
 /** Which device-level action a card asks the page to open; pairing and the number dialogs live there. */
 export type GerbangDeviceAction =
   | { kind: "pair"; device: KirimDevice }
+  | { kind: "sambungkan"; device: KirimDevice }
   | { kind: "sambung-ulang"; device: KirimDevice }
   | { kind: "disconnect"; device: KirimDevice }
   | { kind: "edit"; device: KirimDevice }
@@ -119,7 +120,12 @@ export function NomorLuarCard({ nomor, onDevice, onKeys }: {
             {engineless ? null : nomor.status === "belum_dipasang" ? (
               <button type="button" className={secondaryButton} onClick={() => onDevice({ kind: "pair", device: nomor })}><QrCode className="h-4 w-4" aria-hidden="true" /> Pasang</button>
             ) : (
-              <button type="button" className={secondaryButton} onClick={() => onDevice({ kind: "sambung-ulang", device: nomor })}><RotateCcw className="h-4 w-4" aria-hidden="true" /> Sambungkan ulang</button>
+              <>
+                {nomor.status === "terputus" ? (
+                  <button type="button" className={secondaryButton} onClick={() => onDevice({ kind: "sambungkan", device: nomor })}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Sambungkan ulang</button>
+                ) : null}
+                <button type="button" className={secondaryButton} onClick={() => onDevice({ kind: "sambung-ulang", device: nomor })}><RotateCcw className="h-4 w-4" aria-hidden="true" /> Pasang ulang</button>
+              </>
             )}
             <button type="button" className={secondaryButton} onClick={() => onDevice({ kind: "edit", device: nomor })}><Settings2 className="h-4 w-4" aria-hidden="true" /> Ubah</button>
             {!engineless && nomor.status !== "belum_dipasang" ? (
