@@ -143,6 +143,7 @@ Repo `sq-core-ops`, nama skrip dan berkas di server (`sq-core-launch.sh`, `sq-co
 3. Tentukan tempat jalannya menurut ADR-0014 D6 dan catat alasannya.
 4. Beri nama menurut pola "<Nama> SQ" (ADR-0014 D9).
 5. Tambahkan barisnya di §5.2 dengan status **Rancangan**, baru kemudian tulis rancangannya.
+6. Bila aplikasi memiliki antarmuka, gunakan [Pedoman antarmuka SQ Suite](../design/sq-ui-guidelines.md) sejak spesifikasi. Untuk repositori aplikasi mandiri, rujuk pedoman ini dalam instruksi pengembangan yang dibaca manusia dan agen, serta templat PR bila tersedia.
 
 ## 10. Cara memeriksa kondisi
 
