@@ -41,6 +41,8 @@ import {
 export interface ManagedWhatsAppService {
   getState(): DeviceState;
   hasActiveSocket(): boolean;
+  /** When absent, a sweep treats the number as idle and may connect it itself. */
+  isReconnecting?(): boolean;
   hasStoredCredentials(): boolean;
   connect(): Promise<DeviceState>;
   reconnect(): Promise<DeviceState>;
@@ -157,6 +159,7 @@ export class DeviceManager {
   private readonly connectionAttempts = new Map<string, Promise<DeviceState>>();
   private readonly reconnectAttempts = new Map<string, Promise<DeviceState>>();
   private readonly capacityReservations = new Set<string>();
+  private readonly reportedDisconnects = new Map<string, string>();
   private readonly lifecycleOperations = new Map<string, Promise<unknown>>();
   private readonly legacyAuthDirectory: string;
   private readonly deviceAuthRoot: string;
@@ -189,7 +192,12 @@ export class DeviceManager {
       undefined,
     private readonly onHistory: (deviceId: string, event: WhatsAppHistoryEvent) => void = () =>
       undefined,
-    private readonly options: { maxActiveDevices?: number; connectStaggerMs?: number } = {},
+    private readonly options: {
+      maxActiveDevices?: number;
+      connectStaggerMs?: number;
+      /** Called once per disconnect and once per retry, so the engine log can carry both. */
+      onDisconnect?: (deviceId: string, state: DeviceState) => void;
+    } = {},
   ) {
     this.legacyAuthDirectory = resolve(legacyAuthDirectory);
     this.deviceAuthRoot = resolve(deviceAuthRoot);
@@ -737,6 +745,40 @@ export class DeviceManager {
     return result;
   }
 
+  /**
+   * KIRIM-IMPL-005 §19.2: the net under the per-number backoff. A number whose WhatsApp session is
+   * still good but whose socket is gone gets connected again. The ladder in `WhatsAppService`
+   * already does this on its own; this catches the numbers where no ladder is running at all —
+   * a boot where capacity skipped the number, a `connect()` that threw before any socket existed,
+   * or a close Baileys never emitted. Numbers that are parked, logged out, waiting for a QR or
+   * already working are left alone.
+   */
+  async reviveDisconnectedDevices(): Promise<string[]> {
+    const revived: string[] = [];
+
+    for (const device of this.devices.list()) {
+      if (device.parked || device.requiresSessionReset) continue;
+      const service = this.getOrCreateService(device.id);
+      if (!service.hasStoredCredentials()) continue;
+      if (service.hasActiveSocket() || service.isReconnecting?.()) continue;
+      const state = service.getState();
+      if (state.loggedOut || state.requiresReset) continue;
+      if (state.status === "connected" || state.status === "qr") continue;
+
+      try {
+        if (revived.length > 0 && this.options.connectStaggerMs) {
+          await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
+        }
+        await this.connectDevice(device.id);
+        revived.push(device.id);
+      } catch {
+        // Capacity, a park or a reset that landed mid-sweep: the next sweep tries again.
+      }
+    }
+
+    return revived;
+  }
+
   activeSocketCount(): number {
     return this.activeDeviceIds().size;
   }
@@ -817,6 +859,7 @@ export class DeviceManager {
   }
 
   private persistLiveMetadata(deviceId: string, state: DeviceState): void {
+    this.reportDisconnect(deviceId, state);
     try {
       if (state.status === "connected" && state.connectedAt) {
         this.devices.updateConnected(deviceId, {
@@ -830,6 +873,24 @@ export class DeviceManager {
       }
     } catch (error) {
       if (!(error instanceof DeviceNotFoundError)) throw error;
+    }
+  }
+
+  /**
+   * Until 2026-12-02 a number could be down for a fortnight without one line in the engine log.
+   * Every close and every retry is reported once, deduplicated on the disconnect's own timestamp
+   * and attempt number so a quiet number does not repeat itself.
+   */
+  private reportDisconnect(deviceId: string, state: DeviceState): void {
+    const report = this.options.onDisconnect;
+    if (!report || !state.lastDisconnectedAt || state.status === "connected") return;
+    const fingerprint = `${state.lastDisconnectedAt}|${state.reconnectAttempts}|${state.status}`;
+    if (this.reportedDisconnects.get(deviceId) === fingerprint) return;
+    this.reportedDisconnects.set(deviceId, fingerprint);
+    try {
+      report(deviceId, state);
+    } catch {
+      // A log must never break a socket's state change.
     }
   }
 

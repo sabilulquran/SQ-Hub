@@ -27,6 +27,7 @@ type Dialog =
   | { kind: "disconnect" | "deactivate" | "pause" | "resume"; device: KirimDevice }
   | { kind: "edit"; device: KirimDevice }
   | { kind: "pair"; device: KirimDevice }
+  | { kind: "sambungkan"; device: KirimDevice }
   | { kind: "sambung-ulang"; device: KirimDevice }
   | { kind: "ganti-nomor"; device: KirimDevice; modul: string }
   | { kind: "gabung"; device: KirimDevice; ke: { kode: string; label: string } }
@@ -239,6 +240,13 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
             (card) => (card.nomor && card.nomor.status !== "tersambung" && canReconnect(card.nomor) ? { kind: "sambung-ulang", device: card.nomor } : null),
           )}
           onUseNumber={(device, kodeVerifikasi) => void run(() => kirimFetch(`/modules/${dialog.card.application_key}/pakai-nomor`, { method: "POST", body: { device, kode_verifikasi: kodeVerifikasi } }))}
+        />
+      ) : null}
+      {dialog?.kind === "sambungkan" ? (
+        <SambungkanDialog
+          device={dialog.device}
+          onPasangUlang={() => { setError(null); setDialog({ kind: "sambung-ulang", device: dialog.device }); }}
+          onClose={() => { close(); void load(); }}
         />
       ) : null}
       {dialog?.kind === "pair" || dialog?.kind === "sambung-ulang" || dialog?.kind === "ganti-nomor" ? (
@@ -475,13 +483,24 @@ function DuplicateWarning({ device, onOpen }: { device: KirimDevice; onOpen: (di
   );
 }
 
-/** Pasang for a number never paired; Sambungkan ulang for one paired before (§11.1). */
+/**
+ * Pasang for a number never paired. For one paired before (§11.1, §11.1a): Sambungkan ulang keeps
+ * the WhatsApp session and needs no QR, Pasang ulang throws it away and asks for one. Until
+ * 2026-12-02 only the second existed, under the first one's name.
+ */
 function PairActions({ device, inactive, onOpen }: { device: KirimDevice; inactive: boolean; onOpen: (dialog: Dialog) => void }) {
   if (device.provider === "log" || inactive) return null;
   if (device.status === "belum_dipasang") {
     return <button type="button" className={secondaryButton} onClick={() => onOpen({ kind: "pair", device })}><QrCode className="h-4 w-4" aria-hidden="true" /> Pasang</button>;
   }
-  return <button type="button" className={secondaryButton} onClick={() => onOpen({ kind: "sambung-ulang", device })}><RotateCcw className="h-4 w-4" aria-hidden="true" /> Sambungkan ulang</button>;
+  return (
+    <>
+      {device.status === "terputus" ? (
+        <button type="button" className={secondaryButton} onClick={() => onOpen({ kind: "sambungkan", device })}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Sambungkan ulang</button>
+      ) : null}
+      <button type="button" className={secondaryButton} onClick={() => onOpen({ kind: "sambung-ulang", device })}><RotateCcw className="h-4 w-4" aria-hidden="true" /> Pasang ulang</button>
+    </>
+  );
 }
 
 function OwnerActions({ device, modul, inactive, onOpen }: { device: KirimDevice; modul: string; inactive: boolean; onOpen: (dialog: Dialog) => void }) {
@@ -636,6 +655,56 @@ function Warnings({ list }: { list: KirimModuleList }) {
         {list.peringatan.webhook_habis > 0 ? <p><strong>{list.peringatan.webhook_habis} event</strong> gagal dikirim ke aplikasi pemakai setelah 8 percobaan.</p> : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * KIRIM-IMPL-003 §11.1a. Opens the WhatsApp session the number already holds. It runs the moment
+ * it opens — there is nothing to decide — and exists to say what happened, because the engine may
+ * answer that the session is gone and a QR is needed after all.
+ */
+function SambungkanDialog({ device, onClose, onPasangUlang }: {
+  device: KirimDevice;
+  onClose: () => void;
+  onPasangUlang: () => void;
+}) {
+  const [view, setView] = useState<
+    | { step: "working" }
+    | { step: "done"; status: LiveStatus["status"] }
+    | { step: "error"; message: string }
+  >({ step: "working" });
+
+  useEffect(() => {
+    let cancelled = false;
+    void kirimFetch<LiveStatus>(`/devices/${device.kode}/sambungkan`, { method: "POST", body: {} })
+      .then((status) => { if (!cancelled) setView({ step: "done", status: status.status }); })
+      .catch((failure: unknown) => { if (!cancelled) setView({ step: "error", message: messageFor(failure) }); });
+    return () => { cancelled = true; };
+  }, [device.kode]);
+
+  const needsQr = view.step === "done" && (view.status === "menunggu_pairing" || view.status === "belum_dipasang");
+  return (
+    <DialogFrame title={`Sambungkan ulang ${device.label}`}>
+      {view.step === "working" ? (
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">Membuka sambungan dengan sesi WhatsApp yang sudah ada. Tidak ada kode QR, dan perangkat tertaut di HP tidak berubah.</p>
+      ) : null}
+      {view.step === "done" && view.status === "tersambung" ? (
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">Nomor <strong>tersambung</strong> lagi. Pesan yang menunggu di antrean dikirim sesuai jam kirim.</p>
+      ) : null}
+      {view.step === "done" && view.status === "terputus" ? (
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">Masih terputus. Mesin terus mencoba sendiri, makin jarang, sampai nomor kembali. Kalau lebih dari 15 menit tetap terputus, periksa WhatsApp di HP nomor itu, lalu pakai <strong>Pasang ulang</strong>.</p>
+      ) : null}
+      {needsQr ? (
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">Sesi WhatsApp nomor ini sudah tidak ada di mesin, jadi harus dipindai lagi. Riwayat percakapan tidak hilang.</p>
+      ) : null}
+      {view.step === "error" ? <p role="alert" className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{view.message}</p> : null}
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <button type="button" className={secondaryButton} onClick={onClose}>{view.step === "working" ? "Tutup" : "Selesai"}</button>
+        {needsQr || view.step === "error" ? (
+          <button type="button" className={primaryButton} onClick={onPasangUlang}><QrCode className="h-4 w-4" aria-hidden="true" /> Pasang ulang</button>
+        ) : null}
+      </div>
+    </DialogFrame>
   );
 }
 
@@ -836,7 +905,7 @@ function PairingDialog({ device, reconnect = false, ganti, sharers = [], onClose
   };
 
   return (
-    <DialogFrame title={ganti ? `Ganti nomor WhatsApp ${ganti}` : reconnect ? `Sambungkan ulang ${device.label}` : `Pasang ${device.label}`}>
+    <DialogFrame title={ganti ? `Ganti nomor WhatsApp ${ganti}` : reconnect ? `Pasang ulang ${device.label}` : `Pasang ${device.label}`}>
       <PairingContent
         view={view}
         phone={phone}

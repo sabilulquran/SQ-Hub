@@ -400,3 +400,31 @@ Kotak masuk `hcis` dibuktikan **menerima** di mesin baru (`masuk|wa|diterima`), 
 ## 18. Pertanyaan terbuka
 
 Tidak ada yang memblokir. Keputusan bisnis yang belum tertulis diambil sebagai `DRAFT` dan dicatat di §2, §4.3, §7, §11.
+
+---
+
+## 19. Sambungan yang gigih (2026-12-02)
+
+**Keadaan yang diperbaiki.** Sejak mesin ini hidup, nomor yang terputus sering tidak kembali sendiri. Pada 2026-12-02 ketiga nomor Kirim berstatus **Terputus** sekaligus: `spmb` sejak 17 November (15 hari, nol pesan), Samijaya sejak 1 Desember, HCIS sejak hari itu. Semua dengan `loggedOut: false` dan `requiresReset: false` — WhatsApp tidak pernah mencabut sesinya, dan perangkat tertaut masih terdaftar di HP masing-masing.
+
+Tiga sebab, semuanya di mesin ini:
+
+1. **Gelung sambung ulang menyerah setelah 14 detik.** `MAX_AUTO_RECONNECT_ATTEMPTS = 3` dengan jeda 1/3/10 detik, lalu status `disconnected` dan **tidak ada** yang mencoba lagi — tidak di mesin, tidak di Hub. Hanya tombol manual atau restart mesin yang membangunkan. Mi8 adalah HP: kehilangan sinyal 15 detik sudah cukup mematikan nomor berhari-hari.
+2. **Kode penutup 405 dianggap gangguan jaringan biasa.** 405 tidak ada di `DisconnectReason` Baileys, jadi jatuh ke cabang `default` dan dicatat sebagai `connection_lost`. 405 pada handshake berarti WhatsApp **menolak** sambungan, lazimnya karena terlalu sering menyambung; mencoba 3× dalam 14 detik justru memperpanjang penolakan itu.
+3. **Tidak ada jejak.** Tidak satu pun peristiwa putus masuk `kirim-wa.log`; yang tercatat hanya kegagalan media dan kirim.
+
+### 19.1 Tangga sambung ulang
+
+`AUTO_RECONNECT_DELAYS_MS = [2 dtk, 5 dtk, 15 dtk, 1 mnt, 5 mnt, 15 mnt]`, lalu **30 menit berulang selamanya**. Tidak ada batas percobaan. Yang menghentikannya hanya: `stop`, `park`, `logout`, `reset`, atau sesi yang WhatsApp minta dipasang ulang (`requiresReset`) — semuanya menaikkan `autoReconnectEpoch`, yang dibaca gelung sebelum dan sesudah tiap jeda.
+
+Penutupan dengan **405** diberi nama sendiri (`connection_throttled`) dan tidak pernah dicoba lagi lebih cepat dari **60 detik**, di tangga mana pun.
+
+Status yang dilihat Kirim SQ tetap jujur: setelah tiga percobaan pertama (`AUTO_RECONNECT_VISIBLE_ATTEMPTS`) nomor dilaporkan `disconnected`, bukan `connecting`, walaupun mesin masih terus bekerja di belakang. Halaman Nomor tidak boleh menampilkan harapan selama setengah jam ketika HP-nya mati.
+
+### 19.2 Penyapu
+
+Tiap **2 menit** mesin menyapu seluruh nomor (`reviveDisconnectedDevices`). Nomor yang punya `creds.json`, tidak `parked`, tidak `loggedOut`, tidak menunggu QR, tidak punya soket, dan **tidak sedang ditangani tangga** disambungkan lagi. Ini jaring di bawah §19.1, untuk nomor yang tidak punya gelung sama sekali: boot yang dilewati karena kapasitas, `connect()` yang gagal sebelum ada soket, atau peristiwa `close` yang tidak pernah Baileys kirim.
+
+### 19.3 Catatan log
+
+Tiap putus dan tiap percobaan dicatat sekali sebagai `kirim_wa.disconnected` dengan `device`, `reason`, `code`, `attempt`, `status`, `requiresReset`, `loggedOut`; penyapu mencatat `kirim_wa.revived`. Tidak ada isi pesan dan tidak ada nomor telepon di dalamnya (§12).

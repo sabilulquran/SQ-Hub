@@ -103,17 +103,28 @@ describe("WhatsApp aplikasi screen (KIRIM-IMPL-003)", () => {
     expect(html).toContain("Nonaktifkan");
   });
 
-  it("offers Pasang only for a number never paired, and Sambungkan ulang for terputus, menunggu_pairing and tersambung", () => {
+  /**
+   * §11.1a, 2026-12-02: the two repairs are told apart. Sambungkan ulang keeps the WhatsApp
+   * session and only shows for a number that is down; Pasang ulang throws the session away and
+   * asks for a QR, so it is never the first thing offered.
+   */
+  it("offers Pasang when never paired, Sambungkan ulang only when terputus, and Pasang ulang once paired", () => {
     const base = kirimNomorFixture.status === "ready" ? kirimNomorFixture.list.modules.find((item) => item.application_key === "spmb-sq")! : null!;
     const render = (status: KirimDevice["status"]) =>
       renderToStaticMarkup(<ModuleCard card={{ ...base, nomor: { ...base.nomor!, status } }} onOpen={noop} />);
-    expect(render("belum_dipasang")).toContain("Pasang");
+    expect(render("belum_dipasang")).toContain("> Pasang<");
     expect(render("belum_dipasang")).not.toContain("Sambungkan ulang");
+    expect(render("belum_dipasang")).not.toContain("Pasang ulang");
+    expect(render("terputus")).toContain("Sambungkan ulang");
     for (const status of ["terputus", "menunggu_pairing", "tersambung"] as const) {
-      expect(render(status)).toContain("Sambungkan ulang");
-      expect(render(status)).not.toContain("> Pasang");
+      expect(render(status)).toContain("Pasang ulang");
+      expect(render(status)).not.toContain("> Pasang<");
     }
+    // A number that is up needs no repair offered before the destructive one.
+    expect(render("tersambung")).not.toContain("Sambungkan ulang");
+    expect(render("menunggu_pairing")).not.toContain("Sambungkan ulang");
     expect(render("nonaktif")).not.toContain("Sambungkan ulang");
+    expect(render("nonaktif")).not.toContain("Pasang ulang");
   });
 
   it("explains Sambungkan ulang keeps the number, asks a reason, warns when connected, and retries while the engine restarts", () => {

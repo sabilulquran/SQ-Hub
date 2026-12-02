@@ -7,9 +7,13 @@ import { DisconnectReason } from "@whiskeysockets/baileys";
 import { describe, expect, it } from "vitest";
 
 import {
-  MAX_AUTO_RECONNECT_ATTEMPTS,
+  AUTO_RECONNECT_MAX_DELAY_MS,
+  AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS,
+  AUTO_RECONNECT_VISIBLE_ATTEMPTS,
+  WHATSAPP_THROTTLED_STATUS,
   WhatsAppService,
   WhatsAppSessionResetRequiredError,
+  autoReconnectDelayMs,
   classifyDisconnect,
   type DeviceState,
   type WhatsAppServiceDependencies,
@@ -144,7 +148,7 @@ describe("reconnect", () => {
     }
   });
 
-  it("makes one reconnect out of duplicate close events and gives up after the bounded attempts", async () => {
+  it("makes one reconnect out of duplicate close events and never stops trying after that", async () => {
     const sockets: FakeSocket[] = [];
     let releaseDelay: (() => void) | undefined;
     let sleepCalls = 0;
@@ -164,19 +168,48 @@ describe("reconnect", () => {
     await flushAsyncWork();
     expect(sockets).toHaveLength(2);
 
+    // A socket that can never be built again: before 2026-12-02 the number was given up on after
+    // three tries and stayed down until somebody pressed a button. It now keeps climbing.
     const failingSockets: FakeSocket[] = [];
+    const delays: number[] = [];
+    let releaseRetry: (() => void) | undefined;
     const failing = new WhatsAppService(
-      join(tmpdir(), "kirim-wa-reconnect-bounded"),
+      join(tmpdir(), "kirim-wa-reconnect-persistent"),
       undefined,
-      dependencies({ sockets: failingSockets, failAfterFirstSocket: true }),
+      dependencies({
+        sockets: failingSockets,
+        failAfterFirstSocket: true,
+        sleep: (milliseconds) => {
+          delays.push(milliseconds);
+          return new Promise<void>((resolve) => {
+            releaseRetry = resolve;
+          });
+        },
+      }),
     );
     await failing.connect();
     failingSockets[0]!.emitClose(DisconnectReason.connectionLost);
-    await flushAsyncWork();
+    for (let round = 0; round < AUTO_RECONNECT_VISIBLE_ATTEMPTS + 2; round += 1) {
+      releaseRetry!();
+      await flushAsyncWork();
+    }
 
+    expect(failing.getState().reconnectAttempts).toBeGreaterThan(AUTO_RECONNECT_VISIBLE_ATTEMPTS);
+    expect(delays.slice(0, 4)).toEqual([2_000, 5_000, 15_000, 60_000]);
+    // Honest in Kirim SQ while the engine keeps working in the background.
     expect(failing.getState().status).toBe("disconnected");
-    expect(failing.getState().reconnectAttempts).toBe(MAX_AUTO_RECONNECT_ATTEMPTS);
     expect(failingSockets).toHaveLength(1);
+    await failing.stop("test over");
+  });
+
+  it("waits out a handshake WhatsApp refused instead of hammering it", () => {
+    const refused = classifyDisconnect(WHATSAPP_THROTTLED_STATUS);
+    expect(refused.reason).toBe("connection_throttled");
+    expect(refused.autoReconnect).toBe(true);
+    expect(refused.requiresReset).toBe(false);
+    expect(autoReconnectDelayMs(1, WHATSAPP_THROTTLED_STATUS)).toBe(AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS);
+    expect(autoReconnectDelayMs(1, DisconnectReason.connectionLost)).toBe(2_000);
+    expect(autoReconnectDelayMs(99, null)).toBe(AUTO_RECONNECT_MAX_DELAY_MS);
   });
 
   it("tells a session that must be re-paired from one that may simply be retried", () => {

@@ -26,7 +26,7 @@ Halaman **Nomor** di Kirim menampilkan status tiap nomor:
 | Status | Artinya | Yang perlu dilakukan |
 | --- | --- | --- |
 | **Tersambung** | Nomor hidup dan bisa kirim/terima. | Tidak ada. |
-| **Terputus** | Mesin kehilangan sambungan. Biasanya pulih sendiri dalam beberapa detik sampai menit (HP kehilangan sinyal, Mi8 baru nyala). | Tunggu 5 menit. Kalau masih terputus, lihat §4. |
+| **Terputus** | Mesin kehilangan sambungan. Mesin mencoba menyambung lagi sendiri — makin lama makin jarang, sampai tiap setengah jam — selama sesi WhatsApp-nya masih ada. | Tunggu 15 menit. Kalau masih terputus, lihat §4. |
 | **Menunggu pairing** | Sedang menampilkan kode QR atau kode pairing, menunggu dipindai. | Pindai dari WhatsApp di HP nomor itu. |
 | **Belum dipasang** | Nomor ada di Kirim, tapi belum pernah disambungkan ke WhatsApp. | Tekan **Pasang** lalu pindai QR. |
 | **Nonaktif** | Nomor sengaja dimatikan. | Tidak ada. |
@@ -39,7 +39,7 @@ Status disegarkan sendiri paling lambat satu menit sekali. Setelah menekan tombo
 
 Tidak ada yang perlu dilakukan. Mesin menyimpan kunci sesi tiap nomor di berkas, dan menyambungkan semua nomor sendiri saat nyala kembali — satu per satu, dengan jeda, supaya HP tidak kewalahan. Biasanya semua nomor kembali **Tersambung** dalam 1–2 menit.
 
-Kalau setelah 10 menit ada nomor yang masih **Terputus**, lanjut ke §4.
+Kalau setelah 15 menit ada nomor yang masih **Terputus**, lanjut ke §4.
 
 ---
 
@@ -47,11 +47,15 @@ Kalau setelah 10 menit ada nomor yang masih **Terputus**, lanjut ke §4.
 
 Urut dari yang paling ringan. Berhenti begitu nomor kembali **Tersambung**.
 
-1. **Tunggu.** Mesin mencoba sendiri beberapa kali. Lima menit dulu.
-2. **Periksa HP nomor itu.** WhatsApp di HP harus online, dan di **Perangkat tertaut** harus masih ada perangkat Sabilul Qur'an. Kalau perangkat itu hilang dari daftar, berarti sesi sudah dicabut dari HP: langsung ke langkah 4.
-3. **Sambungkan ulang dari Kirim.** Nomor → **Sambungkan ulang**. Ini memakai kunci sesi yang sudah ada; tidak perlu memindai apa pun.
-4. **Pasang ulang (pindai QR).** Nomor → **Pasang** → pindai kode QR dari WhatsApp di HP nomor itu (Setelan → Perangkat tertaut → Tautkan perangkat).
+1. **Tunggu 15 menit.** Mesin mencoba sendiri, berulang kali, selamanya: 2 detik, 5 detik, 15 detik, 1 menit, 5 menit, 15 menit, lalu tiap setengah jam. Kalau WhatsApp sedang menolak sambungan, jeda minimalnya satu menit. Sebagian besar putus pulih tanpa siapa pun menyentuh apa pun.
+2. **Periksa HP nomor itu.** WhatsApp di HP harus online, dan di **Perangkat tertaut** harus masih ada perangkat Sabilul Qur'an. Kalau perangkat itu hilang dari daftar, sesi sudah dicabut dari HP: langsung ke langkah 4.
+3. **Sambungkan ulang.** Nomor → **Sambungkan ulang**. Ini memakai kunci sesi yang sudah ada; tidak ada kode QR dan perangkat tertaut di HP tidak berubah. Kalau mesin menjawab bahwa sesinya sudah tidak ada, layar menawarkan **Pasang ulang**.
+4. **Pasang ulang (pindai QR).** Nomor → **Pasang ulang** → pindai kode QR dari WhatsApp di HP nomor itu (Setelan → Perangkat tertaut → Tautkan perangkat).
    **Riwayat percakapan tidak hilang.** Riwayat ada di basis data Kirim, bukan di sesi WhatsApp. Yang baru hanya sesinya.
+
+> **Sampai 2026-12-02, tombol "Sambungkan ulang" sebenarnya membuang sesi** dan meminta QR — runbook ini pun menjanjikan hal yang salah. Sejak 2026-12-02 ada dua tombol dan namanya jujur: **Sambungkan ulang** memakai sesi yang ada, **Pasang ulang** membuangnya dan minta pindai.
+
+> **Jangan menekan Pasang ulang lebih dulu.** Tiap kali sesi dibuang, satu perangkat tertaut yatim tertinggal di HP, dan WhatsApp hanya mengizinkan **empat**. Kalau daftar Perangkat tertaut di HP sudah penuh perangkat Sabilul Qur'an yang tidak dipakai, cabut yang lama dari HP.
 
 > **Jangan** menekan **Putuskan** untuk memperbaiki nomor yang terputus. Putuskan berarti keluar dari WhatsApp, dan setelah itu wajib pindai QR lagi.
 
@@ -67,7 +71,7 @@ Dilakukan satu nomor per langkah, tidak pernah dua sekaligus. Yang bisa dikerjak
 4. Nomor → **Lanjutkan antrean**.
 5. Tunggu sampai status kembali **Tersambung** (paling lama satu menit), lalu kirim satu pesan uji.
 
-Kalau nomor tidak mau tersambung di mesin baru, ikuti §4 langkah 4 (pindai QR).
+Kalau nomor tidak mau tersambung di mesin baru, ikuti §4 langkah 4 (Pasang ulang, pindai QR).
 
 **Yang ditolak Kirim, dan mengapa:**
 
@@ -92,13 +96,13 @@ Yang perlu diketahui:
 - **Riwayat percakapan tidak hilang.** Riwayat ada di basis data Kirim, bukan di sesi WhatsApp.
 - Karena itu: **pindahkan nomor hanya ketika ada yang siap memindai QR**, terutama nomor HCIS yang dipakai HCIS, Karir, Keluarga, dan SPMB sekaligus.
 
-Caranya: kartu nomor itu, lalu **Pasang**, lalu pindai kode QR dari WhatsApp di HP nomor tersebut (Setelan, Perangkat tertaut, Tautkan perangkat).
+Caranya: kartu nomor itu, lalu **Pasang ulang**, lalu pindai kode QR dari WhatsApp di HP nomor tersebut (Setelan, Perangkat tertaut, Tautkan perangkat).
 
 ## 6. Yang tidak boleh dilakukan
 
 - **Jangan menghapus folder `/srv/sq-hub/shared/kirim-wa/auth/`** atau isinya. Di situlah kunci sesi tiap nomor. Menghapusnya berarti setiap nomor harus dipindai QR ulang.
 - **Jangan menyalakan JalurPesan kembali untuk nomor yang sudah pindah.** Dua mesin memegang satu sesi akan memutus dan bisa merusak sesinya.
-- **Jangan menekan Putuskan atau Reset** hanya untuk "menyegarkan" sebuah nomor; keduanya membuang sesi.
+- **Jangan menekan Putuskan atau Pasang ulang** hanya untuk "menyegarkan" sebuah nomor; keduanya membuang sesi. **Sambungkan ulang** aman.
 - **Jangan merilis pada jam 19 UTC** (jam 02.00 WIB): itu jam backup.
 - **Jangan mengirim pesan uji ke nomor itu sendiri lewat Kirim.** Chat ke diri sendiri tidak pernah mendapat tanda terima, jadi pesannya menggantung di antrean dan menahan penggantian mesin. Kirim pesan uji ke nomor yayasan yang lain.
 - **Jangan dua orang menyentuh layar Nomor bersamaan**, dan jangan menekan "Sambungkan ulang" ketika ada yang sedang memindahkan nomor. Dua jalur yang berjalan bersamaan membuat nomor ganda, dan itu yang dulu membuat kotak masuk SPMB tuli.

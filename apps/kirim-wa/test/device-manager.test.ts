@@ -140,12 +140,29 @@ class FakeService implements ManagedWhatsAppService {
   connected = false;
   stopped: string[] = [];
   credentials = false;
-  constructor(readonly authDirectory: string) {}
+  reconnecting = false;
+  private extra: Partial<DeviceState> = {};
+  constructor(
+    readonly authDirectory: string,
+    private readonly onStateChange: (state: DeviceState) => void = () => undefined,
+  ) {}
   getState(): DeviceState {
-    return { ...disconnected, status: this.connected ? "connected" : "disconnected" };
+    return {
+      ...disconnected,
+      status: this.connected ? "connected" : "disconnected",
+      ...this.extra,
+    };
+  }
+  /** Stands in for the socket pushing a new state up to the manager. */
+  emitState(extra: Partial<DeviceState>): void {
+    this.extra = { ...this.extra, ...extra };
+    this.onStateChange(this.getState());
   }
   hasActiveSocket(): boolean {
     return this.connected;
+  }
+  isReconnecting(): boolean {
+    return this.reconnecting;
   }
   hasStoredCredentials(): boolean {
     return this.credentials;
@@ -202,13 +219,19 @@ describe("device manager", () => {
   let root: string;
   const services = new Map<string, FakeService>();
 
-  const manager = (registry: MemoryRegistry, options: { maxActiveDevices?: number } = {}) =>
+  const manager = (
+    registry: MemoryRegistry,
+    options: {
+      maxActiveDevices?: number;
+      onDisconnect?: (deviceId: string, state: DeviceState) => void;
+    } = {},
+  ) =>
     new DeviceManager(
       registry,
       `${root}-legacy`,
       root,
-      (deviceId, authDirectory) => {
-        const service = new FakeService(authDirectory);
+      (deviceId, authDirectory, onStateChange) => {
+        const service = new FakeService(authDirectory, onStateChange);
         // Stored credentials are a file on disk, exactly as Baileys sees them.
         service.credentials = existsSync(join(authDirectory, "creds.json"));
         services.set(deviceId, service);
@@ -253,6 +276,62 @@ describe("device manager", () => {
     expect(again.created).toBe(false);
     expect(first.device.id).toBe("luar");
     expect(registry.list()).toHaveLength(1);
+  });
+
+  /**
+   * KIRIM-IMPL-005 §19.2. Until 2026-12-02 a number whose socket was gone stayed gone: nothing
+   * tried it again, and the pages read "Terputus" for a fortnight while WhatsApp still listed the
+   * linked device. The sweep is the net under the per-number backoff.
+   */
+  it("connects a number that is down with its session intact, and leaves the others alone", async () => {
+    const registry = new MemoryRegistry();
+    const devices = manager(registry);
+    for (const kode of ["hcis", "spmb", "luar", "keluarga"]) {
+      devices.provisionTenantDevice("sq-hub", kode, kode);
+      await mkdir(join(root, kode), { recursive: true });
+      await writeFile(join(root, kode, "creds.json"), "{}", "utf8");
+    }
+    // Never paired: no keys to connect with.
+    devices.provisionTenantDevice("sq-hub", "belum", "Belum dipasang");
+    // Held for the other engine (§9).
+    await devices.parkDevice("spmb");
+    // One the backoff ladder is already working on: the sweep must not race it.
+    await devices.connectDevice("luar");
+    services.get("luar")!.connected = false;
+    services.get("luar")!.reconnecting = true;
+    // One that is simply up.
+    await devices.connectDevice("keluarga");
+
+    const revived = await devices.reviveDisconnectedDevices();
+
+    expect(revived).toEqual(["hcis"]);
+    expect(services.get("hcis")!.connected).toBe(true);
+    // A parked number is never even opened by the sweep.
+    expect(services.get("spmb")?.connected ?? false).toBe(false);
+    expect(services.get("luar")!.connected).toBe(false);
+    expect(services.get("belum")!.connected).toBe(false);
+  });
+
+  it("reports every disconnect and every retry once, so the engine log can carry them", async () => {
+    const registry = new MemoryRegistry();
+    const reported: Array<{ device: string; reason: string | null; attempt: number }> = [];
+    const devices = manager(registry, {
+      onDisconnect: (device, state) =>
+        reported.push({ device, reason: state.lastDisconnectReason, attempt: state.reconnectAttempts }),
+    });
+    devices.provisionTenantDevice("sq-hub", "hcis", "Nomor HCIS");
+    await devices.connectDevice("hcis");
+    const service = services.get("hcis")!;
+    service.connected = false;
+
+    service.emitState({ lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectedAt: "2026-12-02T06:43:14.087Z", reconnectAttempts: 1 });
+    service.emitState({ lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectedAt: "2026-12-02T06:43:14.087Z", reconnectAttempts: 1 });
+    service.emitState({ lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectedAt: "2026-12-02T06:43:14.087Z", reconnectAttempts: 2 });
+
+    expect(reported).toEqual([
+      { device: "hcis", reason: "connection_throttled", attempt: 1 },
+      { device: "hcis", reason: "connection_throttled", attempt: 2 },
+    ]);
   });
 
   it("refuses an auth root that is not a directory of its own", () => {

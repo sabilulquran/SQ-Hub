@@ -342,7 +342,39 @@ export class KirimAdminService {
   }
 
   /**
-   * KIRIM-IMPL-003 §11.1 "Sambungkan ulang": a new QR or pairing code for the same Kirim number.
+   * KIRIM-IMPL-003 §11.1a "Sambungkan ulang", as of 2026-12-02. Opens the engine socket again on
+   * the WhatsApp session this number already holds: nothing is scanned and nothing is thrown away.
+   *
+   * Until this existed, the button with that name called `resetSession`, which deletes the stored
+   * session keys *without* logging out of WhatsApp. That is why a number kept asking for a QR
+   * while its linked device was still sitting in the phone's list, and why one WhatsApp account
+   * ended up holding several of ours — WhatsApp allows four. The destructive path is still there
+   * under its own name, `reconnect`, and the page calls it "Pasang ulang".
+   */
+  async resume(actor: AdminActor, kode: string) {
+    const device = await this.requireDevice(kode);
+    if (device.status === "nonaktif") throw new KirimApiError(422, "device_inactive", "Nomor nonaktif. Pakai lagi dari kartu aplikasinya dulu.");
+    if (device.provider === "log") throw new KirimApiError(409, "pairing_not_applicable", "Provider log tidak perlu disambungkan.");
+    if (device.status === "belum_dipasang") throw new KirimApiError(409, "belum_dipasang", "Nomor ini belum pernah dipasang. Pakai Pasang.");
+    const provider = this.provider(device);
+    try {
+      await this.engine(() => provider.resumeSession(device));
+    } catch (error) {
+      await writeAudit(this.pool, {
+        actorKind: "human", actorRef: actor.ref, aksi: "nomor.sambungkan", objekJenis: "device", objekRef: kode, hasil: "gagal",
+        metadata: { code: providerCode(error) },
+      });
+      throw providerError(error);
+    }
+    await writeAudit(this.pool, {
+      actorKind: "human", actorRef: actor.ref, aksi: "nomor.sambungkan", objekJenis: "device", objekRef: kode,
+      metadata: { status_sebelumnya: device.status },
+    });
+    return this.liveStatus(kode);
+  }
+
+  /**
+   * KIRIM-IMPL-003 §11.1 "Pasang ulang": a new QR or pairing code for the same Kirim number.
    * Its code, conversations, cards and routes stay; only the engine session is reset (JalurPesan
    * `/device/reset`), or with `perangkat_baru` the number moves to a fresh engine tenant, as ops did
    * by hand on 2026-11-05. The QR or code is returned once and never stored, logged or audited.

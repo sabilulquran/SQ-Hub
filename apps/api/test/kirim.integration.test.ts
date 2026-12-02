@@ -1234,6 +1234,36 @@ describe("Module cards (KIRIM-IMPL-003)", () => {
     expect(dump).not.toContain("ABCD-EFGH");
   });
 
+  /**
+   * Until 2026-12-02 the button called "Sambungkan ulang" called `/device/reset`, which deletes
+   * the WhatsApp session keys without logging out — so the phone kept listing a linked device for
+   * a session Kirim had thrown away. This is the repair that keeps the session.
+   */
+  it("§11.1a Sambungkan ulang opens the session the number already has: no reset and no QR", async () => {
+    await registry();
+    await adminAs("admin-session");
+    stub.connectRestoresSession = true;
+    stub.tenants.get("spmb")!.live = "disconnected";
+    await pool.query("UPDATE kirim_devices SET status = 'terputus' WHERE kode = 'spmb'");
+
+    const response = await admin("POST", "/devices/spmb/sambungkan", { payload: {} });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: "tersambung" });
+    expect(stub.requests.filter((request) => request.path === "/api/v1/platform/tenants/spmb/device/connect")).toHaveLength(1);
+    expect(stub.requests.filter((request) => request.path === "/api/v1/platform/tenants/spmb/device/reset")).toHaveLength(0);
+    expect((await pool.query<{ status: string }>("SELECT status FROM kirim_devices WHERE kode = 'spmb'")).rows[0]!.status).toBe("tersambung");
+
+    const audit = await pool.query<{ hasil: string; metadata: Record<string, unknown> }>("SELECT hasil, metadata FROM kirim_audit WHERE aksi = 'nomor.sambungkan'");
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]!.hasil).toBe("berhasil");
+    expect(audit.rows[0]!.metadata).toMatchObject({ status_sebelumnya: "terputus" });
+
+    // A `log` number has no session to open, and one never paired is told to use Pasang.
+    expect((await admin("POST", "/devices/hcis/sambungkan", { payload: {} })).json().error.code).toBe("pairing_not_applicable");
+    await pool.query("UPDATE kirim_devices SET status = 'belum_dipasang' WHERE kode = 'spmb'");
+    expect((await admin("POST", "/devices/spmb/sambungkan", { payload: {} })).json().error.code).toBe("belum_dipasang");
+  });
+
   it("§11.1 prepares a missing engine device on the same tenant, or moves the same number to a fresh tenant", async () => {
     await registry();
     await adminAs("admin-session");

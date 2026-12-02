@@ -178,7 +178,8 @@ export function registerKirimAdminRoutes(
   write("POST", "/devices/:kode/provision", (request, actor) => input.admin.provision(actor, params(request).kode!));
   write("POST", "/devices/:kode/pairing", (request, actor) => input.admin.startPairing(actor, params(request).kode!, pairingSchema.parse(body(request))));
   read("/devices/:kode/status", (request) => input.admin.liveStatus(params(request).kode!));
-  // KIRIM-IMPL-003 §11.
+  // KIRIM-IMPL-003 §11. `sambungkan` keeps the session; `sambung-ulang` replaces it (§11.1a).
+  write("POST", "/devices/:kode/sambungkan", (request, actor) => input.admin.resume(actor, params(request).kode!));
   write("POST", "/devices/:kode/sambung-ulang", (request, actor) => input.admin.reconnect(actor, params(request).kode!, reconnectSchema.parse(body(request))));
   read("/devices/:kode/pemakaian", (request) => input.admin.usage(params(request).kode!));
   write("POST", "/devices/:kode/pakai-nomor-yang-ada", (request, actor) => input.admin.useExistingNumber(actor, params(request).kode!, mergeDuplicateSchema.parse(body(request))));
