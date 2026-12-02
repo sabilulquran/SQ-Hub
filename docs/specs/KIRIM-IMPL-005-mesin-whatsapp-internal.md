@@ -428,3 +428,16 @@ Tiap **2 menit** mesin menyapu seluruh nomor (`reviveDisconnectedDevices`). Nomo
 ### 19.3 Catatan log
 
 Tiap putus dan tiap percobaan dicatat sekali sebagai `kirim_wa.disconnected` dengan `device`, `reason`, `code`, `attempt`, `status`, `requiresReset`, `loggedOut`; penyapu mencatat `kirim_wa.revived`. Tidak ada isi pesan dan tidak ada nomor telepon di dalamnya (§12).
+
+### 19.4 Versi WhatsApp Web (2026-12-02)
+
+Baileys mematok satu versi klien WhatsApp Web per rilis; mesin mengirimkannya pada tiap jabat tangan. Ketika WhatsApp memensiunkan versi itu, jabat tangan ditolak dengan **405** — kode yang sama persis dengan penolakan karena terlalu sering menyambung (§19.1). Dua sebab, satu kode.
+
+Yang terjadi 1 Desember 2026: `@whiskeysockets/baileys@7.0.0-rc14` (terbit 29 Juli 2026) membawa versi `2.3000.1043857760`. Nomor HCIS dan Samijaya mulai ditolak 405 pada hari yang sama Baileys merilis `7.0.0` dengan versi `2.3000.1056491763`. Menunggu tidak menolong; tangga §19.1 akan mencoba selamanya tanpa pernah berhasil.
+
+Karena itu:
+
+- Versi Baileys **dipatok tepat** di `apps/kirim-wa/package.json` (bukan `^`), supaya versi WhatsApp Web yang dipakai hanya berubah lewat perubahan yang terlihat di diff.
+- Tiap kali mesin start, versi efektifnya dicatat di `kirim_wa.listening` sebagai `waWebVersion`. Tanpa itu, sesudah kejadian tidak ada cara membedakan 405 "versi usang" dari 405 "terlalu sering".
+
+**Cara membedakan keduanya saat kejadian:** kalau *semua* nomor ditolak 405 serentak dan tidak satu pun pernah berhasil sesudah jeda 30 menit, itu versi usang — naikkan Baileys. Kalau sebagian nomor masih hidup, atau ada yang berhasil setelah jeda panjang, itu memang throttle — biarkan tangga bekerja.

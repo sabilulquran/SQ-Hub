@@ -61,6 +61,22 @@ Urut dari yang paling ringan. Berhenti begitu nomor kembali **Tersambung**.
 
 ---
 
+## 4a. Kalau SEMUA nomor ditolak 405
+
+Kalau tiap nomor gagal dengan `"code":405` di `kirim_wa.disconnected` dan tidak satu pun pernah berhasil walau sudah lewat jeda setengah jam, itu bukan throttle. Versi WhatsApp Web yang dipakai mesin sudah dipensiunkan WhatsApp.
+
+Lihat versi yang sedang dipakai:
+
+```
+grep kirim_wa.listening /srv/sq-hub/logs/kirim-wa.log | tail -1
+```
+
+Bandingkan `waWebVersion` di situ dengan versi yang dibawa rilis Baileys terbaru. Kalau tertinggal, perbaikannya menaikkan `@whiskeysockets/baileys` di `apps/kirim-wa/package.json` lalu merilis ulang — menunggu tidak akan menolong. Lihat KIRIM-IMPL-005 §19.4.
+
+Kalau hanya sebagian nomor yang 405 sementara yang lain tetap hidup, itu memang throttle: biarkan, mesin akan berhasil sendiri.
+
+---
+
 ## 5. Memindahkan sebuah nomor antar mesin
 
 Dilakukan satu nomor per langkah, tidak pernah dua sekaligus. Yang bisa dikerjakan dari halaman Kirim:
