@@ -49,6 +49,7 @@ class FakeService implements ManagedWhatsAppService {
       connectedAt: this.connected ? "2026-11-17T12:00:00.000Z" : null,
       lastDisconnectReason: null,
       lastDisconnectCode: null,
+      lastDisconnectDetail: null,
       lastDisconnectedAt: null,
       loggedOut: false,
       requiresReset: false,
