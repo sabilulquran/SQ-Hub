@@ -1,9 +1,9 @@
 # KERJA-IMPL-002 — Kerja SQ R2: papan yang dipakai tiap hari
 
-**Status:** DRAFT (2026-12-03). Menunggu keputusan Product Owner atas §16. Implementasi belum diizinkan.
+**Status:** ACCEPTED (Product Owner, 2026-12-03). Keputusan §16 dikunci; implementasi di repository diizinkan. Langkah production §15 mengikuti aturan rilis owner 2026-10-27.
 **Produk:** SQ Hub — aplikasi Kerja SQ (folder kode `kerja`)
 **Owner produk:** Kepala HCM (`kerja_admin`, KERJA-001 §2 nomor 8)
-**Tanggal:** 2026-12-03 (DRAFT)
+**Tanggal:** 2026-12-03 (DRAFT) · 2026-12-03 (ACCEPTED)
 **Depends on:**
 - [KERJA-001](../product/kerja-sq-module-design.md) revisi 7, terutama §6.5–§6.9, §6.11, §7.2, §9, §10.1, §12.1
 - [KERJA-IMPL-001](KERJA-IMPL-001-r1-papan-kerja.md) — seluruh bentuk modul, izin ruang, dan catatan implementasi §18
@@ -31,9 +31,9 @@ R2 berisi:
 
 Di luar R2:
 
-- **Permintaan ke ruang lain** (KERJA-001 §6.10) dan **isian khusus bertipe** — dipindah ke **KERJA-IMPL-003 (R2.1)**, alasannya di §2 D-12;
+- **Permintaan ke ruang lain** (KERJA-001 §6.10) dan **isian khusus bertipe** — dipindah ke **KERJA-IMPL-003 (R2.1)**, alasannya di §2 D-21;
 - check-in harian, tautan ke Rapat SQ dan Aset SQ, kartu Ringkasan Yayasan — **R3**;
-- **sasaran/objektif lintas ruang** — R3, DRAFT, alasannya di §2 D-13;
+- **sasaran/objektif lintas ruang** — R3, diputuskan §16 nomor 2, alasannya di §2 D-22;
 - chat, penyuntingan dokumen bersama, absensi, master unit organisasi, hierarki tugas lebih dari dua lapis — **tidak dibangun** (KERJA-001 §3).
 
 ### 1.1 Dari mana bahan R2 ini datang
@@ -46,14 +46,14 @@ Bahan bedahnya disimpan di luar repository ini (`lain/timwok-artefak/`) dan **ti
 
 ## 2. Keputusan
 
-Nomor melanjutkan KERJA-IMPL-001 §16 (D-1…D-10 terpakai di R1), jadi R2 mulai dari D-11. Yang berlabel **DRAFT** boleh berubah tanpa mengubah skema; selebihnya menunggu keputusan Product Owner.
+Nomor melanjutkan KERJA-IMPL-001 §16 (D-1…D-10 terpakai di R1), jadi R2 mulai dari D-11. Seluruhnya **dikunci Product Owner 2026-12-03** lewat §16, kecuali yang berlabel `DRAFT`: itu boleh berubah tanpa mengubah skema dan tanpa keputusan baru.
 
 | # | Keputusan | Alasan |
 | --- | --- | --- |
 | **D-11** | **Kolom papan memakai `kategori`** (`akan`/`dikerjakan`/`selesai`/`batal`), menggantikan `menandai_selesai` | Empat butir R2 memerlukan arti kolom yang terbaca mesin, bukan hanya nama bebas: aksi massal "pindahkan ke status", kalender yang menyembunyikan kartu selesai, papan yang melaporkan "berapa sedang dikerjakan", dan status untuk pengaju di R2.1. Menambah satu enum sekali lebih murah daripada empat tambalan |
 | **D-12** | **`kerja_kolom.status_pengaju` yang direncanakan KERJA-001 §7.2 dibatalkan.** Status untuk pengaju diturunkan dari `kategori` ditambah penanda kolom masuk pintu | Dua kolom yang menjelaskan hal yang sama akan berselisih. `diajukan` = kartu masih di kolom masuk pintu; selebihnya petanya `akan`→*diterima*, `dikerjakan`→*dikerjakan*, `selesai`/`batal`→*selesai*. Satu kolom lebih sedikit untuk dijaga |
 | **D-13** | **Satu entitas `kerja_cetakan` dengan `jadwal` opsional.** `jadwal` terisi → kartu berulang (KERJA-001 §6.8); `jadwal` kosong → paket tugas siap pakai yang dijalankan dengan tombol | Keduanya adalah "kartu baku yang dilahirkan". Memisahkannya menjadi dua tabel, dua layar, dan dua jalur uji — seperti yang dilakukan Timwok — tidak membeli apa pun |
-| **D-14** | **Satu cetakan boleh berisi banyak kartu**, masing-masing dengan ceklis, label, penanggung jawab baku, dan tenggat relatif (offset hari dari tanggal jalan). Batas: **20 kartu per cetakan, 20 butir ceklis per kartu** `DRAFT` | Inilah yang membedakan cetakan dari "salin kartu" (KERJA-001 §6.1). Panitia SPMB butuh lima belas kartu sekaligus, bukan satu |
+| **D-14** | **Satu cetakan boleh berisi banyak kartu**, masing-masing dengan ceklis, label, penanggung jawab baku, dan tenggat relatif (offset hari dari tanggal jalan). Batas: **20 kartu per cetakan, 20 butir ceklis per kartu** (dikunci §16 nomor 3) | Inilah yang membedakan cetakan dari "salin kartu" (KERJA-001 §6.1). Panitia SPMB butuh lima belas kartu sekaligus, bukan satu |
 | **D-15** | **Aksi massal dibatasi 100 kartu per permintaan** `DRAFT`, dijalankan dalam satu transaksi, dan tetap menulis riwayat per kartu | Batas melindungi Mi8 dari satu permintaan yang mengunci tabel. Riwayat per kartu tidak boleh dilewati: §6.9 adalah alasan modul ini bisa dipertanggungjawabkan |
 | **D-16** | **Tampilan tersimpan milik orang, bukan ruang**, dan menyimpan **penyaring, bukan hasil**. Tidak bisa dibagikan di R2 `DRAFT` | Penyaring yang dibagikan menimbulkan pertanyaan izin (apa yang dilihat penerima bila ia tidak ikut salah satu ruang). Tunda sampai ada yang memintanya |
 | **D-17** | **Pencarian lintas ruang dibuka**, dibatasi ruang yang diikuti, dengan paginasi dan batas hasil. Biaya indeksnya diukur sebelum dan sesudah (§13) | KERJA-001 §6.6 menahannya sampai biaya terukur. R1 sudah berjalan sebulan; sekarang bisa diukur |
@@ -61,7 +61,7 @@ Nomor melanjutkan KERJA-IMPL-001 §16 (D-1…D-10 terpakai di R1), jadi R2 mulai
 | **D-19** | **Pengumuman memakai komposer yang sama dengan kartu dan komentar** (KERJA-001 §6.4), dan tunduk pada pembersih HTML yang sama | Satu komposer, satu pembersih, satu berkas uji. Tiga permukaan XSS menjadi satu |
 | **D-20** | **Apresiasi satu tabel polimorfik** `{jenis_objek, objek_id}` dengan **penerima eksplisit**, dipasang sekaligus untuk kartu, komentar, lampiran, dan pengumuman | KERJA-001 §12.1. Menambahkannya belakangan ke empat jenis objek berarti empat kali kerja |
 | **D-21** | **Permintaan ke ruang lain (§6.10) dan isian khusus bertipe dipindah ke KERJA-IMPL-003 (R2.1)** | Dua alasan. Pertama, KERJA-001 §11 nomor 4 mewajibkan spesifikasi yang menurunkan hak pengaju melewati satu putaran review keamanan independen — itu gerbang tersendiri dan tidak boleh menahan sembilan butir lain. Kedua, isian khusus bertipe adalah fondasi yang benar untuk "uraian baku" pintu (§6.10 nomor 1), jadi keduanya satu paket |
-| **D-22** | **Sasaran/objektif lintas ruang masuk R3, bukan R2** `DRAFT` | Timwok memakainya untuk mengikat tugas lintas grup jadi satu objektif; padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh |
+| **D-22** | **Sasaran/objektif lintas ruang masuk R3, bukan R2** (dikunci §16 nomor 2) | Timwok memakainya untuk mengikat tugas lintas grup jadi satu objektif; padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh |
 
 ## 3. Arsitektur
 
@@ -155,7 +155,7 @@ Kartu yang sudah ditutup dengan `ditunda` lewat panel kartu **tidak** diubah jen
 - Satu papan boleh punya beberapa kolom berkategori sama. Kategori adalah arti, bukan identitas.
 - Papan tanpa kolom berkategori `selesai` ditolak saat kolom terakhir berkategori `selesai` diubah atau diarsipkan: tanpa itu kartu tidak punya tempat berakhir.
 - Kategori tidak membatasi geser: kartu boleh pindah dari `selesai` kembali ke `akan`, dan itulah yang membuka kembali kartu.
-- **Tidak ada batas WIP di R2.** Timwok punya, dan itu menarik, tetapi batas WIP berguna pada tim yang papannya sudah penuh. Papan kita baru sebulan. Tinjau ulang setelah R2 dipakai.
+- **Tidak ada batas WIP di R2** (dikunci §16 nomor 5). Timwok punya, dan itu menarik, tetapi batas WIP berguna pada tim yang papannya sudah penuh. Papan kita baru sebulan. Tinjau ulang setelah R2 dipakai.
 
 ## 6. Cetakan
 
@@ -335,15 +335,19 @@ Mengikuti aturan rilis owner 2026-10-27 — rilis berjalan tanpa persetujuan ter
 
 Jangan merilis pada jam 19 UTC (jam backup). Rollback: build sebelumnya tetap berjalan karena kode R2 menulis kedua kolom (§4.4); bila migration gagal, pulihkan dari backup langkah 2.
 
-## 16. Yang perlu diputuskan Product Owner
+## 16. Keputusan Product Owner (2026-12-03)
 
-| # | Pertanyaan | Saran |
+Kelima pertanyaan diajukan beserta sarannya dan **seluruh saran diterima**. Keputusan di bawah mengikat; mengubahnya memerlukan keputusan baru, bukan penafsiran ulang dokumen ini.
+
+| # | Keputusan | Akibatnya di dokumen ini |
 | --- | --- | --- |
-| 1 | Setuju R2 dipecah: sembilan butir di sini, permintaan ke ruang lain + isian khusus ke KERJA-IMPL-003? | **Ya.** §6.10 butuh review keamanan independen; menahan sembilan butir lain di belakangnya tidak ada untungnya |
-| 2 | Sasaran/objektif lintas ruang masuk R2 atau R3? | **R3.** Nilainya baru terasa setelah papan terisi setahun (D-22) |
-| 3 | Batas kartu per cetakan: 20 cukup? | **Ya, 20.** Panitia SPMB terbesar yang pernah ada di dokumen ini di bawah angka itu; batas bisa dinaikkan tanpa ubah skema |
-| 4 | Pengumuman ruang boleh dikirim ke WhatsApp? | **Ya, dengan sakelar per pengumuman.** Itu alasan §12.2 menolak chat: orang tetap diberi tahu di tempat yang sudah mereka buka |
-| 5 | Batas WIP per kolom masuk R2? | **Tidak.** Papan baru sebulan; tinjau ulang setelah R2 dipakai (§5.2) |
+| 1 | **R2 dipecah**: sepuluh butir di sini, permintaan ke ruang lain + isian khusus bertipe ke KERJA-IMPL-003. §6.10 butuh review keamanan independen dan tidak boleh menahan butir lain | D-21, §1 |
+| 2 | **Sasaran/objektif lintas ruang masuk R3**, bukan R2. Nilainya baru terasa setelah papan terisi setahun | D-22, KERJA-001 §14 nomor 14 |
+| 3 | **Batas 20 kartu per cetakan** dan 20 butir ceklis per kartu. Bisa dinaikkan tanpa ubah skema bila terbukti kurang | D-14, `KERJA_CETAKAN_MAX_KARTU` |
+| 4 | **Pengumuman ruang boleh dikirim ke WhatsApp**, dengan sakelar per pengumuman. Inilah alasan §12.2 menolak chat: orang tetap diberi tahu di tempat yang sudah mereka buka | §7.2, `kerja_pengumuman.kirim_wa` |
+| 5 | **Tidak ada batas WIP per kolom di R2.** Tinjau ulang setelah R2 dipakai | §5.2 |
+
+Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menyentuh skema: D-15 (batas 100 kartu per aksi massal), D-16 (tampilan tersimpan tidak bisa dibagikan).
 
 ## 17. Yang ditolak dari Timwok, dan kenapa
 
@@ -361,7 +365,7 @@ Jangan merilis pada jam 19 UTC (jam backup). Rollback: build sebelumnya tetap be
 ## 18. Dampak pada dokumen lain
 
 - **KERJA-001:** revisi 7 — §6.7 (kategori kolom dan catatan "tidak ada field prioritas" tetap berlaku), §6.8 (cetakan berjadwal dan tanpa jadwal), §7.2 (tabel tahap berikutnya disesuaikan: `status_pengaju` dibatalkan, tabel R2 baru ditambahkan), §9 (tahapan R2 dipecah, R2.1 muncul), §14 (keputusan terbuka baru nomor 13–15).
-- **`docs/specs/README.md`:** KERJA-IMPL-002 ditambahkan berstatus DRAFT.
+- **`docs/specs/README.md`:** KERJA-IMPL-002 ditambahkan berstatus ACCEPTED.
 - **KERJA-IMPL-003:** belum ditulis; berisi permintaan ke ruang lain (§6.10) dan isian khusus bertipe, wajib melewati review keamanan independen (KERJA-001 §11 nomor 4).
 - **`docs/product/struktur-sq-suite.md`:** baris Kerja SQ diperbarui saat R2 benar-benar dirilis, bukan saat spesifikasi ini diterima.
 
@@ -370,3 +374,4 @@ Jangan merilis pada jam 19 UTC (jam backup). Rollback: build sebelumnya tetap be
 | Tanggal | Perubahan |
 | --- | --- |
 | 2026-12-03 | DRAFT pertama. Delapan butir R2 dari KERJA-001 §9 ditambah tiga butir dari bedah Timwok 1.0.0; permintaan ke ruang lain dan isian khusus dipindah ke KERJA-IMPL-003 |
+| 2026-12-03 | ACCEPTED. Kelima pertanyaan §16 dijawab Product Owner, seluruh saran diterima; D-14 dan D-22 dikunci, §5.2 dikunci. Implementasi R2 di repository diizinkan |

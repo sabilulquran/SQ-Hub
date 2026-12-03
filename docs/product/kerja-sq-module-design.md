@@ -2,7 +2,7 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Kerja SQ adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia berjalan di dalam proses Hub (ADR-0014 D6, alasan 3, kompromi) dan tetap memiliki tabel, aturan, dan flag rilisnya sendiri. Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Kerja SQ sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 DRAFT lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1 dan R3 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima.
+**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1 dan R3 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima.
 **Spesifikasi:** KERJA-001. Implementasi R1: KERJA-IMPL-001. Implementasi R2: KERJA-IMPL-002.
 **Tanggal:** 2026-12-03 (revisi 7 — R2 dipecah, cetakan menyatu, kategori kolom)
 
@@ -614,7 +614,7 @@ Acceptance criteria usulan:
 
 ### R2 — Papan yang dipakai tiap hari
 
-**Spesifikasi: [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (DRAFT 2026-12-03).**
+**Spesifikasi: [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (ACCEPTED 2026-12-03).**
 
 Kategori kolom (§6); aksi massal pada kartu terpilih; tampilan tersimpan; **tampilan kalender** (§6.11); **cetakan** berjadwal dan tanpa jadwal (§6.8); pengingat dan penugasan lewat Kirim SQ; penanda terbaca; pengumuman per ruang; apresiasi (§12.1); pencarian lintas ruang.
 
@@ -806,8 +806,8 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 | 10 | Batas ukuran lampiran per berkas | **Terjawab 2026-11-10: 25 MB.** Alasannya kapasitas Mi8 sebagai server, bukan perangkat pengguna (§7.4) |
 | 11 | Siapa boleh mengajukan permintaan (§6.10) | **DRAFT: semua pemegang Application Access `kerja-sq`.** Memperluas ke staf di luar 26 pengguna tahap pertama adalah keputusan peluncuran tersendiri |
 | 12 | Apakah pengaju bisa membatalkan permintaannya sendiri | **DRAFT: ya, selama kartu masih di kolom masuk.** Setelah dipindah, pembatalan lewat komentar ke ruang |
-| 13 | Apakah R2 dipecah menjadi R2 dan R2.1 | **DRAFT: ya** (r7, §9). Permintaan ke ruang lain butuh review keamanan independen (§11 nomor 4); menahan sepuluh butir lain di belakangnya tidak ada untungnya |
-| 14 | Apakah sasaran/objektif lintas ruang masuk Kerja SQ | **DRAFT: ya, tetapi R3.** Padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh. Bentuknya mengikat kartu lintas ruang jadi satu objektif dengan rollup kemajuan (Lampiran C) |
+| 13 | Apakah R2 dipecah menjadi R2 dan R2.1 | **Terjawab 2026-12-03: ya** (r7, §9; KERJA-IMPL-002 §16 nomor 1). Permintaan ke ruang lain butuh review keamanan independen (§11 nomor 4); menahan sepuluh butir lain di belakangnya tidak ada untungnya |
+| 14 | Apakah sasaran/objektif lintas ruang masuk Kerja SQ | **Terjawab 2026-12-03: ya, tetapi R3** (KERJA-IMPL-002 §16 nomor 2). Padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh. Bentuknya mengikat kartu lintas ruang jadi satu objektif dengan rollup kemajuan (Lampiran C) |
 | 15 | Apakah asisten AI masuk Kerja SQ | **DRAFT: ditunda, bukan ditolak.** Mengurai notulen panjang menjadi beberapa kartu adalah kebutuhan nyata dan bertetangga dengan Rapat SQ, tetapi biayanya per pesan dan permukaan privasinya lebar. Keputusan tersendiri setelah R3 (Lampiran C) |
 
 ## 15. Langkah berikutnya
@@ -818,7 +818,7 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 4. ~~Tulis `KERJA-IMPL-001` untuk R1 saja.~~ **DRAFT ditulis 2026-10-20**: [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md). Tidak ada ADR baru yang diperlukan — modul mengikuti pola ADR-0011 yang sudah diterima.
 5. ~~Putuskan butir KERJA-IMPL-001 §16, lalu terima spesifikasinya.~~ **Selesai 2026-11-10.** Implementasi R1 di repository diizinkan; langkah production mengikuti KERJA-IMPL-001 §15.
 6. ~~Spesifikasi R2 ditulis setelah R1 dipakai sebulan (§13.1 nomor 2), dimulai dari pengingat WhatsApp lewat Kirim SQ.~~ **DRAFT ditulis 2026-12-03**: [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md).
-7. Putuskan KERJA-IMPL-002 §16 (lima pertanyaan), lalu terima spesifikasinya. Sampai itu terjadi, implementasi R2 belum diizinkan.
+7. ~~Putuskan KERJA-IMPL-002 §16 (lima pertanyaan), lalu terima spesifikasinya.~~ **Selesai 2026-12-03.** Kelima saran diterima; implementasi R2 di repository diizinkan, langkah production mengikuti KERJA-IMPL-002 §15.
 8. Tulis KERJA-IMPL-003 untuk R2.1 setelah R2 dirilis, dan jadwalkan review keamanan independennya sejak awal, bukan di akhir (§11 nomor 4).
 
 ## Lampiran A — Apa yang diambil dari Cicle
