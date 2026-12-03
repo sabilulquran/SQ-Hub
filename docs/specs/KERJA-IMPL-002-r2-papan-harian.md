@@ -1,0 +1,372 @@
+# KERJA-IMPL-002 — Kerja SQ R2: papan yang dipakai tiap hari
+
+**Status:** DRAFT (2026-12-03). Menunggu keputusan Product Owner atas §16. Implementasi belum diizinkan.
+**Produk:** SQ Hub — aplikasi Kerja SQ (folder kode `kerja`)
+**Owner produk:** Kepala HCM (`kerja_admin`, KERJA-001 §2 nomor 8)
+**Tanggal:** 2026-12-03 (DRAFT)
+**Depends on:**
+- [KERJA-001](../product/kerja-sq-module-design.md) revisi 7, terutama §6.5–§6.9, §6.11, §7.2, §9, §10.1, §12.1
+- [KERJA-IMPL-001](KERJA-IMPL-001-r1-papan-kerja.md) — seluruh bentuk modul, izin ruang, dan catatan implementasi §18
+- [KIRIM-IMPL-003](KIRIM-IMPL-003-kartu-modul.md) — kartu WhatsApp per aplikasi, jalur yang dipakai pengingat R2
+- [ADR-0011](../architecture/adr/0011-kirim-sq-shared-whatsapp-capability.md), ADR-0006 (stack), ADR-0007 (Organization Directory), ADR-0014 D6
+
+**Pemakai:** 26 orang yang sama dengan R1 (KERJA-001 §1.3). Masih tidak ada aplikasi lain yang memanggil Kerja SQ.
+
+## 1. Tujuan dan batas rilis
+
+R1 membuat papan yang **bisa** dipakai. R2 membuat papan yang **tahan dipakai tiap hari**: kartu yang lahir sendiri sesuai jadwal, tagihan yang sampai ke WhatsApp, penyaring yang tidak perlu disusun ulang tiap pagi, dan kolom yang punya arti bagi mesin — bukan hanya bagi manusia yang membacanya.
+
+R2 berisi:
+
+1. **Kategori kolom** — tiap kolom papan punya kategori `akan`, `dikerjakan`, `selesai`, atau `batal`, menggantikan boolean `menandai_selesai`.
+2. **Aksi massal** — pilih beberapa kartu, lalu tugaskan, pindahkan, beri label, tutup, arsipkan, atau jadikan cetakan sekaligus.
+3. **Tampilan tersimpan** — penyaring di Tugas Saya dan di ruang disimpan dengan nama, bisa diurutkan.
+4. **Tampilan kalender** — papan yang sama dilihat menurut tenggat (KERJA-001 §6.11).
+5. **Cetakan** — satu entitas untuk kartu berulang (berjadwal) *dan* paket tugas siap pakai (tanpa jadwal, dijalankan manual).
+6. **Pengingat dan penugasan lewat Kirim SQ** — WhatsApp sebagai jalur kedua di samping in-app.
+7. **Penanda terbaca** — siapa sudah membuka kartu dan pengumuman.
+8. **Pengumuman per ruang** — siaran ke anggota ruang.
+9. **Apresiasi** — pengakuan antar orang pada kartu, komentar, lampiran, dan pengumuman (KERJA-001 §12.1).
+10. **Pencarian lintas ruang** — terbatas pada ruang yang diikuti.
+
+Di luar R2:
+
+- **Permintaan ke ruang lain** (KERJA-001 §6.10) dan **isian khusus bertipe** — dipindah ke **KERJA-IMPL-003 (R2.1)**, alasannya di §2 D-12;
+- check-in harian, tautan ke Rapat SQ dan Aset SQ, kartu Ringkasan Yayasan — **R3**;
+- **sasaran/objektif lintas ruang** — R3, DRAFT, alasannya di §2 D-13;
+- chat, penyuntingan dokumen bersama, absensi, master unit organisasi, hierarki tugas lebih dari dua lapis — **tidak dibangun** (KERJA-001 §3).
+
+### 1.1 Dari mana bahan R2 ini datang
+
+Daftar di atas bukan hasil menebak apa yang kurang. Delapan butirnya sudah tertulis sebagai R2 di KERJA-001 §9 sejak revisi 1. Tiga butir yang baru — kategori kolom, aksi massal, tampilan tersimpan — datang dari **bedah aplikasi Timwok 1.0.0** pada 2026-12-03, pembanding kedua setelah Cicle (KERJA-001 Lampiran A).
+
+Timwok relevan karena sasarannya sama persis: "manajemen tim untuk yayasan pendidikan", dibangun oleh pengembang aplikasi Hafalanku, dijual Rp50–90 ribu per orang per bulan. Ia sudah menjalani apa yang baru akan kita jalani. Yang diambil hanya tiga hal yang **murah dan menopang butir R2 lain**; yang ditolak dan alasannya ada di §17.
+
+Bahan bedahnya disimpan di luar repository ini (`lain/timwok-artefak/`) dan **tidak** menjadi sumber kebenaran. Yang mengikat tetap KERJA-001.
+
+## 2. Keputusan
+
+Nomor melanjutkan KERJA-IMPL-001 §16 (D-1…D-10 terpakai di R1), jadi R2 mulai dari D-11. Yang berlabel **DRAFT** boleh berubah tanpa mengubah skema; selebihnya menunggu keputusan Product Owner.
+
+| # | Keputusan | Alasan |
+| --- | --- | --- |
+| **D-11** | **Kolom papan memakai `kategori`** (`akan`/`dikerjakan`/`selesai`/`batal`), menggantikan `menandai_selesai` | Empat butir R2 memerlukan arti kolom yang terbaca mesin, bukan hanya nama bebas: aksi massal "pindahkan ke status", kalender yang menyembunyikan kartu selesai, papan yang melaporkan "berapa sedang dikerjakan", dan status untuk pengaju di R2.1. Menambah satu enum sekali lebih murah daripada empat tambalan |
+| **D-12** | **`kerja_kolom.status_pengaju` yang direncanakan KERJA-001 §7.2 dibatalkan.** Status untuk pengaju diturunkan dari `kategori` ditambah penanda kolom masuk pintu | Dua kolom yang menjelaskan hal yang sama akan berselisih. `diajukan` = kartu masih di kolom masuk pintu; selebihnya petanya `akan`→*diterima*, `dikerjakan`→*dikerjakan*, `selesai`/`batal`→*selesai*. Satu kolom lebih sedikit untuk dijaga |
+| **D-13** | **Satu entitas `kerja_cetakan` dengan `jadwal` opsional.** `jadwal` terisi → kartu berulang (KERJA-001 §6.8); `jadwal` kosong → paket tugas siap pakai yang dijalankan dengan tombol | Keduanya adalah "kartu baku yang dilahirkan". Memisahkannya menjadi dua tabel, dua layar, dan dua jalur uji — seperti yang dilakukan Timwok — tidak membeli apa pun |
+| **D-14** | **Satu cetakan boleh berisi banyak kartu**, masing-masing dengan ceklis, label, penanggung jawab baku, dan tenggat relatif (offset hari dari tanggal jalan). Batas: **20 kartu per cetakan, 20 butir ceklis per kartu** `DRAFT` | Inilah yang membedakan cetakan dari "salin kartu" (KERJA-001 §6.1). Panitia SPMB butuh lima belas kartu sekaligus, bukan satu |
+| **D-15** | **Aksi massal dibatasi 100 kartu per permintaan** `DRAFT`, dijalankan dalam satu transaksi, dan tetap menulis riwayat per kartu | Batas melindungi Mi8 dari satu permintaan yang mengunci tabel. Riwayat per kartu tidak boleh dilewati: §6.9 adalah alasan modul ini bisa dipertanggungjawabkan |
+| **D-16** | **Tampilan tersimpan milik orang, bukan ruang**, dan menyimpan **penyaring, bukan hasil**. Tidak bisa dibagikan di R2 `DRAFT` | Penyaring yang dibagikan menimbulkan pertanyaan izin (apa yang dilihat penerima bila ia tidak ikut salah satu ruang). Tunda sampai ada yang memintanya |
+| **D-17** | **Pencarian lintas ruang dibuka**, dibatasi ruang yang diikuti, dengan paginasi dan batas hasil. Biaya indeksnya diukur sebelum dan sesudah (§13) | KERJA-001 §6.6 menahannya sampai biaya terukur. R1 sudah berjalan sebulan; sekarang bisa diukur |
+| **D-18** | **Pengingat WhatsApp mengirim judul kartu, tenggat, dan tautan — tidak pernah uraian, komentar, atau lampiran.** Opt-out per orang di Pengaturan | WhatsApp bukan kanal yang kita kendalikan. Judul sudah cukup untuk menagih; isinya tetap di balik login |
+| **D-19** | **Pengumuman memakai komposer yang sama dengan kartu dan komentar** (KERJA-001 §6.4), dan tunduk pada pembersih HTML yang sama | Satu komposer, satu pembersih, satu berkas uji. Tiga permukaan XSS menjadi satu |
+| **D-20** | **Apresiasi satu tabel polimorfik** `{jenis_objek, objek_id}` dengan **penerima eksplisit**, dipasang sekaligus untuk kartu, komentar, lampiran, dan pengumuman | KERJA-001 §12.1. Menambahkannya belakangan ke empat jenis objek berarti empat kali kerja |
+| **D-21** | **Permintaan ke ruang lain (§6.10) dan isian khusus bertipe dipindah ke KERJA-IMPL-003 (R2.1)** | Dua alasan. Pertama, KERJA-001 §11 nomor 4 mewajibkan spesifikasi yang menurunkan hak pengaju melewati satu putaran review keamanan independen — itu gerbang tersendiri dan tidak boleh menahan sembilan butir lain. Kedua, isian khusus bertipe adalah fondasi yang benar untuk "uraian baku" pintu (§6.10 nomor 1), jadi keduanya satu paket |
+| **D-22** | **Sasaran/objektif lintas ruang masuk R3, bukan R2** `DRAFT` | Timwok memakainya untuk mengikat tugas lintas grup jadi satu objektif; padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh |
+
+## 3. Arsitektur
+
+Tidak ada perubahan bentuk dari R1: aplikasi `kerja` di dalam proses SQ Hub API, tabel berawalan `kerja_`, rute `/api/kerja/*` dan `/api/admin/kerja/*`, tanpa proses baru di Mi8 (ADR-0011, ADR-0014 D6).
+
+Dua penambahan pada proses yang sudah ada:
+
+| Bagian | Perubahan |
+| --- | --- |
+| Pekerjaan harian (`KERJA_DIRECTORY_SYNC_HOUR`, R1 §18) | Ditambah satu langkah: **menjalankan cetakan berjadwal yang jatuh tempo** (§6.3). Tidak ada timer kedua |
+| Worker pengingat (R1 §18) | Ditambah jalur keluar kedua lewat port `WhatsAppSender` (§7). Penanda anti-kirim-ulang tetap satu set per kartu; jalur WA tidak menambah penanda |
+
+### 3.1 Struktur kode
+
+Menambah pada `apps/api/src/modules/kerja/`:
+
+```text
+cetakan.ts      cetakan, item kartu, penjadwalan, jalankan manual
+massal.ts       aksi massal pada kumpulan kartu
+tampilan.ts     tampilan tersimpan
+pengumuman.ts   pengumuman ruang + penanda terbaca
+apresiasi.ts    apresiasi polimorfik
+wa.ts           port WhatsAppSender + adapter log/kirim
+```
+
+`cari.ts` diperluas untuk lintas ruang. `papan.ts` menerima `kategori`. Tidak ada berkas baru di `apps/web/src/kerja/` selain layar; shell dan router tetap.
+
+## 4. Data
+
+Migration **`0030_kerja_r2.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`).
+
+### 4.1 Perubahan tabel yang sudah ada
+
+| Tabel | Perubahan |
+| --- | --- |
+| `kerja_kolom` | `+ kategori text NOT NULL DEFAULT 'akan' CHECK (kategori IN ('akan','dikerjakan','selesai','batal'))`. Kolom `menandai_selesai` **dipertahankan sampai cutover selesai**, lalu dibuang di migration berikutnya (§4.4) |
+| `kerja_kartu` | `+ diperbarui_oleh text NULL` — aksi massal perlu tahu aktor terakhir tanpa membaca riwayat |
+| `kerja_pengingat` | `+ wa_opt_out` tidak ditambahkan di sini; opt-out ada pada orang, bukan kartu (§4.2 `kerja_preferensi`) |
+
+### 4.2 Tabel baru
+
+| Tabel | Isi |
+| --- | --- |
+| `kerja_cetakan` | `ruang_id`, `nama`, `jadwal` (jsonb, nullable — `{jenis: harian/mingguan/bulanan/tahunan, …}`), `lahir_h_minus` (integer, default 0), `aktif`, `terakhir_jalan_pada`, `dibuat_oleh`, `dibuat_pada` |
+| `kerja_cetakan_kartu` | `cetakan_id`, `urutan`, `papan_id`, `kolom_id`, `judul`, `uraian`, `uraian_teks`, `tenggat_offset_hari` (nullable), `mulai_offset_hari` (nullable) |
+| `kerja_cetakan_kartu_orang` | `cetakan_kartu_id`, `person_id` |
+| `kerja_cetakan_kartu_label` | `cetakan_kartu_id`, `label_id` |
+| `kerja_cetakan_ceklis` | `cetakan_kartu_id`, `urutan`, `nama`, `butir` (jsonb: daftar `{nama, offset_hari}`) |
+| `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi), `kartu_dibuat` (integer) |
+| `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan` |
+| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean), `dibuat_pada` |
+| `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1 |
+| `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur`, `pada` |
+| `kerja_preferensi` | `person_id`, `wa_pengingat` (boolean, default true), `wa_penugasan` (boolean, default true), `diperbarui_pada` |
+
+Aturan lintas tabel KERJA-001 §7.3 tetap berlaku seluruhnya: tidak ada tabel pengguna, setiap tabel membawa rujukan ruang langsung atau lewat induknya, tidak ada hapus keras untuk kartu dan komentar.
+
+Dua tabel yang **tidak** membawa rujukan ruang dan karena itu perlu disebut eksplisit: `kerja_tampilan` dan `kerja_preferensi` menyaring dengan `person_id = subjek`. Keduanya tidak memuat isi kartu, hanya penyaring dan sakelar, jadi tidak membuka jalan baca lintas ruang.
+
+### 4.3 Pemindahan `menandai_selesai` → `kategori`
+
+Menebak arti kolom dari namanya akan salah diam-diam, dan kolom yang salah kategori membuat kartu tertutup sendiri saat digeser. Jadi pemetaannya sempit dan sisanya konservatif:
+
+| Keadaan di `0019` | `kategori` setelah migration |
+| --- | --- |
+| `menandai_selesai = true` | `selesai` |
+| `nama = 'Sedang dikerjakan'` (kolom bawaan yang dibuat sistem, R1 §18) | `dikerjakan` |
+| selebihnya | `akan` |
+
+Penanggung jawab ruang membetulkan sisanya di **Pengaturan ruang → Kolom**, dan layar itu menampilkan satu bilah pemberitahuan sampai semua kolom ruangnya pernah ditinjau sekali. Pada 13 ruang dengan tiga sampai lima kolom, ini pekerjaan satu sore, dan hasilnya benar.
+
+### 4.4 Kapan `menandai_selesai` dibuang
+
+Tidak di migration ini. `0030` menambah `kategori` dan mengisinya; kode membaca `kategori` dan **menulis keduanya** selama satu rilis, supaya rollback ke build sebelumnya tidak membuat kolom "Selesai" berhenti menutup kartu. Migration berikutnya membuang kolom lama setelah build R2 berjalan stabil seminggu. Ini mengikuti aturan recovery plan di AGENTS.md §11.
+
+## 5. Kategori kolom
+
+### 5.1 Arti dan akibat
+
+| Kategori | Arti | Akibat saat kartu masuk |
+| --- | --- | --- |
+| `akan` | belum dikerjakan | kartu yang sebelumnya tertutup **dibuka kembali** |
+| `dikerjakan` | sedang berjalan | kartu yang sebelumnya tertutup **dibuka kembali** |
+| `selesai` | selesai | kartu ditutup dengan `selesai_jenis = 'tuntas'` bila belum tertutup |
+| `batal` | dihentikan | kartu ditutup dengan `selesai_jenis = 'batal'` bila belum tertutup |
+
+Kartu yang sudah ditutup dengan `ditunda` lewat panel kartu **tidak** diubah jenisnya oleh pemindahan ke kolom `selesai`; jenis yang dipilih manusia menang atas jenis yang disimpulkan kolom. Setiap perubahan tetap masuk `kerja_riwayat` dengan aktor dan waktu.
+
+### 5.2 Batas
+
+- Satu papan boleh punya beberapa kolom berkategori sama. Kategori adalah arti, bukan identitas.
+- Papan tanpa kolom berkategori `selesai` ditolak saat kolom terakhir berkategori `selesai` diubah atau diarsipkan: tanpa itu kartu tidak punya tempat berakhir.
+- Kategori tidak membatasi geser: kartu boleh pindah dari `selesai` kembali ke `akan`, dan itulah yang membuka kembali kartu.
+- **Tidak ada batas WIP di R2.** Timwok punya, dan itu menarik, tetapi batas WIP berguna pada tim yang papannya sudah penuh. Papan kita baru sebulan. Tinjau ulang setelah R2 dipakai.
+
+## 6. Cetakan
+
+### 6.1 Dua wajah, satu entitas
+
+| | `jadwal` terisi | `jadwal` kosong |
+| --- | --- | --- |
+| Nama di layar | **Tugas berulang** | **Paket tugas** |
+| Dijalankan oleh | pekerjaan harian | tombol *Jalankan sekarang* |
+| Contoh | laporan bulanan unit, penutupan kas, pelaporan ke dinas | persiapan gelombang SPMB, berkas akreditasi, serah terima jabatan |
+
+Keduanya memakai layar, tabel, dan jalur pembuatan kartu yang sama. Yang berbeda hanya pemicunya.
+
+### 6.2 Isi cetakan
+
+Satu cetakan membawa satu sampai dua puluh kartu (D-14). Tiap kartu membawa papan dan kolom tujuan, judul, uraian, label, penanggung jawab baku, dan **offset hari** untuk mulai dan tenggat.
+
+Offset dihitung dari **tanggal jalan**, bukan dari tanggal cetakan dibuat. Untuk tugas berulang, tanggal jalan adalah tanggal periode; untuk paket tugas, tanggal jalan adalah hari tombol ditekan. Offset negatif diizinkan supaya kartu persiapan bisa jatuh tempo sebelum kartu utamanya.
+
+Penanggung jawab baku yang sudah tidak menjadi anggota ruang pada saat cetakan berjalan **dilewati, bukan menggagalkan pembuatan kartu**, dan kartunya lahir tanpa penanggung jawab sehingga muncul di layar "yatim" penanggung jawab ruang — jalur yang sudah ada sejak R1.
+
+### 6.3 Penjadwalan
+
+- Jadwal: harian, mingguan (pilih hari), bulanan (pilih tanggal), atau tahunan (pilih tanggal dan bulan).
+- Kartu lahir **H−n sebelum tenggat**, `n` diatur per cetakan (`lahir_h_minus`), sesuai KERJA-001 §6.8.
+- Bila kartu periode sebelumnya belum selesai, kartu baru **tetap lahir**. Periode lama tetap terbuka sebagai terlambat.
+- **Idempotensi:** `kerja_cetakan_jalan.periode` unik per cetakan. Pekerjaan harian yang berjalan dua kali pada tanggal yang sama tidak melahirkan kartu dua kali — pola yang sama dengan penanda pengingat di R1.
+- Tanggal 29–31 pada bulan yang lebih pendek jatuh pada **hari terakhir bulan itu**, tidak melompat ke bulan berikutnya.
+- Cetakan di ruang yang diarsipkan atau ruang panitia yang sudah berakhir **tidak** berjalan.
+
+### 6.4 Membuat cetakan dari kartu yang sudah ada
+
+Dari aksi massal: pilih beberapa kartu, lalu *Jadikan paket tugas*. Judul, uraian, label, penanggung jawab, dan ceklis ikut; tenggat diubah menjadi offset relatif terhadap kartu yang tenggatnya paling awal. Lampiran **tidak** ikut.
+
+Ini jalan masuk termurah ke fitur cetakan: orang tidak perlu menyusun paket dari nol, cukup menandai pekerjaan yang baru saja selesai.
+
+## 7. Pengingat dan pemberitahuan lewat Kirim SQ
+
+### 7.1 Port dan adapter
+
+Mengikuti bentuk yang sudah dipakai aplikasi lain: port `WhatsAppSender` dengan dua adapter.
+
+| Adapter | Kapan |
+| --- | --- |
+| `log` | bawaan, development, dan saat `KERJA_WA_ENABLED=false` |
+| `kirim` | memanggil Kirim SQ sebagai consumer `kerja` lewat kartu aplikasi (KIRIM-IMPL-003) |
+
+Kerja SQ **tidak** menyimpan kredensial WhatsApp, tidak memilih nomor pengirim, dan tidak membaca balasan. Nomor penerima diambil dari Organization Directory saat kirim dan tidak pernah disimpan di tabel `kerja_`.
+
+### 7.2 Apa yang dikirim
+
+| Kejadian | Isi pesan |
+| --- | --- |
+| Pengingat tenggat H−1 hari dan H−1 jam | judul kartu, tenggat dalam WIB, tautan ke kartu |
+| Kartu ditugaskan ke seseorang | judul kartu, nama ruang, siapa yang menugaskan, tautan |
+| Pengumuman ruang dengan `kirim_wa` | judul ruang, baris pertama pengumuman (maks 200 karakter), tautan |
+
+Tidak pernah: uraian kartu, isi komentar, nama lampiran, atau isi kartu lain. D-18.
+
+### 7.3 Kegagalan
+
+Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup penanda anti-kirim-ulang kartu. Kirim SQ yang sedang tidak tersedia dicatat sekali per jalan worker, bukan sekali per kartu, supaya log tidak banjir. Tidak ada antrean coba-ulang di R2: pengingat yang terlewat adalah kehilangan satu pesan, bukan kehilangan data, dan antrean adalah proses baru yang ADR-0011 larang.
+
+## 8. Layar
+
+| Layar | Perubahan R2 |
+| --- | --- |
+| **Tugas Saya** | Bilah tampilan tersimpan di atas daftar; pilih-banyak dengan bilah aksi massal; penyaring status memakai kategori kolom |
+| **Papan** | Tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan lencana kategori |
+| **Kalender** | Baru. Bulan dan minggu di layar lebar, agenda per hari di ponsel; daftar samping "Belum bertanggal"; geser kartu ke tanggal lain mengubah tenggat (KERJA-001 §6.11) |
+| **Kartu** | Baris "Dibaca oleh" dan tombol apresiasi; tetap pop-up, tidak menggeser halaman di belakangnya |
+| **Pengumuman ruang** | Baru. Daftar pengumuman, komposer untuk penanggung jawab ruang, penanda terbaca |
+| **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
+| **Pengaturan ruang → Cetakan** | Baru. Daftar tugas berulang dan paket tugas, penyunting isi cetakan, tombol *Jalankan sekarang*, riwayat jalan |
+| **Pencarian** | Pilihan lingkup: ruang ini / semua ruang saya |
+| **Preferensi saya** | Baru. Sakelar pengingat dan penugasan lewat WhatsApp |
+
+Dua aturan R1 tetap mengikat: setiap layar utama punya keadaan kosong yang menjelaskan langkah pertama, dan semuanya harus terpakai pada lebar ponsel.
+
+## 9. Izin
+
+Tidak ada peran baru. Pemetaan tindakan R2 ke peran ruang yang sudah ada:
+
+| Tindakan | PJ ruang | Anggota | Peninjau |
+| --- | --- | --- | --- |
+| Mengubah kategori kolom | ✅ | ❌ | ❌ |
+| Aksi massal pada kartu yang boleh ia ubah | ✅ | ✅ | ❌ |
+| Membuat/menyunting cetakan | ✅ | ❌ | ❌ |
+| Menjalankan paket tugas | ✅ | ✅ | ❌ |
+| Menulis pengumuman | ✅ | ❌ | ❌ |
+| Membaca pengumuman | ✅ | ✅ | ✅ |
+| Memberi apresiasi | ✅ | ✅ | ❌ |
+| Menggeser kartu di kalender | ✅ | ✅ | ❌ |
+| Tampilan tersimpan miliknya sendiri | ✅ | ✅ | ✅ |
+
+Aksi massal **tidak** memperluas kewenangan: tiap kartu diperiksa satu per satu dengan aturan yang sama seperti bila diubah sendiri-sendiri, dan kartu yang ditolak dilewati serta dilaporkan jumlahnya. Bukan anggota ruang tetap menerima 404, bukan 403.
+
+## 10. Keamanan dan privasi
+
+1. **Pencarian lintas ruang tidak boleh membocorkan keberadaan kartu.** Penyaring ruang dipasang di query, bukan disaring setelahnya, dan diuji dengan akun yang bukan anggota.
+2. **Aksi massal tidak boleh menjadi jalan pintas izin.** Diuji dengan daftar id yang separuhnya milik ruang lain: yang bukan haknya dilewati diam-diam, jumlahnya dilaporkan, dan tidak satu pun berubah.
+3. **Pengumuman tunduk pada pembersih HTML yang sama** dengan uraian dan komentar, dengan berkas uji sendiri (KERJA-001 §6.4).
+4. **Nomor WhatsApp tidak pernah disimpan** di tabel `kerja_`; diambil dari Directory saat kirim.
+5. **Isi pesan WA dibatasi daftar izin**, bukan daftar larangan (§7.2).
+6. **Apresiasi tidak membuka objek.** Tombolnya hanya muncul pada objek yang sudah boleh dibaca; memberi apresiasi pada id di ruang lain menjawab 404.
+7. **Pesan galat tidak pernah memuat isi kartu atau SQL**, sama seperti R1.
+
+## 11. Konfigurasi (env SQ Hub API)
+
+| Env | Bawaan | Arti |
+| --- | --- | --- |
+| `KERJA_WA_ENABLED` | `false` | Menyalakan adapter `kirim`; `false` memakai adapter `log` |
+| `KERJA_WA_CONSUMER` | `kerja` | Nama consumer di Kirim SQ |
+| `KERJA_CETAKAN_MAX_KARTU` | `20` | Batas kartu per cetakan (D-14) |
+| `KERJA_MASSAL_MAX_KARTU` | `100` | Batas kartu per aksi massal (D-15) |
+| `KERJA_CARI_LINTAS_ENABLED` | `false` | Sakelar pencarian lintas ruang, dinyalakan setelah gate §13 lulus |
+
+Semua sakelar baru **bawaannya mati**, sama seperti `KERJA_ENABLED` di R1.
+
+## 12. Uji
+
+| Bidang | Yang diuji |
+| --- | --- |
+| Migration | `0030` jalan dua kali tanpa galat; pemetaan §4.3 benar untuk tiga keadaan; kolom lama masih ditulis (§4.4) |
+| Kategori kolom | Geser ke `selesai` menutup `tuntas`; ke `batal` menutup `batal`; ke `akan`/`dikerjakan` membuka; `ditunda` tidak ditimpa; papan tanpa kolom `selesai` ditolak |
+| Cetakan berjadwal | Lahir H−n; periode pendek (29–31 Feb) jatuh di hari terakhir; jalan dua kali pada tanggal sama tidak menggandakan; ruang terarsip dilewati; PJ baku yang bukan anggota lagi dilewati tanpa menggagalkan |
+| Paket tugas | *Jalankan sekarang* membuat semua kartu dengan offset yang benar; *Jadikan paket tugas* dari kartu terpilih menurunkan offset relatif dengan benar |
+| Aksi massal | Batas 100 ditegakkan; kartu di luar hak dilewati dan dilaporkan; riwayat tertulis per kartu; satu transaksi |
+| Kalender | Kartu tenggat 23.30 WIB tampil pada tanggal WIB yang sama di kalender dan agenda ponsel; geser mengubah tenggat dan menulis riwayat; peninjau tidak bisa menggeser |
+| Pencarian lintas ruang | Tidak pernah menampilkan kartu dari ruang yang tidak diikuti; paginasi stabil |
+| WhatsApp | Adapter `log` dipakai saat mati; kegagalan Kirim SQ tidak menggagalkan in-app dan tidak menutup penanda; opt-out dihormati; isi pesan hanya yang di §7.2 |
+| Pengumuman | Pembersih HTML; penanda terbaca; peninjau bisa membaca, tidak bisa menulis |
+| Apresiasi | Empat jenis objek; objek di ruang lain 404; penerima tercatat |
+| Tampilan tersimpan | Hanya milik sendiri; penyaring tersimpan, bukan hasil |
+
+## 13. Gate Mi8
+
+Sama bentuknya dengan gate R1 dan Kirim SQ, dua pengukuran, keduanya **sebelum** sakelar dinyalakan di production:
+
+1. **RSS SQ Hub API sebelum dan sesudah R2 jalan sehari.** Angka pembanding: mengaktifkan Kirim SQ menaikkan RSS dari 93 ke 122 MiB. Ambang berhenti: kenaikan di atas **25 MiB** dari garis dasar R1 menahan `KERJA_CARI_LINTAS_ENABLED` tetap mati sampai sebabnya diketahui.
+2. **Biaya pencarian lintas ruang.** `EXPLAIN ANALYZE` pada kueri lintas ruang dengan data production, dibandingkan dengan kueri dalam-satu-ruang. Ambang: p95 di bawah **400 ms** pada Mi8. Ini gerbang D-17 yang KERJA-001 §6.6 minta.
+
+Disk tidak menjadi gate baru: R2 tidak menambah jalur lampiran.
+
+## 14. Kriteria penerimaan R2
+
+1. Tiap kolom papan punya kategori, dan memindahkan kartu ke kolom `selesai` menutupnya dengan jenis `tuntas` tanpa membuka panel kartu.
+2. Penanggung jawab ruang bisa membetulkan kategori kolom, dan bilah pemberitahuan hilang setelah kolom ruangnya ditinjau sekali.
+3. Memilih beberapa kartu lalu menugaskan, memindahkan, memberi label, menutup, atau mengarsipkan berhasil dalam satu langkah, dan riwayat tiap kartu mencatatnya.
+4. Kartu yang bukan hak pemilih dilewati pada aksi massal, jumlahnya dilaporkan, dan tidak satu pun berubah.
+5. Tugas berulang bulanan melahirkan kartu pada H−n yang diatur, tepat satu kali per periode, dibuktikan dengan pekerjaan harian yang dijalankan ulang.
+6. Paket tugas yang dijalankan manual membuat seluruh kartunya dengan tenggat relatif yang benar.
+7. Paket tugas bisa dibuat dari kartu yang sudah ada lewat aksi massal.
+8. Papan bisa dilihat sebagai kalender; menggeser kartu mengubah tenggatnya dan tercatat di riwayat; peninjau tidak bisa menggeser.
+9. Kartu yang tenggatnya dekat tengah malam WIB tampil pada tanggal yang sama di kalender layar lebar dan agenda ponsel.
+10. Pengingat tenggat dan pemberitahuan penugasan sampai ke WhatsApp lewat Kirim SQ, berisi hanya judul, tenggat, dan tautan.
+11. Orang yang mematikan WhatsApp di Preferensi berhenti menerimanya, dan tetap menerima pengingat in-app.
+12. Kirim SQ yang mati tidak menggagalkan pengingat in-app dan tidak membuat pengingat terkirim dua kali setelah pulih.
+13. Pengumuman ruang terbaca oleh anggota dan peninjau, hanya bisa ditulis penanggung jawab, dan HTML tempelan dibersihkan.
+14. Penanda terbaca menunjukkan siapa sudah membuka kartu dan pengumuman.
+15. Apresiasi bisa diberikan pada kartu, komentar, lampiran, dan pengumuman, dengan penerima tercatat.
+16. Pencarian lintas ruang menemukan kartu dari seluruh ruang yang diikuti dan tidak pernah dari ruang lain, dengan p95 di bawah ambang §13.
+17. Tampilan tersimpan mengembalikan penyaring yang sama setelah masuk dari perangkat lain.
+18. Gate §13 lulus, dan `KERJA_CARI_LINTAS_ENABLED` baru dinyalakan setelahnya.
+
+## 15. Langkah production
+
+Mengikuti aturan rilis owner 2026-10-27 — rilis berjalan tanpa persetujuan terpisah, dengan syarat teknis yang tetap dijalankan:
+
+1. Dry-run migration `0030` pada salinan basis data, periksa hasil pemetaan §4.3 untuk 13 ruang.
+2. Backup `sq_hub_production` sebelum migration.
+3. Rilis dengan seluruh sakelar baru **mati**. Verifikasi R1 tidak berubah perilakunya.
+4. Nyalakan kategori kolom (tidak bersakelar — aktif begitu migration jalan), lalu minta penanggung jawab ruang meninjau kolomnya.
+5. Ukur gate §13 setelah sehari.
+6. Nyalakan `KERJA_WA_ENABLED`, lalu `KERJA_CARI_LINTAS_ENABLED`, satu per hari, bukan sekaligus.
+7. Buang `menandai_selesai` di migration berikutnya setelah seminggu stabil (§4.4).
+
+Jangan merilis pada jam 19 UTC (jam backup). Rollback: build sebelumnya tetap berjalan karena kode R2 menulis kedua kolom (§4.4); bila migration gagal, pulihkan dari backup langkah 2.
+
+## 16. Yang perlu diputuskan Product Owner
+
+| # | Pertanyaan | Saran |
+| --- | --- | --- |
+| 1 | Setuju R2 dipecah: sembilan butir di sini, permintaan ke ruang lain + isian khusus ke KERJA-IMPL-003? | **Ya.** §6.10 butuh review keamanan independen; menahan sembilan butir lain di belakangnya tidak ada untungnya |
+| 2 | Sasaran/objektif lintas ruang masuk R2 atau R3? | **R3.** Nilainya baru terasa setelah papan terisi setahun (D-22) |
+| 3 | Batas kartu per cetakan: 20 cukup? | **Ya, 20.** Panitia SPMB terbesar yang pernah ada di dokumen ini di bawah angka itu; batas bisa dinaikkan tanpa ubah skema |
+| 4 | Pengumuman ruang boleh dikirim ke WhatsApp? | **Ya, dengan sakelar per pengumuman.** Itu alasan §12.2 menolak chat: orang tetap diberi tahu di tempat yang sudah mereka buka |
+| 5 | Batas WIP per kolom masuk R2? | **Tidak.** Papan baru sebulan; tinjau ulang setelah R2 dipakai (§5.2) |
+
+## 17. Yang ditolak dari Timwok, dan kenapa
+
+| Fitur Timwok | Putusan | Alasan |
+| --- | --- | --- |
+| Chat tim (DM, grup, pesan suara, pin, presence) | **Ditolak** | KERJA-001 §12.2 sudah menjawabnya, dan Timwok justru memperkuat alasannya: ia memakai satu WebSocket hidup per pengguna untuk seluruh aplikasi. Di Mi8 itu persis beban memori yang ADR-0011 jaga |
+| Pelanggaran bertingkat dengan nominal potongan | **Ditolak di Kerja SQ** | Timwok mencatat pelanggaran `ringan`…`fatal` dengan rupiah dan cron harian dari kartu lewat tenggat. Menarik, tetapi itu kebijakan HCM, bukan papan kerja. Tempatnya HCIS. Kerja SQ memasok faktanya (kartu lewat tenggat), bukan sanksinya |
+| Kinerja anggota + leaderboard | **Ditolak di R2** | Angka kinerja dari papan yang baru sebulan akan salah dibaca sebagai penilaian. Ringkasan Yayasan di R3 sudah menyediakan angka pada tingkat unit, bukan orang |
+| Asisten AI (chat, urai notulen jadi kartu, insight harian) | **Ditunda, bukan ditolak** | Mengurai notulen panjang menjadi beberapa kartu adalah kebutuhan nyata di sini dan bertetangga dengan Rapat SQ. Tetapi biayanya per pesan dan permukaan privasinya lebar. Keputusan tersendiri setelah R3, bukan sisipan R2 |
+| Langganan, seat, kredit AI | **Tidak relevan** | Kerja SQ tidak dijual |
+| Aplikasi ponsel | **Tidak di R2** | KERJA-001 §14 nomor 7 sudah menjawab: web responsif dulu |
+| Batas WIP per kolom | **Ditunda** | §5.2 |
+| Istilah entitas yang bisa diganti (`Yayasan`/`Perusahaan`/`Sekolah`) | **Tidak relevan** | Timwok menjual ke banyak organisasi. Kita punya satu |
+
+## 18. Dampak pada dokumen lain
+
+- **KERJA-001:** revisi 7 — §6.7 (kategori kolom dan catatan "tidak ada field prioritas" tetap berlaku), §6.8 (cetakan berjadwal dan tanpa jadwal), §7.2 (tabel tahap berikutnya disesuaikan: `status_pengaju` dibatalkan, tabel R2 baru ditambahkan), §9 (tahapan R2 dipecah, R2.1 muncul), §14 (keputusan terbuka baru nomor 13–15).
+- **`docs/specs/README.md`:** KERJA-IMPL-002 ditambahkan berstatus DRAFT.
+- **KERJA-IMPL-003:** belum ditulis; berisi permintaan ke ruang lain (§6.10) dan isian khusus bertipe, wajib melewati review keamanan independen (KERJA-001 §11 nomor 4).
+- **`docs/product/struktur-sq-suite.md`:** baris Kerja SQ diperbarui saat R2 benar-benar dirilis, bukan saat spesifikasi ini diterima.
+
+## Riwayat
+
+| Tanggal | Perubahan |
+| --- | --- |
+| 2026-12-03 | DRAFT pertama. Delapan butir R2 dari KERJA-001 §9 ditambah tiga butir dari bedah Timwok 1.0.0; permintaan ke ruang lain dan isian khusus dipindah ke KERJA-IMPL-003 |
