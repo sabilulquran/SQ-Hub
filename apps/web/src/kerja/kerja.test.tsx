@@ -101,6 +101,16 @@ describe("Kerja shell and pages", () => {
     expect(reviewer).not.toContain("Pengaturan");
   });
 
+  it("offers pilih-banyak to pj and anggota, never to a reviewer, and on Tugas Saya (KERJA-IMPL-002 §8)", () => {
+    expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />)).toContain("Pilih</button>");
+    expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={board("anggota")} />)).toContain("Pilih</button>");
+    expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={board("peninjau")} />)).not.toContain("Pilih</button>");
+    const tugas = renderToStaticMarkup(<TugasPage preview={{ ruang: [], items: [
+      { ...board("pj").kolom[0]!.kartu[0]!, id: "a", judul: "X", ditugaskanKeSaya: true, butirSaya: [], tenggatEfektif: null, lewatTenggat: false },
+    ] }} />);
+    expect(tugas).toContain("Pilih</button>");
+  });
+
   it("shows card actions by role", () => {
     const pj = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: detail("pj"), papan: board("pj") }} />);
     expect(pj).toContain("Tutup kartu");

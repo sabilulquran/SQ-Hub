@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
 import { kerjaFetch, type RuangRingkas, type TugasSaya } from "@/kerja/api";
 import { formatTanggal, JENIS_SELESAI, PERAN, relatifTenggat } from "@/kerja/format";
+import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan, type Pilihan } from "@/kerja/massal";
 import { AvatarStack, DateTile, LabelChip, Link, PageHeader, StateCard, useLoad } from "@/kerja/ui";
 
 export type TugasData = { items: TugasSaya[]; ruang: Array<{ id: string; nama: string }> };
@@ -13,8 +14,15 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
   const [ruang, setRuang] = useState("");
   const [status, setStatus] = useState<"terbuka" | "selesai" | "semua">("terbuka");
   const query = new URLSearchParams({ status, ...(ruang ? { ruang } : {}) }).toString();
-  const { state } = useLoad<TugasData>(() => (preview ? Promise.resolve(preview) : kerjaFetch<TugasData>(`/tugas-saya?${query}`)), query, preview);
+  const { state, reload } = useLoad<TugasData>(() => (preview ? Promise.resolve(preview) : kerjaFetch<TugasData>(`/tugas-saya?${query}`)), query, preview);
   const data = state.status === "ready" ? state.data : null;
+  const pilih = usePilihan();
+  const [flash, setFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
   const [rooms, setRooms] = useState<TugasData["ruang"]>(preview?.ruang ?? []);
   useEffect(() => {
     if (data) setRooms(data.ruang);
@@ -51,11 +59,13 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
                 <option value="semua">Semua</option>
               </select>
             </div>
+            {items.length > 0 ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
           </>
         )}
       >
         <p className="mt-1 text-sm text-muted-foreground">Kartu dan butir ceklis yang ditugaskan kepada Anda, dari semua ruang</p>
       </PageHeader>
+      <FlashNote message={flash} />
       {data && items.length > 0 && status === "terbuka" ? (
         <dl className="mb-8 grid grid-cols-3 gap-3 sm:max-w-xl">
           {[["Lewat tenggat", lewat.length, true], ["Tujuh hari ke depan", pekanIni.length, false], ["Tanpa tenggat", tanpa.length, false]].map(([label, count, danger]) => (
@@ -82,24 +92,33 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
             <h2 id={`tugas-${group.id}`} className={`mb-3 flex items-baseline gap-2 text-sm font-semibold ${group.danger ? "text-danger-ink" : "text-brand-heading"}`}>
               {group.title}<span className="text-xs font-normal tabular-nums text-muted-foreground">{group.items.length}</span>
             </h2>
-            <TaskList items={group.items} />
+            <TaskList items={group.items} pilih={pilih} />
           </section>
         ))
-        : items.length > 0 ? <TaskList items={items} /> : null}
+        : items.length > 0 ? <TaskList items={items} pilih={pilih} /> : null}
+      {pilih.ids.length > 0 ? <div aria-hidden="true" className="h-20" /> : null}
+      <BilahMassal
+        kartu={pilih.ids}
+        onBatal={pilih.kosongkan}
+        onSelesai={(ringkas) => { setFlash(ringkas); pilih.kosongkan(); void reload(); }}
+      />
       <CardDialog />
     </>
   );
 }
 
-function TaskList({ items }: { items: TugasSaya[] }) {
+function TaskList({ items, pilih }: { items: TugasSaya[]; pilih?: Pilihan }) {
   return (
     <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border/70 bg-surface-raised">
       {items.map((item) => {
         const due = relatifTenggat(item.tenggatEfektif);
-        return (
-          <li key={item.id}>
-            <CardLink kartuId={item.id} className="flex gap-4 px-4 py-4 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none">
-              <DateTile iso={item.tenggatEfektif} nada={item.selesaiJenis ? "selesai" : due?.nada ?? "biasa"} />
+        const selectMode = pilih?.mode ?? false;
+        const checked = pilih?.ada(item.id) ?? false;
+        const rowClass = "flex w-full gap-4 px-4 py-4 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none";
+        const inner = (
+          <>
+            {selectMode ? <span className="mt-1 self-start"><PilihKotak checked={checked} /></span> : null}
+            <DateTile iso={item.tenggatEfektif} nada={item.selesaiJenis ? "selesai" : due?.nada ?? "biasa"} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -127,7 +146,15 @@ function TaskList({ items }: { items: TugasSaya[] }) {
                   </div>
                 ) : null}
               </div>
-            </CardLink>
+          </>
+        );
+        return (
+          <li key={item.id}>
+            {selectMode ? (
+              <button type="button" aria-pressed={checked} onClick={() => pilih?.alih(item.id)} className={rowClass}>{inner}</button>
+            ) : (
+              <CardLink kartuId={item.id} className={rowClass}>{inner}</CardLink>
+            )}
           </li>
         );
       })}

@@ -192,6 +192,24 @@ export function kerjaAdminFetch<T>(path: string, init: { method?: Method; body?:
   return request<T>("/api/admin/kerja", path, init);
 }
 
+/** KERJA-IMPL-002 §8 (D-15): one action over many cards. The server checks each card on its own
+ * (§10): a card the viewer may not change is skipped and only counted, never changed. */
+export interface HasilMassal {
+  diubah: number;
+  dilewati: number;
+}
+
+export type TindakanMassal =
+  | { tindakan: "tugaskan"; kartu: string[]; orang: string[] }
+  | { tindakan: "pindahkan"; kartu: string[]; kolom_id: string }
+  | { tindakan: "beri_label"; kartu: string[]; label: string[] }
+  | { tindakan: "tutup"; kartu: string[]; jenis: JenisSelesai }
+  | { tindakan: "arsipkan"; kartu: string[] };
+
+export function kerjaMassal(body: TindakanMassal): Promise<HasilMassal> {
+  return kerjaFetch<HasilMassal>("/massal", { method: "POST", body });
+}
+
 /** §9: one file per request; size, kind and quota are checked by the server. */
 export async function kerjaUpload(path: string, file: File): Promise<{ id: string; nama: string }> {
   const form = new FormData();
