@@ -160,7 +160,7 @@ function TaskList({ items, pilih }: { items: TugasSaya[]; pilih?: Pilihan }) {
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pilih?.alih(item.id); }
                 }}
-                className={`${rowClass} cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className={`${rowClass} cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring ${checked ? "bg-brand-primary-pale/60" : ""}`}
               >
                 {inner}
               </div>

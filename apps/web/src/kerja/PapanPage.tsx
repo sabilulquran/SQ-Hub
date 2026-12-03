@@ -370,7 +370,7 @@ function CardTile({
       data-kartu-id={card.id}
       aria-label={card.judul}
       {...selectHandlers}
-      className={`cursor-pointer select-none rounded-xl border bg-surface-raised p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none transition-colors hover:border-brand-primary/40 focus-visible:ring-2 focus-visible:ring-ring ${selectMode && checked ? "border-brand-primary ring-2 ring-brand-primary" : selected ? "border-brand-primary" : "border-border/70"} ${dragging ? "opacity-40" : ""}`}
+      className={`cursor-pointer select-none rounded-xl border p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none transition-colors hover:border-brand-primary/40 focus-visible:ring-2 focus-visible:ring-ring ${selectMode && checked ? "border-brand-primary bg-brand-primary-pale/50 ring-2 ring-brand-primary" : `bg-surface-raised ${selected ? "border-brand-primary" : "border-border/70"}`} ${dragging ? "opacity-40" : ""}`}
       style={{ touchAction: "manipulation", WebkitTouchCallout: "none" }}
     >
       <div className="flex items-start gap-2">
