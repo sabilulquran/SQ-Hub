@@ -477,3 +477,30 @@ Karena itu:
 Yang tidak berubah: pesannya tetap tersimpan dengan `messageType` aslinya (`image`, `document`, …) dan `media: null`, jadi Kirim SQ tahu ada lampiran yang tidak tersalin.
 
 Sejak Baileys naik ke `7.0.0` (§19.4) belum ada kejadian lagi, tapi lalu lintasnya masih sedikit — itu belum bukti. Kejadian berikutnya akan menyebut sebabnya sendiri.
+
+### 19.7 Kenapa 500 tidak pernah menjelaskan dirinya (2026-12-03)
+
+Sesudah §19.5 nomor HCIS tidak mati lagi, tapi lognya menunjukkan hal lain: `hcis-3` ditutup `bad_session` (500) **berulang dan teratur**, 3 Desember pukul 02:42, 03:33 dan 04:23 UTC. Jaraknya 3031,0 dan 3031,6 detik — selisih setengah detik antara dua selang, jadi ini bukan jaringan yang labil melainkan sesuatu yang berjadwal. Dikurangi jeda sambung ulang 30 detik (§19.5), nomor itu bertahan **kira-kira 50 menit tiap kali tersambung**. `luar-2-3` tidak pernah sekali pun kena.
+
+Kenapa sebabnya tidak bisa dinamai? Karena 500 di Baileys bukan diagnosis. `getErrorCodeFromStreamError` menyusunnya begini:
+
+```js
+const statusCode = +(node.attrs.code || CODE_MAP[reason] || DisconnectReason.badSession);
+```
+
+`CODE_MAP` berisi **satu** entri (`conflict`). Jadi 500 adalah nilai jatuhan untuk setiap `<stream:error>` yang tag-nya tidak punya nomor padanan — artinya "tidak terpetakan" setidaknya sesering "sesi ini memang habis". Dua jalur berbeda sampai ke angka yang sama:
+
+| Jalur | Asal | Kalimat Boom | `data` |
+|---|---|---|---|
+| `CB:stream:error` | WhatsApp menutup aliran | `Stream Errored (<tag>)` | node-nya |
+| `CB:failure` | WhatsApp menolak sesi | `Connection Failure` | `node.attrs` (ada `reason`) |
+
+Kalimat itulah satu-satunya yang memisahkan keduanya — dan sampai 3 Desember 2026 mesin menyimpan angkanya lalu membuang kalimatnya. Logger yang diberikan ke Baileys juga `silentLogger`, jadi kalimatnya tidak tersimpan di mana pun. Hasilnya: sebuah nomor bisa putus-nyambung tiap jam tanpa satu baris pun yang bisa menyebut penyebabnya.
+
+Karena itu:
+
+- `DeviceState.lastDisconnectDetail` membawa kalimat penutupan dari Boom, dan `kirim_wa.disconnected` mencatatnya sebagai `detail`. Isinya kalimat error ditambah `reason`/`tag` dari `data` bila ada dan belum tersebut di kalimatnya.
+- Hanya dua skalar itu yang diambil dari `data`, **tidak pernah node-nya**: `content` sebuah binary node bisa memuat isi pesan. Semuanya lewat pembersihan §12 yang sama dengan §19.6 (`safeReason`/`safeText`, kini di `src/safe-reason.ts` karena dua tempat memakainya), sebab atribut stream error bisa membawa JID.
+- Ada event baru `kirim_wa.connected`, satu baris tiap sambungan, berkunci pada `connectedAt` sambungan itu — bukan tiap perubahan state, karena nomor yang sedang tersambung terus menghasilkan perubahan. Tanpa ini lama sebuah nomor bertahan hanya bisa **ditebak dari jarak antar-kegagalan**, dan itulah sebabnya pola 50 menit ini lama tidak terlihat.
+
+Yang belum terjawab: apa sebenarnya yang ditutup WhatsApp tiap ±50 menit. Pertanyaan itu sengaja dibiarkan terbuka sampai kejadian berikutnya menyebut dirinya sendiri lewat `detail`. Perilaku sambung ulangnya tidak diubah — §19.5 sudah menahannya, dan nomornya tetap tersambung.

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 
 import type { WaConfig } from "./config.js";
+import { safeReason } from "./safe-reason.js";
 import type { ContactStore } from "./store/contacts.js";
 import type { PgDeviceRegistry } from "./store/device-registry.js";
 import type { EventStore } from "./store/events.js";
@@ -38,29 +39,10 @@ export const MEDIA_DOWNLOAD_ATTEMPTS = 2;
 export const MEDIA_DOWNLOAD_RETRY_MS = 1_000;
 
 /**
- * An error's own words, which are what actually say what broke — with anything that could be a
- * phone number, a chat id or a media link taken out first (§12). Without this the engine logs
- * only `errorType`, and a `TypeError` with no message is not something anyone can act on.
+ * Re-exported so the existing callers and tests keep importing it from here; it lives in its own
+ * module now because the socket's close handler needs the same scrubbing (§19.7).
  */
-export function safeReason(error: unknown): string | undefined {
-  if (!(error instanceof Error) || typeof error.message !== "string" || error.message === "") return undefined;
-  return (
-    error.message
-      // Bounded before the scrubbing, not after: a megabyte-long message should not be scanned in
-      // full only to be thrown away. Four hundred leaves room for the placeholders to shorten it.
-      .slice(0, 400)
-      .replace(/https?:\/\/\S+/gi, "<url>")
-      // Long runs first. A hash usually contains a run of digits, so masking digits first would
-      // cut the hash into fragments too short for this rule and leave most of it in the log.
-      .replace(/[A-Za-z0-9+/=_-]{24,}/g, "<token>")
-      // Then anything shaped like a phone number, however it is written: a person's WhatsApp name
-      // is very often their own number with spaces, dots or brackets in it.
-      .replace(/[+(]?\d[\d\s().-]{5,}\d/g, "<digits>")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 160)
-  );
-}
+export { safeReason };
 
 /**
  * Whether fetching the same file again could plausibly go differently. This worker's own refusals
@@ -151,12 +133,28 @@ export class WaEngine {
               device: deviceId,
               reason: state.lastDisconnectReason,
               code: state.lastDisconnectCode,
+              // §19.7: the code alone does not say why. 500 is Baileys' fallback for any close
+              // reason it has no number for, so this is the only field that separates a session
+              // WhatsApp has really finished with from one it merely closed in a way we map badly.
+              ...(state.lastDisconnectDetail ? { detail: state.lastDisconnectDetail } : {}),
               attempt: state.reconnectAttempts,
               status: state.status,
               requiresReset: state.requiresReset,
               loggedOut: state.loggedOut,
             },
             "number is not connected",
+          ),
+        // §19.7. Without this the log holds only closes, and how long a number stayed up — the
+        // one measurement that tells a flapping session from a one-off — has to be guessed from
+        // the gaps between failures.
+        onConnect: (deviceId, state) =>
+          this.log(
+            {
+              event: "kirim_wa.connected",
+              device: deviceId,
+              ...(state.connectedAt ? { connectedAt: state.connectedAt } : {}),
+            },
+            "number is connected",
           ),
       },
     );
