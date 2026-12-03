@@ -480,7 +480,15 @@ Sejak Baileys naik ke `7.0.0` (§19.4) belum ada kejadian lagi, tapi lalu lintas
 
 ### 19.7 Kenapa 500 tidak pernah menjelaskan dirinya (2026-12-03)
 
-Sesudah §19.5 nomor HCIS tidak mati lagi, tapi lognya menunjukkan hal lain: `hcis-3` ditutup `bad_session` (500) **berulang dan teratur**, 3 Desember pukul 02:42, 03:33 dan 04:23 UTC. Jaraknya 3031,0 dan 3031,6 detik — selisih setengah detik antara dua selang, jadi ini bukan jaringan yang labil melainkan sesuatu yang berjadwal. Dikurangi jeda sambung ulang 30 detik (§19.5), nomor itu bertahan **kira-kira 50 menit tiap kali tersambung**. `luar-2-3` tidak pernah sekali pun kena.
+Sesudah §19.5 nomor HCIS tidak mati lagi, tapi lognya menunjukkan hal lain: `hcis-3` ditutup `bad_session` (500) **berulang dan teratur**, 3 Desember pukul 02:42, 03:33 dan 04:23 UTC, berjarak 3031,0 dan 3031,6 detik.
+
+Mesin lalu di-restart pukul 04:50 (untuk keperluan lain), dan penutupan berikutnya **ikut bergeser**: tersambung 04:50:49,302 → ditutup 05:40:48,612. Itu **2999,31 detik — meleset 0,7 detik dari 3000 persis**. Jadi:
+
+- jamnya dihitung **sejak nomor tersambung**, bukan jam dinding: restart mengulang hitungannya;
+- umur sesinya **tepat 50 menit**, dan 3031 detik tadi adalah 3000 + jeda sambung ulang 30 detik (§19.5);
+- toleransi satu detik selama lima puluh menit berarti **pewaktu di sisi server**, bukan gangguan jaringan.
+
+`luar-2-3` tidak pernah sekali pun kena.
 
 Kenapa sebabnya tidak bisa dinamai? Karena 500 di Baileys bukan diagnosis. `getErrorCodeFromStreamError` menyusunnya begini:
 
