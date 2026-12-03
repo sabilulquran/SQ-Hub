@@ -38,7 +38,8 @@ function board(): Papan {
     id: PAPAN, nama: "Papan kerja", ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" },
     papanRuang: [{ id: PAPAN, nama: "Papan kerja" }], label: [LABEL_AKADEMIK, LABEL_PENTING],
     anggota: [{ ...KEPALA, peran: "pj" }, { ...WAKA, peran: "anggota" }, { ...TU, peran: "anggota" }, { ...KABID, peran: "peninjau" }],
-    kolom: KOL.map((id, index) => ({ id, nama: ["Akan dikerjakan", "Sedang dikerjakan", "Selesai"][index]!, menandaiSelesai: index === 2, kartu: cards.filter((item) => item.kolomId === id) })),
+    kategoriPerluTinjau: false,
+    kolom: KOL.map((id, index) => ({ id, nama: ["Akan dikerjakan", "Sedang dikerjakan", "Selesai"][index]!, kategori: (["akan", "dikerjakan", "selesai"] as const)[index]!, menandaiSelesai: index === 2, ditinjau: true, kartu: cards.filter((item) => item.kolomId === id) })),
   };
 }
 

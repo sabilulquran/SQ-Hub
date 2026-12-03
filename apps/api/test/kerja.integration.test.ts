@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import Fastify, { type FastifyInstance } from "fastify";
 import pg from "pg";
@@ -313,23 +314,83 @@ describe("KERJA-IMPL-001 rooms and membership (§5, §10 nomor 6)", () => {
 });
 
 describe("KERJA-IMPL-001 cards (§6)", () => {
-  it("creates, assigns, moves, asks for the closing kind, and records history with actor and time", async () => {
+  it("creates, assigns, moves, closes by column category, and records history with actor and time", async () => {
     const seed = await seedRooms();
     const [todo, doing, done] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
     const kartu = await card(KEPALA_SMP, todo, { judul: "Rapat wali", tenggat_pada: "2026-11-20T09:00:00+07:00", orang: [WAKASEK] });
     expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: doing, indeks: 0 })).status).toBe(200);
-    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: done, indeks: 0 })).body.error).toBe("jenis_selesai_wajib");
-    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: done, indeks: 0, selesai_jenis: "selesai" })).status).toBe(400);
-    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: done, indeks: 0, selesai_jenis: "tuntas" })).status).toBe(200);
+    // §5.1: moving into a 'selesai' column closes the card as 'tuntas' with no prompt.
+    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: done, indeks: 0 })).status).toBe(200);
     expect((await call(WAKASEK, "PATCH", `/kartu/${kartu}`, { tenggat_pada: "2026-11-21T09:00:00+07:00" })).status).toBe(200);
     const detail = (await call(KABID, "GET", `/kartu/${kartu}`)).body;
     expect(detail.selesai).toMatchObject({ jenis: "tuntas", oleh: { id: WAKASEK } });
     expect(detail.riwayat.map((r: { aksi: string }) => r.aksi).reverse()).toEqual(["dibuat", "tambah_orang", "pindah_kolom", "pindah_kolom", "ditutup", "ubah_tenggat"]);
     expect(detail.riwayat[0]).toMatchObject({ aktor: { id: WAKASEK, nama: "Wakasek Bersama" } });
     expect(detail.riwayat.find((r: { aksi: string }) => r.aksi === "pindah_kolom").baru.kolom).toBeDefined();
-    // Reopening moves the card out of the done column.
+    // §5.1: moving back into an open-category column reopens the card, out of the done column.
+    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: todo, indeks: 0 })).status).toBe(200);
+    expect((await call(WAKASEK, "GET", `/kartu/${kartu}`)).body.selesai).toBeNull();
+    // Reopening from the card panel also moves it out of the done column.
+    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/pindah`, { kolom_id: done, indeks: 0 })).status).toBe(200);
     expect((await call(WAKASEK, "POST", `/kartu/${kartu}/buka`)).status).toBe(200);
     expect((await call(WAKASEK, "GET", `/kartu/${kartu}`)).body.kolom.id).toBe(todo);
+  });
+
+  it("§5.1 column categories: 'batal' cancels, a hand-chosen 'ditunda' is not overwritten, and a board keeps one 'selesai' column", async () => {
+    const seed = await seedRooms();
+    const [todo, , done] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    // A 'batal' column closes a card it receives as 'batal'.
+    const batalBoard = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/kolom`, { nama: "Dibatalkan", kategori: "batal" })).body;
+    const batalKolom = batalBoard.kolom.find((k: { kategori: string }) => k.kategori === "batal").id;
+    const a = await card(KEPALA_SMP, todo, { judul: "Kegiatan batal" });
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${a}/pindah`, { kolom_id: batalKolom, indeks: 0 })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${a}`)).body.selesai.jenis).toBe("batal");
+    // A card closed 'ditunda' by hand keeps that kind when moved to a 'selesai' column (§5.1).
+    const b = await card(KEPALA_SMP, todo, { judul: "Kegiatan ditunda" });
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${b}/tutup`, { jenis: "ditunda" })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${b}/pindah`, { kolom_id: done, indeks: 0 })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${b}`)).body.selesai.jenis).toBe("ditunda");
+    // §5.2: the last 'selesai' column cannot be re-typed or removed.
+    expect((await call(KEPALA_SMP, "PATCH", `/kolom/${done}`, { kategori: "akan" })).body.error).toBe("kolom_selesai_terakhir");
+    // A new card cannot be created in a closing column.
+    expect((await call(KEPALA_SMP, "POST", `/kolom/${done}/kartu`, { judul: "x" })).body.error).toBe("kolom_selesai");
+  });
+
+  it("§4.3 migration backfill maps menandai_selesai and the default middle column to the right kategori", async () => {
+    const seed = await seedRooms();
+    // Three columns in the pre-0030 state: kategori still at its 'akan' default, menandai_selesai
+    // and nama set to the three cases the backfill must distinguish.
+    const cases = [
+      { nama: "Kelar", menandai: true, expect: "selesai" },
+      { nama: "Sedang dikerjakan", menandai: false, expect: "dikerjakan" },
+      { nama: "Catatan lepas", menandai: false, expect: "akan" },
+    ];
+    const ids = cases.map(() => randomUUID());
+    for (const [index, c] of cases.entries()) {
+      await pool.query(
+        "INSERT INTO kerja_kolom (id, papan_id, nama, urutan, kategori, menandai_selesai, kategori_ditinjau) VALUES ($1, $2, $3, $4, 'akan', $5, false)",
+        [ids[index], seed.smpBoard.id, c.nama, 10 + index, c.menandai],
+      );
+    }
+    // Re-run the real migration file (it is written idempotently) so the test breaks if its mapping changes.
+    const sql = await readFile(fileURLToPath(new URL("../migrations/0030_kerja_kolom_kategori.sql", import.meta.url)), "utf8");
+    await pool.query(sql);
+    for (const [index, c] of cases.entries()) {
+      const row = (await pool.query<{ kategori: string }>("SELECT kategori FROM kerja_kolom WHERE id = $1", [ids[index]])).rows[0]!;
+      expect(row.kategori).toBe(c.expect);
+    }
+  });
+
+  it("§4.3 review bar: a board with an unreviewed column reports it, and marking clears it", async () => {
+    const seed = await seedRooms();
+    const first = seed.smpBoard.kolom[0].id;
+    // Simulate a column left from the backfill, before the pj has reviewed it.
+    await pool.query("UPDATE kerja_kolom SET kategori_ditinjau = false WHERE id = $1", [first]);
+    expect((await call(KEPALA_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body.kategoriPerluTinjau).toBe(true);
+    // Only the pj can mark the board reviewed.
+    expect((await call(WAKASEK, "POST", `/papan/${seed.smpBoard.id}/kolom-ditinjau`)).status).toBe(403);
+    expect((await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/kolom-ditinjau`)).status).toBe(200);
+    expect((await call(KEPALA_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body.kategoriPerluTinjau).toBe(false);
   });
 
   it("only assigns people who are pj or anggota of the room", async () => {

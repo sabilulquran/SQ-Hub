@@ -249,7 +249,7 @@ function CardMenu({ card, papan, canWork, canRestore, act }: { card: KartuDetail
             <h2 className="font-display text-lg font-semibold text-brand-heading">{form === "salin" ? "Salin kartu" : "Pindahkan kartu"}</h2>
             <button type="button" aria-label="Tutup" onClick={() => setForm(null)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted"><X className="h-5 w-5" aria-hidden="true" /></button>
           </div>
-          {form === "pindah" ? <MoveForm card={card} columns={columns} onMove={(kolomId, jenis) => { setForm(null); return act(() => kerjaFetch(`/kartu/${card.id}/pindah`, { method: "POST", body: { kolom_id: kolomId, indeks: 100000, ...(jenis ? { selesai_jenis: jenis } : {}) } })); }} /> : null}
+          {form === "pindah" ? <MoveForm card={card} columns={columns} onMove={(kolomId) => { setForm(null); return act(() => kerjaFetch(`/kartu/${card.id}/pindah`, { method: "POST", body: { kolom_id: kolomId, indeks: 100000 } })); }} /> : null}
           {form === "salin" ? <CopyForm card={card} onCopy={(options) => { setForm(null); return act(() => kerjaFetch(`/kartu/${card.id}/salin`, { method: "POST", body: options })); }} /> : null}
         </DetailDialog>
       ) : null}
@@ -257,25 +257,23 @@ function CardMenu({ card, papan, canWork, canRestore, act }: { card: KartuDetail
   );
 }
 
-function MoveForm({ card, columns, onMove }: { card: KartuDetail; columns: Papan["kolom"]; onMove: (kolomId: string, jenis?: JenisSelesai) => Promise<void> }) {
+function MoveForm({ card, columns, onMove }: { card: KartuDetail; columns: Papan["kolom"]; onMove: (kolomId: string) => Promise<void> }) {
   const [kolom, setKolom] = useState(columns.find((column) => column.id !== card.kolom.id)?.id ?? "");
-  const [jenis, setJenis] = useState<JenisSelesai>("tuntas");
   const target = columns.find((column) => column.id === kolom);
-  const asksKind = Boolean(target?.menandaiSelesai && !card.selesai);
+  // §5.1: the column's category decides the outcome; the form only names it so there is no surprise.
+  const akibat = target && !card.selesai && (target.kategori === "selesai" || target.kategori === "batal")
+    ? (target.kategori === "selesai" ? "Kartu ditutup sebagai tuntas." : "Kartu ditutup sebagai batal.")
+    : target && card.selesai && target.kategori !== "selesai" && target.kategori !== "batal"
+      ? "Kartu dibuka kembali."
+      : null;
   return (
-    <form className="flex flex-col gap-2 rounded-xl border border-border p-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); if (kolom) void onMove(kolom, asksKind ? jenis : undefined); }}>
+    <form className="flex flex-col gap-2 rounded-xl border border-border p-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); if (kolom) void onMove(kolom); }}>
       <label className="flex-1 text-xs font-bold text-brand-heading">Ke kolom
         <select className="sq-admin-input mt-1" value={kolom} onChange={(event) => setKolom(event.target.value)}>
           {columns.map((column) => <option key={column.id} value={column.id}>{column.nama}{column.id === card.kolom.id ? " (sekarang)" : ""}</option>)}
         </select>
+        {akibat ? <span className="mt-1 block text-xs font-normal text-muted-foreground">{akibat}</span> : null}
       </label>
-      {asksKind ? (
-        <label className="text-xs font-bold text-brand-heading">Jenis selesai
-          <select className="sq-admin-input mt-1" value={jenis} onChange={(event) => setJenis(event.target.value as JenisSelesai)}>
-            {(Object.keys(JENIS_SELESAI) as JenisSelesai[]).map((value) => <option key={value} value={value}>{JENIS_SELESAI[value]}</option>)}
-          </select>
-        </label>
-      ) : null}
       <button type="submit" className={primaryButton} disabled={!kolom}>Pindahkan</button>
     </form>
   );

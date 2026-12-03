@@ -33,10 +33,10 @@ export const reasonSchema = z.object({ alasan }).strict();
 export const candidateQuerySchema = z.object({ q: z.string().trim().max(100).default("") }).strict();
 
 /** The first board of every new room (§5): three columns, the last one marks a card as done. */
-const DEFAULT_COLUMNS: Array<{ nama: string; selesai: boolean }> = [
-  { nama: "Akan dikerjakan", selesai: false },
-  { nama: "Sedang dikerjakan", selesai: false },
-  { nama: "Selesai", selesai: true },
+const DEFAULT_COLUMNS: Array<{ nama: string; kategori: "akan" | "dikerjakan" | "selesai" | "batal" }> = [
+  { nama: "Akan dikerjakan", kategori: "akan" },
+  { nama: "Sedang dikerjakan", kategori: "dikerjakan" },
+  { nama: "Selesai", kategori: "selesai" },
 ];
 
 export function jakartaDate(now: Date): string {
@@ -498,7 +498,11 @@ export async function createDefaultBoard(db: Db, ruangId: string, nama = "Papan 
   const order = await db.query<{ next: number }>("SELECT COALESCE(max(urutan) + 1, 0) AS next FROM kerja_papan WHERE ruang_id = $1", [ruangId]);
   await db.query("INSERT INTO kerja_papan (id, ruang_id, nama, urutan) VALUES ($1, $2, $3, $4)", [papanId, ruangId, nama, order.rows[0]!.next]);
   for (const [index, column] of DEFAULT_COLUMNS.entries()) {
-    await db.query("INSERT INTO kerja_kolom (id, papan_id, nama, urutan, menandai_selesai) VALUES ($1, $2, $3, $4, $5)", [randomUUID(), papanId, column.nama, index, column.selesai]);
+    // A fresh default board has the right categories by construction, so it needs no review (§4.3).
+    await db.query(
+      "INSERT INTO kerja_kolom (id, papan_id, nama, urutan, kategori, menandai_selesai, kategori_ditinjau) VALUES ($1, $2, $3, $4, $5, $6, true)",
+      [randomUUID(), papanId, column.nama, index, column.kategori, column.kategori === "selesai" || column.kategori === "batal"],
+    );
   }
   return papanId;
 }

@@ -216,6 +216,7 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   get("/papan/:id", (request, v) => deps.boards.board(v, params(request).id!));
   write("PATCH", "/papan/:id", (request, v) => deps.boards.renameBoard(v, params(request).id!, boardSchema.parse(body(request))));
   write("POST", "/papan/:id/kolom", (request, v) => deps.boards.createColumn(v, params(request).id!, columnSchema.parse(body(request))), 201);
+  write("POST", "/papan/:id/kolom-ditinjau", (request, v) => deps.boards.reviewColumns(v, params(request).id!));
   write("PATCH", "/kolom/:id", (request, v) => deps.boards.updateColumn(v, params(request).id!, columnUpdateSchema.parse(body(request))));
   write("DELETE", "/kolom/:id", (request, v) => deps.boards.deleteColumn(v, params(request).id!));
   write("POST", "/papan/:id/label", (request, v) => deps.boards.createLabel(v, params(request).id!, labelSchema.parse(body(request))), 201);

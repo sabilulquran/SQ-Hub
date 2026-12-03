@@ -4,6 +4,7 @@ import type { WorkspaceApplication } from "@/types";
 
 export type Peran = "pj" | "anggota" | "peninjau";
 export type JenisSelesai = "tuntas" | "batal" | "ditunda";
+export type Kategori = "akan" | "dikerjakan" | "selesai" | "batal";
 export type Warna = "abu" | "merah" | "oranye" | "kuning" | "hijau" | "teal" | "biru" | "ungu" | "merah-muda";
 
 export interface Orang {
@@ -85,7 +86,8 @@ export interface Papan {
   papanRuang: Array<{ id: string; nama: string }>;
   label: Label[];
   anggota: Array<Orang & { peran: Peran }>;
-  kolom: Array<{ id: string; nama: string; menandaiSelesai: boolean; kartu: KartuRingkas[] }>;
+  kategoriPerluTinjau: boolean;
+  kolom: Array<{ id: string; nama: string; kategori: Kategori; menandaiSelesai: boolean; ditinjau: boolean; kartu: KartuRingkas[] }>;
 }
 
 export interface Lampiran {
