@@ -80,6 +80,7 @@ function config(): KerjaConfig {
   return {
     oidc: { clientId: "kerja-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN, mediaRoot,
     maxUploadBytes: 64 * 1024, roomQuotaBytes: 100 * 1024, reminderIntervalMs: 60_000, directorySyncHour: 5, minFreeDiskBytes: 10 * 1024 * 1024 * 1024,
+    massalMaxKartu: 100,
   };
 }
 
@@ -652,6 +653,80 @@ describe("KERJA-IMPL-001 review follow-ups", () => {
     await kerja.rooms.compareWithDirectory();
     const again = (await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/usulan`)).body.items as Array<{ alasan: string }>;
     expect(again.map((p) => p.alasan)).toEqual(["Tidak lagi aktif di Organization Directory."]);
+  });
+});
+
+describe("KERJA-IMPL-002 aksi massal (§8, §9, §10, §14)", () => {
+  it("§14 nomor 3: assigns, labels, moves, closes and archives many cards in one step, with history", async () => {
+    const seed = await seedRooms();
+    const [todo, , done] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    const a = await card(KEPALA_SMP, todo, { judul: "Kartu A" });
+    const b = await card(KEPALA_SMP, todo, { judul: "Kartu B" });
+
+    // tugaskan: add the wakasek to both cards at once.
+    let res = await call(KEPALA_SMP, "POST", "/massal", { tindakan: "tugaskan", kartu: [a, b], orang: [WAKASEK] });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ diubah: 2, dilewati: 0 });
+    const cardA = (await call(KEPALA_SMP, "GET", `/kartu/${a}`)).body;
+    expect(cardA.orang.map((o: { id: string }) => o.id)).toContain(WAKASEK);
+    expect(cardA.riwayat.some((r: { aksi: string }) => r.aksi === "tambah_orang")).toBe(true);
+
+    // beri_label: adds, never replaces. POST /label returns the board, so read the id back from it.
+    const withLabel = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/label`, { nama: "Penting", warna: "merah" })).body;
+    const labelId = withLabel.label.find((l: { nama: string }) => l.nama === "Penting").id;
+    res = await call(KEPALA_SMP, "POST", "/massal", { tindakan: "beri_label", kartu: [a, b], label: [labelId] });
+    expect(res.body).toEqual({ diubah: 2, dilewati: 0 });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${b}`)).body.label.map((l: { id: string }) => l.id)).toContain(labelId);
+
+    // pindahkan into the 'selesai' column closes both as 'tuntas' (§5.1).
+    res = await call(KEPALA_SMP, "POST", "/massal", { tindakan: "pindahkan", kartu: [a, b], kolom_id: done });
+    expect(res.body).toEqual({ diubah: 2, dilewati: 0 });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${a}`)).body.selesai.jenis).toBe("tuntas");
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${b}`)).body.kolom.id).toBe(done);
+
+    // arsipkan both; a second pass over already-archived cards changes nothing.
+    res = await call(KEPALA_SMP, "POST", "/massal", { tindakan: "arsipkan", kartu: [a, b] });
+    expect(res.body).toEqual({ diubah: 2, dilewati: 0 });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${a}`)).body.arsip).toBe(true);
+    expect((await call(KEPALA_SMP, "POST", "/massal", { tindakan: "arsipkan", kartu: [a, b] })).body).toEqual({ diubah: 0, dilewati: 2 });
+
+    // tutup lets a bulk 'ditunda' close an open card.
+    const c = await card(KEPALA_SMP, todo, { judul: "Kartu C" });
+    res = await call(KEPALA_SMP, "POST", "/massal", { tindakan: "tutup", kartu: [c], jenis: "ditunda" });
+    expect(res.body).toEqual({ diubah: 1, dilewati: 0 });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${c}`)).body.selesai.jenis).toBe("ditunda");
+  });
+
+  it("§14 nomor 4 / §10 nomor 2: skips cards in another room or shown to a reviewer, reports the count, changes none", async () => {
+    const seed = await seedRooms();
+    const [smpTodo] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    const keuBoard = (await call(KEUANGAN, "GET", `/papan/${seed.keuBoard}`)).body;
+    const mine = await card(KEPALA_SMP, smpTodo, { judul: "Punya SMP" });
+    const theirs = await card(KEUANGAN, keuBoard.kolom[0].id, { judul: "Punya Keuangan" });
+
+    // The smp pj bulk-archives both; only their own card is theirs to change.
+    const res = await call(KEPALA_SMP, "POST", "/massal", { tindakan: "arsipkan", kartu: [mine, theirs] });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ diubah: 1, dilewati: 1 });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${mine}`)).body.arsip).toBe(true);
+    expect((await call(KEUANGAN, "GET", `/kartu/${theirs}`)).body.arsip).toBe(false);
+
+    // A reviewer (kabid) can read the room but changes nothing: every card is skipped.
+    const fresh = await card(KEPALA_SMP, smpTodo, { judul: "Masih terbuka" });
+    const reviewer = await call(KABID, "POST", "/massal", { tindakan: "arsipkan", kartu: [fresh] });
+    expect(reviewer.body).toEqual({ diubah: 0, dilewati: 1 });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${fresh}`)).body.arsip).toBe(false);
+  });
+
+  it("§11: enforces the bulk limit, and a bad destination fails the whole action", async () => {
+    const seed = await seedRooms();
+    const [todo] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    const tooMany = Array.from({ length: 101 }, () => randomUUID());
+    expect((await call(KEPALA_SMP, "POST", "/massal", { tindakan: "arsipkan", kartu: tooMany })).body.error).toBe("terlalu_banyak");
+    // A move to a column that does not exist is refused outright; the real card stays put.
+    const real = await card(KEPALA_SMP, todo, { judul: "Tetap di tempat" });
+    expect((await call(KEPALA_SMP, "POST", "/massal", { tindakan: "pindahkan", kartu: [real], kolom_id: randomUUID() })).status).toBe(404);
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${real}`)).body.kolom.id).toBe(todo);
   });
 });
 

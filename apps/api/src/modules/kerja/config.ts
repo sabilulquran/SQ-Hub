@@ -11,6 +11,8 @@ export interface KerjaConfig {
   /** Hour (0–23, Asia/Jakarta) when the daily Directory comparison and committee expiry run. */
   directorySyncHour: number;
   minFreeDiskBytes: number;
+  /** KERJA-IMPL-002 §11 (D-15): most cards one bulk action may touch at once. */
+  massalMaxKartu: number;
 }
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
@@ -28,6 +30,7 @@ const envSchema = z.object({
   KERJA_REMINDER_INTERVAL_MS: z.coerce.number().int().min(5_000).max(3_600_000).default(60_000),
   KERJA_DIRECTORY_SYNC_HOUR: z.coerce.number().int().min(0).max(23).default(5),
   KERJA_MIN_FREE_DISK_BYTES: z.coerce.number().int().min(0).default(10 * 1024 * 1024 * 1024),
+  KERJA_MASSAL_MAX_KARTU: z.coerce.number().int().min(1).max(1000).default(100),
 });
 
 /** Returns null when KERJA_ENABLED is not true: no route, no timer, no launcher tile. */
@@ -46,5 +49,6 @@ export function loadKerjaConfig(env: NodeJS.ProcessEnv = process.env): KerjaConf
     reminderIntervalMs: parsed.KERJA_REMINDER_INTERVAL_MS,
     directorySyncHour: parsed.KERJA_DIRECTORY_SYNC_HOUR,
     minFreeDiskBytes: parsed.KERJA_MIN_FREE_DISK_BYTES,
+    massalMaxKartu: parsed.KERJA_MASSAL_MAX_KARTU,
   };
 }

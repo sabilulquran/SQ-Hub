@@ -15,6 +15,7 @@ import type { KerjaConfig } from "./config.js";
 import { KerjaDirectory, type KerjaDirectorySource } from "./directory.js";
 import { KerjaCards } from "./kartu.js";
 import { assertMediaRoot, KerjaAttachments } from "./lampiran.js";
+import { KerjaBulk } from "./massal.js";
 import { KerjaBoards } from "./papan.js";
 import { KerjaReminders } from "./pengingat.js";
 import { jakartaDate, jakartaHour, KerjaRooms } from "./ruang.js";
@@ -31,6 +32,7 @@ export interface KerjaModule {
   rooms: KerjaRooms;
   boards: KerjaBoards;
   cards: KerjaCards;
+  bulk: KerjaBulk;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
@@ -68,6 +70,7 @@ export function createKerjaModule(input: {
   });
   const boards = new KerjaBoards(pool, directory, attachments);
   const cards = new KerjaCards(pool, directory);
+  const bulk = new KerjaBulk(pool, config.massalMaxKartu);
   let searchConfig: string | null = null;
   const search = new KerjaSearch(pool, directory, async () => {
     if (!searchConfig) {
@@ -117,6 +120,7 @@ export function createKerjaModule(input: {
     rooms,
     boards,
     cards,
+    bulk,
     attachments,
     search,
     reminders,
@@ -132,6 +136,7 @@ export function createKerjaModule(input: {
         rooms,
         boards,
         cards,
+        bulk,
         attachments,
         search,
         publicOrigin: config.publicOrigin,
