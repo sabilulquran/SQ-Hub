@@ -1,4 +1,3 @@
-# Disposable localhost CI fixture; no production-VPS staging deployment.
 name: Keycloak Infra
 
 on:
@@ -16,8 +15,7 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    # The full realm suite takes about 19-20 min on a hosted runner (main 84f0acd); 20 left no margin.
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     env:
       KEYCLOAK_DB_NAME: keycloak_staging
@@ -71,7 +69,7 @@ jobs:
         run: |
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             config > /tmp/keycloak-compose.yml
 
@@ -84,7 +82,7 @@ jobs:
         run: |
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             up -d --build
 
@@ -102,7 +100,7 @@ jobs:
           if [[ "$ready" != "1" ]]; then
             docker compose \
               --env-file "$KEYCLOAK_ENV_FILE" \
-              -f infra/keycloak/docker-compose.ci.yml \
+              -f infra/keycloak/docker-compose.staging.yml \
               -f infra/keycloak/docker-compose.bootstrap.yml \
               logs keycloak
             exit 1
@@ -134,7 +132,7 @@ jobs:
           test "$status" = "200"
           grep -Fq 'Akun SQ' /tmp/akun-sq-login.html
           grep -Fq 'Masuk ke Akun SQ' /tmp/akun-sq-login.html
-          grep -Fq 'css/akun-sq-login-d8bad8ac17ab.css' /tmp/akun-sq-login.html
+          grep -Fq 'css/akun-sq-login-c69c2b68ba6c.css' /tmp/akun-sq-login.html
           ! grep -Fq 'css/sq-account-hcis-d8e0fab49a38.css' /tmp/akun-sq-login.html
           ! grep -Fq 'css/sq-identity-066c6982e041.css' /tmp/akun-sq-login.html
           ! grep -Fq 'css/sq-account-41ad9ff20ec3.css' /tmp/akun-sq-login.html
@@ -143,25 +141,19 @@ jobs:
           ! grep -Fq 'css/sq-account-hcis-5ae1544133ef.css' /tmp/akun-sq-login.html
           ! grep -Fq 'css/hcis-logo-assets-294b82789923.css' /tmp/akun-sq-login.html
           grep -Fq 'img/favicon.svg' /tmp/akun-sq-login.html
-          grep -Fq 'img/logo.png' /tmp/akun-sq-login.html
-          grep -Fq 'img/logo-white.png' /tmp/akun-sq-login.html
+          grep -Fq 'img/ysq-mark.png' /tmp/akun-sq-login.html
 
-          logo_src="$(grep -oE 'src="[^"]*img/logo[.]png"' /tmp/akun-sq-login.html | head -n 1 | cut -d'"' -f2)"
-          test -n "$logo_src"
-          case "$logo_src" in
-            http://127.0.0.1:8080/*) login_logo_url="$logo_src" ;;
-            /*) login_logo_url="http://127.0.0.1:8080$logo_src" ;;
-            *) echo "Unexpected Akun SQ logo resource URL: $logo_src" >&2; exit 1 ;;
+          mark_src="$(grep -oE 'src="[^"]*img/ysq-mark[.]png"' /tmp/akun-sq-login.html | head -n 1 | cut -d'"' -f2)"
+          test -n "$mark_src"
+          case "$mark_src" in
+            http://127.0.0.1:8080/*) login_mark_url="$mark_src" ;;
+            /*) login_mark_url="http://127.0.0.1:8080$mark_src" ;;
+            *) echo "Unexpected Akun SQ mark resource URL: $mark_src" >&2; exit 1 ;;
           esac
 
-          curl --fail --silent "$login_logo_url" --output /tmp/keycloak-login-logo.png
-          cmp -s /tmp/keycloak-login-logo.png infra/keycloak/themes/sq-hub/login/resources/img/logo.png
-          curl --fail --silent "${login_logo_url%/img/logo.png}/img/logo-white.png" --output /tmp/keycloak-login-logo-white.png
-          cmp -s /tmp/keycloak-login-logo-white.png infra/keycloak/themes/sq-hub/login/resources/img/logo-white.png
-          curl --fail --silent "${login_logo_url%/img/logo.png}/fonts/inter-latin-wght.woff2" --output /tmp/keycloak-login-inter.woff2
-          cmp -s /tmp/keycloak-login-inter.woff2 infra/keycloak/themes/sq-hub/login/resources/fonts/inter-latin-wght.woff2
+          curl --fail --silent "$login_mark_url" --output /tmp/keycloak-login-ysq-mark.png
+          cmp -s /tmp/keycloak-login-ysq-mark.png infra/keycloak/themes/sq-hub/login/resources/img/ysq-mark.png
 
-          mark_src="${logo_src%/img/logo.png}/img/ysq-mark.png"
           account_mark_src="${mark_src/\/login\//\/account\/}"
           test "$account_mark_src" != "$mark_src"
           case "$account_mark_src" in
@@ -233,7 +225,7 @@ jobs:
 
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             exec -T keycloak \
             sh -ceu '
@@ -270,12 +262,12 @@ jobs:
             http://127.0.0.1:8080/realms/sq-staff-staging/protocol/openid-connect/auth \
             > /tmp/akun-sq-identity-ux.html
 
-          grep -Fq 'Lupa kata sandi?' /tmp/akun-sq-identity-ux.html
+          grep -Fq 'Lupa password?' /tmp/akun-sq-identity-ux.html
           grep -Fq 'Masuk dengan Google' /tmp/akun-sq-identity-ux.html
           ! grep -Fq "$GOOGLE_CLIENT_SECRET" /tmp/akun-sq-identity-ux.html
 
           first_flow="$({
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get \
               'authentication/flows/akun-sq-google-existing-account-link/executions' \
               -r sq-staff-staging --config "$kcadm_config"
@@ -286,7 +278,7 @@ jobs:
           ' >/dev/null <<<"$first_flow"
 
           google_provider="$({
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get identity-provider/instances/google \
               -r sq-staff-staging --config "$kcadm_config"
           })"
@@ -297,7 +289,7 @@ jobs:
 
           unset first_flow google_provider output
           rm -f /tmp/akun-sq-identity-ux.html
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak rm -f "$kcadm_config"
 
       - name: Reconcile and verify recovery-code prerequisites
@@ -307,7 +299,7 @@ jobs:
 
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             exec -T keycloak \
             sh -ceu '
@@ -332,7 +324,7 @@ jobs:
           test "$second_output" = "$expected_second_output"
 
           required_action_json="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get \
               authentication/required-actions/CONFIGURE_RECOVERY_AUTHN_CODES \
               -r sq-staff-staging --config "$kcadm_config"
@@ -344,13 +336,13 @@ jobs:
           ' >/dev/null <<<"$required_action_json"
 
           realm_json="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get realms/sq-staff-staging \
               --config "$kcadm_config"
           )"
           browser_flow="$(jq -er '.browserFlow | select(type == "string" and length > 0)' <<<"$realm_json")"
           executions_json="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get \
               "authentication/flows/$browser_flow/executions" -r sq-staff-staging \
               --config "$kcadm_config"
@@ -360,7 +352,7 @@ jobs:
             ([.[] | select(.providerId == "auth-otp-form" and .requirement == "ALTERNATIVE")] | length) == 1
           ' >/dev/null <<<"$executions_json"
 
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak rm -f "$kcadm_config"
 
       - name: Reconcile and verify native account self-service scope
@@ -370,7 +362,7 @@ jobs:
 
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             exec -T keycloak \
             sh -ceu '
@@ -397,20 +389,20 @@ jobs:
           done
 
           hub_uuid="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients \
               -r sq-staff-staging -q clientId=sq-hub-staging --config "$kcadm_config" \
               | jq -er 'if length == 1 then .[0].id else error("Hub client ambiguous") end'
           )"
           account_uuid="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients \
               -r sq-staff-staging -q clientId=account --config "$kcadm_config" \
               | jq -er 'if length == 1 then .[0].id else error("account client ambiguous") end'
           )"
 
           mapped="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get \
               "clients/$hub_uuid/scope-mappings/clients/$account_uuid" \
               -r sq-staff-staging --config "$kcadm_config"
@@ -434,7 +426,7 @@ jobs:
           synthetic_username=ci-native-account
           synthetic_password=ci-native-account-password-only
           synthetic_user_id="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh create users \
               -r sq-staff-staging \
               -s "username=$synthetic_username" \
@@ -447,7 +439,7 @@ jobs:
           )"
           test -n "$synthetic_user_id"
 
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak /opt/keycloak/bin/kcadm.sh set-password \
             -r sq-staff-staging \
             --userid "$synthetic_user_id" \
@@ -455,13 +447,13 @@ jobs:
             --temporary=false \
             --config "$kcadm_config" >/dev/null
 
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak /opt/keycloak/bin/kcadm.sh update "clients/$hub_uuid" \
             -r sq-staff-staging -s directAccessGrantsEnabled=true \
             --config "$kcadm_config" >/dev/null
 
           hub_secret="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get "clients/$hub_uuid/client-secret" \
               -r sq-staff-staging --config "$kcadm_config" \
               | jq -er '.value'
@@ -521,14 +513,14 @@ jobs:
           done
           echo "NATIVE_ACCOUNT_RUNTIME_API_PASS"
 
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak /opt/keycloak/bin/kcadm.sh update "clients/$hub_uuid" \
             -r sq-staff-staging -s directAccessGrantsEnabled=false \
             --config "$kcadm_config" >/dev/null
 
           unset hub_secret account_token token_payload synthetic_password
           rm -f /tmp/native-account-credentials.json
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak rm -f "$kcadm_config"
 
       - name: Reconcile and verify least-privilege directory client
@@ -538,7 +530,7 @@ jobs:
 
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             exec -T keycloak \
             sh -ceu '
@@ -570,7 +562,7 @@ jobs:
           test "$second_output" = "$expected_output"
 
           synthetic_user_id="$(
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh create users \
               -r sq-staff-staging \
               -s username=ci-directory-smoke \
@@ -608,7 +600,7 @@ jobs:
 
           unset directory_token synthetic_user_id
           rm -f /tmp/directory-users.json /tmp/directory-user.json
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak rm -f "$kcadm_config"
 
       - name: Reconcile and verify Organization Directory machine clients
@@ -618,7 +610,7 @@ jobs:
 
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             exec -T keycloak \
             sh -ceu '
@@ -683,103 +675,8 @@ jobs:
             "$ORG_DIRECTORY_READER_CLIENT_SECRET" \
             sq-hub-organization-directory-staging
 
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak rm -f "$kcadm_config"
-
-      - name: Reconcile identity-management client in compose and host modes
-        shell: bash
-        run: |
-          kcadm_config=/tmp/sq-hub-identity-management-ci.kcadm
-          compose=(docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml)
-          client_id=sq-hub-identity-management-ci
-          expected_output="$(printf '%s\n' \
-            IDENTITY_MANAGEMENT_CLIENT_CONFIGURATION_PASS \
-            IDENTITY_MANAGEMENT_CLIENT_DIRECT_ROLES_PASS \
-            FGAP_PERMISSION_AND_API_PROBE_PENDING)"
-
-          "${compose[@]}" -f infra/keycloak/docker-compose.bootstrap.yml exec -T keycloak \
-            sh -ceu '
-              /opt/keycloak/bin/kcadm.sh config credentials \
-                --config "$1" \
-                --server http://127.0.0.1:8080 \
-                --realm master \
-                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
-                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
-            ' sh "$kcadm_config"
-
-          compose_output="$(
-            KEYCLOAK_ENV_FILE="$KEYCLOAK_ENV_FILE" \
-            KEYCLOAK_COMPOSE_FILE=infra/keycloak/docker-compose.ci.yml \
-            KEYCLOAK_REALM=sq-staff-staging \
-            KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_ID="$client_id" \
-            KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET=ci-identity-management-compose-secret-only \
-            KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-              bash infra/keycloak/scripts/reconcile-identity-management-client.sh
-          )"
-          test "$compose_output" = "$expected_output"
-
-          # Host mode runs kcadm.sh directly, as on Mi8. CI stands in a wrapper for the
-          # host binary; the config placeholder satisfies the host-side existence check
-          # while the wrapper uses the authenticated config inside the container.
-          host_dir="$(mktemp -d)"
-          printf '#!/usr/bin/env bash\nexec docker compose --env-file "%s" -f "%s" exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"\n' \
-            "$KEYCLOAK_ENV_FILE" "$PWD/infra/keycloak/docker-compose.ci.yml" > "$host_dir/kcadm.sh"
-          chmod 700 "$host_dir/kcadm.sh"
-          touch "$kcadm_config"
-          secret_file="$host_dir/client-secret"
-          printf '%s' ci-identity-management-host-secret-only > "$secret_file"
-          chmod 600 "$secret_file"
-
-          run_host() {
-            KEYCLOAK_EXEC_MODE=host \
-            KEYCLOAK_KCADM_BIN="$host_dir/kcadm.sh" \
-            KEYCLOAK_REALM=sq-staff-staging \
-            KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_ID="$client_id" \
-            KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-              bash infra/keycloak/scripts/reconcile-identity-management-client.sh "$@"
-          }
-
-          host_output="$(KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET_FILE="$secret_file" run_host)"
-          test "$host_output" = "$expected_output"
-          host_repeat_output="$(KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET_FILE="$secret_file" run_host)"
-          test "$host_repeat_output" = "$expected_output"
-
-          # Fail closed on unsafe secret input and unknown modes.
-          chmod 640 "$secret_file"
-          ! KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET_FILE="$secret_file" run_host 2>/tmp/idm-err
-          grep -Fq 'must not be group or world accessible' /tmp/idm-err
-          chmod 600 "$secret_file"
-          ! KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET_FILE="$secret_file" \
-            KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET=ci-duplicate-secret-only run_host 2>/tmp/idm-err
-          grep -Fq 'not both' /tmp/idm-err
-          ! KEYCLOAK_EXEC_MODE=other KEYCLOAK_REALM=sq-staff-staging \
-            KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_ID="$client_id" \
-            KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_SECRET=ci-identity-management-host-secret-only \
-            bash infra/keycloak/scripts/reconcile-identity-management-client.sh 2>/tmp/idm-err
-          grep -Fq 'must be compose or host' /tmp/idm-err
-
-          # The host run rotated the secret, and the token carries only query-users.
-          token="$(
-            {
-              printf 'client_id=%s&' "$client_id"
-              printf 'client_secret=%s&' ci-identity-management-host-secret-only
-              printf 'grant_type=client_credentials'
-            } | curl --fail --silent \
-              --header 'Content-Type: application/x-www-form-urlencoded' \
-              --data-binary @- \
-              http://127.0.0.1:8080/realms/sq-staff-staging/protocol/openid-connect/token \
-              | jq -er '.access_token'
-          )"
-          jq -R 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson' <<<"$token" \
-            | jq -e '.resource_access["realm-management"].roles == ["query-users"]'
-          clients_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
-            -H "Authorization: Bearer $token" \
-            http://127.0.0.1:8080/admin/realms/sq-staff-staging/clients)"
-          test "$clients_status" = "403"
-
-          unset token
-          rm -rf "$host_dir" /tmp/idm-err "$kcadm_config"
-          "${compose[@]}" exec -T keycloak rm -f "$kcadm_config"
 
       - name: Verify backup and disposable restore
         run: |
@@ -794,7 +691,7 @@ jobs:
 
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             exec -T keycloak \
             sh -ceu '
@@ -807,24 +704,24 @@ jobs:
             ' sh "$kcadm_config"
 
           providers="$({
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get authentication/authenticator-providers \
               -r sq-staff-staging --config "$kcadm_config"
           })"
           jq -e '([.[] | select(.id == "sq-trusted-device-otp")] | length) == 1' \
             >/dev/null <<<"$providers"
 
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak /opt/keycloak/bin/kcadm.sh create authentication/flows \
             -r sq-staff-staging -s "alias=$google_post_flow" -s providerId=basic-flow \
             -s topLevel=true -s builtIn=false --config "$kcadm_config" >/dev/null
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak /opt/keycloak/bin/kcadm.sh create \
             "authentication/flows/$google_post_flow/executions/execution" \
             -r sq-staff-staging -s provider=auth-otp-form --config "$kcadm_config" >/dev/null
 
           google_executions="$({
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
               exec -T keycloak /opt/keycloak/bin/kcadm.sh get \
               "authentication/flows/$google_post_flow/executions" \
               -r sq-staff-staging --config "$kcadm_config"
@@ -832,7 +729,7 @@ jobs:
           google_otp="$(jq '.[] | select(.providerId == "auth-otp-form") | .requirement = "REQUIRED"' \
             <<<"$google_executions")"
           printf '%s' "$google_otp" | docker compose --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml exec -T keycloak \
+            -f infra/keycloak/docker-compose.staging.yml exec -T keycloak \
             /opt/keycloak/bin/kcadm.sh update "authentication/flows/$google_post_flow/executions" \
             -r sq-staff-staging -n -f - --config "$kcadm_config" >/dev/null
 
@@ -850,366 +747,13 @@ jobs:
           done
 
           unset providers google_executions google_otp output
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
-            exec -T keycloak rm -f "$kcadm_config"
-
-      - name: Reconcile and verify the Karir candidate realm (sq-karir)
-        shell: bash
-        run: |
-          kcadm_config=/tmp/sq-karir-realm-ci.kcadm
-
-          docker compose \
-            --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
-            -f infra/keycloak/docker-compose.bootstrap.yml \
-            exec -T keycloak \
-            sh -ceu '
-              /opt/keycloak/bin/kcadm.sh config credentials \
-                --config "$1" \
-                --server http://127.0.0.1:8080 \
-                --realm master \
-                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
-                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
-            ' sh "$kcadm_config"
-
-          # The script refuses every realm except sq-karir.
-          if KEYCLOAK_REALM=sq-staff-staging KEYCLOAK_EXEC_MODE=compose KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-            bash infra/keycloak/scripts/reconcile-karir-realm.sh; then
-            echo "reconcile-karir-realm.sh accepted a staff realm" >&2
-            exit 1
-          fi
-
-          for pass in first second; do
-            output="$(
-              KEYCLOAK_EXEC_MODE=compose \
-              KEYCLOAK_COMPOSE_FILE=infra/keycloak/docker-compose.ci.yml \
-              KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-              KARIR_SMTP_HOST=smtp.invalid \
-              KARIR_SMTP_FROM=karir-ci@example.test \
-                bash infra/keycloak/scripts/reconcile-karir-realm.sh
-            )"
-            printf '%s\n' "$output"
-            grep -q '^KARIR_REALM_RECONCILE_IDEMPOTENT_PASS realm=sq-karir$' <<<"$output"
-            if [[ "$pass" == "second" ]] && grep -q 'CREATED' <<<"$output"; then
-              echo "second reconcile run created objects; it is not idempotent" >&2
-              exit 1
-            fi
-          done
-
-          # The image ships the provider and the sq-karir theme: the sign-in page asks for NIK + kata sandi.
-          page="$(curl --fail --silent --show-error \
-            "$KEYCLOAK_HOSTNAME/realms/sq-karir/protocol/openid-connect/auth?client_id=karir-portal&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fkarir.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=ci")"
-          grep -q 'name="nik"' <<<"$page"
-          grep -q 'sq-karir login.ftl' <<<"$page"
-          grep -q 'Masuk ke Karir' <<<"$page"
-          if grep -qi '>password<' <<<"$page"; then
-            echo "The Karir sign-in page shows the word password" >&2
-            exit 1
-          fi
-
-          unset output page
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
-            exec -T keycloak rm -f "$kcadm_config"
-
-      - name: Reconcile and verify the family realm (sq-keluarga)
-        shell: bash
-        run: |
-          kcadm_config=/tmp/sq-keluarga-realm-ci.kcadm
-
-          docker compose \
-            --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
-            -f infra/keycloak/docker-compose.bootstrap.yml \
-            exec -T keycloak \
-            sh -ceu '
-              /opt/keycloak/bin/kcadm.sh config credentials \
-                --config "$1" \
-                --server http://127.0.0.1:8080 \
-                --realm master \
-                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
-                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
-            ' sh "$kcadm_config"
-
-          # The script refuses every realm except sq-keluarga, including sq-karir.
-          for other in sq-staff-staging sq-karir; do
-            if KEYCLOAK_REALM="$other" KEYCLOAK_EXEC_MODE=compose KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-              bash infra/keycloak/scripts/reconcile-keluarga-realm.sh; then
-              echo "reconcile-keluarga-realm.sh accepted realm $other" >&2
-              exit 1
-            fi
-          done
-
-          for pass in first second; do
-            output="$(
-              KEYCLOAK_EXEC_MODE=compose \
-              KEYCLOAK_COMPOSE_FILE=infra/keycloak/docker-compose.ci.yml \
-              KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-              KELUARGA_SMTP_HOST=smtp.invalid \
-              KELUARGA_SMTP_FROM=keluarga-ci@example.test \
-                bash infra/keycloak/scripts/reconcile-keluarga-realm.sh
-            )"
-            printf '%s\n' "$output"
-            grep -q '^KELUARGA_REALM_RECONCILE_IDEMPOTENT_PASS realm=sq-keluarga$' <<<"$output"
-            if [[ "$pass" == "second" ]] && grep -q 'CREATED' <<<"$output"; then
-              echo "second reconcile run created objects; it is not idempotent" >&2
-              exit 1
-            fi
-          done
-
-          # The image ships the sq-keluarga theme: the sign-in page asks for a WhatsApp number or email + kata sandi,
-          # titled by client (keluarga-web: Keluarga, spmb-keluarga: SPMB).
-          for client in keluarga-web:keluarga:Keluarga spmb-keluarga:spmb:SPMB; do
-            IFS=: read -r client_id host title <<<"$client"
-            page="$(curl --fail --silent --show-error \
-              "$KEYCLOAK_HOSTNAME/realms/sq-keluarga/protocol/openid-connect/auth?client_id=${client_id}&response_type=code&scope=openid&redirect_uri=https%3A%2F%2F${host}.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=ci")"
-            grep -q 'name="identifier"' <<<"$page"
-            grep -q 'Nomor WhatsApp atau email' <<<"$page"
-            grep -q 'sq-keluarga login.ftl' <<<"$page"
-            grep -q "Masuk ke ${title}" <<<"$page"
-            if grep -qi '>password<' <<<"$page"; then
-              echo "The family sign-in page shows the word password" >&2
-              exit 1
-            fi
-          done
-
-          # sq-karir is unchanged by the shared provider.
-          page="$(curl --fail --silent --show-error \
-            "$KEYCLOAK_HOSTNAME/realms/sq-karir/protocol/openid-connect/auth?client_id=karir-portal&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fkarir.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=ci")"
-          grep -q 'name="nik"' <<<"$page"
-          grep -q 'Masuk ke Karir' <<<"$page"
-
-          unset output page
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
-            exec -T keycloak rm -f "$kcadm_config"
-
-      - name: Reconcile and verify the SPMB staff clients (sq-staff)
-        shell: bash
-        run: |
-          kcadm_config=/tmp/spmb-staff-clients-ci.kcadm
-          kc() {
-            docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
-              exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config "$kcadm_config"
-          }
-
-          docker compose \
-            --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
-            -f infra/keycloak/docker-compose.bootstrap.yml \
-            exec -T keycloak \
-            sh -ceu '
-              /opt/keycloak/bin/kcadm.sh config credentials \
-                --config "$1" \
-                --server http://127.0.0.1:8080 \
-                --realm master \
-                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
-                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
-            ' sh "$kcadm_config"
-
-          run_reconcile() {
-            KEYCLOAK_EXEC_MODE=compose \
-            KEYCLOAK_COMPOSE_FILE=infra/keycloak/docker-compose.ci.yml \
-            KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-            SPMB_HUB_MACHINE_AUDIENCE=sq-hub-api-ci \
-            SPMB_API_CLIENT_SECRET=spmb-api-ci-only-secret \
-              bash infra/keycloak/scripts/reconcile-spmb-staff-clients.sh
-          }
-
-          # The script never creates sq-staff: without the realm it stops.
-          if run_reconcile; then
-            echo "reconcile-spmb-staff-clients.sh ran without the realm sq-staff" >&2
-            exit 1
-          fi
-
-          # Disposable stand-in for the production staff realm, with the Directory scope its runbook creates.
-          printf '{"realm":"sq-staff","enabled":true}' | kc create realms -f - >/dev/null
-          printf '%s' '{"name":"organization-directory.read","protocol":"openid-connect","attributes":{"include.in.token.scope":"true","display.on.consent.screen":"false"}}' \
-            | kc create client-scopes -r sq-staff -f - >/dev/null
-
-          # Refuses every other realm, and a run without the SQ Hub machine audience.
-          for other in sq-staff-staging sq-keluarga sq-karir; do
-            if KEYCLOAK_REALM="$other" run_reconcile; then
-              echo "reconcile-spmb-staff-clients.sh accepted realm $other" >&2
-              exit 1
-            fi
-          done
-          if KEYCLOAK_EXEC_MODE=compose KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-            bash infra/keycloak/scripts/reconcile-spmb-staff-clients.sh; then
-            echo "reconcile-spmb-staff-clients.sh ran without SPMB_HUB_MACHINE_AUDIENCE" >&2
-            exit 1
-          fi
-
-          for pass in first second; do
-            output="$(run_reconcile)"
-            printf '%s\n' "$output"
-            grep -q '^SPMB_STAFF_CLIENTS_RECONCILE_IDEMPOTENT_PASS realm=sq-staff$' <<<"$output"
-            if [[ "$pass" == "second" ]] && grep -q 'CREATED' <<<"$output"; then
-              echo "second reconcile run created objects; it is not idempotent" >&2
-              exit 1
-            fi
-            if [[ "$pass" == "first" ]]; then
-              # Another runbook (Kirim SQ) adds its own audience mapper; the second pass must keep it.
-              api_uuid="$(kc get clients -r sq-staff -q clientId=spmb-api | jq -er '.[0].id')"
-              printf '%s' '{"name":"kirim-consumer-audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"sq-hub-kirim","access.token.claim":"true","id.token.claim":"false"}}' \
-                | kc create "clients/${api_uuid}/protocol-mappers/models" -r sq-staff -f - >/dev/null
-            fi
-          done
-          kc get "clients/${api_uuid}/protocol-mappers/models" -r sq-staff | jq -e 'any(.[]; .name == "kirim-consumer-audience")' >/dev/null
-
-          claims() { jq -R 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson'; }
-          token_url="$KEYCLOAK_HOSTNAME/realms/sq-staff/protocol/openid-connect/token"
-
-          # spmb-api tokens carry every SPMB target audience; the Directory scope only when requested.
-          with_scope="$(curl --fail --silent --show-error -d grant_type=client_credentials -d client_id=spmb-api \
-            -d client_secret=spmb-api-ci-only-secret -d scope=organization-directory.read "$token_url" | jq -er '.access_token' | claims)"
-          jq -e '(.aud | if type == "array" then . else [.] end) as $aud
-            | (["sq-hub-api-ci", "sq-hub-organization-directory", "keluarga-api", "sq-hub-kirim"] | all(. as $a | $aud | index($a)))
-            and .azp == "spmb-api" and (.scope | split(" ") | index("organization-directory.read"))' <<<"$with_scope" >/dev/null
-          without_scope="$(curl --fail --silent --show-error -d grant_type=client_credentials -d client_id=spmb-api \
-            -d client_secret=spmb-api-ci-only-secret "$token_url" | jq -er '.access_token' | claims)"
-          jq -e '(.scope // "") | split(" ") | index("organization-directory.read") | not' <<<"$without_scope" >/dev/null
-
-          # spmb-sq: sign-in page for its exact callback; any other redirect is refused.
-          auth="$KEYCLOAK_HOSTNAME/realms/sq-staff/protocol/openid-connect/auth?client_id=spmb-sq&response_type=code&scope=openid%20profile&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=ci"
-          curl --fail --silent --show-error -o /dev/null "${auth}&redirect_uri=https%3A%2F%2Fspmb.sabilulquran.or.id%2Fapi%2Fstaf%2Fauth%2Fcallback"
-          status="$(curl --silent -o /dev/null -w '%{http_code}' "${auth}&redirect_uri=https%3A%2F%2Fspmb.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback")"
-          [[ "$status" == "400" ]] || { echo "spmb-sq accepted a redirect outside /api/staf/auth/callback ($status)" >&2; exit 1; }
-          # The staff client cannot use client credentials.
-          status="$(curl --silent -o /dev/null -w '%{http_code}' -d grant_type=client_credentials -d client_id=spmb-sq "$token_url")"
-          [[ "$status" == "401" || "$status" == "400" ]] || { echo "spmb-sq issued a client-credentials token ($status)" >&2; exit 1; }
-
-          unset output with_scope without_scope
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
-            exec -T keycloak rm -f "$kcadm_config"
-
-      - name: Reconcile and verify the Kerja client (sq-staff)
-        shell: bash
-        run: |
-          kcadm_config=/tmp/kerja-clients-ci.kcadm
-          docker compose \
-            --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
-            -f infra/keycloak/docker-compose.bootstrap.yml \
-            exec -T keycloak \
-            sh -ceu '
-              /opt/keycloak/bin/kcadm.sh config credentials \
-                --config "$1" \
-                --server http://127.0.0.1:8080 \
-                --realm master \
-                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
-                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
-            ' sh "$kcadm_config"
-
-          run_reconcile() {
-            KEYCLOAK_EXEC_MODE=compose \
-            KEYCLOAK_COMPOSE_FILE=infra/keycloak/docker-compose.ci.yml \
-            KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-              bash infra/keycloak/scripts/reconcile-kerja-clients.sh
-          }
-
-          # KERJA-IMPL-001 §7.1: only sq-staff, which already exists here (the SPMB step created it).
-          for other in sq-staff-staging sq-keluarga sq-karir; do
-            if KEYCLOAK_REALM="$other" run_reconcile; then
-              echo "reconcile-kerja-clients.sh accepted realm $other" >&2
-              exit 1
-            fi
-          done
-          for pass in first second; do
-            output="$(run_reconcile)"
-            printf '%s\n' "$output"
-            grep -q '^KERJA_CLIENTS_RECONCILE_IDEMPOTENT_PASS realm=sq-staff client=kerja-sq$' <<<"$output"
-            if [[ "$pass" == "second" ]] && grep -q 'CREATED' <<<"$output"; then
-              echo "second reconcile run created objects; it is not idempotent" >&2
-              exit 1
-            fi
-          done
-
-          # Sign-in page for its exact callback; any other redirect is refused; no client credentials.
-          auth="$KEYCLOAK_HOSTNAME/realms/sq-staff/protocol/openid-connect/auth?client_id=kerja-sq&response_type=code&scope=openid%20profile%20email&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=ci"
-          # The app asks for openid profile email (HubOidcProvider); a missing scope would bounce back with invalid_scope (302).
-          status="$(curl --silent -o /dev/null -w %{http_code} "${auth}&redirect_uri=https%3A%2F%2Fkerja.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback")"
-          [[ "$status" == "200" ]] || { echo "kerja-sq sign-in page did not load for openid profile email ($status)" >&2; exit 1; }
-          status="$(curl --silent -o /dev/null -w '%{http_code}' "${auth}&redirect_uri=https%3A%2F%2Fkirim.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback")"
-          [[ "$status" == "400" ]] || { echo "kerja-sq accepted a redirect outside its own host ($status)" >&2; exit 1; }
-          token_url="$KEYCLOAK_HOSTNAME/realms/sq-staff/protocol/openid-connect/token"
-          status="$(curl --silent -o /dev/null -w '%{http_code}' -d grant_type=client_credentials -d client_id=kerja-sq "$token_url")"
-          [[ "$status" == "401" || "$status" == "400" ]] || { echo "kerja-sq issued a client-credentials token ($status)" >&2; exit 1; }
-
-          unset output
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
-            exec -T keycloak rm -f "$kcadm_config"
-
-      - name: Reconcile and verify the Sekretariat clients (sq-staff)
-        shell: bash
-        run: |
-          kcadm_config=/tmp/sekretariat-clients-ci.kcadm
-          docker compose \
-            --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
-            -f infra/keycloak/docker-compose.bootstrap.yml \
-            exec -T keycloak \
-            sh -ceu '
-              /opt/keycloak/bin/kcadm.sh config credentials \
-                --config "$1" \
-                --server http://127.0.0.1:8080 \
-                --realm master \
-                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
-                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
-            ' sh "$kcadm_config"
-
-          run_reconcile() {
-            KEYCLOAK_EXEC_MODE=compose \
-            KEYCLOAK_COMPOSE_FILE=infra/keycloak/docker-compose.ci.yml \
-            KEYCLOAK_KCADM_CONFIG="$kcadm_config" \
-            SEKRETARIAT_HUB_MACHINE_AUDIENCE=sq-hub-api-ci \
-            HCIS_SEKRETARIAT_CLIENT_SECRET=hcis-sekretariat-ci-only-secret \
-              bash infra/keycloak/scripts/reconcile-sekretariat-clients.sh
-          }
-
-          # SEK-IMPL-001 §14 langkah 1: only sq-staff, which already exists here (the SPMB step created it).
-          for other in sq-staff-staging sq-keluarga sq-karir; do
-            if KEYCLOAK_REALM="$other" run_reconcile; then
-              echo "reconcile-sekretariat-clients.sh accepted realm $other" >&2
-              exit 1
-            fi
-          done
-          for pass in first second; do
-            output="$(run_reconcile)"
-            printf '%s\n' "$output"
-            grep -q '^SEKRETARIAT_CLIENTS_RECONCILE_IDEMPOTENT_PASS realm=sq-staff clients=sekretariat-sq,hcis-sekretariat$' <<<"$output"
-            if [[ "$pass" == "second" ]] && grep -q 'CREATED' <<<"$output"; then
-              echo "second reconcile run created objects; it is not idempotent" >&2
-              exit 1
-            fi
-          done
-
-          # Sign-in page for its exact callback; any other redirect is refused; no client credentials.
-          auth="$KEYCLOAK_HOSTNAME/realms/sq-staff/protocol/openid-connect/auth?client_id=sekretariat-sq&response_type=code&scope=openid%20profile%20email&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=ci"
-          status="$(curl --silent -o /dev/null -w %{http_code} "${auth}&redirect_uri=https%3A%2F%2Fsekretariat.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback")"
-          [[ "$status" == "200" ]] || { echo "sekretariat-sq sign-in page did not load ($status)" >&2; exit 1; }
-          status="$(curl --silent -o /dev/null -w '%{http_code}' "${auth}&redirect_uri=https%3A%2F%2Fkerja.sabilulquran.or.id%2Fapi%2Fauth%2Fcallback")"
-          [[ "$status" == "400" ]] || { echo "sekretariat-sq accepted a redirect outside its own host ($status)" >&2; exit 1; }
-          token_url="$KEYCLOAK_HOSTNAME/realms/sq-staff/protocol/openid-connect/token"
-          status="$(curl --silent -o /dev/null -w '%{http_code}' -d grant_type=client_credentials -d client_id=sekretariat-sq "$token_url")"
-          [[ "$status" == "401" || "$status" == "400" ]] || { echo "sekretariat-sq issued a client-credentials token ($status)" >&2; exit 1; }
-
-          # hcis-sekretariat: a client-credentials token that carries the Hub machine audience and a service account.
-          claims() { jq -R 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson'; }
-          machine_token="$(curl --fail --silent --show-error -d grant_type=client_credentials -d client_id=hcis-sekretariat \
-            -d client_secret=hcis-sekretariat-ci-only-secret "$token_url" | jq -er '.access_token')"
-          payload="$(claims <<<"$machine_token")"
-          jq -e '
-            ((.aud | if type == "array" then . else [.] end) | index("sq-hub-api-ci")) != null
-            and .azp == "hcis-sekretariat"
-          ' >/dev/null <<<"$payload"
-
-          unset output machine_token payload
-          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.ci.yml \
+          docker compose --env-file "$KEYCLOAK_ENV_FILE" -f infra/keycloak/docker-compose.staging.yml \
             exec -T keycloak rm -f "$kcadm_config"
 
       - name: Reject committed Keycloak secrets
         shell: bash
         run: |
-          if grep -R -n -E '"secret"[[:space:]]*:[[:space:]]*"[^$][^"]+"' infra/keycloak/realm infra/keycloak/clients; then
+          if grep -R -n -E '"secret"[[:space:]]*:[[:space:]]*"[^$][^"]+"' infra/keycloak/realm; then
             echo "A client secret appears to be committed in realm configuration." >&2
             exit 1
           fi
@@ -1219,12 +763,12 @@ jobs:
         run: |
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             ps || true
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             logs --no-color keycloak keycloak-db || true
 
@@ -1233,49 +777,7 @@ jobs:
         run: |
           docker compose \
             --env-file "$KEYCLOAK_ENV_FILE" \
-            -f infra/keycloak/docker-compose.ci.yml \
+            -f infra/keycloak/docker-compose.staging.yml \
             -f infra/keycloak/docker-compose.bootstrap.yml \
             down -v || true
           docker network rm "$EDGE_NETWORK" >/dev/null 2>&1 || true
-
-  karir-identity-provider:
-    # REC-IMPL-001 §12 and KEL-IMPL-001 §12: provider unit tests plus Testcontainers integration tests on
-    # Keycloak 26.7.2 for both realms (KarirIdentityIT, KeluargaIdentityIT).
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: maven
-
-      - name: Shell syntax of the realm reconcile scripts
-        run: |
-          bash -n infra/keycloak/scripts/reconcile-karir-realm.sh
-          jq empty infra/keycloak/realm/sq-karir-desired-state.json
-          bash -n infra/keycloak/scripts/reconcile-keluarga-realm.sh
-          jq empty infra/keycloak/realm/sq-keluarga-desired-state.json
-          bash -n infra/keycloak/scripts/reconcile-spmb-staff-clients.sh
-          jq empty infra/keycloak/clients/spmb-sq-staff.json
-          bash -n infra/keycloak/scripts/reconcile-kerja-clients.sh
-          jq empty infra/keycloak/clients/kerja-sq.json
-          bash -n infra/keycloak/scripts/reconcile-sekretariat-clients.sh
-          jq empty infra/keycloak/clients/sekretariat-sq.json
-
-      - name: Karir stylesheet name follows its content
-        # Cloudflare and browsers keep theme CSS for 30 days, so a changed file needs a new name.
-        run: |
-          css=$(sed -n 's/^styles=.* css\/\(karir-login-[0-9a-f]\{12\}[.]css\)$/\1/p' infra/keycloak/themes/sq-karir/login/theme.properties)
-          test -n "$css"
-          grep -Fq "css/$css" infra/keycloak/themes/sq-keluarga/login/theme.properties
-          file="infra/keycloak/themes/sq-karir/login/resources/css/$css"
-          test "$(git hash-object "$file" | cut -c1-12)" = "$(echo "$css" | sed 's/^karir-login-\(.*\)[.]css$/\1/')"
-          test "$(ls infra/keycloak/themes/sq-karir/login/resources/css | wc -l)" = 1
-
-      - name: Unit and integration tests
-        working-directory: infra/keycloak/providers/karir-identity
-        run: mvn --batch-mode --no-transfer-progress verify -Pintegration

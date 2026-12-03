@@ -66,7 +66,6 @@ class MemoryStore implements HubAuthStore {
     replaceSessionTokenHash?: string | null;
     expiresAt: Date;
     context: HubRequestContext;
-    steppedUpAt?: Date | null;
   }) {
     let effectiveExpiresAt = input.expiresAt;
     if (input.replaceSessionTokenHash) {
@@ -88,7 +87,6 @@ class MemoryStore implements HubAuthStore {
       accountRefreshTokenCiphertext: input.accountRefreshTokenCiphertext,
       createdAt: new Date(),
       expiresAt: effectiveExpiresAt,
-      steppedUpAt: input.steppedUpAt ?? null,
     };
     this.session = { tokenHash: input.tokenHash, identity: input.identity, record };
     return record;
@@ -118,20 +116,12 @@ class FakeOidcProvider implements HubOidcProviderLike {
   completedWith: HubOidcAuthorizationTransaction | null = null;
   requestedAction: HubOidcAction | undefined;
   refreshInput: string | null = null;
-  /** What the realm answers with. Undefined is a realm that said nothing, which is not proof. */
-  acr: string | undefined;
-  authTime: number | undefined;
 
-  async createAuthorizationRequest(
-    action?: HubOidcAction,
-    stepUp?: { acr: string; maxAgeSeconds: number },
-  ) {
+  async createAuthorizationRequest(action?: HubOidcAction) {
     this.requestedAction = action;
     return {
       url: new URL("https://login.example.test/authorize"),
-      // As the real provider does: the requirement rides along in the transaction, because the
-      // callback has nothing to hold the answer against without it.
-      transaction: { ...this.transaction, ...(stepUp ? { stepUp } : {}) },
+      transaction: this.transaction,
     };
   }
 
@@ -150,8 +140,6 @@ class FakeOidcProvider implements HubOidcProviderLike {
         emailVerified: true,
       },
       refreshToken: "refresh-token-plaintext",
-      ...(this.acr === undefined ? {} : { acr: this.acr }),
-      ...(this.authTime === undefined ? {} : { authTime: this.authTime }),
     };
   }
 
@@ -182,7 +170,7 @@ class FakeWorkspaceSource implements HubWorkspaceApplicationSource {
   }
 }
 
-function service(platformAdministration = false, organ: "pembina" | "pengurus" | "pengawas" | null = null) {
+function service(platformAdministration = false) {
   const store = new MemoryStore();
   const provider = new FakeOidcProvider();
   const workspace = new FakeWorkspaceSource();
@@ -201,7 +189,6 @@ function service(platformAdministration = false, organ: "pembina" | "pengurus" |
     {
       canUseAdmin: async () => platformAdministration,
     },
-    { getEffective: async () => (organ ? { organ } : null) },
   );
   return { auth, store, provider, vault };
 }
@@ -489,34 +476,6 @@ describe("HubAuthService", () => {
     });
   });
 
-  it("offers the governance view and organ badge only with an effective organ membership (HUB-IMPL-021)", async () => {
-    for (const organ of [null, "pengurus"] as const) {
-      const { auth } = service(false, organ);
-      const begin = await auth.beginLogin();
-      const completed = await auth.completeLogin(
-        new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-        cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
-        context,
-      );
-      const workspace = await auth.getWorkspace(cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME));
-      // AC 1 / §5: members land on Ringkasan Yayasan; everyone else on Beranda.
-      expect(completed.returnPath).toBe(organ ? "/yayasan" : "/");
-      expect(workspace.capabilities.governanceView).toBe(organ !== null);
-      expect(workspace.user.organ).toBe(organ ?? undefined);
-    }
-  });
-
-  it("keeps the Akun SQ return path for members who start an account action", async () => {
-    const { auth } = service(false, "pembina");
-    const begin = await auth.beginLogin(undefined, "/account");
-    const completed = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
-      context,
-    );
-    expect(completed.returnPath).toBe("/account");
-  });
-
   it("returns a browser workspace without exposing delegated identity material", async () => {
     const { auth } = service(true);
     const begin = await auth.beginLogin();
@@ -538,7 +497,7 @@ describe("HubAuthService", () => {
           canonicalUrl: "https://hcis-staging.sabilulquran.or.id",
         },
       ],
-      capabilities: { platformAdministration: true, governanceView: false },
+      capabilities: { platformAdministration: true },
     });
     expect(JSON.stringify(workspace)).not.toContain("opaque-subject");
     expect(JSON.stringify(workspace)).not.toContain("refresh-token");
@@ -565,58 +524,5 @@ describe("HubAuthService", () => {
     expect(store.revokedHash).not.toBe(sessionToken);
     expect(result.clearCookie).toContain("Max-Age=0");
     expect(result.logoutUrl?.href).toBe("https://login.example.test/logout");
-  });
-});
-
-/**
- * ORGAN-IMPL-001 §4.2 / ADR-0012 D4. A step-up is only a step-up if the realm answered with the
- * level that was asked for, and answered it just now. Everything below the bar must leave no
- * session at all, because a session is what the decision routes read `stepped_up_at` from.
- */
-describe("ADR-0012 D4 step-up is verified, not trusted", () => {
-  const stepUp = { acr: "2", maxAgeSeconds: 900 };
-
-  async function stepUpLogin(provider: FakeOidcProvider, auth: ReturnType<typeof service>["auth"]) {
-    const started = await auth.beginLogin(undefined, "/", null, stepUp);
-    const transactionToken = cookieValue(started.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    return auth.completeLogin(
-      new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
-      transactionToken,
-      context,
-    );
-  }
-
-  it("admits a login that reached the level, and records when", async () => {
-    const { auth, store, provider } = service();
-    provider.acr = "2";
-    provider.authTime = Math.floor(Date.now() / 1000) - 5;
-    await stepUpLogin(provider, auth);
-    expect(provider.completedWith?.stepUp).toEqual(stepUp);
-    expect(store.session?.record.steppedUpAt).toBeInstanceOf(Date);
-  });
-
-  it.each([
-    ["a lower level", "1", 0],
-    ["no level at all", undefined, 0],
-    ["the right level but a stale authentication", "2", 1_000],
-  ])("refuses %s, and mints no session", async (_label, acr, ageSeconds) => {
-    const { auth, store, provider } = service();
-    provider.acr = acr;
-    provider.authTime = Math.floor(Date.now() / 1000) - (ageSeconds as number) - 5;
-    await expect(stepUpLogin(provider, auth)).rejects.toThrow(/OIDC_STEP_UP_FAILED|dua langkah/);
-    expect(store.session).toBeNull();
-  });
-
-  it("leaves an ordinary sign-in unstepped", async () => {
-    const { auth, store, provider } = service();
-    provider.acr = "1";
-    const started = await auth.beginLogin();
-    const transactionToken = cookieValue(started.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    await auth.completeLogin(
-      new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
-      transactionToken,
-      context,
-    );
-    expect(store.session?.record.steppedUpAt).toBeNull();
   });
 });

@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 
 import { filterApplications } from "@/application-filter";
 import { ApplicationCard } from "@/components/ApplicationCard";
-import { AppShell, type ShellPreviewMode } from "@/components/AppShell";
+import { GlobalHeader, type HeaderPreviewMode } from "@/components/GlobalHeader";
+import { MobileNavigation } from "@/components/MobileNavigation";
 import type { WorkspaceApplication, WorkspaceSnapshot } from "@/types";
 
 export type WorkspacePrimaryRoute = "home" | "apps";
@@ -11,7 +12,7 @@ export type WorkspacePrimaryRoute = "home" | "apps";
 interface WorkspaceShellProps {
   workspace: WorkspaceSnapshot;
   route?: WorkspacePrimaryRoute;
-  previewMode?: ShellPreviewMode;
+  previewMode?: HeaderPreviewMode;
   onLogout?: () => void | Promise<void>;
 }
 
@@ -28,24 +29,27 @@ export function WorkspaceShell({
   );
 
   return (
-    <AppShell
-      workspace={workspace}
-      space="workspace"
-      active={route}
-      onLogout={onLogout}
-      previewMode={previewMode}
-    >
-      {route === "home" ? (
-        <HomePage workspace={workspace} />
-      ) : (
-        <ApplicationsPage
-          applications={workspace.applications}
-          filteredApplications={filteredApplications}
-          query={query}
-          onQueryChange={setQuery}
-        />
-      )}
-    </AppShell>
+    <div className="min-h-screen bg-surface text-foreground">
+      <GlobalHeader workspace={workspace} onLogout={onLogout} previewMode={previewMode} />
+
+      <main className="mx-auto max-w-7xl px-4 pb-32 pt-7 sm:px-6 sm:pt-10 lg:px-8 lg:pb-12">
+        {route === "home" ? (
+          <HomePage workspace={workspace} />
+        ) : (
+          <ApplicationsPage
+            applications={workspace.applications}
+            filteredApplications={filteredApplications}
+            query={query}
+            onQueryChange={setQuery}
+          />
+        )}
+      </main>
+
+      <MobileNavigation
+        active={route}
+        platformAdministration={workspace.capabilities.platformAdministration}
+      />
+    </div>
   );
 }
 
@@ -66,17 +70,6 @@ function HomePage({ workspace }: { workspace: WorkspaceSnapshot }) {
           Pilih aplikasi yang tersedia untuk pekerjaan Anda.
         </p>
       </section>
-
-      {workspace.capabilities.organPortalUrl ? (
-        // ORGAN-IMPL-001 §1.3: members who are also staff reach the portal from Beranda.
-        <a
-          href={workspace.capabilities.organPortalUrl}
-          className="mt-6 flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-brand-primary/15 bg-brand-primary-pale/50 px-4 py-3 text-sm font-bold text-brand-primary-deep hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span>Portal Organ Yayasan<span className="block text-xs font-normal text-muted-foreground">Ringkasan dan keputusan untuk Organ Yayasan</span></span>
-          <span aria-hidden="true">→</span>
-        </a>
-      ) : null}
 
       <section className="mt-9" aria-labelledby="your-apps-heading">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -145,7 +138,7 @@ function ApplicationsPage({
                 value={query}
                 onChange={(event) => onQueryChange(event.target.value)}
                 placeholder="Cari berdasarkan nama atau deskripsi"
-                className="min-h-11 w-full rounded-xl border border-border bg-surface-raised py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-muted-foreground focus:border-brand-primary focus:ring-4 focus:ring-brand-primary/10"
+                className="min-h-11 w-full rounded-xl border border-border bg-white py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-muted-foreground focus:border-brand-primary focus:ring-4 focus:ring-brand-primary/10"
               />
             </span>
           </label>
@@ -206,7 +199,7 @@ function EmptyState({
 }) {
   const Icon = icon === "search" ? Search : Grid2X2;
   return (
-    <div className="rounded-2xl border border-dashed border-border bg-surface-raised px-5 py-9 text-center">
+    <div className="rounded-2xl border border-dashed border-border bg-white px-5 py-9 text-center">
       <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
         <Icon className="h-5 w-5" aria-hidden="true" />
       </span>

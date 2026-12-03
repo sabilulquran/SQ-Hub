@@ -1,13 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import type { HubOidcAction, HubOidcProviderLike, HubOidcStepUp } from "./oidc-provider.js";
+import type { HubOidcAction, HubOidcProviderLike } from "./oidc-provider.js";
 import type {
   HubAuthStore,
   HubRequestContext,
   HubSessionRecord,
 } from "./repository.js";
 import { HubTokenVault } from "./token-vault.js";
-import type { HubSessionClient } from "./repository.js";
 import type { HubWorkspaceApplicationSource } from "./workspace-repository.js";
 
 export const HUB_SESSION_COOKIE_NAME = "sq_hub_session";
@@ -17,8 +16,6 @@ export interface HubWorkspaceSnapshot {
   user: {
     displayName: string;
     initials: string;
-    /** HUB-IMPL-021: organ of an effective Organ Yayasan membership, for the account-menu badge. */
-    organ?: "pembina" | "pengurus" | "pengawas";
   };
   applications: Array<{
     key: string;
@@ -27,21 +24,7 @@ export interface HubWorkspaceSnapshot {
   }>;
   capabilities: {
     platformAdministration: boolean;
-    /** HUB-IMPL-021: the user has an effective Organ Yayasan membership. */
-    governanceView: boolean;
-    /** ORGAN-IMPL-001 §1.3: set for members while the portal is live; `/yayasan` redirects here. */
-    organPortalUrl?: string;
   };
-}
-
-/**
- * HUB-IMPL-005 Rev 2: the only thing logged about a refused OIDC callback. Callback routes stay
- * `logLevel: "silent"` so the authorization code never reaches a request log; this returns a
- * fixed code (`OIDC_TRANSACTION_MISSING`, `OIDC_TRANSACTION_EXPIRED`, ...), never a message,
- * state, code, token, or identity.
- */
-export function oidcCallbackRefusalCode(error: unknown): string {
-  return error instanceof HubAuthError ? error.code : "OIDC_CALLBACK_UNEXPECTED";
 }
 
 export class HubAuthError extends Error {
@@ -61,13 +44,12 @@ export interface HubAuthRuntime {
     action?: HubOidcAction,
     returnPath?: "/" | "/account",
     replaceSessionToken?: string | null,
-    stepUp?: HubOidcStepUp,
   ): Promise<{ authorizationUrl: URL; setCookie: string }>;
   completeLogin(
     callbackUrl: URL,
     transactionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" | "/yayasan" }>;
+  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" }>;
   getWorkspace(sessionToken: string | null): Promise<HubWorkspaceSnapshot>;
   getSession(sessionToken: string | null): Promise<HubSessionRecord>;
   getAccountAccess(sessionToken: string | null): Promise<{
@@ -85,17 +67,11 @@ export interface HubPlatformAdminCapabilitySource {
   canUseAdmin(session: HubSessionRecord): Promise<boolean>;
 }
 
-export interface HubGovernanceMembershipSource {
-  getEffective(identity: { issuer: string; subject: string }): Promise<{ organ: "pembina" | "pengurus" | "pengawas" } | null>;
-}
-
 export class HubAuthService implements HubAuthRuntime {
   private readonly idleSeconds: number;
   private readonly maxSeconds: number;
   private readonly transactionTtlMs: number;
   private readonly secureCookies: boolean;
-  private readonly sessionCookieName: string;
-  private readonly transactionCookieName: string;
 
   constructor(
     private readonly repository: HubAuthStore,
@@ -106,44 +82,22 @@ export class HubAuthService implements HubAuthRuntime {
       sessionMaxHours: number;
       transactionTtlMinutes: number;
       secureCookies: boolean;
-      /** KIRIM-IMPL-001 D-1: a second configuration uses its own host-only cookies. */
-      cookieNames?: { session: string; transaction: string };
-      /**
-       * ORGAN-IMPL-001 §1.2: the OIDC client this configuration signs in with. Sessions are written
-       * with it and read back only by it; `acceptLegacySessions` is for SQ Hub alone, whose rows
-       * predate the column.
-       */
-      sessionClientId?: string;
-      acceptLegacySessions?: boolean;
-      /** ORGAN-IMPL-001 §1.3: when set, organ members are pointed here instead of `/yayasan`. */
-      organPortalUrl?: string;
     },
     private readonly tokenVault: HubTokenVault,
     private readonly platformAdmin?: HubPlatformAdminCapabilitySource,
-    private readonly governanceMembership?: HubGovernanceMembershipSource,
   ) {
     this.idleSeconds = options.sessionIdleHours * 60 * 60;
     this.maxSeconds = options.sessionMaxHours * 60 * 60;
     this.transactionTtlMs = options.transactionTtlMinutes * 60 * 1000;
     this.secureCookies = options.secureCookies;
-    this.sessionCookieName = options.cookieNames?.session ?? HUB_SESSION_COOKIE_NAME;
-    this.transactionCookieName = options.cookieNames?.transaction ?? HUB_OIDC_TRANSACTION_COOKIE_NAME;
-    this.sessionClient = options.sessionClientId
-      ? { clientId: options.sessionClientId, acceptLegacy: options.acceptLegacySessions ?? false }
-      : undefined;
-    this.organPortalUrl = options.organPortalUrl;
   }
-
-  private readonly sessionClient: HubSessionClient | undefined;
-  private readonly organPortalUrl: string | undefined;
 
   async beginLogin(
     action?: HubOidcAction,
     returnPath: "/" | "/account" = "/",
     replaceSessionToken?: string | null,
-    stepUp?: HubOidcStepUp,
   ): Promise<{ authorizationUrl: URL; setCookie: string }> {
-    const request = await this.oidcProvider.createAuthorizationRequest(action, stepUp);
+    const request = await this.oidcProvider.createAuthorizationRequest(action);
     const transactionToken = generateOpaqueToken();
     const replacementSession = replaceSessionToken
       ? await this.getRequiredSession(replaceSessionToken)
@@ -167,7 +121,7 @@ export class HubAuthService implements HubAuthRuntime {
     return {
       authorizationUrl: request.url,
       setCookie: buildCookie(
-        this.transactionCookieName,
+        HUB_OIDC_TRANSACTION_COOKIE_NAME,
         transactionToken,
         Math.floor(this.transactionTtlMs / 1000),
         this.secureCookies,
@@ -179,7 +133,7 @@ export class HubAuthService implements HubAuthRuntime {
     callbackUrl: URL,
     transactionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" | "/yayasan" }> {
+  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" }> {
     if (!transactionToken) {
       throw new HubAuthError(400, "OIDC_TRANSACTION_MISSING", "Transaksi masuk tidak ditemukan.");
     }
@@ -223,28 +177,6 @@ export class HubAuthService implements HubAuthRuntime {
       }
     }
 
-    // ADR-0012 D4: a step-up is only a step-up if the realm actually answered with the level
-    // asked for. Keycloak may return a lower `acr` than requested, and a realm that ignores
-    // `max_age` would hand back an old `auth_time`. Both are refused here rather than trusted,
-    // and a missing claim is refused too: no proof is not proof.
-    const stepUp = stored.transaction.stepUp;
-    let steppedUpAt: Date | null = null;
-    if (stepUp) {
-      const authTime = completed.authTime;
-      const fresh = typeof authTime === "number"
-        && authTime * 1000 <= Date.now() + 60_000
-        && Date.now() - authTime * 1000 <= stepUp.maxAgeSeconds * 1000;
-      if (completed.acr !== stepUp.acr || !fresh) {
-        throw new HubAuthError(
-          400,
-          "OIDC_STEP_UP_FAILED",
-          "Verifikasi dua langkah belum terbukti. Coba lagi.",
-          stored.transaction.returnPath ?? "/",
-        );
-      }
-      steppedUpAt = new Date(authTime! * 1000);
-    }
-
     const sessionToken = generateOpaqueToken();
     const encryptedRefreshToken = completed.refreshToken
       ? this.tokenVault.seal(completed.refreshToken)
@@ -257,8 +189,6 @@ export class HubAuthService implements HubAuthRuntime {
       replaceSessionTokenHash: stored.transaction.replaceSessionTokenHash ?? null,
       expiresAt: new Date(Date.now() + this.maxSeconds * 1000),
       context,
-      clientId: this.sessionClient?.clientId ?? null,
-      steppedUpAt,
     });
     const sessionCookieMaxAge = Math.max(
       1,
@@ -269,15 +199,15 @@ export class HubAuthService implements HubAuthRuntime {
     );
 
     return {
-      returnPath: await this.landingPath(stored.transaction.returnPath ?? "/", completed.identity),
+      returnPath: stored.transaction.returnPath ?? "/",
       setCookies: [
         buildCookie(
-          this.sessionCookieName,
+          HUB_SESSION_COOKIE_NAME,
           sessionToken,
           sessionCookieMaxAge,
           this.secureCookies,
         ),
-        clearCookie(this.transactionCookieName, this.secureCookies),
+        clearCookie(HUB_OIDC_TRANSACTION_COOKIE_NAME, this.secureCookies),
       ],
     };
   }
@@ -291,15 +221,11 @@ export class HubAuthService implements HubAuthRuntime {
     const platformAdministration = this.platformAdmin
       ? await this.platformAdmin.canUseAdmin(session)
       : false;
-    const membership = this.governanceMembership
-      ? await this.governanceMembership.getEffective({ issuer: session.issuer, subject: session.subject })
-      : null;
 
     return {
       user: {
         displayName: session.displayName,
         initials: initialsFromDisplayName(session.displayName),
-        ...(membership ? { organ: membership.organ } : {}),
       },
       applications: applications.map((application) => ({
         key: application.applicationKey,
@@ -308,28 +234,8 @@ export class HubAuthService implements HubAuthRuntime {
       })),
       capabilities: {
         platformAdministration,
-        governanceView: Boolean(membership),
-        ...(membership && this.organPortalUrl ? { organPortalUrl: this.organPortalUrl } : {}),
       },
     };
-  }
-
-  /**
-   * HUB-IMPL-021 §5: after login every identity with an effective Organ Yayasan membership
-   * lands on Ringkasan Yayasan; everyone else lands on Beranda as before.
-   */
-  private async landingPath(
-    returnPath: "/" | "/account",
-    identity: { issuer: string; subject: string },
-  ): Promise<"/" | "/account" | "/yayasan"> {
-    // ORGAN-IMPL-001 §1.3: with the portal live, members land on Beranda and reach the portal by link.
-    if (returnPath !== "/" || !this.governanceMembership || this.organPortalUrl) return returnPath;
-    try {
-      const membership = await this.governanceMembership.getEffective({ issuer: identity.issuer, subject: identity.subject });
-      return membership ? "/yayasan" : "/";
-    } catch {
-      return "/";
-    }
   }
 
   getSession(sessionToken: string | null): Promise<HubSessionRecord> {
@@ -387,13 +293,13 @@ export class HubAuthService implements HubAuthRuntime {
     const logoutUrl = await this.oidcProvider.buildLogoutUrl().catch(() => null);
 
     return {
-      clearCookie: clearCookie(this.sessionCookieName, this.secureCookies),
+      clearCookie: clearCookie(HUB_SESSION_COOKIE_NAME, this.secureCookies),
       logoutUrl,
     };
   }
 
   clearTransactionCookie(): string {
-    return clearCookie(this.transactionCookieName, this.secureCookies);
+    return clearCookie(HUB_OIDC_TRANSACTION_COOKIE_NAME, this.secureCookies);
   }
 
   private async getRequiredSession(sessionToken: string | null): Promise<HubSessionRecord> {
@@ -403,7 +309,6 @@ export class HubAuthService implements HubAuthRuntime {
     const session = await this.repository.getSession(
       hashOpaqueToken(sessionToken),
       this.idleSeconds,
-      this.sessionClient,
     );
     if (!session) {
       throw new HubAuthError(401, "UNAUTHENTICATED", "Sesi SQ Hub sudah berakhir.");

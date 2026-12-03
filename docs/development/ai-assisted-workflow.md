@@ -1,5 +1,3 @@
-> **RETIRED / ARCHIVED — DO NOT DEPLOY — DO NOT RECREATE.** Staging references and staging commands in this document are historical evidence. The production VPS is production-only by owner decision of 2 October 2026. See the permanent-retirement runbook; historical staging instructions do not authorize deployment.
-
 # AI-Assisted Development Workflow
 
 **Status:** ACCEPTED
@@ -47,6 +45,7 @@ Agent tidak boleh redesign requirement saat diminta implementasi.
 - Business rule tidak boleh hanya hidup di UI.
 - Authorization harus ditegakkan server-side.
 - Jangan membuat fallback diam-diam yang menyembunyikan data/configuration error.
+- Gunakan synthetic data saja.
 
 ## Verification
 Environment-dependent claim seperti build/test/migration berhasil hanya boleh dibuat setelah benar-benar dijalankan di environment yang sesuai.

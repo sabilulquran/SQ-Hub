@@ -1,5 +1,3 @@
-> **RETIRED / ARCHIVED — DO NOT DEPLOY — DO NOT RECREATE.** Staging references and staging commands in this document are historical evidence. The production VPS is production-only by owner decision of 2 October 2026. See the permanent-retirement runbook; historical staging instructions do not authorize deployment.
-
 # Akun SQ Theme
 
 **Status:** ACCEPTED IMPLEMENTATION PROFILE  
@@ -10,7 +8,7 @@
 
 **Akun SQ** is the only user-facing name for the shared sign-in and account-security experience. Keycloak remains the identity engine. Existing technical identifiers such as realm key `sq-staff-staging`, issuer URLs, client IDs, service names, and network aliases remain stable because they are integration contracts rather than product copy.
 
-The authentication host must look like a focused account system. It must not present an HCIS application shell, the SQ Hub workspace, organizational value board, or generic Keycloak branding.
+The authentication host must look like a focused account system. It must not present an HCIS application shell, SQ Hub workspace, organizational value board, or generic Keycloak branding.
 
 ## Login theme
 
@@ -30,16 +28,9 @@ The accepted composition is:
 
 Only `footer.ftl` and the existing trusted-device `login-otp.ftl` are overridden. Shared `template.ftl`, login form, recovery form, and protocol behavior remain owned by the pinned Keycloak release.
 
-Required-action and status pages (authenticator setup, new password, profile, email verification, forgotten password, error, info, sign-out confirmation, expired page) keep their native templates and are styled by the same stylesheet: numbered setup steps on one indent, inline callouts in the design-system status colours (info, warning, success, danger), stacked primary and secondary actions, and a centred status layout with a status glyph for error, info and sign-out pages. Light and dark follow the device setting.
-
-`footer.ftl` also carries two small page-scoped scripts:
-
-- **Sign-out confirmation** (`logout-confirm`): the confirmation code lives only a few minutes. Keycloak 26.7.2 answers a stale code with "failedLogout" and, if the same form is sent again (for example after Back), with an internal server error (NPE in `LogoutEndpoint.logoutConfirmAction`). The page reloads itself when it is reached through Back/Forward or has been open for more than four minutes, so the user always submits a fresh code. Applications should still send `id_token_hint` on RP-initiated logout so this page is not needed at all.
-- **Info** (`info`): hides the body sentence when it only repeats the title.
-
 ## Native Akun SQ account
 
-HUB-IMPL-019 supersedes the Keycloak Account Console as the normal user-facing account destination. `hub.sabilulquran.or.id/account` is a native surface of the SQ Hub platform with Profil Saya, Keamanan, Login & perangkat, and Aplikasi Saya.
+HUB-IMPL-019 supersedes the Keycloak Account Console as the normal user-facing account destination. `hub.sabilulquran.or.id/account` is a native SQ Hub surface with Profil Saya, Keamanan, Login & perangkat, and Aplikasi Saya.
 
 Keycloak still owns credentials, MFA, recovery, brokering, and IdP sessions. Native Akun SQ may launch supported Keycloak Application Initiated Actions through an explicit server-side allowlist, while the user-facing required-action screens remain Akun SQ themed.
 
