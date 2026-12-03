@@ -1,20 +1,10 @@
-# SQ Suite design system — direction C
-
-**Terms (ADR-0014, 2026-11-16):** "SQ Core" was the earlier name for the ecosystem now called SQ Suite. This file keeps its name `sq-core-design-system-c.md`, and the mockup keeps its original title. Where this document lists "SQ Hub" beside HCIS and Aset SQ as a surface, it means the SQ Hub platform's own web pages (the landing page and launcher, Akun SQ, Admin SQ).
+# SQ Core design system — direction C
 
 **Status:** ACCEPTED by the Product Owner on 2026-10-16 for Akun SQ, SQ Hub, HCIS, and Aset SQ. This document records the visual decisions. Rollout happens per surface, starting with the Akun SQ login.
 
 **Source:** owner-reviewed mockup "SQ Core Design System Mockup" (private design canvas, 2026-10-16). It covers the foundation, components, login, and the desktop and mobile shell, each in light and dark.
 
-Mulai dari [cek antarmuka](#cek-antarmuka), lalu gunakan [shell aplikasi](sq-core-app-shell.md) dan [satu langkah per layar](sq-step-flow.md) untuk pola rinci.
-
-## Cek antarmuka
-
-1. **Rancang.** Di spesifikasi, catat pengguna, tugas utama, dan rute, termasuk detail, pengaturan, dialog, dan langkah formulir. Pakai pola SQ yang tersedia dan jelaskan bila perlu pola baru. Uji satu alur utuh di HP dan desktop sebelum mengulang polanya di halaman lain.
-2. **Bangun.** Beri tiap layar satu aksi utama yang mudah ditemukan. Gunakan teks, badge, dan ikon yang membantu tugas pengguna. Untuk menu yang bertumpuk atau terpotong di HP, pakai pemilih bagian yang menampilkan semua tujuan sesuai hak akses.
-3. **Uji sebelum merge.** Cocokkan inventaris aplikasi baru dengan router dan uji rute terdampak pada 320, sekitar 390, dan 1440 px memakai data sintetis. Coba aksi utama, tautan langsung, dan Kembali. Cek fokus keyboard, label, luapan, serta kondisi kosong, memuat, dan galat. Jika ada paginasi, tekan Berikutnya dan cek rentang serta isi tabel. Catat rute, ukuran layar, kondisi data, hasil, dan alasan pengecualian di PR. Lampirkan bukti browser.
-
-Diadaptasi dari [Unslop oleh Damir Sokolovsky](https://heydamir.design/unslop), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+**Shell:** header, sidebar, account menu, app launcher and space switcher are specified in [sq-core-app-shell.md](sq-core-app-shell.md).
 
 ## Decisions
 

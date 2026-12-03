@@ -13,15 +13,8 @@ final class KarirForms {
     static final String NO_PASSWORD = "karirNoPassword";
     static final String NIK_REGISTERED = "karirNikRegistered";
     static final String INVALID_NIK = "karirInvalidNik";
-    /** sq-keluarga sign-in and reset field: neither a WhatsApp number nor an email (nor a KK). */
-    static final String INVALID_IDENTIFIER = "keluargaInvalidIdentifier";
-    /** sq-keluarga reset: the number or email names several family accounts; the KK chooses one. */
-    static final String SHARED_CONTACT = "keluargaSharedContact";
-    /** sq-keluarga sign-in: two accounts of one number or email have the same kata sandi. */
-    static final String SHARED_CONTACT_SAME_PASSWORD = "keluargaSharedContactSamePassword";
     static final String NAME_REQUIRED = "karirNameRequired";
     static final String INVALID_WA = "karirInvalidWa";
-    static final String WA_SAME = "karirWaSame";
     static final String PASSWORD_REQUIRED = "karirPasswordRequired";
     static final String PASSWORD_MISMATCH = "karirPasswordMismatch";
     static final String CONSENT_REQUIRED = "karirConsentRequired";
@@ -33,7 +26,6 @@ final class KarirForms {
     static final String CODE_TOO_MANY_ATTEMPTS = "karirCodeTooManyAttempts";
     static final String CODE_RESEND_WAIT = "karirCodeResendWait";
     static final String CODE_SENT = "karirCodeSent";
-    static final String CODE_DRY_RUN = "karirCodeDryRun";
     static final String CODE_SENT_GENERIC = "karirCodeSentGeneric";
     static final String NO_CONTACT = "karirNoContact";
     static final String CHOOSE_CHANNEL = "karirChooseChannelRequired";
@@ -57,16 +49,6 @@ final class KarirForms {
     }
 
     /**
-     * Whether this submit needs Turnstile. Besides the per-IP rules of {@link AbuseGuard}, "Lupa kata sandi" always
-     * asks for it in a realm that takes a WhatsApp number or email, because any phone number can be typed there
-     * (ADR-0010 as amended 2026-11-06).
-     */
-    static boolean turnstileRequired(KarirRuntime runtime, AbuseGuard.NikForm form, String ip) {
-        return (form == AbuseGuard.NikForm.RESET && runtime.profile().contactLogin())
-                || runtime.abuseGuard().turnstileRequired(form, ip);
-    }
-
-    /**
      * Applies the per-IP rules for one submit of a NIK form. Returns the message key to show, or {@code null} when
      * the submit may continue.
      */
@@ -75,7 +57,7 @@ final class KarirForms {
         if (guard.isBlocked(ip)) {
             return IP_BLOCKED;
         }
-        boolean turnstileRequired = turnstileRequired(runtime, form, ip);
+        boolean turnstileRequired = guard.turnstileRequired(form, ip);
         guard.recordAttempt(ip);
         if (turnstileRequired && !runtime.turnstile().verify(turnstileToken, ip)) {
             guard.turnstileFailed(ip);

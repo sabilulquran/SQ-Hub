@@ -1,22 +1,14 @@
-import { Activity, AlertTriangle, Ban, BookOpen, ListOrdered, LoaderCircle, LogOut, ShieldAlert, Smartphone } from "lucide-react";
+import { AlertTriangle, ListOrdered, LoaderCircle, LogOut, ShieldAlert, Smartphone } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { AppLauncher } from "@/components/AppLauncher";
 import { BrandLockup } from "@/components/BrandLockup";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import type { KirimRoute } from "@/kirim/routes";
-import type { WorkspaceApplication } from "@/types";
-
-/** Kirim SQ's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
-const KIRIM_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "kirim-sq", name: "Kirim SQ", canonicalUrl: "/" };
 
 
-const navItems: Array<{ key: Exclude<KirimRoute, "not-found" | "impor">; label: string; href: string; icon: typeof Smartphone }> = [
-  { key: "nomor", label: "Aplikasi", href: "/nomor", icon: Smartphone },
+const navItems: Array<{ key: Exclude<KirimRoute, "not-found">; label: string; href: string; icon: typeof Smartphone }> = [
+  { key: "nomor", label: "Nomor", href: "/nomor", icon: Smartphone },
   { key: "antrean", label: "Antrean", href: "/antrean", icon: ListOrdered },
-  { key: "jangan-hubungi", label: "Jangan hubungi", href: "/jangan-hubungi", icon: Ban },
-  { key: "aktivitas", label: "Aktivitas", href: "/aktivitas", icon: Activity },
-  { key: "dokumentasi-api", label: "Dokumentasi API", href: "/dokumentasi-api", icon: BookOpen },
 ];
 
 /**
@@ -26,16 +18,11 @@ const navItems: Array<{ key: Exclude<KirimRoute, "not-found" | "impor">; label: 
 export function KirimShell({
   active,
   displayName,
-  launcherApplications,
-  launcherPreviewOpen = false,
   onLogout,
   children,
 }: {
   active: KirimRoute;
   displayName?: string;
-  /** HUB-IMPL-022: the user's applications from SQ Hub; null or absent shows Kirim SQ only. */
-  launcherApplications?: WorkspaceApplication[] | null;
-  launcherPreviewOpen?: boolean;
   onLogout?: () => void | Promise<void>;
   children: ReactNode;
 }) {
@@ -51,12 +38,6 @@ export function KirimShell({
             <div className="hidden sm:block">
               <ThemeToggle />
             </div>
-            {/* sq-core-app-shell.md: Notifications → Launcher → Account. Kirim SQ has no notifications. */}
-            <AppLauncher
-              applications={launcherApplications ?? []}
-              current={launcherApplications?.find((application) => application.key === KIRIM_LAUNCHER_APPLICATION.key) ?? KIRIM_LAUNCHER_APPLICATION}
-              previewOpen={launcherPreviewOpen}
-            />
             {displayName ? <span className="hidden max-w-[12rem] truncate text-sm font-semibold text-muted-foreground md:inline">{displayName}</span> : null}
             {onLogout ? (
               <button
@@ -77,19 +58,18 @@ export function KirimShell({
         <nav aria-label="Navigasi Kirim SQ" className="mx-auto flex w-full max-w-6xl gap-1 px-4 pb-2 sm:px-6 lg:px-8">
           {navItems.map((item) => {
             const Icon = item.icon;
-            // Impor riwayat is opened from a number's card, so Aplikasi stays highlighted.
-            const current = item.key === active || (item.key === "nomor" && active === "impor");
+            const current = item.key === active;
             return (
               <a
                 key={item.key}
                 href={item.href}
                 aria-current={current ? "page" : undefined}
                 className={[
-                  "inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-1.5 text-center text-xs leading-tight sm:flex-none sm:gap-2 sm:px-3 sm:text-sm",
+                  "inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm sm:flex-none",
                   current ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted",
                 ].join(" ")}
               >
-                <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
+                <Icon className="h-4 w-4" aria-hidden="true" />
                 {item.label}
               </a>
             );
@@ -143,7 +123,6 @@ export function ReasonDialog({
   busy,
   error,
   reasonRequired = true,
-  confirmBlocked = false,
   onConfirm,
   onClose,
   children,
@@ -155,8 +134,6 @@ export function ReasonDialog({
   busy: boolean;
   error: string | null;
   reasonRequired?: boolean;
-  /** Keeps the confirm button disabled, e.g. until an acknowledgement in `children` is ticked. */
-  confirmBlocked?: boolean;
   onConfirm: (reason: string) => void;
   onClose: () => void;
   children?: ReactNode;
@@ -179,7 +156,7 @@ export function ReasonDialog({
           <button
             type="button"
             className={danger ? dangerButton : primaryButton}
-            disabled={busy || confirmBlocked || (reasonRequired && !reason.trim())}
+            disabled={busy || (reasonRequired && !reason.trim())}
             onClick={() => onConfirm(reason.trim())}
           >
             {confirmLabel}

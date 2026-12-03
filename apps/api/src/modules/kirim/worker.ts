@@ -3,16 +3,13 @@ import type { Pool } from "pg";
 import { columnAad, type KirimCrypto } from "./crypto.js";
 import { MAX_SEND_ATTEMPTS, rateAllows, retryDelayMs, sendGapMs, windowDecision } from "./policy.js";
 import type { KirimLog } from "./providers/log.js";
-import { quotedFor } from "./message-refs.js";
-import type { DeviceRef, KirimProvider, MediaFile, ProviderName, Recipient, SendOptions, SendResult } from "./providers/types.js";
+import type { DeviceRef, KirimProvider, ProviderName, SendResult } from "./providers/types.js";
 import {
   conversationContact,
   dbNow,
-  groupJid,
   setDeviceStatus,
   transitionOutbox,
   withTransaction,
-  type Queryable,
 } from "./repository.js";
 import type { KirimService } from "./service.js";
 
@@ -23,16 +20,12 @@ const MAX_CANDIDATES_PER_DEVICE = 20;
 interface ClaimedRow {
   outboxId: string;
   messageId: string;
-  conversationId: string | null;
-  groupId: string | null;
-  jenis: "notifikasi" | "kode" | "percakapan";
+  conversationId: string;
+  jenis: "notifikasi" | "kode";
   tipe: string;
   bodyEnc: string | null;
   mediaId: string | null;
   attempts: number;
-  /** KIRIM-IMPL-004 §5: reply with a quote, and the "Diteruskan" label. */
-  quotedMessageId: string | null;
-  forwarded: boolean;
 }
 
 /**
@@ -67,7 +60,7 @@ export class KirimSendWorker {
       if ((this.nextSendAt.get(device.id) ?? 0) > this.now()) continue;
       const recent = await this.pool.query<{ count: string }>(
         `SELECT count(*) AS count FROM kirim_messages
-         WHERE device_id = $1 AND arah = 'keluar' AND asal IN ('otomatis', 'petugas') AND provider_at > now() - interval '60 seconds'`,
+         WHERE device_id = $1 AND arah = 'keluar' AND asal = 'otomatis' AND provider_at > now() - interval '60 seconds'`,
         [device.id],
       );
       if (!rateAllows(Number(recent.rows[0]?.count ?? 0), device.ratePerMenit)) continue;
@@ -100,32 +93,23 @@ export class KirimSendWorker {
 
   /**
    * Claims the next due row for one number by priority then age. `notifikasi` outside the WIB
-   * send window is moved to the next window start, or fails as expired if that comes too late,
-   * unless it answers a message the person sent within the hour before (`replying`).
+   * send window is moved to the next window start, or fails as expired if that comes too late.
    */
   private async claim(device: { id: string; mulai: string; selesai: string }): Promise<ClaimedRow | null> {
     return withTransaction(this.pool, async (client) => {
       const now = await dbNow(client);
-      const candidates = await client.query<ClaimedRow & { expiresAt: Date; replying: boolean }>(
-        `SELECT o.id AS "outboxId", o.message_id AS "messageId", m.conversation_id AS "conversationId", m.group_id AS "groupId", o.jenis, m.tipe,
-                m.body_enc AS "bodyEnc", m.media_id AS "mediaId", o.attempts, o.expires_at AS "expiresAt",
-                m.quoted_message_id AS "quotedMessageId", m.forwarded,
-                (o.jenis = 'notifikasi' AND m.conversation_id IS NOT NULL AND EXISTS (
-                  SELECT 1 FROM kirim_messages i
-                  WHERE i.conversation_id = m.conversation_id AND i.arah = 'masuk' AND NOT i.diimpor
-                    AND i.created_at BETWEEN o.created_at - interval '1 hour' AND o.created_at + interval '1 minute'
-                )) AS replying
+      const candidates = await client.query<ClaimedRow & { expiresAt: Date }>(
+        `SELECT o.id AS "outboxId", o.message_id AS "messageId", m.conversation_id AS "conversationId", o.jenis, m.tipe,
+                m.body_enc AS "bodyEnc", m.media_id AS "mediaId", o.attempts, o.expires_at AS "expiresAt"
          FROM kirim_outbox o JOIN kirim_messages m ON m.id = o.message_id
          WHERE o.device_id = $1 AND o.status = 'antre' AND o.next_attempt_at <= now()
-         ORDER BY CASE o.prioritas WHEN 'kode' THEN 0 WHEN 'petugas' THEN 1 WHEN 'tinggi' THEN 2 ELSE 3 END, o.created_at
+         ORDER BY CASE o.prioritas WHEN 'kode' THEN 0 WHEN 'tinggi' THEN 1 ELSE 2 END, o.created_at
          LIMIT ${MAX_CANDIDATES_PER_DEVICE}
          FOR UPDATE OF o SKIP LOCKED`,
         [device.id],
       );
       for (const candidate of candidates.rows) {
-        const decision = windowDecision({
-          now, jenis: candidate.jenis, start: device.mulai, end: device.selesai, expiresAt: candidate.expiresAt, replying: candidate.replying,
-        });
+        const decision = windowDecision({ now, jenis: candidate.jenis, start: device.mulai, end: device.selesai, expiresAt: candidate.expiresAt });
         if (decision.action === "expire") {
           await transitionOutbox(client, this.crypto, { outboxId: candidate.outboxId, fromStatuses: ["antre"], status: "gagal", errorCode: "expired" });
           continue;
@@ -149,40 +133,27 @@ export class KirimSendWorker {
   }
 
   private async send(device: DeviceRef & { provider: ProviderName }, provider: KirimProvider, row: ClaimedRow): Promise<void> {
+    const contact = await conversationContact(this.pool, this.crypto, row.conversationId);
+    const phoneDigits = contact.startsWith("pn:+") ? contact.slice(4) : null;
     const body = row.bodyEnc ? this.crypto.open(row.bodyEnc, columnAad("kirim_messages", "body_enc", row.messageId)) : null;
     const idempotencyKey = `kirim:${row.outboxId}`;
-    let file: MediaFile | null = null;
-    if (row.mediaId) {
+    let result: SendResult;
+    if (!phoneDigits) {
+      result = { ok: false, kind: "rejected", code: "invalid_number" };
+    } else if (row.mediaId) {
       const media = await this.pool.query<{ mime: string; path: string | null }>("SELECT mime, path FROM kirim_media WHERE id = $1", [row.mediaId]);
       const stored = media.rows[0];
-      if (!stored?.path) {
-        await this.applyResult(device, provider.name, row, { ok: false, kind: "rejected", code: "media_invalid" });
-        return;
-      }
-      file = mediaFile(row.mediaId, stored.mime, () => this.service.readMediaFile(row.mediaId!, stored.path!));
-    }
-    const options: SendOptions = {};
-    if (row.quotedMessageId) {
-      const quoted = await quotedFor(this.pool, this.crypto, row.quotedMessageId);
-      if (quoted) options.quoted = quoted;
-      // Checked when the reply was accepted; only a message that lost its WhatsApp id since then ends up here.
-      else this.options.log?.({ event: "kirim.send.quote_dropped", device: device.kode }, "quoted message has no WhatsApp id; sent without the quote");
-    }
-    if (row.forwarded) options.forwarded = true;
-    let result: SendResult;
-    if (row.groupId) {
-      const jid = await groupJid(this.pool, this.crypto, row.groupId);
-      // Tag @anggota (KIRIM-IMPL-004 §9.8): "@<number>" in the text of a member of this group becomes a WhatsApp mention.
-      const mentions = await groupMentions(this.pool, this.crypto, row.groupId, body);
-      if (mentions.length) options.mentions = mentions;
-      result = await provider.sendGroup(device, jid, file ? { file, caption: body } : { text: body ?? "" }, idempotencyKey, options);
+      result = stored?.path
+        ? await provider.sendDocument(
+            device,
+            { phoneDigits },
+            { mediaId: row.mediaId, mime: stored.mime, filename: `${row.mediaId}.pdf`, data: () => this.service.readMediaFile(row.mediaId!, stored.path!) },
+            body,
+            idempotencyKey,
+          )
+        : { ok: false, kind: "rejected", code: "media_invalid" };
     } else {
-      const to = recipientFromContact(await conversationContact(this.pool, this.crypto, row.conversationId!));
-      result = !to
-        ? { ok: false, kind: "rejected", code: "invalid_number" }
-        : file
-          ? await provider.sendDocument(device, to, file, body, idempotencyKey, options)
-          : await provider.sendText(device, to, body ?? "", idempotencyKey, options);
+      result = await provider.sendText(device, { phoneDigits }, body ?? "", idempotencyKey);
     }
     await this.applyResult(device, provider.name, row, result);
   }
@@ -235,37 +206,4 @@ export class KirimSendWorker {
   private now(): number {
     return this.options.clock?.() ?? Date.now();
   }
-}
-
-/** `pn:+62…` sends to the number; `lid:<jid>` sends to the JID (KIRIM-IMPL-002 §5.1). */
-export function recipientFromContact(contact: string): Recipient | null {
-  if (contact.startsWith("pn:+")) return { phoneDigits: contact.slice(4) };
-  if (contact.startsWith("lid:")) return { jid: contact.slice(4) };
-  return null;
-}
-
-const EXTENSION_BY_MIME: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-
-export function mediaFile(mediaId: string, mime: string, data: () => Promise<Buffer>): MediaFile {
-  // A WebP goes to the engine as a sticker (JalurPesan sends it as a WhatsApp sticker, never with a caption).
-  const kind = mime === "image/webp" ? "sticker" : mime.startsWith("image/") ? "image" : "document";
-  return { mediaId, mime, filename: `${mediaId}.${EXTENSION_BY_MIME[mime] ?? "bin"}`, kind, data };
-}
-
-/**
- * §9.8: the members of `groupId` named as "@<digits>" in `body`, as JIDs to mention (at most 50). A number that is not a
- * member stays plain text, as WhatsApp would show it; a LID member is matched by its LID digits.
- */
-export async function groupMentions(pool: Queryable, crypto: KirimCrypto, groupId: string, body: string | null): Promise<string[]> {
-  if (!body || !body.includes("@")) return [];
-  const tokens = [...new Set([...body.matchAll(/@(\d{8,15})(?!\d)/g)].map((m) => m[1]!))].slice(0, 50);
-  if (!tokens.length) return [];
-  const candidates = tokens.flatMap((d) => [{ jid: `${d}@s.whatsapp.net`, hmac: crypto.lookup(`pn:+${d}`) }, { jid: `${d}@lid`, hmac: crypto.lookup(`lid:${d}@lid`) }]);
-  const found = await pool.query<{ memberHmac: string; altHmac: string | null }>(
-    `SELECT member_hmac AS "memberHmac", member_alt_hmac AS "altHmac" FROM kirim_group_members
-      WHERE group_id = $1 AND (member_hmac = ANY($2::text[]) OR member_alt_hmac = ANY($2::text[]))`,
-    [groupId, candidates.map((c) => c.hmac)],
-  );
-  const present = new Set(found.rows.flatMap((r) => [r.memberHmac, r.altHmac ?? ""]));
-  return candidates.filter((c) => present.has(c.hmac)).map((c) => c.jid);
 }

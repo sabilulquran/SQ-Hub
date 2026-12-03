@@ -17,8 +17,6 @@ export interface WorkspaceCapabilities {
   platformAdministration: boolean;
   /** HUB-IMPL-021: show Ringkasan Yayasan (effective Organ Yayasan membership). */
   governanceView?: boolean;
-  /** ORGAN-IMPL-001 §1.3: the Portal Organ Yayasan, for members while it is live. */
-  organPortalUrl?: string;
 }
 
 export interface WorkspaceSnapshot {
@@ -142,15 +140,6 @@ export interface AdminApplication {
   governanceSummaryPath?: string | null;
   governanceAudience?: string | null;
   governanceOrder?: number;
-  /** ORGAN-IMPL-001 §4.2: where the portal sends a decision, under an audience of its own. */
-  decisionPath?: string | null;
-  decisionAudience?: string | null;
-  /** ADR-0011 amendment 2026-11-16: `modul` (SQ Core module) or `luar` (application outside SQ Core); a label only. */
-  kind?: "modul" | "luar";
-  /** KIRIM-IMPL-003 K-2: the application gets a card in Kirim SQ and sends WhatsApp through it. */
-  whatsappCapable?: boolean;
-  /** Keycloak machine client (service account) the application calls SQ Hub with; required with WhatsApp. */
-  machineClientId?: string | null;
 }
 
 export interface AdminStaff {
@@ -294,16 +283,7 @@ export interface GovernanceSummary {
   metrics: GovernanceMetric[];
   charts?: GovernanceChart[];
   attention?: Array<{ label: string; count: number; href: string }>;
-  /** ORGAN-IMPL-001 §2 (v1.1): the viewer's own pending decisions. */
-  decisions?: GovernanceDecision[];
   detailUrl: string;
-}
-
-export interface GovernanceDecision {
-  label: string;
-  count: number;
-  oldestAgeDays: number;
-  href: string;
 }
 
 export type GovernanceCard =
@@ -314,85 +294,4 @@ export interface GovernanceSnapshot {
   membership: { organ: Organ; positionLabel?: string };
   cards: GovernanceCard[];
   generatedAt: string;
-}
-
-/** HUB-IMPL-023 H-1: one role as HCIS publishes it in its catalog; the Hub never keeps its own list. */
-export interface HcisRoleCatalogEntry {
-  roleId: string;
-  roleKey: string;
-  name: string;
-  description: string | null;
-  permissions: string[];
-  allowedScopes: string[];
-  mandateRequired: boolean;
-  /** HCIS ORG-013-2. Absent from older HCIS releases, which only grant to employee accounts. */
-  targetPrincipalTypes?: string[];
-  endDateRequired?: boolean;
-}
-
-/** HUB-IMPL-023 H-1b: one person's HCIS account and role assignments, with no identity data from HCIS. */
-export interface HcisAccountLookup {
-  staff: { subject: string; displayName: string; username: string };
-  account: {
-    accountId: string;
-    /** HCIS ORG-013-2: an organ account can hold only roles whose targetPrincipalTypes name it. */
-    principalType?: "EMPLOYEE" | "FOUNDATION_BOARD";
-    grantable: boolean;
-    notGrantableReason: "account_inactive" | "employee_inactive" | null;
-  };
-  assignments: {
-    pagination: { page: number; pageSize: number; total: number; pageCount: number };
-    items: Array<{
-      assignmentId: string;
-      roleId: string;
-      roleKey: string;
-      roleName: string;
-      scopeType: string;
-      organizationalUnitId: string | null;
-      organizationalUnitName: string | null;
-      startsOn: string | null;
-      endsOn: string | null;
-      createdAt: string;
-      revocableViaHub: boolean;
-    }>;
-  };
-}
-
-export interface PlatformAdministratorPerson {
-  subject: string;
-  displayName: string | null;
-  username: string | null;
-}
-
-export interface PlatformAdministratorOverview {
-  viewer: { subject: string };
-  administrators: Array<{
-    person: PlatformAdministratorPerson;
-    status: "active" | "revoked";
-    reason: string | null;
-    grantedAt: string | null;
-    revokedAt: string | null;
-  }>;
-  proposals: Array<{
-    id: string;
-    person: PlatformAdministratorPerson;
-    proposedBy: PlatformAdministratorPerson;
-    decidedBy: PlatformAdministratorPerson | null;
-    reason: string;
-    status: "pending" | "confirmed" | "cancelled" | "expired";
-    createdAt: string;
-    expiresAt: string;
-    decidedAt: string | null;
-  }>;
-}
-
-export interface PlatformAdministratorAuditEntry {
-  id: string;
-  action: string;
-  outcome: "succeeded" | "failed" | "noop";
-  occurredAt: string;
-  reason: string | null;
-  actor: PlatformAdministratorPerson | { ref: string };
-  target: PlatformAdministratorPerson | null;
-  proposedBy: PlatformAdministratorPerson | null;
 }

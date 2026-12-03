@@ -14,8 +14,6 @@
 
 ## Design-system impact
 
-For UI changes, note the patterns used and link browser evidence for affected routes using the [Design C checklist](https://github.com/sabilulquran/SQ-Hub/blob/main/docs/design/sq-core-design-system-c.md#cek-antarmuka).
-
 ## Verification evidence
 - [ ] typecheck (when available)
 - [ ] lint (when available)
@@ -31,6 +29,7 @@ For UI changes, note the patterns used and link browser evidence for affected ro
 - [ ] no cross-domain ownership violation
 - [ ] no secret/production personal data
 - [ ] no silent fallback hiding errors
+- [ ] UI follows existing design-system patterns
 
 ## Rollback / recovery
 

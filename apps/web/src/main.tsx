@@ -2,8 +2,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { AccountPage } from "@/AccountPage";
-import { claimOidcRetryStart, cookieRetryStorage } from "@/auth-retry";
-import { SignInHandOff } from "@/SignInHandOff";
 import { AdminCenterPage } from "@/AdminCenterPage";
 import { NotFoundPage, WorkspaceApp } from "@/WorkspaceApp";
 import { WorkspaceShell } from "@/WorkspaceShell";
@@ -19,14 +17,6 @@ import { GovernancePageView } from "@/governance/GovernancePage";
 import { kirimAntreanFixture, kirimNomorFixture } from "@/dev/kirimFixture";
 import { KirimApp, KirimAppView } from "@/kirim/KirimApp";
 import { isKirimHost, resolveKirimRoute } from "@/kirim/routes";
-import { KerjaApp } from "@/kerja/KerjaApp";
-import { isKerjaHost } from "@/kerja/routes";
-import { SekretariatApp } from "@/sekretariat/SekretariatApp";
-import { isSekretariatHost } from "@/sekretariat/routes";
-import { OrganApp } from "@/organ-portal/OrganApp";
-import { isOrganHost } from "@/organ-portal/routes";
-import { installKerjaPreview } from "@/dev/kerjaFixture";
-import { installOrganPreview } from "@/dev/organPortalFixture";
 import { resolveHubRoute } from "@/routes";
 import { initThemePreference } from "@/theme";
 import "@/styles.css";
@@ -60,28 +50,17 @@ const previewApplications = [
   },
 ];
 
-// HUB-IMPL-022 preview: `?launcher=unavailable` shows the Kirim SQ-only fallback.
-const kirimLauncherPreview =
-  params.get("launcher") === "unavailable"
-    ? null
-    : [
-        { key: "aset-sq", name: "Aset SQ", canonicalUrl: "https://aset.example" },
-        { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.example" },
-        { key: "kirim-sq", name: "Kirim SQ", canonicalUrl: "/kirim" },
-      ];
-
 function renderKirimPreview() {
   const state = params.get("state");
   const route = resolveKirimRoute(window.location.pathname.replace(/^\/kirim/, "") || "/");
-  if (state === "forbidden") return <KirimAppView state={{ status: "forbidden", code: "kirim_admin_required" }} route={route} launcherApplications={kirimLauncherPreview} />;
+  if (state === "forbidden") return <KirimAppView state={{ status: "forbidden", code: "kirim_admin_required" }} route={route} />;
   const pageState = state === "loading" ? { status: "loading" as const } : state === "error" ? { status: "error" as const } : null;
-  const nomor = pageState ?? (state === "empty" ? { ...kirimNomorFixture, list: { modules: [], devices: [], peringatan: { terputus: [], webhook_habis: 0 } } } as typeof kirimNomorFixture : kirimNomorFixture);
+  const nomor = pageState ?? (state === "empty" ? { ...kirimNomorFixture, list: { devices: [], peringatan: { terputus: [], webhook_habis: 0 } } } as typeof kirimNomorFixture : kirimNomorFixture);
   const antrean = pageState ?? (state === "empty" && kirimAntreanFixture.status === "ready" ? { ...kirimAntreanFixture, queue: { ...kirimAntreanFixture.queue, items: [] } } : kirimAntreanFixture);
   return (
     <KirimAppView
       state={{ status: "ready", context: { displayName: "Kepala HCM (pratinjau)" } }}
       route={route}
-      launcherApplications={kirimLauncherPreview}
       onLogout={() => undefined}
       preview={{ nomor, antrean }}
     />
@@ -125,23 +104,8 @@ function renderPreviewApp() {
   return <NotFoundPage />;
 }
 
-// Development preview of the Portal Organ with synthetic data: `?preview=organ` on any portal path.
-const organPreview = previewEnabled && params.get("preview") === "organ";
-if (organPreview) installOrganPreview();
-
-// Development preview of Kerja with in-memory data: `?preview=kerja` on any path Kerja knows.
-const kerjaPreview = previewEnabled && params.get("preview") === "kerja";
-if (kerjaPreview) installKerjaPreview();
-
-// HUB-IMPL-005 Rev 2: after `authError=oidc_failed`, start the Akun SQ sign-in once more before
-// any application renders its error. Decided here, outside React, so it happens exactly once.
-const retryStart = previewEnabled
-  ? null
-  : claimOidcRetryStart(window.location.pathname, window.location.search, cookieRetryStorage(), Date.now());
-if (retryStart) window.location.replace(retryStart);
-
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{retryStart ? <SignInHandOff /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
+  <StrictMode>{isKirimHost(window.location.hostname) ? <KirimApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
 );
 
 if (previewEnabled) {

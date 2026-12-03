@@ -1,6 +1,6 @@
 # HUB-IMPL-021 — Ringkasan Yayasan
 
-**Status:** ACCEPTED by the Product Owner on 2026-10-17. §5 (the Ringkasan Yayasan page as the organs' landing) is superseded by ORGAN-IMPL-001 once `PORTAL_ORGAN_ENABLED` is on; §1–§4 are reused by it; §1 is amended (Application Access `organ` is revoked when any membership ends) and §3 is extended to v1.1 (`decisions`) by ORGAN-IMPL-001. Acceptance authorizes implementation under this contract. Production activation on Mi8VPS, including the Keycloak token-exchange setup, still needs review, CI, and explicit owner approval.
+**Status:** ACCEPTED by the Product Owner on 2026-10-17. Acceptance authorizes implementation under this contract. Production activation on Mi8VPS, including the Keycloak token-exchange setup, still needs review, CI, and explicit owner approval.
 **Product:** SQ Hub
 **Area:** Governance view / cross-application summaries
 **Date:** 2026-10-17
@@ -61,7 +61,7 @@ A membership is **effective** when `status = "active"`, `termStart <= today`, an
 - Every change requires a fresh session, a reason, and a same-origin request, and writes a platform audit event (actor, target identity, organ, term, reason, outcome), like Application Access changes in HUB-IMPL-009.
 - An administrator cannot grant or end their own membership.
 - Offboarding under HUB-IMPL-013 ends any effective membership as an additional step. (Amendment to HUB-IMPL-013, accepted with this spec on 2026-10-17.)
-- The membership detail (a pop-up over the member list, `?anggota=<id>`, per sq-core-app-shell.md "Detail views open as a pop-up") shows, read-only, which participating applications currently return a summary for that identity. This lets an operator see a missing domain role. It never changes domain roles.
+- The membership detail page shows, read-only, which participating applications currently return a summary for that identity. This lets an operator see a missing domain role. It never changes domain roles.
 - Organ does not change what Hub shows: Pembina, Pengurus, and Pengawas see the same page (Product Owner decision, 2026-10-17).
 
 ### Adding a member: two paths
@@ -98,7 +98,7 @@ The `applications` registry gains:
 
 | Field | Rule |
 | --- | --- |
-| `governance_summary_path` | Nullable. A path on the application's `canonical_url` origin, as the Hub API reaches it (for example HCIS `/governance/summary`, Aset SQ `/api/v1/governance/summary`). This can differ from the browser URL when a web proxy strips a prefix: HCIS is `/api/governance/summary` in the browser but `/governance/summary` for Hub (corrected 2026-10-18; see `docs/operations/HUB-IMPL-021-token-exchange.md`). Absolute URLs and other origins are rejected. |
+| `governance_summary_path` | Nullable. A path on the application's `canonical_url` origin, for example `/api/governance/summary`. Absolute URLs and other origins are rejected. |
 | `governance_audience` | Nullable. The Keycloak client ID used as the token-exchange audience. Required when the path is set. |
 | `governance_order` | Integer for card order. Ties are sorted by name. |
 

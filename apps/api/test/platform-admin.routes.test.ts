@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
-import { MachineClientInUseError } from "../src/modules/application-access/repository.js";
-import type { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { HubAuthError, type HubAuthRuntime } from "../src/modules/hub-auth/service.js";
 import type { IdentityDirectory } from "../src/modules/identity-directory/client.js";
 import { PlatformAdminAuthorizationError } from "../src/modules/platform-admin/service.js";
@@ -67,7 +65,6 @@ function fakeDirectory(): IdentityDirectory {
 function makeApp(input: {
   hubAuth?: HubAuthRuntime;
   authorize?: () => Promise<void>;
-  upsertApplication?: ApplicationAccessService["upsertApplication"];
 }) {
   const applications = [
     {
@@ -96,23 +93,13 @@ function makeApp(input: {
     },
     adminApplicationRegistry: {
       listApplications: async () => applications,
-      upsertApplication:
-        input.upsertApplication ??
-        (async (payload) => ({
-          id: "app-created",
-          applicationKey: payload.applicationKey,
-          name: payload.name,
-          canonicalUrl: payload.canonicalUrl,
-          status: payload.status,
-          governanceSummaryPath: null,
-          governanceAudience: null,
-          governanceOrder: 0,
-          decisionPath: null,
-          decisionAudience: null,
-          kind: payload.kind ?? "modul",
-          whatsappCapable: payload.whatsapp?.capable ?? false,
-          machineClientId: payload.whatsapp?.machineClientId ?? null,
-        })),
+      upsertApplication: async (payload) => ({
+        id: "app-created",
+        applicationKey: payload.applicationKey,
+        name: payload.name,
+        canonicalUrl: payload.canonicalUrl,
+        status: payload.status,
+      }),
     },
     adminApplicationAccess: {
       listApplications: async () => applications,
@@ -216,12 +203,7 @@ describe("SQ Admin Center routes", () => {
     expect(context.json()).toEqual({
       authorized: true,
       displayName: "Synthetic Platform Admin",
-      capabilities: {
-        platformAdministration: true,
-        applicationAccessAdministration: true,
-        hcisRoleAdministration: false,
-        platformAdministrators: false,
-      },
+      capabilities: { platformAdministration: true, applicationAccessAdministration: true },
     });
     expect(context.body).not.toContain("opaque-platform-admin");
 
@@ -236,11 +218,6 @@ describe("SQ Admin Center routes", () => {
           governanceSummaryPath: null,
           governanceAudience: null,
           governanceOrder: 0,
-          decisionPath: null,
-          decisionAudience: null,
-          kind: "modul",
-          whatsappCapable: false,
-          machineClientId: null,
         },
       ],
     });
@@ -357,159 +334,5 @@ describe("SQ Admin Center routes", () => {
     expect(response.body).not.toContain("opaque-staff-subject");
     expect(response.body).not.toContain("targetRef");
     expect(response.json().audit[0].payload).toEqual({ applicationKey: "hcis", reason: "UAT" });
-  });
-});
-
-// ADR-0011 amendment 2026-11-16: an application outside SQ Core is registered from the GUI with its
-// kind, the WhatsApp switch and the Keycloak machine client it sends with (KIRIM-IMPL-003 K-2).
-describe("Registry: aplikasi luar and WhatsApp lewat Kirim", () => {
-  it("passes kind and the WhatsApp registration to the registry and echoes them back", async () => {
-    const calls: Array<Parameters<ApplicationAccessService["upsertApplication"]>[0]> = [];
-    const app = makeApp({
-      upsertApplication: async (payload) => {
-        calls.push(payload);
-        return {
-          id: "app-samijaya",
-          applicationKey: payload.applicationKey,
-          name: payload.name,
-          canonicalUrl: payload.canonicalUrl,
-          status: payload.status,
-          governanceSummaryPath: null,
-          governanceAudience: null,
-          governanceOrder: 0,
-          decisionPath: null,
-          decisionAudience: null,
-          kind: payload.kind ?? "modul",
-          whatsappCapable: payload.whatsapp?.capable ?? false,
-          machineClientId: payload.whatsapp?.machineClientId ?? null,
-        };
-      },
-    });
-    const response = await app.inject({
-      method: "PUT",
-      url: "/admin/applications/samijaya",
-      headers: mutationHeaders,
-      payload: {
-        name: "Samijaya",
-        canonicalUrl: "https://samijaya.example.test",
-        status: "active",
-        kind: "modul",
-        whatsappCapable: true,
-        machineClientId: "samijaya",
-      },
-    });
-    await app.close();
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().application).toMatchObject({ key: "samijaya", kind: "modul", whatsappCapable: true, machineClientId: "samijaya" });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ kind: "modul", whatsapp: { capable: true, machineClientId: "samijaya" } });
-    expect(calls[0]?.actor.kind).toBe("human");
-  });
-
-  it("keeps the stored WhatsApp registration when the body leaves both fields out", async () => {
-    const calls: Array<Parameters<ApplicationAccessService["upsertApplication"]>[0]> = [];
-    const app = makeApp({
-      upsertApplication: async (payload) => {
-        calls.push(payload);
-        return {
-          id: "app-hcis", applicationKey: payload.applicationKey, name: payload.name, canonicalUrl: payload.canonicalUrl, status: payload.status,
-          governanceSummaryPath: null, governanceAudience: null, governanceOrder: 0, kind: "modul", whatsappCapable: true, machineClientId: "hcis-api",
-        };
-      },
-    });
-    const response = await app.inject({
-      method: "PUT",
-      url: "/admin/applications/hcis",
-      headers: mutationHeaders,
-      payload: { name: "HCIS", canonicalUrl: "https://hcis-staging.example.test", status: "active" },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(calls[0]).not.toHaveProperty("whatsapp");
-    expect(calls[0]).not.toHaveProperty("kind");
-
-    // A client id alone never switches WhatsApp off: the switch travels with it.
-    const alone = await app.inject({
-      method: "PUT",
-      url: "/admin/applications/hcis",
-      headers: mutationHeaders,
-      payload: { name: "HCIS", canonicalUrl: "https://hcis-staging.example.test", status: "active", machineClientId: "hcis-api-2" },
-    });
-    expect(alone.statusCode).toBe(200);
-    expect(calls[1]).not.toHaveProperty("whatsapp");
-    await app.close();
-  });
-
-  // ORGAN-IMPL-001 §4.2: the decision contract is its own group. Sending it must not clear the
-  // summary registration, and sending the summary must not clear it.
-  it("passes the decision contract on its own, without touching the governance registration", async () => {
-    const calls: Array<Parameters<ApplicationAccessService["upsertApplication"]>[0]> = [];
-    const app = makeApp({
-      upsertApplication: async (payload) => {
-        calls.push(payload);
-        return {
-          id: "app-hcis", applicationKey: payload.applicationKey, name: payload.name, canonicalUrl: payload.canonicalUrl, status: payload.status,
-          governanceSummaryPath: null, governanceAudience: null, governanceOrder: 0,
-          decisionPath: null, decisionAudience: null, kind: "modul", whatsappCapable: false, machineClientId: null,
-        };
-      },
-    });
-    const base = { name: "HCIS", canonicalUrl: "https://hcis-staging.example.test", status: "active" };
-
-    const decisionOnly = await app.inject({
-      method: "PUT", url: "/admin/applications/hcis", headers: mutationHeaders,
-      payload: { ...base, decisionPath: "/governance/decisions", decisionAudience: "hcis-organ-decision" },
-    });
-    expect(decisionOnly.statusCode).toBe(200);
-    // It reaches the registry even though no governance field came with it, and it does not drag
-    // the governance group along, which would have cleared the stored summary registration.
-    expect(calls[0]?.decision).toEqual({ path: "/governance/decisions", audience: "hcis-organ-decision" });
-    expect(calls[0]).not.toHaveProperty("governance");
-
-    const summaryOnly = await app.inject({
-      method: "PUT", url: "/admin/applications/hcis", headers: mutationHeaders,
-      payload: { ...base, governanceSummaryPath: "/governance/summary", governanceAudience: "hcis", governanceOrder: 1 },
-    });
-    expect(summaryOnly.statusCode).toBe(200);
-    expect(calls[1]).not.toHaveProperty("decision");
-    await app.close();
-  });
-
-  it("refuses WhatsApp without a machine client, a malformed client id, and an unknown kind", async () => {
-    const app = makeApp({});
-    const base = { name: "Samijaya", canonicalUrl: "https://samijaya.example.test", status: "active" };
-    for (const extra of [
-      { whatsappCapable: true },
-      { whatsappCapable: true, machineClientId: "" },
-      { whatsappCapable: true, machineClientId: "sami jaya" },
-      { machineClientId: "a".repeat(256) },
-      { kind: "eksternal" },
-      // ADR-0011 amendment 2026-11-17: an outside application uses a Kirim API key, never the switch.
-      { kind: "luar", whatsappCapable: true, machineClientId: "samijaya" },
-    ]) {
-      const response = await app.inject({ method: "PUT", url: "/admin/applications/samijaya", headers: mutationHeaders, payload: { ...base, ...extra } });
-      expect(response.statusCode, JSON.stringify(extra)).toBe(400);
-      expect(response.json()).toEqual({ error: "INVALID_REQUEST" });
-    }
-    await app.close();
-  });
-
-  it("answers 409 MACHINE_CLIENT_IN_USE when the client id belongs to another application", async () => {
-    const app = makeApp({
-      upsertApplication: async () => {
-        throw new MachineClientInUseError("hcis-api");
-      },
-    });
-    const response = await app.inject({
-      method: "PUT",
-      url: "/admin/applications/samijaya",
-      headers: mutationHeaders,
-      payload: { name: "Samijaya", canonicalUrl: "https://samijaya.example.test", status: "active", whatsappCapable: true, machineClientId: "hcis-api" },
-    });
-    await app.close();
-
-    expect(response.statusCode).toBe(409);
-    expect(response.json()).toEqual({ error: "MACHINE_CLIENT_IN_USE" });
   });
 });
