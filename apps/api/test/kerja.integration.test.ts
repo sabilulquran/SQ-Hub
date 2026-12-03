@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import Fastify, { type FastifyInstance } from "fastify";
 import pg from "pg";
@@ -353,6 +354,31 @@ describe("KERJA-IMPL-001 cards (§6)", () => {
     expect((await call(KEPALA_SMP, "PATCH", `/kolom/${done}`, { kategori: "akan" })).body.error).toBe("kolom_selesai_terakhir");
     // A new card cannot be created in a closing column.
     expect((await call(KEPALA_SMP, "POST", `/kolom/${done}/kartu`, { judul: "x" })).body.error).toBe("kolom_selesai");
+  });
+
+  it("§4.3 migration backfill maps menandai_selesai and the default middle column to the right kategori", async () => {
+    const seed = await seedRooms();
+    // Three columns in the pre-0030 state: kategori still at its 'akan' default, menandai_selesai
+    // and nama set to the three cases the backfill must distinguish.
+    const cases = [
+      { nama: "Kelar", menandai: true, expect: "selesai" },
+      { nama: "Sedang dikerjakan", menandai: false, expect: "dikerjakan" },
+      { nama: "Catatan lepas", menandai: false, expect: "akan" },
+    ];
+    const ids = cases.map(() => randomUUID());
+    for (const [index, c] of cases.entries()) {
+      await pool.query(
+        "INSERT INTO kerja_kolom (id, papan_id, nama, urutan, kategori, menandai_selesai, kategori_ditinjau) VALUES ($1, $2, $3, $4, 'akan', $5, false)",
+        [ids[index], seed.smpBoard.id, c.nama, 10 + index, c.menandai],
+      );
+    }
+    // Re-run the real migration file (it is written idempotently) so the test breaks if its mapping changes.
+    const sql = await readFile(fileURLToPath(new URL("../migrations/0030_kerja_kolom_kategori.sql", import.meta.url)), "utf8");
+    await pool.query(sql);
+    for (const [index, c] of cases.entries()) {
+      const row = (await pool.query<{ kategori: string }>("SELECT kategori FROM kerja_kolom WHERE id = $1", [ids[index]])).rows[0]!;
+      expect(row.kategori).toBe(c.expect);
+    }
   });
 
   it("§4.3 review bar: a board with an unreviewed column reports it, and marking clears it", async () => {
