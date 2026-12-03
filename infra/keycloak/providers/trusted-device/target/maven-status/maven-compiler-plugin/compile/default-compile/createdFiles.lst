@@ -1,0 +1,7 @@
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceOtpAuthenticator.class
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceManager$Issue.class
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceDecision.class
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceManager$Validation.class
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceManager$Reason.class
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceManager.class
+org\sabilulquran\keycloak\trusteddevice\TrustedDeviceOtpAuthenticatorFactory.class
