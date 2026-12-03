@@ -97,6 +97,24 @@ Nomor yang dijawab **401** (`logged_out`) lain soal: WhatsApp benar-benar memutu
 
 ---
 
+## 4c. Kalau ada lampiran masuk yang tidak muncul
+
+Pesannya sampai tapi fotonya tidak ada. Lihat sebabnya:
+
+```
+grep media_download.failed /srv/sq-hub/logs/kirim-wa.log | tail -5
+```
+
+Sejak 2026-12-03 barisnya memuat `reason` (kalimat errornya), `status` (kalau host media yang menolak), `mediaType`, `attempt`, dan `retrying`. Berkas diambil dua kali sebelum menyerah.
+
+- `errorType: MediaTooLargeError` — berkasnya memang di atas batas. Bukan kerusakan; minta pengirim mengecilkan.
+- Ada `status` 4xx — host media WhatsApp yang menolak, biasanya berkas lama yang sudah dihapus dari server mereka.
+- `errorType: TypeError` dengan `reason` — ini kerusakan kode. Bawa kalimat `reason`-nya ke KIRIM-IMPL-005 §19.6.
+
+Lampiran yang gagal tidak bisa diambil ulang belakangan; pesannya tetap ada dengan jenisnya, hanya berkasnya kosong.
+
+---
+
 ## 5. Memindahkan sebuah nomor antar mesin
 
 Dilakukan satu nomor per langkah, tidak pernah dua sekaligus. Yang bisa dikerjakan dari halaman Kirim:

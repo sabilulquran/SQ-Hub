@@ -24,6 +24,67 @@ import type {
 export type WaLog = (entry: Record<string, unknown>, message: string) => void;
 
 /**
+ * KIRIM-IMPL-005 §19.6. How many times one inbound file is fetched before it is given up on. The
+ * download reaches WhatsApp's media host over the phone's own connection, and a fetch that comes
+ * back short or odd fails in the decrypt pipeline rather than as an HTTP error, so a second go is
+ * worth more here than the one attempt this used to make.
+ */
+export const MEDIA_DOWNLOAD_ATTEMPTS = 2;
+/**
+ * The wait between the two tries. The copy is awaited before the message reaches the event log, so
+ * every millisecond here is a millisecond this one message lands behind messages that arrived
+ * after it; a second is enough for a passing fault and small against that cursor's own ordering.
+ */
+export const MEDIA_DOWNLOAD_RETRY_MS = 1_000;
+
+/**
+ * An error's own words, which are what actually say what broke — with anything that could be a
+ * phone number, a chat id or a media link taken out first (§12). Without this the engine logs
+ * only `errorType`, and a `TypeError` with no message is not something anyone can act on.
+ */
+export function safeReason(error: unknown): string | undefined {
+  if (!(error instanceof Error) || typeof error.message !== "string" || error.message === "") return undefined;
+  return (
+    error.message
+      // Bounded before the scrubbing, not after: a megabyte-long message should not be scanned in
+      // full only to be thrown away. Four hundred leaves room for the placeholders to shorten it.
+      .slice(0, 400)
+      .replace(/https?:\/\/\S+/gi, "<url>")
+      // Long runs first. A hash usually contains a run of digits, so masking digits first would
+      // cut the hash into fragments too short for this rule and leave most of it in the log.
+      .replace(/[A-Za-z0-9+/=_-]{24,}/g, "<token>")
+      // Then anything shaped like a phone number, however it is written: a person's WhatsApp name
+      // is very often their own number with spaces, dots or brackets in it.
+      .replace(/[+(]?\d[\d\s().-]{5,}\d/g, "<digits>")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160)
+  );
+}
+
+/**
+ * Whether fetching the same file again could plausibly go differently. This worker's own refusals
+ * — a file over the limit, a type it will not keep — are decided from bytes it already has, so a
+ * second fetch would reach the same verdict and only cost the phone another download.
+ */
+function isWorthRefetching(error: unknown): boolean {
+  const name = error instanceof Error ? error.name : "";
+  // This worker's own verdicts on bytes it already holds, and a store that already cleaned up
+  // after itself: all three give the same answer next time.
+  if (name === "MediaTooLargeError" || name === "MediaTypeError" || name === "MediaNotStoredError") return false;
+  // WhatsApp's media host answering 4xx means the file is gone from their side, which is the
+  // ordinary fate of an old attachment. Asking twice only costs the phone another request.
+  const status = statusOf(error);
+  return status === undefined || status < 400 || status >= 500;
+}
+
+/** Boom carries WhatsApp's own status code; it separates "the host said no" from "our code broke". */
+function statusOf(error: unknown): number | undefined {
+  const status = (error as { output?: { statusCode?: unknown } } | null)?.output?.statusCode;
+  return typeof status === "number" ? status : undefined;
+}
+
+/**
  * KIRIM-IMPL-005 §3 and §5. The seam between the WhatsApp layer carried over from JalurPesan and
  * this worker's own store: everything the sockets hear becomes a row in the event log that Kirim
  * SQ pulls by cursor, in exactly the payload shapes `apps/api/src/modules/kirim/ingest.ts` reads.
@@ -285,22 +346,32 @@ export class WaEngine {
   // ----------------------------------------------------------------------------- media
 
   private async copyInboundMedia(deviceId: string, message: { mediaType: string; mimeType: string; originalFilename: string | null; download: () => Promise<Readable> }): Promise<StoredMediaRecord | null> {
-    try {
-      const stream = await message.download();
-      return await this.stores.media.storeStream({
-        kode: deviceId,
-        source: "inbound",
-        mediaType: message.mediaType as StoredMediaRecord["mediaType"],
-        mimeType: message.mimeType,
-        originalFilename: message.originalFilename,
-        stream,
-        maxBytes: INBOUND_MEDIA_MAX_BYTES,
-      });
-    } catch (error) {
-      // The message is still delivered without its file; Kirim SQ records it as not copied.
-      this.failed("media_download", deviceId, error);
-      return null;
+    // At least one pass whatever the constant says: a file dropped with no log line at all is the
+    // exact silence this is here to end.
+    const attempts = Math.max(1, MEDIA_DOWNLOAD_ATTEMPTS);
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const stream = await message.download();
+        return await this.stores.media.storeStream({
+          kode: deviceId,
+          source: "inbound",
+          mediaType: message.mediaType as StoredMediaRecord["mediaType"],
+          mimeType: message.mimeType,
+          originalFilename: message.originalFilename,
+          stream,
+          maxBytes: INBOUND_MEDIA_MAX_BYTES,
+        });
+      } catch (error) {
+        // A file this worker has already refused on its own terms — too large, a type it will not
+        // keep — fails the same way every time, so it is reported once and not fetched again.
+        const retry = attempt < attempts && isWorthRefetching(error);
+        this.failed("media_download", deviceId, error, { mediaType: message.mediaType, attempt, retrying: retry });
+        // The message is still delivered without its file; Kirim SQ records it as not copied.
+        if (!retry) return null;
+        await new Promise((done) => setTimeout(done, MEDIA_DOWNLOAD_RETRY_MS));
+      }
     }
+    return null;
   }
 
   // ----------------------------------------------------------------------------- lifecycle
@@ -370,9 +441,18 @@ export class WaEngine {
     return this.stores.phoneState.mayResyncQuickReplies(deviceId, QUICK_REPLY_RESYNC_INTERVAL_MS);
   }
 
-  private failed(stage: string, deviceId: string | null, error: unknown): void {
+  private failed(stage: string, deviceId: string | null, error: unknown, extra: Record<string, unknown> = {}): void {
+    const reason = safeReason(error);
+    const status = statusOf(error);
     this.log(
-      { event: `kirim_wa.${stage}.failed`, ...(deviceId ? { device: deviceId } : {}), errorType: error instanceof Error ? error.name : "unknown" },
+      {
+        event: `kirim_wa.${stage}.failed`,
+        ...(deviceId ? { device: deviceId } : {}),
+        errorType: error instanceof Error ? error.name : "unknown",
+        ...(reason ? { reason } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...extra,
+      },
       "engine step failed",
     );
   }

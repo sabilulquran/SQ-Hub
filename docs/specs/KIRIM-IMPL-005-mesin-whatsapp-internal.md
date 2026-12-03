@@ -457,3 +457,23 @@ Karena itu 500 tidak lagi dipercaya sekali jalan:
 - `connect()` yang diminta dari luar — operator, penyapu, boot — mengembalikan hitungan 500 ke nol, supaya ia mendapat jatah empat penuh dan bukan sisa gelung yang sedang berjalan.
 
 Prinsipnya: nomor tidak boleh mati permanen tanpa ada yang pernah mencoba lagi. Paling buruk, satu jam pesan hilang; bukan sampai ada yang sadar.
+
+### 19.6 Berkas masuk yang gagal disalin (2026-12-03)
+
+Antara 19 dan 30 November 2026 ada **14 berkas masuk yang hilang**: pesannya tetap sampai, lampirannya tidak. Tiga belas di antaranya `TypeError`, satu `MediaTooLargeError` (penolakan yang benar). Dua belas terjadi di `hcis-2`, yaitu nomor HCIS yang sedang aktif waktu itu — jadi ini soal volume, bukan soal nomornya.
+
+Sebabnya **tidak bisa ditentukan**, dan itu sendiri masalahnya: `failed()` hanya mencatat `errorType`. `"TypeError"` tanpa kalimatnya tidak memberi tahu siapa pun apa yang rusak.
+
+Karena itu:
+
+- `kirim_wa.*.failed` sekarang membawa `reason` — kalimat error itu sendiri, setelah dibersihkan menurut §12. Urutannya penting: dipotong 400 karakter dulu (supaya pesan raksasa tidak disisir seluruhnya), lalu URL jadi `<url>`, lalu deret karakter id dua puluh empat atau lebih jadi `<token>`, **baru** sesuatu yang berbentuk nomor telepon jadi `<digits>`. Kalau `<digits>` jalan duluan, sebuah hash terpotong jadi serpihan yang terlalu pendek untuk aturan `<token>` dan sebagian besar isinya tetap tercatat. Bentuk nomor mencakup spasi, titik, tanda hubung dan kurung, karena nama WhatsApp seseorang sering kali nomornya sendiri. Angka pendek (panjang, indeks, status) dibiarkan karena justru itu isinya.
+- `reason` adalah pembersihan dengan daftar larangan, jadi teks bebas lolos apa adanya. Itu diterima karena pesan error library tidak memuat badan percakapan; yang terdekat dengan kebocoran — URL host media WhatsApp yang membawa parameter otorisasi — ditangani aturan `<url>`. Kalau suatu saat ada error yang menyalin isi pesan ke kalimatnya, aturan itu harus ditambah.
+- Kalau errornya Boom, `status` ikut dicatat. Itu yang memisahkan "host media menolak" dari "kode kita yang rusak".
+- Khusus media, `mediaType`, `attempt`, dan `retrying` ikut dicatat.
+- Satu berkas kini diambil **dua kali** (`MEDIA_DOWNLOAD_ATTEMPTS`), berjarak satu detik. Unduhan media lewat jalur ponsel bisa pulang pendek dan gagal di pipa dekripsi, bukan sebagai error HTTP, jadi percobaan kedua masuk akal. Jedanya sengaja pendek: penyalinan ditunggu sebelum pesannya masuk log peristiwa, jadi tiap milidetik di sini membuat pesan itu tertinggal di belakang pesan yang datang sesudahnya.
+- Yang **tidak** diulang: penolakan worker sendiri (terlalu besar, jenis yang tidak disimpan), kegagalan menyimpan (`MediaNotStoredError`), dan 4xx dari host media WhatsApp. Ketiganya menjawab sama pada percobaan kedua — lampiran lama yang sudah dihapus WhatsApp tidak akan muncul lagi hanya karena diminta dua kali.
+- **Berkas dan barisnya ditulis bersama atau tidak sama sekali** (`MediaStore.store`). Sebelumnya berkas ditulis lebih dulu, lalu barisnya di-INSERT; kalau INSERT gagal, berkasnya tertinggal selamanya, karena `expire` hanya menghapus berkas dari baris yang baru saja ia tandai. Sekarang kegagalan menghapus berkasnya dan melempar `MediaNotStoredError`.
+
+Yang tidak berubah: pesannya tetap tersimpan dengan `messageType` aslinya (`image`, `document`, …) dan `media: null`, jadi Kirim SQ tahu ada lampiran yang tidak tersalin.
+
+Sejak Baileys naik ke `7.0.0` (§19.4) belum ada kejadian lagi, tapi lalu lintasnya masih sedikit — itu belum bukti. Kejadian berikutnya akan menyebut sebabnya sendiri.
