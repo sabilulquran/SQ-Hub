@@ -58,6 +58,8 @@ export interface HubOidcIdentity {
 export interface HubOidcCompletion {
   identity: HubOidcIdentity;
   refreshToken: string | null;
+  /** Raw ID token, kept only so RP-initiated logout can send it as id_token_hint. */
+  idToken?: string | null;
 }
 
 export interface HubOidcProviderLike {
@@ -73,7 +75,7 @@ export interface HubOidcProviderLike {
     accessToken: string;
     refreshToken: string | null;
   }>;
-  buildLogoutUrl(): Promise<URL>;
+  buildLogoutUrl(idTokenHint?: string | null): Promise<URL>;
 }
 
 export class HubOidcProvider implements HubOidcProviderLike {
@@ -158,6 +160,7 @@ export class HubOidcProvider implements HubOidcProviderLike {
         typeof tokens.refresh_token === "string" && tokens.refresh_token
           ? tokens.refresh_token
           : null,
+      idToken: typeof tokens.id_token === "string" && tokens.id_token ? tokens.id_token : null,
     };
   }
 
@@ -180,10 +183,17 @@ export class HubOidcProvider implements HubOidcProviderLike {
     };
   }
 
-  async buildLogoutUrl(): Promise<URL> {
+  /**
+   * Akun SQ (Keycloak) skips its own "Keluar dari Akun SQ?" confirmation only when
+   * id_token_hint is present. That page expires after a few minutes and a resubmitted
+   * stale confirmation ends in a Keycloak internal server error, so the hint is sent
+   * whenever the session still holds its ID token.
+   */
+  async buildLogoutUrl(idTokenHint?: string | null): Promise<URL> {
     const configuration = await this.getConfiguration();
     return oidc.buildEndSessionUrl(configuration, {
       post_logout_redirect_uri: this.options.postLogoutRedirectUri,
+      ...(idTokenHint ? { id_token_hint: idTokenHint } : {}),
     });
   }
 

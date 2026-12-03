@@ -11,6 +11,9 @@ import type { HubWorkspaceApplicationSource } from "./workspace-repository.js";
 
 export const HUB_SESSION_COOKIE_NAME = "sq_hub_session";
 export const HUB_OIDC_TRANSACTION_COOKIE_NAME = "sq_hub_oidc_tx";
+/** Suffix of the HttpOnly cookie that holds the Akun SQ ID token, used only as id_token_hint. */
+export const HUB_ID_TOKEN_COOKIE_SUFFIX = "_id_token";
+const COMPACT_JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 export interface HubWorkspaceSnapshot {
   user: {
@@ -63,7 +66,8 @@ export interface HubAuthRuntime {
   logout(
     sessionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ clearCookie: string; logoutUrl: URL | null }>;
+    cookieHeader?: string,
+  ): Promise<{ clearCookie: string | string[]; logoutUrl: URL | null }>;
   clearTransactionCookie(): string;
 }
 
@@ -82,6 +86,7 @@ export class HubAuthService implements HubAuthRuntime {
   private readonly secureCookies: boolean;
   private readonly sessionCookieName: string;
   private readonly transactionCookieName: string;
+  private readonly idTokenCookieName: string;
 
   constructor(
     private readonly repository: HubAuthStore,
@@ -105,6 +110,7 @@ export class HubAuthService implements HubAuthRuntime {
     this.secureCookies = options.secureCookies;
     this.sessionCookieName = options.cookieNames?.session ?? HUB_SESSION_COOKIE_NAME;
     this.transactionCookieName = options.cookieNames?.transaction ?? HUB_OIDC_TRANSACTION_COOKIE_NAME;
+    this.idTokenCookieName = `${this.sessionCookieName}${HUB_ID_TOKEN_COOKIE_SUFFIX}`;
   }
 
   async beginLogin(
@@ -223,6 +229,9 @@ export class HubAuthService implements HubAuthRuntime {
           this.secureCookies,
         ),
         clearCookie(this.transactionCookieName, this.secureCookies),
+        completed.idToken
+          ? buildCookie(this.idTokenCookieName, completed.idToken, sessionCookieMaxAge, this.secureCookies)
+          : clearCookie(this.idTokenCookieName, this.secureCookies),
       ],
     };
   }
@@ -322,15 +331,22 @@ export class HubAuthService implements HubAuthRuntime {
   async logout(
     sessionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ clearCookie: string; logoutUrl: URL | null }> {
+    cookieHeader?: string,
+  ): Promise<{ clearCookie: string[]; logoutUrl: URL | null }> {
     if (sessionToken) {
       await this.repository.revokeSession(hashOpaqueToken(sessionToken), context);
     }
 
-    const logoutUrl = await this.oidcProvider.buildLogoutUrl().catch(() => null);
+    const heldIdToken = readCookie(cookieHeader, this.idTokenCookieName);
+    const idTokenHint =
+      heldIdToken && heldIdToken.length <= 8192 && COMPACT_JWS.test(heldIdToken) ? heldIdToken : null;
+    const logoutUrl = await this.oidcProvider.buildLogoutUrl(idTokenHint).catch(() => null);
 
     return {
-      clearCookie: clearCookie(this.sessionCookieName, this.secureCookies),
+      clearCookie: [
+        clearCookie(this.sessionCookieName, this.secureCookies),
+        clearCookie(this.idTokenCookieName, this.secureCookies),
+      ],
       logoutUrl,
     };
   }

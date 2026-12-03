@@ -173,7 +173,7 @@ export function registerKirimAuthRoutes(app: FastifyInstance, input: { auth: Hub
     const result = await input.auth.logout(readCookie(request.headers.cookie, KIRIM_SESSION_COOKIE_NAME), {
       ipAddress: request.ip || null,
       userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null,
-    });
+    }, request.headers.cookie);
     reply.header("Set-Cookie", result.clearCookie);
     return reply.send({ logoutUrl: result.logoutUrl?.href ?? null });
   });

@@ -516,7 +516,7 @@ export function registerHubAuthRoutes(
   app.post("/auth/logout", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
-    const result = await hubAuth.logout(sessionToken, requestContext(request));
+    const result = await hubAuth.logout(sessionToken, requestContext(request), request.headers.cookie);
     reply.header("Set-Cookie", result.clearCookie);
     return reply.send({ logoutUrl: result.logoutUrl?.href ?? null });
   });
