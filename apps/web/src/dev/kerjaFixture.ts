@@ -1,4 +1,4 @@
-import type { KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TugasSaya } from "@/kerja/api";
+import type { Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -12,7 +12,14 @@ const KABID = P(4, "Kepala Bidang Pendidikan");
 const RUANG = "11111111-1111-4111-8111-111111111111";
 const PAPAN = "22222222-2222-4222-8222-222222222222";
 const K = (n: number) => `33333333-3333-4333-8333-00000000000${n}`;
-const KOL = ["44444444-4444-4444-8444-000000000001", "44444444-4444-4444-8444-000000000002", "44444444-4444-4444-8444-000000000003"];
+const KOL = ["44444444-4444-4444-8444-000000000001", "44444444-4444-4444-8444-000000000002", "44444444-4444-4444-8444-000000000004", "44444444-4444-4444-8444-000000000003"];
+// "Menunggu tanda tangan" does not say its category, so the board shows the chip next to the dot.
+const KOLOM: Array<{ nama: string; kategori: Kategori }> = [
+  { nama: "Akan dikerjakan", kategori: "akan" },
+  { nama: "Sedang dikerjakan", kategori: "dikerjakan" },
+  { nama: "Menunggu tanda tangan", kategori: "dikerjakan" },
+  { nama: "Selesai", kategori: "selesai" },
+];
 const LABEL_PENTING = { id: "55555555-5555-4555-8555-000000000001", nama: "Penting", warna: "merah" as const };
 const LABEL_AKADEMIK = { id: "55555555-5555-4555-8555-000000000002", nama: "Akademik", warna: "biru" as const };
 
@@ -21,7 +28,7 @@ const day = (offset: number, hour = 9) => new Date(Date.UTC(2026, 10, 10 + offse
 function card(n: number, judul: string, kolom: number, extra: Partial<KartuRingkas> = {}): KartuRingkas {
   return {
     id: K(n), ruangId: RUANG, ruangNama: "SMPIT Tahfizh Sabilul Qur'an", papanId: PAPAN, papanNama: "Papan kerja", kolomId: KOL[kolom]!,
-    kolomNama: ["Akan dikerjakan", "Sedang dikerjakan", "Selesai"][kolom]!, judul, mulaiPada: null, tenggatPada: null, selesaiJenis: null, arsip: false,
+    kolomNama: KOLOM[kolom]!.nama, judul, mulaiPada: null, tenggatPada: null, selesaiJenis: null, arsip: false,
     posisi: String(n * 1024), label: [], orang: [], ceklis: { selesai: 0, total: 0 }, komentar: 0, lampiran: 0, ...extra,
   };
 }
@@ -30,7 +37,8 @@ let cards: KartuRingkas[] = [
   card(1, "Susun jadwal ujian akhir semester", 0, { tenggatPada: day(4), label: [LABEL_AKADEMIK], orang: [WAKA], ceklis: { selesai: 1, total: 3 }, komentar: 2 }),
   card(2, "Rekap kehadiran guru bulan Oktober", 0, { tenggatPada: day(-2), label: [LABEL_PENTING], orang: [TU], lampiran: 1 }),
   card(3, "Siapkan berkas akreditasi tahap dua", 1, { tenggatPada: day(0, 15), label: [LABEL_PENTING, LABEL_AKADEMIK], orang: [KEPALA, WAKA, TU], ceklis: { selesai: 4, total: 6 } }),
-  card(4, "Rapat wali kelas", 2, { selesaiJenis: "tuntas", orang: [WAKA] }),
+  card(4, "Rapat wali kelas", 3, { selesaiJenis: "tuntas", orang: [WAKA] }),
+  card(5, "Surat keputusan panitia ujian", 2, { tenggatPada: day(6), orang: [KEPALA] }),
 ];
 
 function board(): Papan {
@@ -39,7 +47,7 @@ function board(): Papan {
     papanRuang: [{ id: PAPAN, nama: "Papan kerja" }], label: [LABEL_AKADEMIK, LABEL_PENTING],
     anggota: [{ ...KEPALA, peran: "pj" }, { ...WAKA, peran: "anggota" }, { ...TU, peran: "anggota" }, { ...KABID, peran: "peninjau" }],
     kategoriPerluTinjau: false,
-    kolom: KOL.map((id, index) => ({ id, nama: ["Akan dikerjakan", "Sedang dikerjakan", "Selesai"][index]!, kategori: (["akan", "dikerjakan", "selesai"] as const)[index]!, menandaiSelesai: index === 2, ditinjau: true, kartu: cards.filter((item) => item.kolomId === id) })),
+    kolom: KOL.map((id, index) => ({ id, nama: KOLOM[index]!.nama, kategori: KOLOM[index]!.kategori, menandaiSelesai: KOLOM[index]!.kategori === "selesai", ditinjau: true, kartu: cards.filter((item) => item.kolomId === id) })),
   };
 }
 
@@ -91,6 +99,39 @@ function roomDetail(): RuangDetail {
   return { id: RUANG, jenis: "tetap", nama: "SMPIT Tahfizh Sabilul Qur'an", unit: { id: "hcis:org-node:x", nama: "SMPIT" }, status: "aktif", berakhirPada: null, peranSaya: "pj", papan: [{ id: PAPAN, nama: "Papan kerja" }], anggota: board().anggota, kuota: { terpakai: 182_000_000, batas: 1_073_741_824 } };
 }
 
+/** The preview's stand-in for `POST /massal`: same result shape, same "skip and count" rule. */
+function massal(body: TindakanMassal): { diubah: number; dilewati: number } {
+  let diubah = 0;
+  let dilewati = 0;
+  const target = body.tindakan === "pindahkan" ? KOL.indexOf(body.kolom_id) : -1;
+  cards = cards.flatMap((item) => {
+    if (!body.kartu.includes(item.id)) return [item];
+    diubah += 1;
+    if (body.tindakan === "arsipkan") return [];
+    if (body.tindakan === "tutup") {
+      if (!item.selesaiJenis) return [{ ...item, selesaiJenis: body.jenis }];
+    } else if (body.tindakan === "pindahkan") {
+      if (target >= 0) {
+        const kategori = KOLOM[target]!.kategori;
+        const selesaiJenis = kategori === "selesai" ? item.selesaiJenis ?? "tuntas" : kategori === "batal" ? item.selesaiJenis ?? "batal" : null;
+        return [{ ...item, kolomId: body.kolom_id, kolomNama: KOLOM[target]!.nama, selesaiJenis }];
+      }
+    } else if (body.tindakan === "beri_label") {
+      const add = [LABEL_AKADEMIK, LABEL_PENTING].filter((label) => body.label.includes(label.id) && !item.label.some((own) => own.id === label.id));
+      if (add.length > 0) return [{ ...item, label: [...item.label, ...add] }];
+    } else {
+      const add = [KEPALA, WAKA, TU].filter((person) => body.orang.includes(person.id) && !item.orang.some((own) => own.id === person.id));
+      if (add.length > 0) return [{ ...item, orang: [...item.orang, ...add] }];
+    }
+    // Nothing to change (already closed, unknown column, label or person already there): skipped.
+    diubah -= 1;
+    dilewati += 1;
+    return [item];
+  });
+  dilewati += body.kartu.filter((id, index) => body.kartu.indexOf(id) === index).length - diubah - dilewati;
+  return { diubah, dilewati };
+}
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -118,6 +159,7 @@ export function installKerjaPreview(): void {
       cards = [...others.filter((item) => item.kolomId !== body.kolom_id), ...column];
       return json({ id: moving.id });
     }
+    if (path === "/massal" && method === "POST") return json(massal(JSON.parse(String(init?.body ?? "{}")) as TindakanMassal));
     const kartu = /^\/kartu\/([0-9a-f-]{36})$/.exec(path);
     if (kartu) return json(detail(kartu[1]!));
     if (path === "/unit") return json({ items: [], directory: { stale: false } });

@@ -48,13 +48,21 @@ export function relatifTenggat(iso: string | null, now = new Date()): { teks: st
 
 export const JENIS_SELESAI: Record<JenisSelesai, string> = { tuntas: "Tuntas", batal: "Batal", ditunda: "Ditunda" };
 
-/** §5.1 column categories: the label shown on the board and the chip colour in Pengaturan. */
-export const KATEGORI: Record<Kategori, { nama: string; kelas: string }> = {
-  akan: { nama: "Akan", kelas: "bg-muted text-muted-foreground" },
-  dikerjakan: { nama: "Dikerjakan", kelas: "bg-info-soft text-info-ink" },
-  selesai: { nama: "Selesai", kelas: "bg-success-soft text-success-ink" },
-  batal: { nama: "Batal", kelas: "bg-warning-soft text-warning-ink" },
+/** §5.1 column categories: the label and dot shown on the board and the chip colour in Pengaturan. */
+export const KATEGORI: Record<Kategori, { nama: string; kelas: string; titik: string }> = {
+  akan: { nama: "Akan", kelas: "bg-muted text-muted-foreground", titik: "bg-muted-foreground" },
+  dikerjakan: { nama: "Dikerjakan", kelas: "bg-info-soft text-info-ink", titik: "bg-info-ink" },
+  selesai: { nama: "Selesai", kelas: "bg-success-soft text-success-ink", titik: "bg-success-ink" },
+  batal: { nama: "Batal", kelas: "bg-warning-soft text-warning-ink", titik: "bg-warning-ink" },
 };
+
+/**
+ * Whether a column's own name already states its category ("Sedang dikerjakan", "Selesai"). The
+ * board then shows only the coloured dot, not a chip that repeats the word.
+ */
+export function namaMenyebutKategori(nama: string, kategori: Kategori): boolean {
+  return nama.toLowerCase().includes(KATEGORI[kategori].nama.toLowerCase());
+}
 export const PERAN: Record<Peran, string> = { pj: "Penanggung jawab", anggota: "Anggota", peninjau: "Peninjau" };
 
 export const NOTIFIKASI: Record<Notifikasi["jenis"], string> = {

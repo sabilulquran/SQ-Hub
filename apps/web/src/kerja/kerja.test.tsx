@@ -111,6 +111,24 @@ describe("Kerja shell and pages", () => {
     expect(tugas).toContain("Pilih</button>");
   });
 
+  it("marks every column with its category but repeats it as a chip only when the name is silent (KERJA-IMPL-002 §8)", () => {
+    const base = board("pj");
+    const kartu = base.kolom[0]!.kartu[0]!;
+    const html = renderToStaticMarkup(<PapanPage papanId={ID} preview={{ ...base, kolom: [
+      base.kolom[0]!,
+      { id: "k3", nama: "Menunggu tanda tangan", kategori: "dikerjakan", menandaiSelesai: false, ditinjau: true, kartu: [] },
+      { ...base.kolom[1]!, kartu: [{ ...kartu, id: "c2", judul: "Rapat wali kelas", kolomId: "k2", kolomNama: "Selesai", selesaiJenis: "tuntas" }, { ...kartu, id: "c3", judul: "Ditunda dulu", kolomId: "k2", kolomNama: "Selesai", selesaiJenis: "ditunda" }] },
+    ] }} />);
+    // The chip is the only place a category name sits alone inside a rounded badge.
+    expect(html).toContain("bg-info-soft text-info-ink\">Dikerjakan</span>");
+    expect(html).not.toContain("bg-success-soft text-success-ink\">Selesai</span>");
+    expect(html).toContain(", kategori Selesai</span>");
+    expect(html).toContain('title="Kategori: Akan"');
+    expect(html).toMatch(/line-through[^>]*>Rapat wali kelas</);
+    expect(html).not.toMatch(/line-through[^>]*>Ditunda dulu</);
+    expect(html).not.toMatch(/line-through[^>]*>Susun jadwal ujian</);
+  });
+
   it("shows card actions by role", () => {
     const pj = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: detail("pj"), papan: board("pj") }} />);
     expect(pj).toContain("Tutup kartu");

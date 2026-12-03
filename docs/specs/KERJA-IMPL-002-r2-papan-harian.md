@@ -224,7 +224,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | Layar | Perubahan R2 |
 | --- | --- |
 | **Tugas Saya** | Bilah tampilan tersimpan di atas daftar; pilih-banyak dengan bilah aksi massal; penyaring status memakai kategori kolom |
-| **Papan** | Tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan lencana kategori |
+| **Papan** | Tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan penanda kategori: titik berwarna pada setiap kolom, ditambah lencana teks hanya bila nama kolom belum menyebut kategorinya (kolom "Selesai" tidak diberi lencana "Selesai"); judul kartu yang tuntas atau batal dicoret |
 | **Kalender** | Baru. Bulan dan minggu di layar lebar, agenda per hari di ponsel; daftar samping "Belum bertanggal"; geser kartu ke tanggal lain mengubah tenggat (KERJA-001 §6.11) |
 | **Kartu** | Baris "Dibaca oleh" dan tombol apresiasi; tetap pop-up, tidak menggeser halaman di belakangnya |
 | **Pengumuman ruang** | Baru. Daftar pengumuman, komposer untuk penanggung jawab ruang, penanda terbaca |

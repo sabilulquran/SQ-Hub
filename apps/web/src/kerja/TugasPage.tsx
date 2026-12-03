@@ -122,7 +122,7 @@ function TaskList({ items, pilih }: { items: TugasSaya[]; pilih?: Pilihan }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-semibold leading-snug text-foreground">{item.judul}</p>
+                    <p className={`font-semibold leading-snug ${item.selesaiJenis === "tuntas" || item.selesaiJenis === "batal" ? "text-muted-foreground line-through" : "text-foreground"}`}>{item.judul}</p>
                     <p className="mt-1 truncate text-xs text-muted-foreground">{item.ruangNama} · {item.papanNama} · {item.kolomNama}</p>
                   </div>
                   <AvatarStack people={item.orang} />
