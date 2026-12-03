@@ -151,7 +151,19 @@ function TaskList({ items, pilih }: { items: TugasSaya[]; pilih?: Pilihan }) {
         return (
           <li key={item.id}>
             {selectMode ? (
-              <button type="button" aria-pressed={checked} onClick={() => pilih?.alih(item.id)} className={rowClass}>{inner}</button>
+              // A div, not a button: the row holds flow content (lists, paragraphs) a button may not.
+              <div
+                role="button"
+                tabIndex={0}
+                aria-pressed={checked}
+                onClick={() => pilih?.alih(item.id)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pilih?.alih(item.id); }
+                }}
+                className={`${rowClass} cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+              >
+                {inner}
+              </div>
             ) : (
               <CardLink kartuId={item.id} className={rowClass}>{inner}</CardLink>
             )}

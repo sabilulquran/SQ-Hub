@@ -129,6 +129,8 @@ export function BilahMassal({
   return (
     <>
       <div className="fixed inset-x-0 bottom-0 z-40 px-3 pb-3 pt-2 sm:px-6 lg:px-8">
+        {/* Actions that run straight from the bar (Arsipkan) have no sheet to carry their error. */}
+        {galat && lembar === null ? <p role="alert" className="mx-auto mb-2 max-w-3xl rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{galat}</p> : null}
         <div className="mx-auto flex w-full max-w-3xl items-center gap-1 overflow-x-auto rounded-2xl bg-brand-primary px-2 py-2 text-brand-foreground shadow-[var(--shadow-raised)]">
           <button
             type="button"
