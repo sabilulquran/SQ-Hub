@@ -441,3 +441,16 @@ Karena itu:
 - Tiap kali mesin start, versi efektifnya dicatat di `kirim_wa.listening` sebagai `waWebVersion`. Tanpa itu, sesudah kejadian tidak ada cara membedakan 405 "versi usang" dari 405 "terlalu sering".
 
 **Cara membedakan keduanya saat kejadian:** kalau *semua* nomor ditolak 405 serentak dan tidak satu pun pernah berhasil sesudah jeda 30 menit, itu versi usang — naikkan Baileys. Kalau sebagian nomor masih hidup, atau ada yang berhasil setelah jeda panjang, itu memang throttle — biarkan tangga bekerja.
+
+### 19.5 Sesi yang "ditolak" (500) — 2026-12-03
+
+Baileys menamai penutupan **500** `badSession`, dan anjuran umumnya adalah hapus kunci lalu pindai QR lagi. Anjuran itu terlalu percaya diri. Yang terjadi 2 Desember 2026: nomor HCIS menyambung baik sesudah rilis `7.0.0`, lalu lima puluh menit kemudian ditutup 500 satu kali. Mesin menandai `requiresReset`, dan sejak itu **tiap jalan untuk mencoba lagi tertutup**: `connect()` melempar, tangga §19.1 berhenti, penyapu §19.2 melewatinya. Nomor itu mati lima belas jam. Ketika akhirnya dicoba lagi dengan kunci yang sama persis — tanpa pindai apa pun — ia tersambung dalam dua detik. Jadi sesinya tidak pernah rusak; hanya satu jabat tangan yang gagal.
+
+Karena itu 500 tidak lagi dipercaya sekali jalan:
+
+- Penutupan `badSession` baru dianggap benar setelah **`BAD_SESSION_CLOSES_BEFORE_RESET` = 4 kali berturut-turut**. Sebelum itu ia diperlakukan seperti putus biasa: tangga §19.1 jalan terus. Sambungan yang berhasil membuat hitungannya kembali nol, begitu juga `stop` (parkir, sambung ulang manual).
+- Jeda antar percobaan sesudah 500 minimal **30 detik** (`AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS`), supaya empat percobaan itu merentang beberapa menit, bukan dua puluh detik.
+- Nomor yang akhirnya benar-benar bertanda `requiresReset` **tetap dicoba satu kali tiap jam** oleh penyapu (`RESET_RETRY_INTERVAL_MS`). Ini persis yang dilakukan operator dengan tangan lewat park/unpark: tidak ada kunci yang dihapus, tidak ada QR yang diminta; `stop` hanya membersihkan tanda, dan sesi yang memang sudah mati gagal lagi lalu menandai dirinya kembali.
+- Nomor yang **di-logout** WhatsApp (401) tidak pernah ikut dicoba ulang; itu memang perlu orang. Statusnya dibaca dari baris registry, bukan dari soket, supaya mesin yang baru start tidak lupa.
+
+Prinsipnya: nomor tidak boleh mati permanen tanpa ada yang pernah mencoba lagi. Paling buruk, satu jam pesan hilang; bukan sampai ada yang sadar.

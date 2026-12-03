@@ -312,6 +312,39 @@ describe("device manager", () => {
     expect(services.get("belum")!.connected).toBe(false);
   });
 
+  /**
+   * KIRIM-IMPL-005 §19.5. The HCIS number on 2026-12-02: one `badSession` set the reset flag and
+   * nothing ever tried again, so it was off the air for fifteen hours — and then connected on the
+   * first retry with the keys it supposedly no longer had.
+   */
+  it("gives a number waiting for a reset one retry, and only once an hour", async () => {
+    const registry = new MemoryRegistry();
+    const devices = manager(registry);
+    for (const kode of ["hcis", "keluar"]) {
+      devices.provisionTenantDevice("sq-hub", kode, kode);
+      await mkdir(join(root, kode), { recursive: true });
+      await writeFile(join(root, kode, "creds.json"), "{}", "utf8");
+    }
+    const stamp = "2026-12-02T09:41:08.617Z";
+    registry.updateDisconnected("hcis", { reason: "bad_session", code: 500, disconnectedAt: stamp, requiresSessionReset: true });
+    // WhatsApp logged this one out: a retry cannot help, only a person can.
+    registry.updateDisconnected("keluar", { reason: "logged_out", code: 401, disconnectedAt: stamp, requiresSessionReset: true });
+
+    expect(await devices.reviveDisconnectedDevices()).toEqual(["hcis"]);
+    expect(services.get("hcis")!.stopped).toEqual(["reset_retry"]);
+    expect(services.get("hcis")!.connected).toBe(true);
+    expect(registry.getRequired("hcis").requiresSessionReset).toBe(false);
+    // Not even opened: a logged-out number is settled before a service exists for it.
+    expect(services.has("keluar")).toBe(false);
+    expect(registry.getRequired("keluar").requiresSessionReset).toBe(true);
+
+    // It failed again: the next sweep leaves it be rather than reconnecting every two minutes.
+    services.get("hcis")!.connected = false;
+    registry.updateDisconnected("hcis", { reason: "bad_session", code: 500, disconnectedAt: stamp, requiresSessionReset: true });
+    expect(await devices.reviveDisconnectedDevices()).toEqual([]);
+    expect(services.get("hcis")!.stopped).toEqual(["reset_retry"]);
+  });
+
   it("reports every disconnect and every retry once, so the engine log can carry them", async () => {
     const registry = new MemoryRegistry();
     const reported: Array<{ device: string; reason: string | null; attempt: number }> = [];

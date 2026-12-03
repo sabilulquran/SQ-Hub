@@ -139,6 +139,13 @@ export interface ManagedDevice {
   liveState: DeviceState;
 }
 
+/**
+ * How long a number waiting for a session reset is left alone between retries. Long enough that a
+ * session WhatsApp really has retired is not hammered, short enough that a wrong verdict costs an
+ * hour of messages rather than however long it takes somebody to notice.
+ */
+export const RESET_RETRY_INTERVAL_MS = 60 * 60 * 1000;
+
 const disconnectedState: DeviceState = {
   status: "disconnected",
   qr: null,
@@ -157,6 +164,8 @@ const disconnectedState: DeviceState = {
 export class DeviceManager {
   private readonly services = new Map<string, ManagedWhatsAppService>();
   private readonly connectionAttempts = new Map<string, Promise<DeviceState>>();
+  /** When each number waiting for a reset was last offered a retry; see `retryResetRequiredDevice`. */
+  private readonly resetRetryAt = new Map<string, number>();
   private readonly reconnectAttempts = new Map<string, Promise<DeviceState>>();
   private readonly capacityReservations = new Set<string>();
   private readonly reportedDisconnects = new Map<string, string>();
@@ -760,7 +769,11 @@ export class DeviceManager {
       // Every number is inside the try: one row the manager refuses to open — an id its auth
       // folder check rejects, say — must not end the sweep for the numbers after it.
       try {
-        if (device.parked || device.requiresSessionReset) continue;
+        if (device.parked) continue;
+        if (device.requiresSessionReset) {
+          if (await this.retryResetRequiredDevice(device.id)) revived.push(device.id);
+          continue;
+        }
         const service = this.getOrCreateService(device.id);
         if (!service.hasStoredCredentials()) continue;
         if (service.hasActiveSocket() || service.isReconnecting?.()) continue;
@@ -779,6 +792,42 @@ export class DeviceManager {
     }
 
     return revived;
+  }
+
+  /**
+   * KIRIM-IMPL-005 §19.5. "This session must be re-paired" is WhatsApp's opinion, and it is
+   * sometimes wrong: the HCIS number was given up on at 09:41 on 2026-12-02 and connected on the
+   * first retry with the same keys fifteen hours later, because nothing in the engine ever tried
+   * again. So a number waiting for a reset is offered one attempt an hour, which is what an
+   * operator does by hand with park/unpark. Nothing is deleted and no QR is asked for: the stop
+   * only clears the flag, and a session that really is gone fails and sets it straight back. A
+   * number WhatsApp logged out is never touched — that one needs a person.
+   */
+  private async retryResetRequiredDevice(deviceId: string): Promise<boolean> {
+    // From the registry, not the socket: after a restart the service has no memory of a logout,
+    // and a number WhatsApp unlinked must not be dialled every hour for the rest of its life.
+    if (this.getDeviceState(deviceId).loggedOut) return false;
+
+    const service = this.getOrCreateService(deviceId);
+    if (!service.hasStoredCredentials()) return false;
+    if (service.hasActiveSocket() || service.isReconnecting?.()) return false;
+
+    const now = Date.now();
+    const last = this.resetRetryAt.get(deviceId);
+    if (last !== undefined && now - last < RESET_RETRY_INTERVAL_MS) return false;
+    this.resetRetryAt.set(deviceId, now);
+
+    // The stop clears the flag on the service; the row is cleared here rather than left to the
+    // state listener, so `connectDevice` cannot refuse the very retry this method exists to make.
+    await service.stop("reset_retry");
+    this.devices.updateDisconnected(deviceId, {
+      reason: "reset_retry",
+      code: null,
+      disconnectedAt: new Date().toISOString(),
+      requiresSessionReset: false,
+    });
+    await this.connectDevice(deviceId);
+    return true;
   }
 
   activeSocketCount(): number {
