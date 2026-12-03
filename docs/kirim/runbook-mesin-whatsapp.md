@@ -123,7 +123,7 @@ Gejalanya: di GUI nomornya **Tersambung**, tapi sesekali pesan tertunda sebentar
 grep -E 'kirim_wa.(connected|disconnected)' /srv/sq-hub/logs/kirim-wa.log | tail -20
 ```
 
-Sejak 2026-12-03 ada baris `kirim_wa.connected` tiap kali sebuah nomor tersambung. Jarak antara `connected` dan `disconnected` berikutnya adalah lama nomor itu bertahan. **Selang yang sangat teratur** (beda antar-selang di bawah beberapa detik) berarti ada yang berjadwal, bukan jaringan yang labil.
+Sejak 2026-12-03 ada baris `kirim_wa.connected` tiap kali sebuah nomor tersambung. Jarak antara `connected` dan `disconnected` berikutnya adalah lama nomor itu bertahan. **Selang yang sangat teratur** (beda antar-selang di bawah beberapa detik) berarti ada yang berjadwal, bukan jaringan yang labil — contohnya `hcis-3` yang ditutup tepat 2999,3 detik sesudah tersambung, berulang kali, dan hitungannya mulai lagi dari nol setiap mesin di-restart.
 
 Pada baris `disconnected`, yang menjawab "kenapa" adalah `detail`, bukan `code`:
 
