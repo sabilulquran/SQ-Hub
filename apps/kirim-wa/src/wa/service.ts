@@ -433,17 +433,36 @@ export const AUTO_RECONNECT_MAX_DELAY_MS = 1_800_000;
 /** A refused handshake (405) is never retried sooner than this, wherever the ladder stands. */
 export const AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS = 60_000;
 /**
+ * A rejected session (500) is retried no sooner than this. The ladder's first rungs are seconds
+ * apart, which is right for a dropped connection but far too quick to tell a passing fault from a
+ * session that is really gone; spacing the few retries out gives the far side time to settle.
+ */
+export const AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS = 30_000;
+/**
  * How many attempts a number may spend reading "connecting" before the pages say "terputus". The
  * engine keeps trying either way; this only stops Kirim SQ from showing a hopeful status for half
  * an hour while a phone is off.
  */
 export const AUTO_RECONNECT_VISIBLE_ATTEMPTS = 3;
+/**
+ * KIRIM-IMPL-005 §19.5. WhatsApp answers 500 (`badSession`) both when a session really is beyond
+ * saving and when a single handshake went wrong on a session that is still perfectly good — on
+ * 2026-12-02 the HCIS number was declared dead by one 500 and then connected on the first retry
+ * with the very same keys, hours later. Treating the first 500s as fatal takes a number off the
+ * air until a human parks and unparks it, so the verdict is only believed once this many closes
+ * in a row have said the same thing. A connection that opens clears the count.
+ */
+export const BAD_SESSION_CLOSES_BEFORE_RESET = 4;
 
 export function autoReconnectDelayMs(attempt: number, lastDisconnectCode: number | null): number {
   const ladder = AUTO_RECONNECT_DELAYS_MS[attempt - 1] ?? AUTO_RECONNECT_MAX_DELAY_MS;
-  return lastDisconnectCode === WHATSAPP_THROTTLED_STATUS
-    ? Math.max(ladder, AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS)
-    : ladder;
+  if (lastDisconnectCode === WHATSAPP_THROTTLED_STATUS) {
+    return Math.max(ladder, AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS);
+  }
+  if (lastDisconnectCode === DisconnectReason.badSession) {
+    return Math.max(ladder, AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS);
+  }
+  return ladder;
 }
 
 export interface WhatsAppServiceDependencies {
@@ -539,6 +558,8 @@ export class WhatsAppService {
    * it does not grow once a number starts reconnecting every half hour for days.
    */
   private handledCloseGeneration = -1;
+  /** Consecutive `badSession` closes; see `BAD_SESSION_CLOSES_BEFORE_RESET`. */
+  private badSessionCloses = 0;
   /** The cover photo this engine set last, for removing it when the profile read does not name one. */
   private coverPhotoId: string | null = null;
   private state: DeviceState = {
@@ -883,6 +904,10 @@ export class WhatsAppService {
       throw new WhatsAppSessionResetRequiredError();
     }
     this.cancelAutoReconnect();
+    // A connect asked for from outside — an operator, the sweep, a boot — is a fresh start, so it
+    // is given the whole `BAD_SESSION_CLOSES_BEFORE_RESET` tolerance rather than whatever is left
+    // of a run the ladder was part way through. The ladder itself calls `start`, not this.
+    this.badSessionCloses = 0;
     this.starting = true;
     this.updateState({ loggedOut: false, status: "connecting", reconnectAttempts: 0 });
     try {
@@ -954,6 +979,7 @@ export class WhatsAppService {
       requiresReset: false,
       reconnectAttempts: 0,
     });
+    this.badSessionCloses = 0;
     return this.getState();
   }
 
@@ -1192,6 +1218,7 @@ export class WhatsAppService {
           requiresReset: false,
           reconnectAttempts: 0,
         });
+        this.badSessionCloses = 0;
         // A group cache is presentation metadata. A failed query must never
         // interfere with restoring the authenticated WhatsApp session.
         void Promise.resolve()
@@ -1207,7 +1234,7 @@ export class WhatsAppService {
         if (this.handledCloseGeneration === generation) return;
         this.handledCloseGeneration = generation;
         const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
-        const diagnostic = classifyDisconnect(statusCode ?? null);
+        const diagnostic = this.diagnoseClose(statusCode ?? null);
 
         this.socket = null;
         this.updateState({
@@ -1230,6 +1257,23 @@ export class WhatsAppService {
         }
       }
     });
+  }
+
+  /**
+   * `classifyDisconnect` says what the status code means on its own. This adds what the socket's
+   * history says: a `badSession` is only acted on as terminal once it has repeated, so one bad
+   * handshake cannot retire a working number (`BAD_SESSION_CLOSES_BEFORE_RESET`). The reason and
+   * code reported are the real ones either way, so the logs still name what WhatsApp answered.
+   */
+  private diagnoseClose(statusCode: number | null): DisconnectDiagnostic {
+    const diagnostic = classifyDisconnect(statusCode);
+    if (statusCode !== DisconnectReason.badSession) {
+      this.badSessionCloses = 0;
+      return diagnostic;
+    }
+    this.badSessionCloses += 1;
+    if (this.badSessionCloses >= BAD_SESSION_CLOSES_BEFORE_RESET) return diagnostic;
+    return { ...diagnostic, requiresReset: false, autoReconnect: true };
   }
 
   private requestAutoReconnect(): Promise<void> {

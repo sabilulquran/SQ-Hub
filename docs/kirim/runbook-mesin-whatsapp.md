@@ -77,6 +77,26 @@ Kalau hanya sebagian nomor yang 405 sementara yang lain tetap hidup, itu memang 
 
 ---
 
+## 4b. Kalau satu nomor bilang "perlu pindai ulang" (500 / bad_session)
+
+Sejak 2026-12-03 mesin mencoba sendiri: 500 baru dipercaya setelah empat kali berturut-turut, dan nomor yang sudah bertanda tetap dicoba lagi **satu kali tiap jam** tanpa menghapus kunci apa pun. Jadi tunggu dulu satu jam sebelum memutuskan nomor itu benar-benar perlu QR.
+
+Kalau tidak mau menunggu, dorong satu percobaan sekarang — parkir, lepas parkir, sambung. Tidak ada kunci yang dihapus:
+
+```
+cd /srv/sq-hub/shared && set -a && . final.env && set +a
+U=http://127.0.0.1:3310/api/v1/platform/tenants/<kode>/device
+curl -s -X POST -H "Authorization: Bearer $KIRIM_WA_PLATFORM_KEY" $U/park
+curl -s -X POST -H "Authorization: Bearer $KIRIM_WA_PLATFORM_KEY" $U/unpark
+curl -s -X POST -H "Authorization: Bearer $KIRIM_WA_PLATFORM_KEY" $U/connect
+```
+
+Kalau sesudah itu `reason` tetap `bad_session`, barulah sesinya memang hilang dan nomor itu perlu pindai QR. **Jangan** memakai `/device/reset` sebelum langkah ini dicoba: reset menghapus kunci dan membuat QR jadi satu-satunya jalan. Lihat KIRIM-IMPL-005 §19.5.
+
+Nomor yang dijawab **401** (`logged_out`) lain soal: WhatsApp benar-benar memutus tautannya, tidak ada yang bisa dicoba, dan nomor itu memang harus dipindai ulang.
+
+---
+
 ## 5. Memindahkan sebuah nomor antar mesin
 
 Dilakukan satu nomor per langkah, tidak pernah dua sekaligus. Yang bisa dikerjakan dari halaman Kirim:

@@ -7,9 +7,11 @@ import { DisconnectReason } from "@whiskeysockets/baileys";
 import { describe, expect, it } from "vitest";
 
 import {
+  AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS,
   AUTO_RECONNECT_MAX_DELAY_MS,
   AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS,
   AUTO_RECONNECT_VISIBLE_ATTEMPTS,
+  BAD_SESSION_CLOSES_BEFORE_RESET,
   WHATSAPP_THROTTLED_STATUS,
   WhatsAppService,
   WhatsAppSessionResetRequiredError,
@@ -126,8 +128,39 @@ describe("reconnect", () => {
     });
   });
 
-  it("stops retrying a session WhatsApp rejected, until it is reset", async () => {
+  it("stops retrying a session WhatsApp rejected again and again, until it is reset", async () => {
     const directory = await mkdtemp(join(tmpdir(), "kirim-wa-reconnect-stale-"));
+    const sockets: FakeSocket[] = [];
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "creds.json"), "{}", "utf8");
+      const service = new WhatsAppService(directory, undefined, dependencies({ sockets }));
+
+      await service.connect();
+      for (let close = 0; close < BAD_SESSION_CLOSES_BEFORE_RESET; close += 1) {
+        expect(sockets).toHaveLength(close + 1);
+        sockets[close]!.emitClose(DisconnectReason.badSession);
+        await flushAsyncWork();
+      }
+
+      // The last close is the one that is believed, so it opened no further socket.
+      expect(sockets).toHaveLength(BAD_SESSION_CLOSES_BEFORE_RESET);
+      expect(service.getState().lastDisconnectReason).toBe("bad_session");
+      expect(service.getState().requiresReset).toBe(true);
+      await expect(service.connect()).rejects.toBeInstanceOf(WhatsAppSessionResetRequiredError);
+      await expect(service.reconnect()).rejects.toBeInstanceOf(WhatsAppSessionResetRequiredError);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * The HCIS number on 2026-12-02: one 500 took it off the air for fifteen hours, and the session
+   * it was said to have lost then connected on the first retry. A number is only given up on once
+   * WhatsApp has said the same thing several times over.
+   */
+  it("keeps a number whose session was rejected once, and forgets it after a connection opens", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "kirim-wa-reconnect-badsession-"));
     const sockets: FakeSocket[] = [];
     try {
       await mkdir(directory, { recursive: true });
@@ -138,11 +171,41 @@ describe("reconnect", () => {
       sockets[0]!.emitClose(DisconnectReason.badSession);
       await flushAsyncWork();
 
-      expect(sockets).toHaveLength(1);
+      expect(sockets).toHaveLength(2);
       expect(service.getState().lastDisconnectReason).toBe("bad_session");
-      expect(service.getState().requiresReset).toBe(true);
-      await expect(service.connect()).rejects.toBeInstanceOf(WhatsAppSessionResetRequiredError);
-      await expect(service.reconnect()).rejects.toBeInstanceOf(WhatsAppSessionResetRequiredError);
+      expect(service.getState().lastDisconnectCode).toBe(DisconnectReason.badSession);
+      expect(service.getState().requiresReset).toBe(false);
+
+      sockets[1]!.emitOpen();
+      expect(service.getState().status).toBe("connected");
+
+      // The count started again, so the next rejection is a first one, not the second of a run.
+      sockets[1]!.emitClose(DisconnectReason.badSession);
+      await flushAsyncWork();
+      expect(service.getState().requiresReset).toBe(false);
+      expect(sockets).toHaveLength(3);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("gives a connect asked for from outside the whole tolerance, not what is left of a run", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "kirim-wa-reconnect-manual-"));
+    const sockets: FakeSocket[] = [];
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "creds.json"), "{}", "utf8");
+      // The ladder never gets past its first sleep, so every socket here is one this test asked for.
+      const service = new WhatsAppService(directory, undefined, dependencies({ sockets, sleep: () => new Promise<void>(() => undefined) }));
+
+      for (let attempt = 0; attempt < BAD_SESSION_CLOSES_BEFORE_RESET; attempt += 1) {
+        await service.connect();
+        expect(sockets).toHaveLength(attempt + 1);
+        sockets[attempt]!.emitClose(DisconnectReason.badSession);
+        await flushAsyncWork();
+        // Each of these is a first rejection, not the next in a run, so none is ever believed.
+        expect(service.getState().requiresReset).toBe(false);
+      }
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -215,6 +278,8 @@ describe("reconnect", () => {
   it("tells a session that must be re-paired from one that may simply be retried", () => {
     expect(classifyDisconnect(DisconnectReason.loggedOut).requiresReset).toBe(true);
     expect(classifyDisconnect(DisconnectReason.badSession).requiresReset).toBe(true);
+    expect(autoReconnectDelayMs(1, DisconnectReason.badSession)).toBe(AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS);
+    expect(autoReconnectDelayMs(6, DisconnectReason.badSession)).toBe(900_000);
     expect(classifyDisconnect(DisconnectReason.connectionLost).autoReconnect).toBe(true);
     expect(classifyDisconnect(DisconnectReason.restartRequired).autoReconnect).toBe(true);
   });
