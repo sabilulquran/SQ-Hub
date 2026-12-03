@@ -771,7 +771,8 @@ export class DeviceManager {
       try {
         if (device.parked) continue;
         if (device.requiresSessionReset) {
-          if (await this.retryResetRequiredDevice(device.id)) revived.push(device.id);
+          const retried = await this.retryResetRequiredDevice(device.id, () => this.stagger(revived.length));
+          if (retried) revived.push(device.id);
           continue;
         }
         const service = this.getOrCreateService(device.id);
@@ -781,9 +782,7 @@ export class DeviceManager {
         if (state.loggedOut || state.requiresReset) continue;
         if (state.status === "connected" || state.status === "qr") continue;
 
-        if (revived.length > 0 && this.options.connectStaggerMs) {
-          await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
-        }
+        await this.stagger(revived.length);
         await this.connectDevice(device.id);
         revived.push(device.id);
       } catch {
@@ -803,7 +802,13 @@ export class DeviceManager {
    * only clears the flag, and a session that really is gone fails and sets it straight back. A
    * number WhatsApp logged out is never touched — that one needs a person.
    */
-  private async retryResetRequiredDevice(deviceId: string): Promise<boolean> {
+  /** Numbers in one sweep connect apart from each other, so a boot is not one burst of handshakes. */
+  private async stagger(alreadyRevived: number): Promise<void> {
+    if (alreadyRevived === 0 || !this.options.connectStaggerMs) return;
+    await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
+  }
+
+  private async retryResetRequiredDevice(deviceId: string, stagger: () => Promise<void>): Promise<boolean> {
     // From the registry, not the socket: after a restart the service has no memory of a logout,
     // and a number WhatsApp unlinked must not be dialled every hour for the rest of its life.
     if (this.getDeviceState(deviceId).loggedOut) return false;
@@ -819,6 +824,7 @@ export class DeviceManager {
 
     // The stop clears the flag on the service; the row is cleared here rather than left to the
     // state listener, so `connectDevice` cannot refuse the very retry this method exists to make.
+    await stagger();
     await service.stop("reset_retry");
     this.devices.updateDisconnected(deviceId, {
       reason: "reset_retry",
