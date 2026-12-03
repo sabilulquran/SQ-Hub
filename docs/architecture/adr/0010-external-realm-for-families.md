@@ -61,7 +61,7 @@ Families differ from candidates:
   - Children never get Keycloak identities in this realm.
 - **WhatsApp codes:**
   - The Keycloak provider calls a loopback, HMAC-signed relay owned by Keluarga SQ.
-  - Until Keluarga SQ has its own official number, the relay sends through JalurPesan on the **official SPMB number**. It moves to the SQ Core WhatsApp gateway later without changing the provider.
+  - The relay sends through **Kirim SQ** (`docs/product/kirim-sq-module-design.md`) with `jenis: "kode"`, on the device set in Keluarga SQ configuration. The default is `spmb`, the official SPMB number, until Keluarga SQ has a number of its own, as allowed by the Kirim SQ number table (revision 2 §7). It never calls JalurPesan directly. *(Amended 2026-10-17, Product Owner: Kirim SQ replaces direct JalurPesan sending; the default device follows Kirim SQ revision 2. See KEL-IMPL-001 §16.)*
   - Email codes use the realm SMTP.
 - **Provider:** the in-house provider planned for `sq-karir` in REC-IMPL-001 is built as **one external-identity provider configured per realm**:
   - identifier type (NIK for `sq-karir`, KK for `sq-keluarga`);
@@ -84,7 +84,11 @@ Families differ from candidates:
 
 ## Product Owner decisions (2026-10-17)
 - **Migrated history after a WhatsApp code:** a migrated family sees its historical children and applications right after a successful code sent to the WhatsApp number on record. A family that adds a number not on record sees nothing migrated until staff verify the KK document.
-- **Code channel when JalurPesan is down:** fall back to email when the family has one. Otherwise show "Kode belum bisa dikirim, coba lagi beberapa menit lagi" with the SPMB loket phone number. No third-party SMS fallback without a separate decision.
+- **Code channel when WhatsApp delivery fails** (Kirim SQ unavailable, rejects the code, or the device is disconnected): fall back to email when the family has one. Otherwise show "Kode belum bisa dikirim, coba lagi beberapa menit lagi" with the SPMB loket phone number. No third-party SMS fallback without a separate decision.
+
+## Product Owner decisions (2026-10-19)
+- **"Ganti nomor" on the verify screen.** A family that typed the wrong WhatsApp number at sign-up corrects it themselves on the verify screen, without staff. The provider replaces that one not-yet-verified number, keeps the numbers already verified, sends a code to the new number, and records the change in the event log by HMAC, never by number. Karir SQ is unchanged: it keeps the single contact of the account and changes it in Karir SQ.
+- **No "kode terkirim" in dry run.** When the relay answers that it did not really send the message — the app runs with the `log` WhatsApp adapter — the sign-in and reset pages say so plainly instead of claiming a code was sent. This is the follow-up to the stuck sign-up of 2026-10-18 recorded in `sq-core-ops/runbooks/plan-keluarga-spmb-r0-mi8.md` §8b.
 
 No open questions remain.
 

@@ -10,7 +10,7 @@ const optionalNonempty = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(
 
 const foundationConfigSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3100),
-  HOST: z.string().ip().default("0.0.0.0"),
+  HOST: z.union([z.ipv4(), z.ipv6()]).default("0.0.0.0"),
   DATABASE_URL: z.string().min(1),
   HCIS_CANONICAL_URL: z.string().url(),
   KEYCLOAK_ISSUER: z.string().url(),
@@ -26,7 +26,7 @@ const serverConfigSchema = foundationConfigSchema.extend({
   HUB_SESSION_IDLE_HOURS: z.coerce.number().positive().max(8).default(8),
   HUB_SESSION_MAX_HOURS: z.coerce.number().positive().max(12).default(12),
   HUB_OIDC_TRANSACTION_TTL_MINUTES: z.coerce.number().positive().max(15).default(10),
-  HUB_COOKIE_SECURE: booleanString.default("true"),
+  HUB_COOKIE_SECURE: booleanString.prefault("true"),
   KEYCLOAK_DIRECTORY_BASE_URL: z.string().url(),
   KEYCLOAK_DIRECTORY_REALM: z.string().trim().min(1).default("sq-staff-staging"),
   KEYCLOAK_DIRECTORY_CLIENT_ID: z.string().trim().min(1).default("sq-hub-directory-staging"),
@@ -38,6 +38,15 @@ const serverConfigSchema = foundationConfigSchema.extend({
   HCIS_STAFF_VERIFY_BASE_URL: optionalNonempty(z.string().url()),
   HCIS_STAFF_VERIFY_CLIENT_ID: optionalNonempty(z.string().trim().min(1)),
   HCIS_STAFF_VERIFY_CLIENT_SECRET: optionalNonempty(z.string().min(1)),
+  // HUB-IMPL-023: machine client of the HCIS role-administration channel. Unset keeps the
+  // Admin Center screen in its "not configured" state; H-0 still guards every route.
+  // HCIS API base including any reverse-proxy prefix (e.g. https://hcis.example/api/).
+  HCIS_ROLE_ADMIN_BASE_URL: optionalNonempty(z.string().url()),
+  HCIS_ROLE_ADMIN_CLIENT_ID: optionalNonempty(z.string().trim().min(1)),
+  HCIS_ROLE_ADMIN_CLIENT_SECRET: optionalNonempty(z.string().min(1)),
+  // HUB-IMPL-024: machine clients that may ask for a staff activation invite (HCIS only). Kept apart
+  // from ALLOWED_MACHINE_CLIENTS so a client that only reads access decisions cannot create identities.
+  STAFF_ACTIVATION_ALLOWED_CLIENTS: optionalNonempty(z.string().trim().min(1)),
 });
 
 export interface FoundationConfig {
@@ -68,6 +77,11 @@ export interface AppConfig extends FoundationConfig {
   hcisStaffVerifyBaseUrl?: string;
   hcisStaffVerifyClientId?: string;
   hcisStaffVerifyClientSecret?: string;
+  hcisRoleAdminBaseUrl?: string;
+  hcisRoleAdminClientId?: string;
+  hcisRoleAdminClientSecret?: string;
+  /** HUB-IMPL-024: empty means the invite route is not registered. */
+  staffActivationAllowedClients: ReadonlySet<string>;
 }
 
 function foundationConfig(parsed: z.infer<typeof foundationConfigSchema>): FoundationConfig {
@@ -119,8 +133,51 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error("HCIS verifier must use a distinct service identity");
   }
 
+  const roleAdminSet = [parsed.HCIS_ROLE_ADMIN_BASE_URL, parsed.HCIS_ROLE_ADMIN_CLIENT_ID, parsed.HCIS_ROLE_ADMIN_CLIENT_SECRET];
+  if (roleAdminSet.some(Boolean) && !roleAdminSet.every(Boolean)) {
+    throw new Error("HCIS_ROLE_ADMIN_BASE_URL, CLIENT_ID and CLIENT_SECRET must be configured together");
+  }
+  if (
+    parsed.HCIS_ROLE_ADMIN_CLIENT_ID &&
+    [
+      parsed.SQ_HUB_OIDC_CLIENT_ID,
+      parsed.KEYCLOAK_DIRECTORY_CLIENT_ID,
+      parsed.KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_ID,
+      parsed.HCIS_STAFF_VERIFY_CLIENT_ID,
+    ].includes(parsed.HCIS_ROLE_ADMIN_CLIENT_ID)
+  ) {
+    // HUB-IMPL-023 §1: the machine proof must come from its own client, never the one that
+    // issues user sessions or one that can manage users.
+    throw new Error("HCIS role administration must use its own machine client");
+  }
+
+  const staffActivationAllowedClients = new Set(
+    (parsed.STAFF_ACTIVATION_ALLOWED_CLIENTS ?? "").split(",").map((value) => value.trim()).filter(Boolean),
+  );
+  if (staffActivationAllowedClients.size > 0) {
+    // HUB-IMPL-024: exactly the HCIS machine client; a list would invite misconfiguration.
+    if (staffActivationAllowedClients.size !== 1) {
+      throw new Error("STAFF_ACTIVATION_ALLOWED_CLIENTS must name exactly one client (the HCIS machine client)");
+    }
+    if (!managementConfigured) {
+      throw new Error("STAFF_ACTIVATION_ALLOWED_CLIENTS requires the identity management and HCIS verification configuration");
+    }
+    // HUB-IMPL-024: the invite caller is the HCIS machine client, never a client Hub itself uses.
+    const reserved = [
+      parsed.SQ_HUB_OIDC_CLIENT_ID,
+      parsed.KEYCLOAK_DIRECTORY_CLIENT_ID,
+      parsed.KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_ID,
+      parsed.HCIS_STAFF_VERIFY_CLIENT_ID,
+      parsed.HCIS_ROLE_ADMIN_CLIENT_ID,
+    ].filter((value): value is string => Boolean(value));
+    if (reserved.some((clientId) => staffActivationAllowedClients.has(clientId))) {
+      throw new Error("STAFF_ACTIVATION_ALLOWED_CLIENTS must not name a client SQ Hub itself uses");
+    }
+  }
+
   return {
     ...foundationConfig(parsed),
+    staffActivationAllowedClients,
     hubOidcClientId: parsed.SQ_HUB_OIDC_CLIENT_ID,
     hubOidcClientSecret: parsed.SQ_HUB_OIDC_CLIENT_SECRET,
     hubOidcRedirectUri: parsed.SQ_HUB_OIDC_REDIRECT_URI,
@@ -138,6 +195,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       hcisStaffVerifyClientId: parsed.HCIS_STAFF_VERIFY_CLIENT_ID!,
       hcisStaffVerifyClientSecret: parsed.HCIS_STAFF_VERIFY_CLIENT_SECRET!,
     } : {}),
+    ...(parsed.HCIS_ROLE_ADMIN_BASE_URL && parsed.HCIS_ROLE_ADMIN_CLIENT_ID && parsed.HCIS_ROLE_ADMIN_CLIENT_SECRET
+      ? {
+          hcisRoleAdminBaseUrl: parsed.HCIS_ROLE_ADMIN_BASE_URL,
+          hcisRoleAdminClientId: parsed.HCIS_ROLE_ADMIN_CLIENT_ID,
+          hcisRoleAdminClientSecret: parsed.HCIS_ROLE_ADMIN_CLIENT_SECRET,
+        }
+      : {}),
     ...(managementConfigured
       ? {
           keycloakIdentityManagementClientId: parsed.KEYCLOAK_IDENTITY_MANAGEMENT_CLIENT_ID!,

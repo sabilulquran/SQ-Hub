@@ -12,8 +12,21 @@ import { HubTokenVault } from "./modules/hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository } from "./modules/hub-auth/workspace-repository.js";
 import { KeycloakIdentityDirectory } from "./modules/identity-directory/client.js";
 import { KeycloakIdentityManagement } from "./modules/identity-management/client.js";
+import { KeycloakTokenExchanger } from "./modules/governance/token-exchange.js";
+import { loadKirimConfig } from "./modules/kirim/config.js";
+import { createKirimModule } from "./modules/kirim/module.js";
+import {
+  GovernanceService,
+  PgGovernanceApplicationSource,
+  PgGovernanceObservationStore,
+} from "./modules/governance/service.js";
+import { PgOrganMembershipRepository } from "./modules/organ-membership/repository.js";
+import { OrganMembershipService } from "./modules/organ-membership/service.js";
+import { PgPlatformAdminProposalRepository } from "./modules/platform-admin/proposals.js";
 import { PgPlatformAdminRepository } from "./modules/platform-admin/repository.js";
 import { PlatformAdminService } from "./modules/platform-admin/service.js";
+import { HcisRoleAdministrationChannel } from "./modules/role-administration/channel.js";
+import { PgRoleAdministrationAudit, RoleAdministrationService, type RoleAdministrationLogEntry } from "./modules/role-administration/service.js";
 import { loadDirectoryConfig } from "./modules/organization-directory/config.js";
 import { createDirectoryPull } from "./modules/organization-directory/client.js";
 import { PgOrganizationDirectory } from "./modules/organization-directory/repository.js";
@@ -26,10 +39,19 @@ import { PgLifecycleOperationStore } from "./modules/staff-lifecycle/operation-s
 const config = loadConfig();
 const pool = createPool(config.databaseUrl);
 const directoryConfig = loadDirectoryConfig();
+const kirimConfig = loadKirimConfig();
 const directory = new PgOrganizationDirectory(pool);
 const repository = new PgApplicationAccessRepository(pool);
 const accessService = new ApplicationAccessService(repository);
-const platformAdmin = new PlatformAdminService(new PgPlatformAdminRepository(pool));
+const organMembershipStore = new PgOrganMembershipRepository(pool);
+const governanceObservations = new PgGovernanceObservationStore(pool);
+const platformAdmin = new PlatformAdminService(
+  new PgPlatformAdminRepository(pool),
+  new PgPlatformAdminProposalRepository(pool),
+);
+// HUB-IMPL-022: one workspace source for Hub's own launcher, the internal launcher route and Kirim SQ.
+const workspaceApplications = new PgHubWorkspaceRepository(pool);
+const hubOrigin = new URL(config.hubOidcRedirectUri).origin;
 const identityDirectory = new KeycloakIdentityDirectory({
   baseUrl: config.keycloakDirectoryBaseUrl,
   realm: config.keycloakDirectoryRealm,
@@ -37,15 +59,18 @@ const identityDirectory = new KeycloakIdentityDirectory({
   clientId: config.keycloakDirectoryClientId,
   clientSecret: config.keycloakDirectoryClientSecret,
 });
-const staffLifecycle = config.keycloakIdentityManagementClientId && config.keycloakIdentityManagementClientSecret
+const identityManagement = config.keycloakIdentityManagementClientId && config.keycloakIdentityManagementClientSecret
+  ? new KeycloakIdentityManagement({
+      baseUrl: config.keycloakDirectoryBaseUrl,
+      realm: config.keycloakDirectoryRealm,
+      issuer: config.keycloakIssuer,
+      clientId: config.keycloakIdentityManagementClientId,
+      clientSecret: config.keycloakIdentityManagementClientSecret,
+    })
+  : undefined;
+const staffLifecycle = identityManagement
   ? new StaffLifecycleService(
-      new KeycloakIdentityManagement({
-        baseUrl: config.keycloakDirectoryBaseUrl,
-        realm: config.keycloakDirectoryRealm,
-        issuer: config.keycloakIssuer,
-        clientId: config.keycloakIdentityManagementClientId,
-        clientSecret: config.keycloakIdentityManagementClientSecret,
-      }),
+      identityManagement,
       accessService,
       platformAdmin,
       new PgLifecycleAuditWriter(pool),
@@ -58,11 +83,34 @@ const staffLifecycle = config.keycloakIdentityManagementClientId && config.keycl
       new PgLifecycleOperationStore(pool),
     )
   : undefined;
+// HUB-IMPL-021: Path A works with the read-only directory; Path B and ending a Path B
+// membership need the identity-management principal and stay unavailable without it.
+const organMemberships = new OrganMembershipService(
+  organMembershipStore,
+  accessService,
+  identityDirectory,
+  identityManagement,
+  staffLifecycle,
+  governanceObservations,
+);
+staffLifecycle?.attachOrganMemberships(organMemberships);
 const verifyMachineToken = createKeycloakMachineTokenVerifier({
   issuer: config.keycloakIssuer,
   audience: config.machineTokenAudience,
   allowedClients: config.allowedMachineClients,
 });
+// HUB-IMPL-024: its own allowlist, and only service-account (client-credentials) tokens.
+const staffActivationInvite = staffLifecycle && config.staffActivationAllowedClients.size > 0
+  ? {
+      verifyMachineToken: createKeycloakMachineTokenVerifier({
+        issuer: config.keycloakIssuer,
+        audience: config.machineTokenAudience,
+        allowedClients: config.staffActivationAllowedClients,
+        requireServiceAccount: true,
+      }),
+      service: staffLifecycle,
+    }
+  : undefined;
 
 const hubOidcProvider = new HubOidcProvider({
   issuer: config.keycloakIssuer,
@@ -75,7 +123,7 @@ const accountSelfService = new KeycloakAccountSelfService(config.keycloakIssuer)
 const hubAuth = new HubAuthService(
   new PgHubAuthRepository(pool),
   hubOidcProvider,
-  new PgHubWorkspaceRepository(pool),
+  workspaceApplications,
   {
     sessionIdleHours: config.hubSessionIdleHours,
     sessionMaxHours: config.hubSessionMaxHours,
@@ -84,33 +132,102 @@ const hubAuth = new HubAuthService(
   },
   new HubTokenVault(config.hubOidcClientSecret),
   platformAdmin,
+  organMembershipStore,
 );
+
+// HUB-IMPL-021 §4: summaries are fetched as the user. Exchanged tokens and summary bodies stay
+// in this process; logs carry only application key, status and latency.
+let governanceLog: (entry: { applicationKey: string; status: unknown; latencyMs: number }) => void = () => undefined;
+const governance = new GovernanceService({
+  memberships: organMembershipStore,
+  applications: new PgGovernanceApplicationSource(pool),
+  userAccessToken: async (sessionToken) => (await hubAuth.getAccountAccess(sessionToken)).accessToken,
+  exchanger: new KeycloakTokenExchanger({
+    issuer: config.keycloakIssuer,
+    clientId: config.hubOidcClientId,
+    clientSecret: config.hubOidcClientSecret,
+  }),
+  observations: governanceObservations,
+  log: (entry) => governanceLog(entry),
+});
+
+// HUB-IMPL-023: H-0 (platformAdmin.authorize) runs before the user token is refreshed or exchanged.
+// The actor assertion is exchanged by `sq-hub`, the client that issued the user's session.
+let roleAdministrationLog: (entry: RoleAdministrationLogEntry) => void = () => undefined;
+const roleAdministration = new RoleAdministrationService({
+  authorize: (session) => platformAdmin.authorize(session),
+  userAccessToken: async (sessionToken) => (await hubAuth.getAccountAccess(sessionToken)).accessToken,
+  exchanger: new KeycloakTokenExchanger({
+    issuer: config.keycloakIssuer,
+    clientId: config.hubOidcClientId,
+    clientSecret: config.hubOidcClientSecret,
+  }),
+  ...(config.hcisRoleAdminBaseUrl && config.hcisRoleAdminClientId && config.hcisRoleAdminClientSecret
+    ? {
+        channel: new HcisRoleAdministrationChannel({
+          issuer: config.keycloakIssuer,
+          hcisBaseUrl: config.hcisRoleAdminBaseUrl,
+          clientId: config.hcisRoleAdminClientId,
+          clientSecret: config.hcisRoleAdminClientSecret,
+        }),
+      }
+    : {}),
+  audit: new PgRoleAdministrationAudit(pool),
+  log: (entry) => roleAdministrationLog(entry),
+});
+
+let kirimLog: (entry: Record<string, unknown>, message: string) => void = () => undefined;
+const kirim = kirimConfig
+  ? createKirimModule({
+      pool,
+      config: kirimConfig,
+      keycloakIssuer: config.keycloakIssuer,
+      access: accessService,
+      workspaceApplications,
+      hubOrigin,
+      secureCookies: config.hubCookieSecure,
+      log: (entry, message) => kirimLog(entry, message),
+    })
+  : undefined;
 
 const app = buildApp({
   accessService,
   verifyMachineToken,
   hubAuth,
   hubRedirectUri: config.hubOidcRedirectUri,
-  adminAllowedOrigin: new URL(config.hubOidcRedirectUri).origin,
+  adminAllowedOrigin: hubOrigin,
+  launcher: { applications: workspaceApplications, hubOrigin },
   platformAdmin,
+  platformAdministrators: platformAdmin,
   adminApplicationRegistry: accessService,
   adminApplicationAccess: accessService,
   identityDirectory,
   accountSelfService,
   ...(staffLifecycle ? { staffLifecycle } : {}),
+  ...(staffActivationInvite ? { staffActivationInvite } : {}),
+  organMemberships,
+  governance,
+  roleAdministration,
   logger: true,
   ...(directoryConfig.read ? { organizationDirectory: {
     read: () => directory.read(),
     verifyMachineToken: createKeycloakMachineTokenVerifier(directoryConfig.read),
   } } : {}),
+  ...(kirim ? { kirim } : {}),
 });
+kirimLog = (entry, message) => app.log.info(entry, message);
+
+roleAdministrationLog = (entry) => app.log.info({ ...entry }, "role administration request");
+governanceLog = (entry) => app.log.info({ event: "governance.summary", ...entry }, "governance summary request");
 
 const pullDirectory = directoryConfig.sync ? createDirectoryPull(directoryConfig.sync) : null;
 let stopDirectory: (() => Promise<void>) | undefined;
+let stopKirim: (() => Promise<void>) | undefined;
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, "shutting down");
   await stopDirectory?.();
+  await stopKirim?.();
   await app.close();
   await pool.end();
   process.exit(0);
@@ -120,6 +237,8 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 try {
+  // §9: refuse to start when a Kirim SQ key cannot open its canary; no plaintext fallback.
+  if (kirim) stopKirim = await kirim.start((entry, message) => app.log.warn(entry, message));
   await app.listen({ port: config.port, host: config.host });
   if (pullDirectory) stopDirectory = startDirectoryScheduler({
     reconcile: (asOf) => directory.synchronize(asOf, pullDirectory),

@@ -16,6 +16,8 @@ export interface HubWorkspaceSnapshot {
   user: {
     displayName: string;
     initials: string;
+    /** HUB-IMPL-021: organ of an effective Organ Yayasan membership, for the account-menu badge. */
+    organ?: "pembina" | "pengurus" | "pengawas";
   };
   applications: Array<{
     key: string;
@@ -24,6 +26,8 @@ export interface HubWorkspaceSnapshot {
   }>;
   capabilities: {
     platformAdministration: boolean;
+    /** HUB-IMPL-021: the user has an effective Organ Yayasan membership. */
+    governanceView: boolean;
   };
 }
 
@@ -49,7 +53,7 @@ export interface HubAuthRuntime {
     callbackUrl: URL,
     transactionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" }>;
+  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" | "/yayasan" }>;
   getWorkspace(sessionToken: string | null): Promise<HubWorkspaceSnapshot>;
   getSession(sessionToken: string | null): Promise<HubSessionRecord>;
   getAccountAccess(sessionToken: string | null): Promise<{
@@ -67,11 +71,17 @@ export interface HubPlatformAdminCapabilitySource {
   canUseAdmin(session: HubSessionRecord): Promise<boolean>;
 }
 
+export interface HubGovernanceMembershipSource {
+  getEffective(identity: { issuer: string; subject: string }): Promise<{ organ: "pembina" | "pengurus" | "pengawas" } | null>;
+}
+
 export class HubAuthService implements HubAuthRuntime {
   private readonly idleSeconds: number;
   private readonly maxSeconds: number;
   private readonly transactionTtlMs: number;
   private readonly secureCookies: boolean;
+  private readonly sessionCookieName: string;
+  private readonly transactionCookieName: string;
 
   constructor(
     private readonly repository: HubAuthStore,
@@ -82,14 +92,19 @@ export class HubAuthService implements HubAuthRuntime {
       sessionMaxHours: number;
       transactionTtlMinutes: number;
       secureCookies: boolean;
+      /** KIRIM-IMPL-001 D-1: a second configuration uses its own host-only cookies. */
+      cookieNames?: { session: string; transaction: string };
     },
     private readonly tokenVault: HubTokenVault,
     private readonly platformAdmin?: HubPlatformAdminCapabilitySource,
+    private readonly governanceMembership?: HubGovernanceMembershipSource,
   ) {
     this.idleSeconds = options.sessionIdleHours * 60 * 60;
     this.maxSeconds = options.sessionMaxHours * 60 * 60;
     this.transactionTtlMs = options.transactionTtlMinutes * 60 * 1000;
     this.secureCookies = options.secureCookies;
+    this.sessionCookieName = options.cookieNames?.session ?? HUB_SESSION_COOKIE_NAME;
+    this.transactionCookieName = options.cookieNames?.transaction ?? HUB_OIDC_TRANSACTION_COOKIE_NAME;
   }
 
   async beginLogin(
@@ -121,7 +136,7 @@ export class HubAuthService implements HubAuthRuntime {
     return {
       authorizationUrl: request.url,
       setCookie: buildCookie(
-        HUB_OIDC_TRANSACTION_COOKIE_NAME,
+        this.transactionCookieName,
         transactionToken,
         Math.floor(this.transactionTtlMs / 1000),
         this.secureCookies,
@@ -133,7 +148,7 @@ export class HubAuthService implements HubAuthRuntime {
     callbackUrl: URL,
     transactionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" }> {
+  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" | "/yayasan" }> {
     if (!transactionToken) {
       throw new HubAuthError(400, "OIDC_TRANSACTION_MISSING", "Transaksi masuk tidak ditemukan.");
     }
@@ -199,15 +214,15 @@ export class HubAuthService implements HubAuthRuntime {
     );
 
     return {
-      returnPath: stored.transaction.returnPath ?? "/",
+      returnPath: await this.landingPath(stored.transaction.returnPath ?? "/", completed.identity),
       setCookies: [
         buildCookie(
-          HUB_SESSION_COOKIE_NAME,
+          this.sessionCookieName,
           sessionToken,
           sessionCookieMaxAge,
           this.secureCookies,
         ),
-        clearCookie(HUB_OIDC_TRANSACTION_COOKIE_NAME, this.secureCookies),
+        clearCookie(this.transactionCookieName, this.secureCookies),
       ],
     };
   }
@@ -221,11 +236,15 @@ export class HubAuthService implements HubAuthRuntime {
     const platformAdministration = this.platformAdmin
       ? await this.platformAdmin.canUseAdmin(session)
       : false;
+    const membership = this.governanceMembership
+      ? await this.governanceMembership.getEffective({ issuer: session.issuer, subject: session.subject })
+      : null;
 
     return {
       user: {
         displayName: session.displayName,
         initials: initialsFromDisplayName(session.displayName),
+        ...(membership ? { organ: membership.organ } : {}),
       },
       applications: applications.map((application) => ({
         key: application.applicationKey,
@@ -234,8 +253,26 @@ export class HubAuthService implements HubAuthRuntime {
       })),
       capabilities: {
         platformAdministration,
+        governanceView: Boolean(membership),
       },
     };
+  }
+
+  /**
+   * HUB-IMPL-021 §5: after login every identity with an effective Organ Yayasan membership
+   * lands on Ringkasan Yayasan; everyone else lands on Beranda as before.
+   */
+  private async landingPath(
+    returnPath: "/" | "/account",
+    identity: { issuer: string; subject: string },
+  ): Promise<"/" | "/account" | "/yayasan"> {
+    if (returnPath !== "/" || !this.governanceMembership) return returnPath;
+    try {
+      const membership = await this.governanceMembership.getEffective({ issuer: identity.issuer, subject: identity.subject });
+      return membership ? "/yayasan" : "/";
+    } catch {
+      return "/";
+    }
   }
 
   getSession(sessionToken: string | null): Promise<HubSessionRecord> {
@@ -293,13 +330,13 @@ export class HubAuthService implements HubAuthRuntime {
     const logoutUrl = await this.oidcProvider.buildLogoutUrl().catch(() => null);
 
     return {
-      clearCookie: clearCookie(HUB_SESSION_COOKIE_NAME, this.secureCookies),
+      clearCookie: clearCookie(this.sessionCookieName, this.secureCookies),
       logoutUrl,
     };
   }
 
   clearTransactionCookie(): string {
-    return clearCookie(HUB_OIDC_TRANSACTION_COOKIE_NAME, this.secureCookies);
+    return clearCookie(this.transactionCookieName, this.secureCookies);
   }
 
   private async getRequiredSession(sessionToken: string | null): Promise<HubSessionRecord> {

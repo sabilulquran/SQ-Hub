@@ -13,14 +13,16 @@
     "seed": "node --env-file-if-exists=.env.local --import tsx src/db/seed.ts",
     "access:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/access-admin.ts",
     "platform:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/platform-admin.ts",
-    "directory:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/organization-directory.ts"
+    "directory:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/organization-directory.ts",
+    "kirim:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/kirim-admin.ts"
   },
   "dependencies": {
+    "@fastify/multipart": "10.1.2",
     "fastify": "5.12.5",
     "jose": "6.2.10",
     "openid-client": "6.8.7",
     "pg": "8.16.3",
-    "zod": "3.24.2"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

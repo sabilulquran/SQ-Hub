@@ -1,0 +1,452 @@
+import multipart from "@fastify/multipart";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+
+import { invalidRequestFields, invalidRequestIssues } from "../../invalid-request.js";
+import { MachineAuthError, readBearerToken, type VerifyMachineToken } from "../application-access/machine-auth.js";
+import {
+  atasNamaFromHeaders,
+  conversationListQuerySchema,
+  groupListQuerySchema,
+  messageListQuerySchema,
+  openConversationSchema,
+  readSchema,
+  replySchema,
+  type KirimConversations,
+} from "./conversations.js";
+import { deleteSchema, editSchema, forwardSchema, reactionSchema, type KirimMessageActions } from "./actions.js";
+import { webhookRegistrationSchema, type KirimModuleCards } from "./cards.js";
+import { createGroupSchema, inviteRevokeSchema, participantsSchema, updateGroupSchema, type KirimGroupAdmin } from "./groups-admin.js";
+import { PHOTO_CACHE_SECONDS, type KirimProfilePhotos } from "./photos.js";
+import { verifyJalurPesanSignature } from "./crypto.js";
+import type { KirimIngest } from "./ingest.js";
+import { KirimApiError, MEDIA_MAX_BYTES, optoutSchema, sendMessageSchema, type KirimService } from "./service.js";
+import type { ConsumerRow } from "./repository.js";
+
+/** KIRIM-IMPL-001 §6.1 and §6.3, KIRIM-IMPL-002 §6 and §8. Loopback only; the edge answers 404 for `/internal/*` (§10). */
+export const KIRIM_INTERNAL_PREFIX = "/internal/kirim";
+
+export function sendKirimError(
+  reply: FastifyReply,
+  status: number,
+  code: string,
+  message: string,
+  fields?: string[],
+) {
+  return reply.status(status).send({ error: { code, message, ...(fields ? { fields } : {}) } });
+}
+
+/**
+ * 400 for a body the schema rejected: the field paths, never the submitted values, which
+ * for Kirim include phone numbers and message text.
+ */
+function sendInvalidBody(request: FastifyRequest, reply: FastifyReply, error: z.ZodError) {
+  request.log.warn(
+    { category: "internal_invalid_request", issues: invalidRequestIssues(error) },
+    "kirim request body rejected",
+  );
+  return sendKirimError(reply, 400, "invalid_request", "Permintaan tidak sah.", invalidRequestFields(error));
+}
+
+export function handleKirimError(reply: FastifyReply, error: unknown) {
+  if (error instanceof KirimApiError) {
+    if (!error.details) return sendKirimError(reply, error.statusCode, error.code, error.message);
+    const retryAfter = error.details.retry_after_detik;
+    if (typeof retryAfter === "number") reply.header("Retry-After", String(Math.max(1, Math.ceil(retryAfter))));
+    return reply.status(error.statusCode).send({ error: { code: error.code, message: error.message, ...error.details } });
+  }
+  if (error instanceof z.ZodError) {
+    return sendKirimError(reply, 400, "invalid_request", "Permintaan tidak sah.", invalidRequestFields(error));
+  }
+  throw error;
+}
+
+export function registerKirimInternalRoutes(
+  app: FastifyInstance,
+  input: {
+    service: KirimService;
+    cards?: KirimModuleCards;
+    conversations?: KirimConversations;
+    /** KIRIM-IMPL-004: message actions, profile photos, R3 groups and grup bersama. */
+    actions?: KirimMessageActions;
+    photos?: KirimProfilePhotos;
+    groupAdmin?: KirimGroupAdmin;
+    verifyMachineToken: VerifyMachineToken;
+    ingest?: KirimIngest;
+    jalurpesanWebhookSecret?: string | null;
+    log?: (entry: Record<string, unknown>, message: string) => void;
+  },
+) {
+  /** Steps 1–2 of §5.1: a valid `sq-hub-kirim` token from a registered, active consumer. */
+  async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<ConsumerRow | null> {
+    reply.header("Cache-Control", "no-store");
+    const token = readBearerToken(request.headers.authorization);
+    if (!token) {
+      sendKirimError(reply, 401, "unauthenticated", "Token tidak ada.");
+      return null;
+    }
+    let clientId: string;
+    try {
+      clientId = (await input.verifyMachineToken(token)).clientId;
+    } catch (error) {
+      if (error instanceof MachineAuthError) {
+        if (error.code === "FORBIDDEN_CLIENT") sendKirimError(reply, 403, "consumer_unknown", "Pemakai tidak terdaftar.");
+        else sendKirimError(reply, 401, "unauthenticated", "Token tidak sah.");
+        return null;
+      }
+      throw error;
+    }
+    try {
+      return await input.service.requireConsumer(clientId);
+    } catch (error) {
+      handleKirimError(reply, error);
+      return null;
+    }
+  }
+
+  void app.register(async (scope) => {
+    await scope.register(multipart, {
+      limits: { fileSize: MEDIA_MAX_BYTES, files: 1, fields: 2, fieldSize: 100, parts: 3, headerPairs: 50 },
+    });
+
+    scope.post("/messages", async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      const key = request.headers["idempotency-key"];
+      if (typeof key !== "string" || key.length < 1 || key.length > 200) {
+        return sendKirimError(reply, 400, "idempotency_key_required", "Idempotency-Key wajib, 1–200 karakter.");
+      }
+      const parsed = sendMessageSchema.safeParse(request.body);
+      if (!parsed.success) return sendInvalidBody(request, reply, parsed.error);
+      try {
+        return reply.status(202).send(await input.service.acceptMessage(consumer, key, parsed.data));
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    });
+
+    scope.get<{ Params: { id: string } }>("/messages/:id", async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      try {
+        return reply.send(await input.service.getMessage(consumer, request.params.id));
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    });
+
+    scope.post("/optouts", async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      const parsed = optoutSchema.safeParse(request.body);
+      if (!parsed.success) return sendInvalidBody(request, reply, parsed.error);
+      try {
+        return reply.send(await input.service.addConsumerOptout(consumer, parsed.data));
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    });
+
+    scope.delete("/optouts", async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      const parsed = optoutSchema.safeParse(request.body);
+      if (!parsed.success) return sendInvalidBody(request, reply, parsed.error);
+      try {
+        return reply.send(await input.service.removeConsumerOptout(consumer, parsed.data));
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    });
+
+    // KIRIM-IMPL-003 §5: the module reads its number and webhook secret with its own token.
+    const cards = input.cards;
+    if (cards) {
+      scope.get("/sambungan", async (request, reply) => {
+        const consumer = await authenticate(request, reply);
+        if (!consumer) return reply;
+        return reply.send(await cards.connection(consumer));
+      });
+      scope.put("/sambungan/webhook", async (request, reply) => {
+        const consumer = await authenticate(request, reply);
+        if (!consumer) return reply;
+        const parsed = webhookRegistrationSchema.safeParse(request.body);
+        if (!parsed.success) return sendInvalidBody(request, reply, parsed.error);
+        try {
+          return reply.send(await cards.registerWebhook(consumer, parsed.data.url));
+        } catch (error) {
+          return handleKirimError(reply, error);
+        }
+      });
+    }
+
+    const conversations = input.conversations;
+    if (conversations) {
+      registerConversationRoutes(scope, conversations, authenticate, {
+        ...(input.actions ? { actions: input.actions } : {}),
+        ...(input.photos ? { photos: input.photos } : {}),
+        ...(input.groupAdmin ? { groupAdmin: input.groupAdmin } : {}),
+      });
+    }
+
+    scope.post("/media", async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      if (!request.isMultipart()) return sendKirimError(reply, 400, "invalid_request", "Gunakan multipart/form-data.");
+      let device: string | undefined;
+      let file: { mime: string; data: Buffer; truncated: boolean } | undefined;
+      try {
+        for await (const part of request.parts()) {
+          if (part.type === "field") {
+            if (part.fieldname === "device" && typeof part.value === "string") device = part.value;
+            continue;
+          }
+          if (file) return sendKirimError(reply, 422, "media_invalid", "Hanya satu berkas.");
+          const data = await part.toBuffer();
+          file = { mime: part.mimetype, data, truncated: part.file.truncated };
+        }
+      } catch {
+        return sendKirimError(reply, 422, "media_invalid", "Hanya PDF, JPEG, atau PNG sampai 5 MiB yang diterima.");
+      }
+      if (!file) return sendKirimError(reply, 400, "invalid_request", "Satu berkas wajib.");
+      if (device !== undefined && !/^[a-z][a-z0-9-]{1,30}$/.test(device)) return sendKirimError(reply, 400, "invalid_request", "Field device tidak sah.");
+      try {
+        return reply.status(201).send(await input.service.storeOutboundMedia(consumer, { deviceKode: device, ...file }));
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    });
+  }, { prefix: KIRIM_INTERNAL_PREFIX });
+
+  const ingest = input.ingest;
+  const secret = input.jalurpesanWebhookSecret;
+  if (ingest && secret) {
+    void app.register(async (scope) => {
+      // The signature covers the exact raw body, so this route keeps it as a string.
+      scope.removeAllContentTypeParsers();
+      scope.addContentTypeParser("*", { parseAs: "string", bodyLimit: 1024 * 1024 }, (_request, body, done) => done(null, body));
+
+      scope.post("/engine/jalurpesan/webhook", { logLevel: "warn" }, async (request, reply) => {
+        const raw = typeof request.body === "string" ? request.body : "";
+        const valid = verifyJalurPesanSignature({
+          secret,
+          signature: headerValue(request.headers["x-jalurpesan-signature"]),
+          timestamp: headerValue(request.headers["x-jalurpesan-timestamp"]),
+          rawBody: raw,
+          nowSeconds: Math.floor(Date.now() / 1000),
+        });
+        if (!valid) {
+          input.log?.({ event: "kirim.engine_webhook.rejected" }, "engine webhook signature invalid");
+          return sendKirimError(reply, 401, "invalid_signature", "Tanda tangan tidak sah.");
+        }
+        let envelope: { eventId?: unknown; deviceId?: unknown };
+        try {
+          envelope = JSON.parse(raw) as typeof envelope;
+        } catch {
+          return sendKirimError(reply, 400, "invalid_request", "Body bukan JSON.");
+        }
+        if (typeof envelope.eventId !== "string" || typeof envelope.deviceId !== "string") {
+          return sendKirimError(reply, 400, "invalid_request", "Event tidak lengkap.");
+        }
+        const outcome = await ingest.handleEngineWebhook({ eventId: envelope.eventId, engineDeviceId: envelope.deviceId });
+        return reply.send({ received: true, outcome });
+      });
+    }, { prefix: KIRIM_INTERNAL_PREFIX });
+  }
+}
+
+type Authenticate = (request: FastifyRequest, reply: FastifyReply) => Promise<ConsumerRow | null>;
+
+/** KIRIM-IMPL-002 §6 and KIRIM-IMPL-004: the number owner's conversation API. Every handler checks ownership itself. */
+function registerConversationRoutes(
+  scope: FastifyInstance,
+  conversations: KirimConversations,
+  authenticate: Authenticate,
+  extra: { actions?: KirimMessageActions; photos?: KirimProfilePhotos; groupAdmin?: KirimGroupAdmin },
+) {
+  type Params = { Params: Record<string, string> };
+
+  function read<Q extends z.ZodTypeAny>(
+    path: string,
+    query: Q | null,
+    handler: (consumer: ConsumerRow, params: Record<string, string>, query: z.infer<Q>, request: FastifyRequest) => Promise<unknown>,
+  ) {
+    scope.get<Params>(path, async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      try {
+        const parsed = (query ? query.parse(request.query) : undefined) as z.infer<Q>;
+        return reply.send(await handler(consumer, request.params, parsed, request));
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    });
+  }
+
+  function write<B extends z.ZodTypeAny>(
+    path: string,
+    body: B,
+    handler: (consumer: ConsumerRow, params: Record<string, string>, body: z.infer<B>, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
+    method: "POST" | "PATCH" = "POST",
+  ) {
+    scope.route<Params>({ method, url: path, handler: async (request, reply) => {
+      const consumer = await authenticate(request, reply);
+      if (!consumer) return reply;
+      const parsed = body.safeParse(request.body);
+      if (!parsed.success) {
+        const missingOfficer = parsed.error.issues.some((issue) => issue.path[0] === "atas_nama");
+        if (missingOfficer) return sendKirimError(reply, 400, "atas_nama_required", "Sebutkan petugas yang sedang bekerja (atas_nama).");
+        return sendInvalidBody(request, reply, parsed.error);
+      }
+      try {
+        return await handler(consumer, request.params, parsed.data, request, reply);
+      } catch (error) {
+        return handleKirimError(reply, error);
+      }
+    } });
+  }
+
+  function idempotencyKey(request: FastifyRequest): string {
+    const key = request.headers["idempotency-key"];
+    if (typeof key !== "string" || key.length < 1 || key.length > 200) {
+      throw new KirimApiError(400, "idempotency_key_required", "Idempotency-Key wajib, 1–200 karakter.");
+    }
+    return key;
+  }
+
+  read("/devices/:kode/conversations", conversationListQuerySchema, async (consumer, params, query, request) => {
+    atasNamaFromHeaders(request.headers);
+    return conversations.listConversations(consumer, params.kode!, query);
+  });
+  read("/conversations/:id", null, async (consumer, params, _query, request) => {
+    atasNamaFromHeaders(request.headers);
+    return conversations.getConversation(consumer, params.id!);
+  });
+  read("/conversations/:id/messages", messageListQuerySchema, (consumer, params, query, request) =>
+    conversations.listMessages(consumer, params.id!, query, atasNamaFromHeaders(request.headers)),
+  );
+  read("/devices/:kode/groups", groupListQuerySchema, async (consumer, params, query, request) => {
+    atasNamaFromHeaders(request.headers);
+    return conversations.listGroups(consumer, params.kode!, query);
+  });
+  read("/groups/:id", null, async (consumer, params, _query, request) => {
+    atasNamaFromHeaders(request.headers);
+    return conversations.getGroup(consumer, params.id!);
+  });
+  read("/groups/:id/messages", messageListQuerySchema, (consumer, params, query, request) =>
+    conversations.listGroupMessages(consumer, params.id!, query, atasNamaFromHeaders(request.headers)),
+  );
+
+  scope.get<Params>("/media/:id", async (request, reply) => {
+    const consumer = await authenticate(request, reply);
+    if (!consumer) return reply;
+    try {
+      const media = await conversations.media(consumer, request.params.id!, atasNamaFromHeaders(request.headers));
+      return reply
+        .header("Content-Type", media.mime)
+        .header("Content-Disposition", "attachment")
+        .header("X-Content-Type-Options", "nosniff")
+        .send(media.data);
+    } catch (error) {
+      return handleKirimError(reply, error);
+    }
+  });
+
+  write("/devices/:kode/conversations", openConversationSchema, async (consumer, params, body, _request, reply) => {
+    const result = await conversations.openConversation(consumer, params.kode!, body);
+    return reply.status(result.created ? 201 : 200).send(result.conversation);
+  });
+  write("/conversations/:id/messages", replySchema, async (consumer, params, body, request, reply) =>
+    reply.status(202).send(await conversations.reply(consumer, params.id!, idempotencyKey(request), body)),
+  );
+  write("/conversations/:id/read", readSchema, async (consumer, params, body, _request, reply) =>
+    reply.send(await conversations.markRead(consumer, params.id!, body)),
+  );
+  write("/groups/:id/messages", replySchema, async (consumer, params, body, request, reply) =>
+    reply.status(202).send(await conversations.replyGroup(consumer, params.id!, idempotencyKey(request), body)),
+  );
+  write("/groups/:id/read", readSchema, async (consumer, params, body, _request, reply) =>
+    reply.send(await conversations.markGroupRead(consumer, params.id!, body)),
+  );
+
+  // KIRIM-IMPL-004 §5: forward, edit, delete for everyone, reaction, and earlier bodies.
+  const { actions, photos, groupAdmin } = extra;
+  if (actions) {
+    write("/messages/:id/teruskan", forwardSchema, async (consumer, params, body, request, reply) =>
+      reply.status(202).send(await actions.forward(consumer, params.id!, idempotencyKey(request), body)),
+    );
+    write("/messages/:id/edit", editSchema, async (consumer, params, body, request, reply) =>
+      reply.send(await actions.edit(consumer, params.id!, idempotencyKey(request), body)),
+    );
+    write("/messages/:id/hapus", deleteSchema, async (consumer, params, body, request, reply) =>
+      reply.send(await actions.remove(consumer, params.id!, idempotencyKey(request), body)),
+    );
+    write("/messages/:id/reaksi", reactionSchema, async (consumer, params, body, request, reply) =>
+      reply.send(await actions.react(consumer, params.id!, idempotencyKey(request), body)),
+    );
+    read("/messages/:id/riwayat-edit", null, (consumer, params, _query, request) =>
+      actions.editHistory(consumer, params.id!, atasNamaFromHeaders(request.headers)),
+    );
+  }
+
+  // KIRIM-IMPL-004 §8: small profile photos, cacheable by the module for a day.
+  if (photos) {
+    for (const kind of ["conversation", "group"] as const) {
+      scope.get<Params>(kind === "conversation" ? "/conversations/:id/foto" : "/groups/:id/foto", async (request, reply) => {
+        const consumer = await authenticate(request, reply);
+        if (!consumer) return reply;
+        try {
+          atasNamaFromHeaders(request.headers);
+          const photo = await photos.read(consumer, kind, request.params.id!);
+          reply
+            .header("Cache-Control", `private, max-age=${PHOTO_CACHE_SECONDS}`)
+            .header("ETag", photo.etag)
+            .header("X-Content-Type-Options", "nosniff");
+          if (headerValue(request.headers["if-none-match"]) === photo.etag) return reply.status(304).send();
+          return reply.header("Content-Type", "image/jpeg").send(photo.data);
+        } catch (error) {
+          return handleKirimError(reply, error);
+        }
+      });
+    }
+  }
+
+  // KIRIM-IMPL-004 §9–§10: managing the number's groups (R3), members, and grup bersama.
+  if (groupAdmin) {
+    read("/conversations/:id/grup-bersama", null, async (consumer, params, _query, request) => {
+      atasNamaFromHeaders(request.headers);
+      return groupAdmin.sharedGroups(consumer, params.id!);
+    });
+    read("/groups/:id/anggota", null, async (consumer, params, _query, request) => {
+      atasNamaFromHeaders(request.headers);
+      return groupAdmin.members(consumer, params.id!);
+    });
+    write("/devices/:kode/groups", createGroupSchema, async (consumer, params, body, request, reply) => {
+      const key = request.headers["idempotency-key"];
+      if (key !== undefined && (typeof key !== "string" || key.length < 1 || key.length > 200)) {
+        throw new KirimApiError(400, "idempotency_key_required", "Idempotency-Key 1–200 karakter.");
+      }
+      const result = await groupAdmin.create(consumer, params.kode!, typeof key === "string" ? key : null, body);
+      return reply.status(result.status).send(result.body);
+    });
+    write("/groups/:id/participants", participantsSchema, async (consumer, params, body, _request, reply) =>
+      reply.send(await groupAdmin.addMembers(consumer, params.id!, body)),
+    );
+    write("/groups/:id/participants/keluarkan", participantsSchema, async (consumer, params, body, _request, reply) =>
+      reply.send(await groupAdmin.removeMembers(consumer, params.id!, body)),
+    );
+    read("/groups/:id/invite-link", null, (consumer, params, _query, request) =>
+      groupAdmin.inviteLink(consumer, params.id!, atasNamaFromHeaders(request.headers), false),
+    );
+    write("/groups/:id/invite-link/tarik", inviteRevokeSchema, async (consumer, params, body, _request, reply) =>
+      reply.send(await groupAdmin.inviteLink(consumer, params.id!, body.atas_nama, true)),
+    );
+    write("/groups/:id", updateGroupSchema, async (consumer, params, body, _request, reply) =>
+      reply.send(await groupAdmin.update(consumer, params.id!, body)),
+    "PATCH");
+  }
+}
+
+function headerValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}

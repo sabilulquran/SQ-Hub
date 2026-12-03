@@ -46,6 +46,27 @@ The machine token must:
 
 The endpoint decides only whether the identity may enter an application. It does not contain HCIS/SPMB business permissions.
 
+Organ Yayasan administration (HUB-IMPL-021 §1, Platform Administrator, fresh session; mutations need the exact Hub `Origin` and a reason):
+```text
+GET  /admin/organ-memberships
+GET  /admin/organ-memberships/:id
+POST /admin/organ-memberships/existing-staff      # Path A
+POST /admin/organ-memberships/new-identity        # Path B, needs the identity-management client
+POST /admin/organ-memberships/:id/change
+GET  /admin/organ-memberships/:id/end-preview
+POST /admin/organ-memberships/:id/end
+POST /admin/organ-memberships/:id/resend-activation
+```
+
+Ringkasan Yayasan browser contract (HUB-IMPL-021 §4, Hub session + effective organ membership, `403 GOVERNANCE_FORBIDDEN` otherwise):
+```text
+GET /governance/summaries
+GET /governance/summaries/:applicationKey   # retry one failed card
+```
+Summaries are fetched as the user through Keycloak token exchange (see `docs/operations/HUB-IMPL-021-token-exchange.md`), kept in memory for at most 60 seconds per session, and never stored or logged.
+
+`PUT /admin/applications/:applicationKey` also accepts `governanceSummaryPath`, `governanceAudience` and `governanceOrder` (HUB-IMPL-021 §2). The path must be a path on the `canonicalUrl` origin.
+
 ## Operator CLI
 
 Examples from repository root:
@@ -76,6 +97,29 @@ npm run access:admin -- access revoke \
 ```
 
 Use synthetic identities only in Wave 1 development/staging.
+
+## Kirim SQ (KIRIM-IMPL-001 R1)
+
+The `kirim` module (`src/modules/kirim/`) is off unless `KIRIM_ENABLED=true`; then the API refuses to start when a key in `KIRIM_DATA_KEYS` cannot open its canary or `KIRIM_LOOKUP_KEY` does not match (§9). The send worker, webhook sender and JalurPesan event puller run as timers in this process.
+
+```text
+POST /internal/kirim/messages        # consumer, Bearer token with aud sq-hub-kirim, Idempotency-Key
+GET  /internal/kirim/messages/:id
+POST /internal/kirim/media           # multipart: device + one PDF (≤ 5 MiB)
+POST /internal/kirim/optouts         # cakupan "consumer" only (D-5)
+POST /internal/kirim/engine/jalurpesan/webhook   # signed by JalurPesan; only speeds up the event pull
+/admin/kirim/*                       # browser /api/admin/kirim/* on kirim.sabilulquran.or.id (sq_kirim_session)
+```
+
+`/internal/*` is loopback only and must answer 404 at the edge for `kirim.` and `hub.` (§10). Consumers, routes and `kirim_admin` are managed with the CLI (D-2, D-4); each change writes `kirim_audit`:
+
+```bash
+npm run kirim:admin -- grant --issuer <issuer> --sub <sub> --reason "Kepala HCM" --actor operator:<name>
+npm run kirim:admin -- consumer add --nama spmb --client-id spmb-api   --webhook-url http://127.0.0.1:<port>/… --secret-ref KIRIM_CONSUMER_SECRET_SPMB --reason "<approval ref>"
+npm run kirim:admin -- route add --consumer keluarga --device spmb --jenis kode --reason "<approval ref>"
+```
+
+`--secret-ref` names the env variable holding the webhook secret; the secret itself never goes into the CLI, the repository or the database.
 
 ## Migration recovery
 
