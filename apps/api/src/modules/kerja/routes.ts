@@ -15,6 +15,7 @@ import { KerjaError } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, itemUpdateSchema, type KerjaCards } from "./kartu.js";
 import type { KerjaAttachments, OwnerKind } from "./lampiran.js";
+import { bulkSchema, type KerjaBulk } from "./massal.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
   labelsSchema, labelUpdateSchema, moveSchema, peopleSchema, tasksQuerySchema, type KerjaBoards,
@@ -38,6 +39,7 @@ export interface KerjaRouteDeps {
   rooms: KerjaRooms;
   boards: KerjaBoards;
   cards: KerjaCards;
+  bulk: KerjaBulk;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   publicOrigin: string;
@@ -236,6 +238,8 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("PUT", "/kartu/:id/orang", (request, v) => deps.boards.setPeople(v, params(request).id!, peopleSchema.parse(body(request))));
   write("PUT", "/kartu/:id/label", (request, v) => deps.boards.setLabels(v, params(request).id!, labelsSchema.parse(body(request))));
   write("POST", "/kartu/:id/salin", (request, v) => deps.boards.copy(v, params(request).id!, copySchema.parse(body(request))), 201);
+  // §8, D-15: one action over many cards; each is checked and skipped individually (§9, §10 nomor 2).
+  write("POST", "/massal", (request, v) => deps.bulk.run(v, bulkSchema.parse(body(request))));
   write("POST", "/kartu/:id/ceklis", (request, v) => deps.cards.createChecklist(v, params(request).id!, checklistSchema.parse(body(request))), 201);
   write("PATCH", "/ceklis/:id", (request, v) => deps.cards.updateChecklist(v, params(request).id!, checklistSchema.parse(body(request))));
   write("DELETE", "/ceklis/:id", (request, v) => deps.cards.deleteChecklist(v, params(request).id!));

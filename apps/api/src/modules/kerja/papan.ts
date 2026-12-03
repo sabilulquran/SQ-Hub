@@ -17,10 +17,10 @@ const jenisSelesai = z.enum(["tuntas", "batal", "ditunda"]);
 const kategoriKolom = z.enum(["akan", "dikerjakan", "selesai", "batal"]);
 
 /** §5.1: the two categories that close a card, and the kind each closes it with. */
-function kategoriMenutup(kategori: string): boolean {
+export function kategoriMenutup(kategori: string): boolean {
   return kategori === "selesai" || kategori === "batal";
 }
-function kategoriJenis(kategori: string): "tuntas" | "batal" | null {
+export function kategoriJenis(kategori: string): "tuntas" | "batal" | null {
   return kategori === "selesai" ? "tuntas" : kategori === "batal" ? "batal" : null;
 }
 
@@ -662,7 +662,7 @@ export function withPeople(card: CardSummary, view: Awaited<ReturnType<KerjaDire
 }
 
 /** Serializes position changes inside one column so two drags never compute the same midpoint. */
-async function lockColumn(client: PoolClient, kolomId: string) {
+export async function lockColumn(client: PoolClient, kolomId: string) {
   await client.query("SELECT id FROM kerja_kolom WHERE id = $1 FOR UPDATE", [kolomId]);
 }
 
@@ -706,12 +706,12 @@ export async function rebalance(client: PoolClient, kolomId: string, exceptKartu
   );
 }
 
-async function closeCard(client: PoolClient, kartuId: string, jenis: string, actor: string) {
+export async function closeCard(client: PoolClient, kartuId: string, jenis: string, actor: string) {
   await client.query("UPDATE kerja_kartu SET selesai_jenis = $2, selesai_pada = now(), selesai_oleh = $3, diperbarui_pada = now() WHERE id = $1", [kartuId, jenis, actor]);
   await writeHistory(client, { kartuId, aksi: "ditutup", aktor: actor, baru: { jenis } });
 }
 
-async function reopenCard(client: PoolClient, kartuId: string, previous: string, actor: string) {
+export async function reopenCard(client: PoolClient, kartuId: string, previous: string, actor: string) {
   await client.query("UPDATE kerja_kartu SET selesai_jenis = NULL, selesai_pada = NULL, selesai_oleh = NULL, diperbarui_pada = now() WHERE id = $1", [kartuId]);
   await writeHistory(client, { kartuId, aksi: "dibuka", aktor: actor, lama: { jenis: previous } });
 }
