@@ -4,9 +4,9 @@
 
 **Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1 dan R3 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima.
 **Spesifikasi:** KERJA-001. Implementasi R1: KERJA-IMPL-001. Implementasi R2: KERJA-IMPL-002.
-**Tanggal:** 2026-12-03 (revisi 7 — R2 dipecah, cetakan menyatu, kategori kolom)
+**Tanggal:** 2026-12-03 (revisi 8 — R2 dipecah, cetakan menyatu, kategori kolom, usulan ruang dari struktur organisasi)
 
-**Riwayat revisi:** r0 rancangan awal · r1 menambah §4.4 bangun-atau-adopsi, §6.6–6.9, §7, §8, Lampiran B · r2 keputusan peluncuran dan `kerja_admin` · r3 struktur nyata dan penyimpanan lampiran pindah ke pola Karir SQ, mengoreksi r2 yang menolaknya atas dasar skala yang keliru · r4 angka akhir · r5 permintaan ke ruang lain dan tampilan kalender (R2), dari kebutuhan ruang Marketing, Komunikasi & Media · r6 keputusan R1 dikunci (§2 nomor 14–16, §14), kuota ruang 1 GB, nama tampilan "Kerja", koreksi baris risiko lampiran di §13 · r7 bedah Timwok 1.0.0 (Lampiran C): kategori kolom menggantikan penanda selesai (§6.7), cetakan menyatukan kartu berulang dan paket tugas (§6.8), R2 dipecah menjadi R2 dan R2.1 (§9), `status_pengaju` dibatalkan (§7.2), §14 nomor 13–15
+**Riwayat revisi:** r0 rancangan awal · r1 menambah §4.4 bangun-atau-adopsi, §6.6–6.9, §7, §8, Lampiran B · r2 keputusan peluncuran dan `kerja_admin` · r3 struktur nyata dan penyimpanan lampiran pindah ke pola Karir SQ, mengoreksi r2 yang menolaknya atas dasar skala yang keliru · r4 angka akhir · r5 permintaan ke ruang lain dan tampilan kalender (R2), dari kebutuhan ruang Marketing, Komunikasi & Media · r6 keputusan R1 dikunci (§2 nomor 14–16, §14), kuota ruang 1 GB, nama tampilan "Kerja", koreksi baris risiko lampiran di §13 · r7 bedah Timwok 1.0.0 (Lampiran C): kategori kolom menggantikan penanda selesai (§6.7), cetakan menyatukan kartu berulang dan paket tugas (§6.8), R2 dipecah menjadi R2 dan R2.1 (§9), `status_pengaju` dibatalkan (§7.2), §14 nomor 13–15 · r8 ruang tetap diusulkan dari struktur organisasi, bukan dibuat sendiri (§5.1, §9 R3, §14 nomor 16)
 **Terkait:** ADR-0001 (batas platform), ADR-0006 (stack), ADR-0007 (Organization Directory), ADR-0011 + `kirim-sq-module-design.md` (pola modul di dalam Hub), `rapat-sq-module-design.md` (batas dengan register keputusan)
 **Referensi luar:** bedah aplikasi Cicle 3.22.5 (Lampiran A); penelusuran enam alat kanban sumber terbuka (Lampiran B); bedah aplikasi Timwok 1.0.0 (Lampiran C)
 
@@ -234,6 +234,12 @@ Pada salah satu pemicu itu, bandingkan ulang Vikunja **sebelum** R2 ditambah, bu
 | Saat berakhir | — | Otomatis menjadi arsip, isinya tetap terbaca |
 
 Kewajiban tanggal berakhir pada ruang panitia itu disengaja. Tanpa itu, dalam dua tahun daftar ruang akan dipenuhi kepanitiaan yang sudah lama bubar — persis pola yang membuat grup WhatsApp tidak terurus.
+
+**Ruangnya sendiri juga diusulkan, bukan dibuat sendiri** (r8, §14 nomor 16, R3). Sejak R1 ruang tetap memang sudah terikat struktur organisasi: `kerja_ruang.unit_id` menyimpan `hcis:org-node:…` dari Organization Directory dan bukan salinan nama, satu unit aktif paling banyak punya satu ruang tetap, nama ruang bakunya mengikuti nama unit, dan calon anggotanya datang dari unit itu beserta rantai atasannya. Yang belum otomatis hanya **pembuatan ruang dan penunjukan penanggung jawabnya**.
+
+Mulai R3, unit aktif yang belum punya ruang muncul sebagai **usulan** pada pekerjaan harian yang sudah membandingkan keanggotaan (§5.3), dengan calon penanggung jawab diturunkan dari jabatan di Organization Directory; `kerja_admin` menyetujui, lalu ruang berdiri lengkap dengan calon anggotanya. Prinsipnya sama dengan §5.3: Directory mengusulkan, manusia memutuskan. Satu prasyarat teknis: pembaca Directory di Kerja SQ (`directory.ts`) hari ini hanya memetakan unit dan orang, dan membuang bagian `positions` yang dibawa snapshot — memetakannya adalah bagian dari butir ini.
+
+Pembuatan penuh otomatis — tiap unit dapat ruang tanpa persetujuan — **ditolak**, dengan alasan di §14 nomor 16.
 
 ### 5.2 Isi ruang
 
@@ -649,7 +655,7 @@ Acceptance criteria usulan, semuanya dibuktikan dengan uji akses di API, bukan h
 
 ### R3 — Check-in dan tautan antar modul
 
-Check-in harian, serta tautan dua arah ke Rapat SQ dan Aset SQ (§10.2).
+Check-in harian, serta tautan dua arah ke Rapat SQ dan Aset SQ (§10.2). Ditambah **usulan ruang dari struktur organisasi** (§5.1, §14 nomor 16): unit aktif yang belum punya ruang muncul sebagai usulan harian dengan calon penanggung jawab dari jabatan Organization Directory.
 
 Prasyarat: Rapat SQ R1 sudah ada; pemilik untuk tiap tautan sudah ditunjuk.
 
@@ -809,6 +815,7 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 | 13 | Apakah R2 dipecah menjadi R2 dan R2.1 | **Terjawab 2026-12-03: ya** (r7, §9; KERJA-IMPL-002 §16 nomor 1). Permintaan ke ruang lain butuh review keamanan independen (§11 nomor 4); menahan sepuluh butir lain di belakangnya tidak ada untungnya |
 | 14 | Apakah sasaran/objektif lintas ruang masuk Kerja SQ | **Terjawab 2026-12-03: ya, tetapi R3** (KERJA-IMPL-002 §16 nomor 2). Padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh. Bentuknya mengikat kartu lintas ruang jadi satu objektif dengan rollup kemajuan (Lampiran C) |
 | 15 | Apakah asisten AI masuk Kerja SQ | **DRAFT: ditunda, bukan ditolak.** Mengurai notulen panjang menjadi beberapa kartu adalah kebutuhan nyata dan bertetangga dengan Rapat SQ, tetapi biayanya per pesan dan permukaan privasinya lebar. Keputusan tersendiri setelah R3 (Lampiran C) |
+| 16 | Apakah ruang tetap dibuat otomatis dari struktur organisasi | **Terjawab 2026-12-03: diusulkan, bukan dibuat sendiri** (r8, §5.1; masuk R3). Unit aktif yang belum punya ruang muncul sebagai usulan pada pekerjaan harian yang sudah berjalan, lengkap dengan calon penanggung jawab yang diturunkan dari jabatan di Organization Directory; `kerja_admin` menyetujui dengan satu langkah. Pembuatan penuh otomatis ditolak karena dua hal yang terukur. Pertama kuota: D-6 memberi 1 GB per ruang, dan Directory memuat seluruh node organisasi — termasuk lapisan yang tidak mengerjakan tugas harian — sehingga satu ruang per node menjadi janji disk yang belum dihitung terhadap ±28 GB bebas Mi8 (§7.4). Kedua arah sebaliknya: unit yang dinonaktifkan akan mengarsipkan ruang beserta kartunya tanpa ada orang yang memutuskan. Angka yang masih perlu dilihat sebelum tinjauan berikutnya: berapa node aktif yang sebenarnya ada di Directory production |
 
 ## 15. Langkah berikutnya
 
