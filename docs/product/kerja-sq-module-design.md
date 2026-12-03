@@ -2,13 +2,13 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Kerja SQ adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia berjalan di dalam proses Hub (ADR-0014 D6, alasan 3, kompromi) dan tetap memiliki tabel, aturan, dan flag rilisnya sendiri. Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Kerja SQ sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 dan R3 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima.
-**Spesifikasi:** KERJA-001. Implementasi R1: KERJA-IMPL-001.
-**Tanggal:** 2026-11-10 (revisi 6 — keputusan KERJA-IMPL-001 §16 dikunci, §14 ditutup)
+**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1 dan R3 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima.
+**Spesifikasi:** KERJA-001. Implementasi R1: KERJA-IMPL-001. Implementasi R2: KERJA-IMPL-002.
+**Tanggal:** 2026-12-03 (revisi 7 — R2 dipecah, cetakan menyatu, kategori kolom)
 
-**Riwayat revisi:** r0 rancangan awal · r1 menambah §4.4 bangun-atau-adopsi, §6.6–6.9, §7, §8, Lampiran B · r2 keputusan peluncuran dan `kerja_admin` · r3 struktur nyata dan penyimpanan lampiran pindah ke pola Karir SQ, mengoreksi r2 yang menolaknya atas dasar skala yang keliru · r4 angka akhir · r5 permintaan ke ruang lain dan tampilan kalender (R2), dari kebutuhan ruang Marketing, Komunikasi & Media · r6 keputusan R1 dikunci (§2 nomor 14–16, §14), kuota ruang 1 GB, nama tampilan "Kerja", koreksi baris risiko lampiran di §13
+**Riwayat revisi:** r0 rancangan awal · r1 menambah §4.4 bangun-atau-adopsi, §6.6–6.9, §7, §8, Lampiran B · r2 keputusan peluncuran dan `kerja_admin` · r3 struktur nyata dan penyimpanan lampiran pindah ke pola Karir SQ, mengoreksi r2 yang menolaknya atas dasar skala yang keliru · r4 angka akhir · r5 permintaan ke ruang lain dan tampilan kalender (R2), dari kebutuhan ruang Marketing, Komunikasi & Media · r6 keputusan R1 dikunci (§2 nomor 14–16, §14), kuota ruang 1 GB, nama tampilan "Kerja", koreksi baris risiko lampiran di §13 · r7 bedah Timwok 1.0.0 (Lampiran C): kategori kolom menggantikan penanda selesai (§6.7), cetakan menyatukan kartu berulang dan paket tugas (§6.8), R2 dipecah menjadi R2 dan R2.1 (§9), `status_pengaju` dibatalkan (§7.2), §14 nomor 13–15
 **Terkait:** ADR-0001 (batas platform), ADR-0006 (stack), ADR-0007 (Organization Directory), ADR-0011 + `kirim-sq-module-design.md` (pola modul di dalam Hub), `rapat-sq-module-design.md` (batas dengan register keputusan)
-**Referensi luar:** bedah aplikasi Cicle 3.22.5 (Lampiran A); penelusuran enam alat kanban sumber terbuka (Lampiran B)
+**Referensi luar:** bedah aplikasi Cicle 3.22.5 (Lampiran A); penelusuran enam alat kanban sumber terbuka (Lampiran B); bedah aplikasi Timwok 1.0.0 (Lampiran C)
 
 ## 1. Dasar
 
@@ -264,6 +264,10 @@ Pengecualian yang harus eksplisit: **offboarding**. Ketika Akun SQ dinonaktifkan
 
 Struktur: **Ruang → Papan → Kolom → Kartu → Butir ceklis.** Empat lapis, berhenti di situ.
 
+**Kolom punya kategori, bukan hanya nama** (r7, KERJA-IMPL-002 D-11). Tiap kolom bernilai `akan`, `dikerjakan`, `selesai`, atau `batal`. Namanya tetap bebas — tiap unit boleh menyebutnya apa saja — tetapi artinya terbaca mesin. Memindahkan kartu ke kolom `selesai` menutupnya dengan jenis `tuntas`; ke kolom `batal` menutupnya dengan jenis `batal`; ke `akan` atau `dikerjakan` membukanya kembali. Jenis yang dipilih manusia di panel kartu (termasuk `ditunda`) menang atas jenis yang disimpulkan kolom.
+
+Ini menggantikan penanda boolean "kolom ini berarti selesai" di R1. Alasannya bukan kerapian: empat hal di R2 memerlukannya sekaligus — aksi massal yang memindahkan kartu ke sebuah status, kalender yang menyembunyikan kartu selesai, laporan "berapa sedang dikerjakan", dan status untuk pengaju di R2.1 (§6.10 nomor 6), yang karena ini tidak lagi butuh kolom sendiri.
+
 ### 6.1 Anatomi kartu
 
 | Bagian | Bentuk | Catatan |
@@ -349,7 +353,7 @@ R1 wajib: pencarian di dalam satu ruang, dan penyaring pada layar Tugas Saya. Pe
 
 Urutan baku di layar Tugas Saya: tenggat terdekat lebih dulu, kartu tanpa tenggat di bawah, kartu lewat tenggat di paling atas dan ditandai.
 
-### 6.8 Kartu berulang
+### 6.8 Cetakan: kartu berulang dan paket tugas
 
 Banyak pekerjaan yayasan berulang: laporan bulanan, penutupan kas, persiapan semester, rapat rutin, pelaporan ke dinas.
 
@@ -367,6 +371,10 @@ Ada dua cara, dan pilihannya berpengaruh:
 - Jadwal: harian, mingguan, bulanan, atau tahunan pada tanggal tertentu.
 - Kartu lahir **H−n sebelum tenggat**, bukan pada hari tenggat — supaya ada waktu mengerjakan. Nilai `n` diatur per cetakan.
 - Kalau kartu periode sebelumnya belum selesai, kartu baru **tetap lahir**, dan yang lama tetap terbuka sebagai terlambat. Jangan menahan periode baru karena periode lama macet.
+
+**Jadwalnya opsional** (r7, KERJA-IMPL-002 D-13). Cetakan tanpa jadwal adalah **paket tugas siap pakai**: tidak lahir sendiri, dijalankan dengan tombol. Pekerjaan yayasan yang berulang tetapi tidak bertanggal tetap — persiapan gelombang SPMB, berkas akreditasi, serah terima jabatan — memakai bentuk ini. Entitasnya sama, tabelnya sama, layarnya sama; yang berbeda hanya pemicunya. Memisahkannya menjadi dua fitur tidak membeli apa pun.
+
+**Satu cetakan boleh berisi banyak kartu** (D-14), masing-masing dengan ceklis, label, penanggung jawab baku, dan tenggat relatif berupa offset hari dari tanggal jalan. Inilah yang membedakan cetakan dari "salin kartu" di §6.1: panitia butuh lima belas kartu sekaligus, bukan satu. Cetakan juga bisa dibuat **dari kartu yang sudah ada** lewat aksi massal, sehingga orang tidak perlu menyusunnya dari nol.
 
 Tahap R2.
 
@@ -398,7 +406,7 @@ R2 menambah **pintu permintaan**.
 **Yang dilihat pengaju**
 
 5. **Daftar izin, bukan daftar larangan.** Pengaju menerima satu bentuk respons khusus berisi: judul, uraian dan `diminta_pada` yang ia kirim, status untuk pengaju, penanggung jawab, tenggat yang disepakati, status selesai beserta alasannya, komentar jalur pengaju, dan lampiran yang ditandai untuknya. Selain itu tidak dikirim, termasuk ceklis dan kemajuannya, label, riwayat kartu (§6.9), penanda terbaca, apresiasi (§12.1), `asal`, dan komentar internal.
-6. **Status untuk pengaju bukan nama kolom mentah.** Setiap kolom papan tujuan dipetakan ke salah satu dari *diajukan, diterima, dikerjakan, selesai*, supaya nama kolom internal tidak bocor lewat layar atau notifikasi.
+6. **Status untuk pengaju bukan nama kolom mentah.** Pengaju melihat salah satu dari *diajukan, diterima, dikerjakan, selesai*, supaya nama kolom internal tidak bocor lewat layar atau notifikasi. Sejak r7 status itu **diturunkan dari kategori kolom** (§6), bukan dari kolom pemetaan sendiri: kartu yang masih di kolom masuk pintu berstatus *diajukan*, selebihnya `akan`→*diterima*, `dikerjakan`→*dikerjakan*, `selesai`/`batal`→*selesai*. Rencana `kerja_kolom.status_pengaju` di §7.2 dibatalkan karena dua kolom yang menjelaskan hal yang sama akan berselisih (KERJA-IMPL-002 D-12).
 7. **Uraian pengaju dibekukan setelah diajukan.** Catatan anggota masuk ke komentar internal, tidak menyunting uraian.
 8. **Lampiran** punya tanda `untuk_pengaju`: otomatis `true` untuk unggahan pengaju, dan dipilih sadar oleh anggota ketika menyerahkan hasil kerja. Lampiran butir ceklis tidak pernah terlihat oleh pengaju. Unduh oleh pengaju diizinkan hanya untuk lampiran bertanda itu pada kartunya sendiri; selain itu 404.
 
@@ -474,17 +482,25 @@ KERJA-IMPL-001 §4 menambah empat tabel pendukung: `kerja_ruang_usulan` (usulan 
 
 ### 7.2 Entitas tahap berikutnya
 
+Rincian kolom dan migration ada di KERJA-IMPL-002 §4 (R2) dan KERJA-IMPL-003 (R2.1, belum ditulis).
+
 | Tabel | Tahap | Isi |
 | --- | --- | --- |
-| `kerja_apresiasi` | R2 | objek `{jenis, id}`, pemberi, penerima, jenis fitur, isi (§12.1) |
-| `kerja_pengumuman` | R2 | ruang, penulis, isi, dibuat |
-| `kerja_cetakan` | R2 | ruang, isi kartu baku, jadwal, H−n, aktif (§6.8) |
-| `kerja_pintu` | R2 | ruang, papan, kolom masuk, nama, uraian baku, aktif (§6.10) |
-| `kerja_kartu.pengaju` | R2 | kolom baru, nullable: orang yang mengajukan lewat pintu |
-| `kerja_kartu.diminta_pada` | R2 | kolom baru, nullable: tanggal yang diminta pengaju, terpisah dari `tenggat` |
-| `kerja_kolom.status_pengaju` | R2 | kolom baru: `diajukan`/`diterima`/`dikerjakan`/`selesai`, untuk papan yang punya pintu |
-| `kerja_lampiran.untuk_pengaju` | R2 | kolom baru, bawaan `false`: lampiran boleh diunduh pengaju |
-| `kerja_komentar.untuk_pengaju` | R2 | kolom baru, bawaan `false`, diwarisi balasan, tidak bisa diubah: komentar jalur pengaju |
+| `kerja_kolom.kategori` | R2 | kolom baru: `akan`/`dikerjakan`/`selesai`/`batal`, menggantikan `menandai_selesai` (§6) |
+| `kerja_cetakan` + `kerja_cetakan_kartu` dan turunannya | R2 | ruang, nama, jadwal **opsional**, H−n, aktif; satu cetakan berisi banyak kartu baku (§6.8) |
+| `kerja_cetakan_jalan` | R2 | riwayat jalan per periode, sekaligus kunci idempotensi |
+| `kerja_tampilan` | R2 | tampilan tersimpan milik orang: lingkup, ruang, nama, penyaring |
+| `kerja_pengumuman` | R2 | ruang, penulis, isi, kirim WA, dibuat |
+| `kerja_terbaca` | R2 | objek `{jenis, id}`, orang, pada — tercatat di §7.1 sebagai R1, tetapi belum dibuat di migration `0019` |
+| `kerja_apresiasi` | R2 | objek `{jenis, id}`, pemberi, penerima, jenis fitur (§12.1) |
+| `kerja_preferensi` | R2 | orang, sakelar pengingat dan penugasan lewat WhatsApp |
+| `kerja_pintu` | R2.1 | ruang, papan, kolom masuk, nama, uraian baku, aktif (§6.10) |
+| `kerja_isian` + `kerja_kartu_isian` | R2.1 | isian khusus bertipe (teks, angka, uang, tanggal, pilihan, pilihan ganda), per ruang |
+| `kerja_kartu.pengaju` | R2.1 | kolom baru, nullable: orang yang mengajukan lewat pintu |
+| `kerja_kartu.diminta_pada` | R2.1 | kolom baru, nullable: tanggal yang diminta pengaju, terpisah dari `tenggat` |
+| ~~`kerja_kolom.status_pengaju`~~ | **dibatalkan** | Diturunkan dari `kerja_kolom.kategori` (§6.10 nomor 6, KERJA-IMPL-002 D-12) |
+| `kerja_lampiran.untuk_pengaju` | R2.1 | kolom baru, bawaan `false`: lampiran boleh diunduh pengaju |
+| `kerja_komentar.untuk_pengaju` | R2.1 | kolom baru, bawaan `false`, diwarisi balasan, tidak bisa diubah: komentar jalur pengaju |
 | `kerja_checkin` | R3 | ruang, orang, tanggal, isi |
 
 ### 7.3 Aturan lintas tabel
@@ -596,23 +612,40 @@ Acceptance criteria usulan:
 11. Lampiran yang diunggah muncul di salinan Drive terenkripsi pada jadwal berikutnya, dibuktikan dengan `cryptcheck` seperti jalur Karir SQ.
 12. Orang yang tidak punya Application Access ke `kerja-sq` ditolak, dan penolakannya fail-closed.
 
-### R2 — Pengumuman, apresiasi, kartu berulang, dan WhatsApp
+### R2 — Papan yang dipakai tiap hari
 
-Pengumuman per ruang; apresiasi (§12.1); cetakan kartu berulang (§6.8); penanda terbaca; pencarian lintas ruang; pengingat lewat Kirim SQ; **permintaan ke ruang lain** (§6.10); dan **tampilan kalender** (§6.11).
+**Spesifikasi: [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (ACCEPTED 2026-12-03).**
 
-Acceptance criteria usulan untuk dua tambahan r5, semuanya dibuktikan dengan uji akses di API, bukan hanya dengan tampilan:
+Kategori kolom (§6); aksi massal pada kartu terpilih; tampilan tersimpan; **tampilan kalender** (§6.11); **cetakan** berjadwal dan tanpa jadwal (§6.8); pengingat dan penugasan lewat Kirim SQ; penanda terbaca; pengumuman per ruang; apresiasi (§12.1); pencarian lintas ruang.
+
+Tiga butir pertama tidak ada di revisi 1–6 dokumen ini. Ketiganya datang dari bedah Timwok 1.0.0 (Lampiran C) dan diambil karena murah serta menopang butir R2 lain — bukan karena daftar fiturnya panjang.
+
+Acceptance criteria ada di KERJA-IMPL-002 §14. Dua yang berasal dari r5 tetap berlaku di sini:
+
+1. Menggeser kartu di kalender mengubah tenggat dan tercatat di riwayat. Peninjau tidak bisa menggeser.
+2. Kalender dan agenda ponsel menampilkan tanggal yang sama untuk kartu yang tenggatnya dekat tengah malam WIB.
+
+Prasyarat: Kirim SQ sudah lewat masa trial dan gate memorinya aman.
+
+### R2.1 — Permintaan ke ruang lain
+
+**Spesifikasi: KERJA-IMPL-003 (belum ditulis).**
+
+**Permintaan ke ruang lain** (§6.10) dan **isian khusus bertipe** yang menjadi fondasi "uraian baku" pintu.
+
+Dipisah dari R2 pada r7 karena dua hal. Pertama, §11 nomor 4 mewajibkan spesifikasi yang menurunkan hak pengaju melewati satu putaran review keamanan independen; itu gerbang tersendiri dan tidak boleh menahan sepuluh butir R2 di belakangnya. Kedua, isian bertipe dan pintu adalah satu paket rancangan — memisahkannya berarti membangun "uraian baku" dua kali.
+
+Acceptance criteria usulan, semuanya dibuktikan dengan uji akses di API, bukan hanya dengan tampilan:
 
 1. Pengaju melihat kartunya sendiri dan tidak bisa membuka kartu lain, ceklis, label, riwayat, atau berkas ruang tujuan; semuanya 404.
 2. Respons untuk pengaju tidak memuat riwayat, penanda terbaca, apresiasi, `asal`, kemajuan ceklis, atau nama kolom internal.
 3. Komentar internal tidak pernah tampil ke pengaju, juga tidak lewat notifikasi atau pencarian.
 4. Pengaju bisa mengunduh lampiran bertanda `untuk_pengaju` pada kartunya; lampiran lain 404.
-5. Isian selain judul, uraian, `diminta_pada`, dan lampiran yang dikirim pengaju diabaikan; pintu nonaktif 404; akses yang dicabut ditolak di lapisan platform.
+5. Isian selain judul, uraian, `diminta_pada`, isian khusus pintu, dan lampiran yang dikirim pengaju diabaikan; pintu nonaktif 404; akses yang dicabut ditolak di lapisan platform.
 6. Kartu yang dipindah papan di ruang yang sama tetap terlihat oleh pengajunya; pindah ruang ditolak.
 7. Penolakan permintaan tanpa alasan ditolak sistem.
-8. Menggeser kartu di kalender mengubah tenggat, tercatat di riwayat, dan memberi tahu pengaju bila kartu itu punya pengaju. Peninjau tidak bisa menggeser.
-9. Kalender dan agenda ponsel menampilkan tanggal yang sama untuk kartu yang tenggatnya dekat tengah malam WIB.
-
-Prasyarat: Kirim SQ sudah lewat masa trial dan gate memorinya aman.
+8. Status untuk pengaju mengikuti kategori kolom (§6.10 nomor 6) dan tidak pernah memuat nama kolom internal.
+9. Menggeser kartu berpengaju di kalender memberi tahu pengajunya.
 
 ### R3 — Check-in dan tautan antar modul
 
@@ -773,6 +806,9 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 | 10 | Batas ukuran lampiran per berkas | **Terjawab 2026-11-10: 25 MB.** Alasannya kapasitas Mi8 sebagai server, bukan perangkat pengguna (§7.4) |
 | 11 | Siapa boleh mengajukan permintaan (§6.10) | **DRAFT: semua pemegang Application Access `kerja-sq`.** Memperluas ke staf di luar 26 pengguna tahap pertama adalah keputusan peluncuran tersendiri |
 | 12 | Apakah pengaju bisa membatalkan permintaannya sendiri | **DRAFT: ya, selama kartu masih di kolom masuk.** Setelah dipindah, pembatalan lewat komentar ke ruang |
+| 13 | Apakah R2 dipecah menjadi R2 dan R2.1 | **Terjawab 2026-12-03: ya** (r7, §9; KERJA-IMPL-002 §16 nomor 1). Permintaan ke ruang lain butuh review keamanan independen (§11 nomor 4); menahan sepuluh butir lain di belakangnya tidak ada untungnya |
+| 14 | Apakah sasaran/objektif lintas ruang masuk Kerja SQ | **Terjawab 2026-12-03: ya, tetapi R3** (KERJA-IMPL-002 §16 nomor 2). Padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh. Bentuknya mengikat kartu lintas ruang jadi satu objektif dengan rollup kemajuan (Lampiran C) |
+| 15 | Apakah asisten AI masuk Kerja SQ | **DRAFT: ditunda, bukan ditolak.** Mengurai notulen panjang menjadi beberapa kartu adalah kebutuhan nyata dan bertetangga dengan Rapat SQ, tetapi biayanya per pesan dan permukaan privasinya lebar. Keputusan tersendiri setelah R3 (Lampiran C) |
 
 ## 15. Langkah berikutnya
 
@@ -781,7 +817,9 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 3. ~~Tetapkan tujuan penyimpanan lampiran.~~ **Selesai 2026-10-20** (§2 nomor 9).
 4. ~~Tulis `KERJA-IMPL-001` untuk R1 saja.~~ **DRAFT ditulis 2026-10-20**: [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md). Tidak ada ADR baru yang diperlukan — modul mengikuti pola ADR-0011 yang sudah diterima.
 5. ~~Putuskan butir KERJA-IMPL-001 §16, lalu terima spesifikasinya.~~ **Selesai 2026-11-10.** Implementasi R1 di repository diizinkan; langkah production mengikuti KERJA-IMPL-001 §15.
-6. Spesifikasi R2 ditulis setelah R1 dipakai sebulan (§13.1 nomor 2), dimulai dari pengingat WhatsApp lewat Kirim SQ.
+6. ~~Spesifikasi R2 ditulis setelah R1 dipakai sebulan (§13.1 nomor 2), dimulai dari pengingat WhatsApp lewat Kirim SQ.~~ **DRAFT ditulis 2026-12-03**: [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md).
+7. ~~Putuskan KERJA-IMPL-002 §16 (lima pertanyaan), lalu terima spesifikasinya.~~ **Selesai 2026-12-03.** Kelima saran diterima; implementasi R2 di repository diizinkan, langkah production mengikuti KERJA-IMPL-002 §15.
+8. Tulis KERJA-IMPL-003 untuk R2.1 setelah R2 dirilis, dan jadwalkan review keamanan independennya sejak awal, bukan di akhir (§11 nomor 4).
 
 ## Lampiran A — Apa yang diambil dari Cicle
 
@@ -838,9 +876,38 @@ Catatan per alat:
 
 > Angka lisensi, status pemeliharaan, dan kebutuhan memori di tabel ini berasal dari halaman proyek masing-masing dan agregator pihak ketiga pada 2026-10-19. Beberapa direktori perbandingan masih mencantumkan lisensi Planka yang lama. Verifikasi ulang sebelum dipakai sebagai dasar keputusan belanja atau adopsi.
 
-## Lampiran C — Sumber
+## Lampiran C — Apa yang diambil dari Timwok (2026-12-03)
+
+Timwok 1.0.0 (`com.hafalanku.timwok`, Expo/React Native, back-end `timwok.id`) dibedah pada 2026-12-03 dari APK dan dari source map yang disajikan terbuka oleh situsnya. Ia dipilih sebagai pembanding kedua setelah Cicle karena sasarannya sama persis — "manajemen tim untuk yayasan pendidikan" — dan karena ia sudah menjalani apa yang baru akan kita jalani: dijual Rp50–90 ribu per orang per bulan, dengan papan, chat, AI, dan pencatatan pelanggaran dalam satu aplikasi.
+
+Bahan bedahnya ada di luar repository ini (`lain/timwok-artefak/`) dan bukan sumber kebenaran. Tidak ada kode yang dipakai ulang.
+
+**Yang diambil** — tiga, semuanya murah dan menopang butir R2 yang sudah ada:
+
+| | Diambil karena |
+| --- | --- |
+| **Kategori kolom** (`akan`/`dikerjakan`/`selesai`/`batal`) | Empat butir R2 memerlukan arti kolom yang terbaca mesin sekaligus. Sekalian membatalkan `kerja_kolom.status_pengaju` (§6.10 nomor 6) |
+| **Aksi massal** pada kartu terpilih | Dua puluhan orang dengan kartu lintas ruang; tanpa ini "Tugas Saya" menjadi gulungan panjang. Sekaligus jalan masuk termurah ke cetakan (§6.8) |
+| **Tampilan tersimpan** | Penyaring yang sama disusun ulang tiap pagi adalah alasan papan ditinggalkan, sama seperti pencarian yang tidak ada (§6.6) |
+
+**Yang ditolak** — dan alasannya, supaya tidak dibahas ulang tiap kali seseorang melihat Timwok:
+
+| | Kenapa tidak |
+| --- | --- |
+| Chat tim (DM, grup, pesan suara, pin, presence) | §12.2 sudah menjawabnya. Timwok memperkuat alasannya: ia memakai satu WebSocket hidup per pengguna untuk seluruh aplikasi — persis beban memori yang ADR-0011 jaga di Mi8 |
+| Pelanggaran bertingkat dengan nominal potongan | Timwok mencatat `ringan`…`fatal` dengan rupiah dan cron harian dari kartu lewat tenggat. Itu kebijakan HCM, bukan papan kerja; tempatnya HCIS. Kerja SQ memasok faktanya, bukan sanksinya |
+| Kinerja per anggota dan papan peringkat | Angka dari papan yang baru sebulan akan salah dibaca sebagai penilaian. Ringkasan Yayasan (R3) memberi angka pada tingkat unit, bukan orang |
+| Langganan, seat, kredit AI | Kerja SQ tidak dijual |
+| Istilah entitas yang bisa diganti | Timwok menjual ke banyak organisasi. Kita punya satu |
+| Batas WIP per kolom | Ditunda, bukan ditolak. Berguna pada papan yang sudah penuh; papan kita baru sebulan |
+| Asisten AI | Ditunda, bukan ditolak. §14 nomor 15 |
+
+**Satu pelajaran yang bukan fitur.** Timwok menyajikan source map produksinya terbuka, sehingga seluruh kode klien webnya terbaca siapa saja. Build web SQ Hub harus dipastikan tidak melakukan hal yang sama.
+
+## Lampiran D — Sumber
 
 - Bedah artefak dan rancangan fitur Cicle: `Projects/cicle-re/` (BEDAH-CICLE-APK.md, RANCANGAN-FITUR-CICLE.md)
+- Bedah artefak Timwok 1.0.0: `lain/timwok-artefak/` (di luar repository)
 - Dokumentasi API Cicle: `api-docs.cicle.app`
 - Planka lisensi dan matriks fitur Community/Pro: `github.com/plankanban/planka`, `planka.app/pricing`
 - Focalboard status pemeliharaan: `hub.docker.com/r/mattermost/focalboard`, `focalboard.com/docs/personal-edition`
