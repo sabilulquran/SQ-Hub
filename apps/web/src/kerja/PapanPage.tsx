@@ -2,7 +2,7 @@ import { CheckSquare, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
-import { JENIS_SELESAI, KATEGORI, relatifTenggat } from "@/kerja/format";
+import { JENIS_SELESAI, KATEGORI, namaMenyebutKategori, relatifTenggat } from "@/kerja/format";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
 import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan } from "@/kerja/massal";
 import { navigate } from "@/kerja/routes";
@@ -257,12 +257,14 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
               onClick={() => setMobileColumn(index)}
               className={`shrink-0 rounded-xl px-3 py-2 text-sm ${index === mobileColumn ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground"} ${drag?.active && drag.target?.kolomId === column.id ? "ring-2 ring-brand-primary" : ""}`}
             >
+              <span className={`mr-1.5 inline-block h-2 w-2 rounded-full align-middle ${KATEGORI[column.kategori].titik}`} aria-hidden="true" />
               {column.nama} <span className="text-xs">({column.kartu.filter(visible).length})</span>
             </button>
           ))}
         </div>
 
-        <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4 sm:snap-none" aria-label={`Papan ${data.nama}`}>
+        {/* Columns run tall from sm so an empty column is still a real drop target. */}
+        <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4 sm:min-h-[55vh] sm:snap-none" aria-label={`Papan ${data.nama}`}>
           {columns.map((column, index) => {
             const cards = column.kartu.filter(visible);
             const isTarget = drag?.active && drag.target?.kolomId === column.id;
@@ -274,8 +276,12 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
                 className={`w-full shrink-0 rounded-[20px] bg-muted/60 p-2 sm:w-72 ${index === mobileColumn ? "block" : "hidden sm:block"} ${isTarget ? "ring-2 ring-brand-primary" : ""}`}
               >
                 <h2 className="flex items-center gap-2 px-2 pb-2 pt-1 text-sm font-semibold text-brand-heading">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${KATEGORI[column.kategori].titik}`} title={`Kategori: ${KATEGORI[column.kategori].nama}`} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{column.nama}</span>
-                  {column.kategori !== "akan" ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${KATEGORI[column.kategori].kelas}`}>{KATEGORI[column.kategori].nama}</span> : null}
+                  {/* The dot carries the category; the chip appears only when the name does not say it. */}
+                  {column.kategori !== "akan" && !namaMenyebutKategori(column.nama, column.kategori)
+                    ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${KATEGORI[column.kategori].kelas}`}>{KATEGORI[column.kategori].nama}</span>
+                    : <span className="sr-only">, kategori {KATEGORI[column.kategori].nama}</span>}
                   <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
                 </h2>
                 <ul className="flex min-h-12 flex-col gap-2">
@@ -313,7 +319,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
         </div>
       ) : null}
 
-      {pilih.ids.length > 0 ? <div aria-hidden="true" className="h-20" /> : null}
+      {pilih.ids.length > 0 ? <div aria-hidden="true" className="h-28 sm:h-20" /> : null}
       <BilahMassal
         papan={data}
         kartu={pilih.ids}
@@ -375,7 +381,7 @@ function CardTile({
     >
       <div className="flex items-start gap-2">
         {selectMode ? <span className="mt-0.5"><PilihKotak checked={checked} /></span> : null}
-        <p className={`min-w-0 flex-1 text-sm font-medium leading-snug ${card.selesaiJenis ? "text-muted-foreground" : "text-foreground"}`}>{card.judul}</p>
+        <p className={`min-w-0 flex-1 text-sm font-medium leading-snug ${card.selesaiJenis ? "text-muted-foreground" : "text-foreground"} ${card.selesaiJenis === "tuntas" || card.selesaiJenis === "batal" ? "line-through" : ""}`}>{card.judul}</p>
       </div>
       {card.label.length > 0 ? <div className="mt-2 flex flex-wrap gap-1">{card.label.map((label) => <LabelChip key={label.id} label={label} />)}</div> : null}
       {card.ceklis.total > 0 ? (

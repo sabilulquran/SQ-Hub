@@ -131,17 +131,19 @@ export function BilahMassal({
       <div className="fixed inset-x-0 bottom-0 z-40 px-3 pb-3 pt-2 sm:px-6 lg:px-8">
         {/* Actions that run straight from the bar (Arsipkan) have no sheet to carry their error. */}
         {galat && lembar === null ? <p role="alert" className="mx-auto mb-2 max-w-3xl rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{galat}</p> : null}
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-1 overflow-x-auto rounded-2xl bg-brand-primary px-2 py-2 text-brand-foreground shadow-[var(--shadow-raised)]">
+        {/* Phones: with the full board set the count takes its own row and the five actions share the
+            next one, so nothing scrolls out of reach; the two-action set (Tugas Saya) stays on one row. */}
+        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1 rounded-2xl bg-brand-primary px-2 py-2 text-brand-foreground shadow-[var(--shadow-raised)] sm:flex-nowrap">
           <button
             type="button"
             onClick={onBatal}
             aria-label="Batalkan pilihan"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl hover:bg-black/10"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-black/10 sm:h-9 sm:w-9"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
           <span className="shrink-0 px-1 text-sm font-bold tabular-nums">{count} dipilih</span>
-          <div className="ml-auto flex items-center gap-0.5">
+          <div className={`flex items-stretch gap-0.5 sm:ml-auto sm:w-auto sm:items-center ${papan ? "w-full" : "ml-auto"}`}>
             {papan ? (
               <>
                 <AksiBtn icon={<Users className="h-4 w-4" />} label="Tugaskan" onClick={() => setLembar("tugaskan")} disabled={sibuk} />
@@ -207,7 +209,7 @@ function AksiBtn({ icon, label, onClick, disabled }: { icon: ReactNode; label: s
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-bold hover:bg-black/10 disabled:opacity-50"
+      className="inline-flex min-h-11 min-w-[3.25rem] flex-1 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-0.5 py-1 text-[10px] font-bold hover:bg-black/10 min-[360px]:text-[11px] disabled:opacity-50 sm:min-h-9 sm:min-w-0 sm:flex-none sm:flex-row sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs"
     >
       {icon}
       {label}
