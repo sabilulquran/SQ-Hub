@@ -457,3 +457,20 @@ Karena itu 500 tidak lagi dipercaya sekali jalan:
 - `connect()` yang diminta dari luar — operator, penyapu, boot — mengembalikan hitungan 500 ke nol, supaya ia mendapat jatah empat penuh dan bukan sisa gelung yang sedang berjalan.
 
 Prinsipnya: nomor tidak boleh mati permanen tanpa ada yang pernah mencoba lagi. Paling buruk, satu jam pesan hilang; bukan sampai ada yang sadar.
+
+### 19.6 Berkas masuk yang gagal disalin (2026-12-03)
+
+Antara 19 dan 30 November 2026 ada **14 berkas masuk yang hilang**: pesannya tetap sampai, lampirannya tidak. Tiga belas di antaranya `TypeError`, satu `MediaTooLargeError` (penolakan yang benar). Dua belas terjadi di `hcis-2`, yaitu nomor HCIS yang sedang aktif waktu itu — jadi ini soal volume, bukan soal nomornya.
+
+Sebabnya **tidak bisa ditentukan**, dan itu sendiri masalahnya: `failed()` hanya mencatat `errorType`. `"TypeError"` tanpa kalimatnya tidak memberi tahu siapa pun apa yang rusak.
+
+Karena itu:
+
+- `kirim_wa.*.failed` sekarang membawa `reason` — kalimat error itu sendiri, setelah dibersihkan menurut §12: URL jadi `<url>`, deret angka tujuh atau lebih jadi `<digits>`, deret karakter id dua puluh empat atau lebih jadi `<token>`, lalu dipotong 160 karakter. Angka pendek (panjang, indeks, status) dibiarkan karena justru itu isinya.
+- Kalau errornya Boom, `status` ikut dicatat. Itu yang memisahkan "host media menolak" dari "kode kita yang rusak".
+- Khusus media, `mediaType`, `attempt`, dan `retrying` ikut dicatat.
+- Satu berkas kini diambil **dua kali** (`MEDIA_DOWNLOAD_ATTEMPTS`), berjarak dua detik. Unduhan media lewat jalur ponsel bisa pulang pendek dan gagal di pipa dekripsi, bukan sebagai error HTTP, jadi percobaan kedua masuk akal. Penolakan worker sendiri — berkas terlalu besar, jenis yang tidak disimpan — **tidak** diulang: hasilnya pasti sama dan hanya membebani ponsel.
+
+Yang tidak berubah: pesannya tetap tersimpan dengan `messageType` aslinya (`image`, `document`, …) dan `media: null`, jadi Kirim SQ tahu ada lampiran yang tidak tersalin.
+
+Sejak Baileys naik ke `7.0.0` (§19.4) belum ada kejadian lagi, tapi lalu lintasnya masih sedikit — itu belum bukti. Kejadian berikutnya akan menyebut sebabnya sendiri.
