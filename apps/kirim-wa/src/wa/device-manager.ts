@@ -800,6 +800,12 @@ export class DeviceManager {
     return revived;
   }
 
+  /** Numbers in one sweep connect apart from each other, so a boot is not one burst of handshakes. */
+  private async stagger(alreadyRevived: number): Promise<void> {
+    if (alreadyRevived === 0 || !this.options.connectStaggerMs) return;
+    await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
+  }
+
   /**
    * KIRIM-IMPL-005 §19.5. "This session must be re-paired" is WhatsApp's opinion, and it is
    * sometimes wrong: the HCIS number was given up on at 09:41 on 2026-12-02 and connected on the
@@ -809,12 +815,6 @@ export class DeviceManager {
    * only clears the flag, and a session that really is gone fails and sets it straight back. A
    * number WhatsApp logged out is never touched — that one needs a person.
    */
-  /** Numbers in one sweep connect apart from each other, so a boot is not one burst of handshakes. */
-  private async stagger(alreadyRevived: number): Promise<void> {
-    if (alreadyRevived === 0 || !this.options.connectStaggerMs) return;
-    await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
-  }
-
   private async retryResetRequiredDevice(deviceId: string, stagger: () => Promise<void>): Promise<boolean> {
     // Read from the registry, not the socket: after a restart the service remembers nothing, and
     // only `bad_session` is a verdict worth doubting. A number WhatsApp logged out (401), banned
