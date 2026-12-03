@@ -891,7 +891,8 @@ export class KirimAdminService {
       params.push(this.crypto.lookup(phoneCanonical(adminNumber(query.nomor))));
       where.push(`o.nomor_hmac = $${params.length}`);
     }
-    params.push(QUEUE_PAGE_SIZE, (query.page - 1) * QUEUE_PAGE_SIZE);
+    // One look-ahead row gives has_more (same contract as the queue) instead of guessing from a full page.
+    params.push(QUEUE_PAGE_SIZE + 1, (query.page - 1) * QUEUE_PAGE_SIZE);
     const rows = await this.pool.query<{ id: string; nomorTersamar: string | null; cakupan: string; device: string | null; consumer: string | null; alasan: string; sumber: string; createdAt: Date }>(
       `SELECT o.id, o.nomor_tersamar AS "nomorTersamar", o.cakupan, d.kode AS device, c.nama AS consumer, o.alasan, o.sumber, o.created_at AS "createdAt"
        FROM kirim_optouts o LEFT JOIN kirim_devices d ON d.id = o.device_id LEFT JOIN kirim_consumers c ON c.id = o.consumer_id
@@ -901,7 +902,8 @@ export class KirimAdminService {
     );
     return {
       page: query.page,
-      optouts: rows.rows.map((row) => ({
+      has_more: rows.rows.length > QUEUE_PAGE_SIZE,
+      optouts: rows.rows.slice(0, QUEUE_PAGE_SIZE).map((row) => ({
         id: row.id,
         nomor_tersamar: row.nomorTersamar,
         cakupan: row.cakupan,
@@ -984,7 +986,7 @@ export class KirimAdminService {
     if (query.pemakai) add("a.actor_ref = ?", query.pemakai);
     if (query.dari) add("a.occurred_at >= (?::date - interval '7 hours')", query.dari);
     if (query.sampai) add("a.occurred_at < (?::date + interval '1 day' - interval '7 hours')", query.sampai);
-    params.push(QUEUE_PAGE_SIZE, (query.page - 1) * QUEUE_PAGE_SIZE);
+    params.push(QUEUE_PAGE_SIZE + 1, (query.page - 1) * QUEUE_PAGE_SIZE);
     const rows = await this.pool.query<{ id: string; actorKind: string; actorRef: string; atasNama: string | null; aksi: string; objekJenis: string; objekRef: string; hasil: string; metadata: Record<string, unknown>; occurredAt: Date }>(
       `SELECT a.id, a.actor_kind AS "actorKind", a.actor_ref AS "actorRef", a.atas_nama AS "atasNama", a.aksi, a.objek_jenis AS "objekJenis",
               a.objek_ref AS "objekRef", a.hasil, a.metadata, a.occurred_at AS "occurredAt"
@@ -994,7 +996,8 @@ export class KirimAdminService {
     );
     return {
       page: query.page,
-      aktivitas: rows.rows.map((row) => ({
+      has_more: rows.rows.length > QUEUE_PAGE_SIZE,
+      aktivitas: rows.rows.slice(0, QUEUE_PAGE_SIZE).map((row) => ({
         id: row.id,
         aktor: { jenis: row.actorKind, ref: row.actorRef },
         petugas: row.atasNama ? `petugas:${createHash("sha256").update(row.atasNama).digest("hex").slice(0, 10)}` : null,

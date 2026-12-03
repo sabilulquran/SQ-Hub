@@ -439,6 +439,89 @@ describe("KERJA-IMPL-001 Tugas Saya and search (§8, §12)", () => {
     expect((await call(WAKASEK, "GET", `/tugas-saya?ruang=${seed.pkbm}`)).body.items.map((t: { id: string }) => t.id)).toEqual([late]);
   });
 
+  // Audit 2026-12-03: Tugas Saya was cut at 300 rows ordered by the card deadline only, and sorted overdue-first
+  // in JS afterwards, so an overdue task whose deadline came from my checklist item could be dropped. The order
+  // is now in SQL before the cut, and the list pages with limit/offset (default = the old 300).
+  it("keeps an overdue checklist task on the first page of 300 and pages Tugas Saya in a stable order", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id;
+    const template = await card(KEPALA_SMP, todo, { judul: "Massal 0", orang: [WAKASEK], tenggat_pada: "2026-12-01T02:00:00Z" });
+    // 300 more with the same deadline and creation time: only the id tie-breaker separates them.
+    await pool.query(
+      `INSERT INTO kerja_kartu (id, ruang_id, kolom_id, judul, posisi, dibuat_oleh, tenggat_pada, dibuat_pada)
+       SELECT md5('tugas-massal-' || g)::uuid, ruang_id, kolom_id, 'Massal ' || g, posisi + g, dibuat_oleh, tenggat_pada, dibuat_pada
+       FROM kerja_kartu, generate_series(1, 300) g WHERE id = $1`,
+      [template],
+    );
+    await pool.query("INSERT INTO kerja_kartu_orang (kartu_id, person_id) SELECT id, $1 FROM kerja_kartu WHERE judul LIKE 'Massal %' AND id <> $2", [WAKASEK, template]);
+    // No card deadline, created last: the old SQL order put it at row 302, past the cut.
+    const viaItem = await card(KEPALA_SMP, todo, { judul: "Butir lewat tenggat" });
+    const list = (await call(KEPALA_SMP, "POST", `/kartu/${viaItem}/ceklis`, { nama: "Langkah" })).body.id;
+    await call(KEPALA_SMP, "POST", `/ceklis/${list}/butir`, { nama: "Bagian wakasek", orang: [WAKASEK], tenggat_pada: "2026-11-05T02:00:00Z" });
+    const none = await card(KEPALA_SMP, todo, { judul: "Tanpa tenggat", orang: [WAKASEK] });
+    const idsOf = (body: { items: Array<{ id: string }> }) => body.items.map((t) => t.id);
+
+    const first = (await call(WAKASEK, "GET", "/tugas-saya")).body;
+    expect(first.items).toHaveLength(300);
+    expect(first.items[0]).toMatchObject({ id: viaItem, lewatTenggat: true, ditugaskanKeSaya: false, tenggatEfektif: "2026-11-05T02:00:00.000Z" });
+    expect(first.items.slice(1).every((t: { lewatTenggat: boolean }) => !t.lewatTenggat)).toBe(true);
+    expect(first.page).toEqual({ offset: 0, limit: 300, hasMore: true });
+    // Totals cover every matching task, not only this page.
+    expect(first.ringkasan).toEqual({ lewatTenggat: 1, tujuhHari: 0, tanpaTenggat: 1 });
+    expect(first.ruang).toHaveLength(2);
+    const rest = (await call(WAKASEK, "GET", "/tugas-saya?offset=300")).body;
+    expect(rest.page).toEqual({ offset: 300, limit: 300, hasMore: false });
+    expect(idsOf(rest).at(-1)).toBe(none);
+    const all = [...idsOf(first), ...idsOf(rest)];
+    expect(new Set(all).size).toBe(303);
+
+    const pages: string[] = [];
+    for (let offset = 0; offset < 303; offset += 50) {
+      const body = (await call(WAKASEK, "GET", `/tugas-saya?status=terbuka&limit=50&offset=${offset}`)).body;
+      expect(body.page).toEqual({ offset, limit: 50, hasMore: offset + 50 < 303 });
+      pages.push(...idsOf(body));
+    }
+    expect(pages).toEqual(all);
+    expect((await call(WAKASEK, "GET", "/tugas-saya?offset=400")).body).toMatchObject({ items: [], page: { hasMore: false }, ringkasan: null });
+    // Filters still apply before the page; a closed card leaves the open list.
+    expect(idsOf((await call(WAKASEK, "GET", `/tugas-saya?ruang=${seed.pkbm}&limit=5`)).body)).toEqual([]);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${viaItem}/tutup`, { jenis: "tuntas" })).status).toBe(200);
+    expect(idsOf((await call(WAKASEK, "GET", "/tugas-saya?limit=1")).body)).not.toContain(viaItem);
+    expect((await call(WAKASEK, "GET", "/tugas-saya?status=selesai&limit=1")).body).toMatchObject({ items: [{ id: viaItem, lewatTenggat: false }], page: { hasMore: false } });
+
+    for (const bad of ["limit=0", "limit=301", "limit=abc", "offset=-1", "offset=100001", "halaman=2"]) {
+      expect((await call(WAKASEK, "GET", `/tugas-saya?${bad}`)).status).toBe(400);
+    }
+  });
+
+  it("counts only open tasks in the summary tiles, also with status=semua", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id;
+    // now = 2026-11-10T03:00Z: one open task in each tile, plus one open task past the week.
+    await card(KEPALA_SMP, todo, { judul: "Buka lewat", orang: [WAKASEK], tenggat_pada: "2026-11-01T02:00:00Z" });
+    await card(KEPALA_SMP, todo, { judul: "Buka pekan ini", orang: [WAKASEK], tenggat_pada: "2026-11-12T02:00:00Z" });
+    await card(KEPALA_SMP, todo, { judul: "Buka tanpa tenggat", orang: [WAKASEK] });
+    await card(KEPALA_SMP, todo, { judul: "Buka nanti", orang: [WAKASEK], tenggat_pada: "2026-12-01T02:00:00Z" });
+    // Finished tasks that would land in each tile if they were open.
+    const closed = [
+      await card(KEPALA_SMP, todo, { judul: "Selesai lewat", orang: [WAKASEK], tenggat_pada: "2026-11-02T02:00:00Z" }),
+      await card(KEPALA_SMP, todo, { judul: "Selesai pekan ini", orang: [WAKASEK], tenggat_pada: "2026-11-13T02:00:00Z" }),
+      await card(KEPALA_SMP, todo, { judul: "Selesai tanpa tenggat", orang: [WAKASEK] }),
+    ];
+    for (const [index, kartu] of closed.entries()) {
+      expect((await call(KEPALA_SMP, "POST", `/kartu/${kartu}/tutup`, { jenis: index === 2 ? "batal" : "tuntas" })).status).toBe(200);
+    }
+
+    const open = (await call(WAKASEK, "GET", "/tugas-saya?status=terbuka")).body;
+    const every = (await call(WAKASEK, "GET", "/tugas-saya?status=semua")).body;
+    const done = (await call(WAKASEK, "GET", "/tugas-saya?status=selesai")).body;
+    expect(open.items).toHaveLength(4);
+    expect(every.items).toHaveLength(7);
+    expect(open.ringkasan).toEqual({ lewatTenggat: 1, tujuhHari: 1, tanpaTenggat: 1 });
+    expect(every.ringkasan).toEqual({ lewatTenggat: 1, tujuhHari: 1, tanpaTenggat: 1 });
+    expect(done.ringkasan).toEqual({ lewatTenggat: 0, tujuhHari: 0, tanpaTenggat: 0 });
+  });
+
   it("finds cards by title, description and comment, only inside the room", async () => {
     const seed = await seedRooms();
     const byTitle = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Akreditasi sekolah" });
@@ -455,6 +538,44 @@ describe("KERJA-IMPL-001 Tugas Saya and search (§8, §12)", () => {
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi`)).body.items).toHaveLength(3);
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi&arsip=true`)).body.items).toHaveLength(4);
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip`)).body.items.map((k: { id: string }) => k.id)).toEqual([archived]);
+  });
+
+  // Audit 2026-12-03: Cari (cap 100) and Arsip (cap 200) used to stop silently. They now page with
+  // limit/offset (defaults = the old caps) and say whether more exists.
+  it("pages Cari and Arsip with limit/offset in a stable order, defaults unchanged", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id;
+    const ids: string[] = [];
+    for (let index = 0; index < 5; index += 1) ids.push(await card(KEPALA_SMP, todo, { judul: `Evaluasi berkala ${index}` }));
+    for (const id of ids) await call(KEPALA_SMP, "POST", `/kartu/${id}/arsip`);
+    // Same updated time for every card: the id tie-breaker must still give disjoint pages.
+    await pool.query("UPDATE kerja_kartu SET diperbarui_pada = '2026-11-20T00:00:00Z' WHERE id = ANY($1::uuid[])", [ids]);
+    const idsOf = (body: { items: Array<{ id: string }> }) => body.items.map((k) => k.id);
+
+    const cariAll = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=evaluasi&arsip=true`)).body;
+    expect(cariAll.items).toHaveLength(5);
+    expect(cariAll.page).toEqual({ offset: 0, limit: 100, hasMore: false });
+    const cariPages = [];
+    for (const offset of [0, 2, 4]) cariPages.push((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=evaluasi&arsip=true&limit=2&offset=${offset}`)).body);
+    expect(cariPages.map((body) => body.page.hasMore)).toEqual([true, true, false]);
+    expect(cariPages.flatMap(idsOf)).toEqual(idsOf(cariAll));
+    expect(new Set(cariPages.flatMap(idsOf)).size).toBe(5);
+
+    const arsipAll = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip`)).body;
+    expect(arsipAll.items).toHaveLength(5);
+    expect(arsipAll.page).toEqual({ offset: 0, limit: 200, hasMore: false });
+    const first = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip?limit=3`)).body;
+    const rest = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip?limit=3&offset=3`)).body;
+    expect(first.page).toEqual({ offset: 0, limit: 3, hasMore: true });
+    expect(rest.page).toEqual({ offset: 3, limit: 3, hasMore: false });
+    expect([...idsOf(first), ...idsOf(rest)]).toEqual(idsOf(arsipAll));
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip?offset=10`)).body).toMatchObject({ items: [], page: { hasMore: false } });
+
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=evaluasi&limit=101`)).status).toBe(400);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip?limit=201`)).status).toBe(400);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip?offset=-1`)).status).toBe(400);
+    // Membership is still checked first.
+    expect((await call(KEUANGAN, "GET", `/ruang/${seed.smp}/arsip?limit=1`)).status).toBe(404);
   });
 });
 

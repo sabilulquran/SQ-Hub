@@ -6,7 +6,8 @@
         ${msg("karirChooseChannelTitle")}
     <#elseif section = "form">
         <form id="kc-choose-channel-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate">
-            <fieldset class="sq-karir-channels" aria-describedby="channel-help">
+            <#-- The legend already names the group; the error, when there is one, is its description. -->
+            <fieldset class="sq-karir-channels"<#if messagesPerField.existsError('channel')> aria-describedby="channel-error"</#if>>
                 <legend class="sq-karir-help" id="channel-help">${msg("karirChooseChannelHelp")}</legend>
                 <#list karirChannels as option>
                     <label class="sq-karir-channel" for="channel-${option.id}">
@@ -17,7 +18,7 @@
                 </#list>
             </fieldset>
             <#if messagesPerField.existsError('channel')>
-                <p class="sq-karir-error" role="alert">${messagesPerField.get('channel')}</p>
+                <p id="channel-error" class="sq-karir-error" role="alert">${messagesPerField.get('channel')}</p>
             </#if>
             <@buttons.actionGroup>
                 <@buttons.button id="kc-send-code" label="karirDoSendCode"/>

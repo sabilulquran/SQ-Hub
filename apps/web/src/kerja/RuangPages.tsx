@@ -1,8 +1,10 @@
 import { ArrowLeft, Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
-import { kerjaFetch, type KartuRingkas, type Lampiran, type RuangDetail } from "@/kerja/api";
+import { KERJA_MAX_PAGE, KERJA_PAGE_SIZE, kerjaFetch, type KartuRingkas, type Lampiran, type RuangDetail } from "@/kerja/api";
 import { formatTanggal, JENIS_SELESAI, ukuranBerkas } from "@/kerja/format";
 import { Attachments } from "@/kerja/KartuPanel";
 import { CardCounters } from "@/kerja/TugasPage";
@@ -56,17 +58,104 @@ export function CardRows({ items, empty }: { items: KartuRingkas[]; empty: strin
   );
 }
 
+/**
+ * Cari, Arsip and Tugas Saya page through the server (limit/offset, `page.hasMore`; audit 2026-12-03) instead
+ * of stopping silently at 100/200/300 cards. The server sends no total, so the range reads "Kartu 51–100".
+ */
+// The page size and deepest page live in api.ts: TugasPage needs them at module load, and it and this file
+// import each other.
+export { KERJA_MAX_PAGE, KERJA_PAGE_SIZE };
+
+export interface KerjaPageInfo {
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+interface PagedCards {
+  items: KartuRingkas[];
+  page?: KerjaPageInfo;
+}
+
+export function kerjaPageQuery(page: number): string {
+  return `limit=${KERJA_PAGE_SIZE}&offset=${(page - 1) * KERJA_PAGE_SIZE}`;
+}
+
+/** "Kartu 51–100", or null when the page is empty. */
+export function kerjaRangeText(page: number, shown: number): string | null {
+  if (shown === 0) return null;
+  const first = (page - 1) * KERJA_PAGE_SIZE + 1;
+  return `Kartu ${first}–${first + shown - 1}`;
+}
+
+/** An empty page past the first (old link, cards restored meanwhile) goes back to page 1; there is no total to aim at. */
+export function kerjaPageClamp(page: number, shown: number): number | null {
+  return page > 1 && shown === 0 ? 1 : null;
+}
+
+/**
+ * kerjaPageClamp, but only for data loaded for the page now asked (`dataKey === key`): for one render after
+ * a page or filter change the previous page's data is still shown, and it must not move the new page.
+ */
+export function kerjaFreshPageClamp(page: number, shown: number | null, dataKey: string | null, key: string): number | null {
+  return shown !== null && dataKey === key ? kerjaPageClamp(page, shown) : null;
+}
+
+export function PageNav({ label, page, shown, hasMore, onPage }: { label: string; page: number; shown: number; hasMore: boolean; onPage: (page: number) => void }) {
+  if (page <= 1 && !hasMore) return null;
+  const range = kerjaRangeText(page, shown);
+  const button = "inline-flex min-h-11 items-center rounded-xl border border-border bg-surface-raised px-4 text-sm font-bold text-brand-primary-deep disabled:opacity-50";
+  return (
+    <nav aria-label={label} className="mt-4 flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-muted-foreground" aria-live="polite">{range ?? `Halaman ${page}`}</p>
+      <span className="flex gap-2">
+        <button type="button" className={button} disabled={page <= 1} onClick={() => onPage(page - 1)}>Sebelumnya</button>
+        <button type="button" className={button} disabled={!hasMore} onClick={() => onPage(page + 1)}>Berikutnya</button>
+      </span>
+    </nav>
+  );
+}
+
+/** Search filters and page in the URL, so Back from an opened card or a reload shows the same results. */
+const CARI_DEFAULTS = { dicari: "", q: "", status: "semua", orang: "", label: "", arsip: "false", tenggat_dari: "", tenggat_sampai: "", page: 1 };
+const CARI_QUERY: ListQueryOptions<typeof CARI_DEFAULTS> = {
+  params: { page: "halaman" },
+  maxPage: KERJA_MAX_PAGE,
+  allowed: { dicari: ["1"], status: ["semua", "terbuka", ...Object.keys(JENIS_SELESAI)], arsip: ["true", "false"] },
+};
+type CariForm = Omit<typeof CARI_DEFAULTS, "dicari" | "page">;
+
+export function cariApiQuery(list: typeof CARI_DEFAULTS): string {
+  const filters: Array<[string, string]> = (["q", "status", "orang", "label", "arsip", "tenggat_dari", "tenggat_sampai"] as const)
+    .map((key): [string, string] => [key, list[key]])
+    .filter(([, value]) => value !== "");
+  return `${new URLSearchParams(filters).toString()}&${kerjaPageQuery(list.page)}`;
+}
+
 /** §6.6: search inside one room, with its filters. */
 export function CariPage({ ruangId }: { ruangId: string }) {
-  const [form, setForm] = useState({ q: "", status: "semua", orang: "", label: "", arsip: "false", tenggat_dari: "", tenggat_sampai: "" });
-  const [submitted, setSubmitted] = useState<typeof form | null>(null);
-  const query = submitted ? new URLSearchParams(Object.entries(submitted).filter(([, value]) => value !== "")).toString() : "";
-  const results = useLoad<{ items: KartuRingkas[] } | null>(() => (submitted ? kerjaFetch(`/ruang/${ruangId}/cari?${query}`) : Promise.resolve(null)), query);
+  const [list, setList] = useListQuery(CARI_DEFAULTS, CARI_QUERY);
+  const fromList = (value: typeof CARI_DEFAULTS): CariForm => ({ q: value.q, status: value.status, orang: value.orang, label: value.label, arsip: value.arsip, tenggat_dari: value.tenggat_dari, tenggat_sampai: value.tenggat_sampai });
+  const [form, setForm] = useState<CariForm>(() => fromList(list));
+  const submitted = list.dicari === "1";
+  const query = submitted ? cariApiQuery(list) : "";
+  // Back/Forward onto another search: the form follows the URL.
+  useEffect(() => {
+    setForm(fromList(list));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.q, list.status, list.orang, list.label, list.arsip, list.tenggat_dari, list.tenggat_sampai]);
+  const loadKey = `${ruangId}?${query}`;
+  const results = useLoad<PagedCards | null>(() => (submitted ? kerjaFetch(`/ruang/${ruangId}/cari?${query}`) : Promise.resolve(null)), loadKey);
+  const data = results.state.status === "ready" ? results.state.data : null;
+  const clamp = kerjaFreshPageClamp(list.page, data ? data.items.length : null, results.dataKey, loadKey);
+  useEffect(() => {
+    if (clamp !== null) setList({ ...list, page: clamp });
+  }, [clamp, list, setList]);
   return (
     <RoomFrame ruangId={ruangId} title="Cari kartu">
       {(room) => (
         <>
-          <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); setSubmitted({ ...form }); }}>
+          <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); setList({ ...form, dicari: "1", page: 1 }); }}>
             <label className="sm:col-span-2 lg:col-span-4">
               <span className="sr-only">Kata kunci</span>
               <span className="flex gap-2">
@@ -89,7 +178,12 @@ export function CariPage({ ruangId }: { ruangId: string }) {
           {!submitted ? <p className="text-sm text-muted-foreground">Pencarian hanya di ruang ini. Ketik kata kunci atau pilih penyaring, lalu tekan Cari.</p> : null}
           {results.state.status === "loading" && submitted ? <StateCard kind="loading" title="Mencari" /> : null}
           {results.state.status === "error" ? <StateCard kind="error" title="Pencarian gagal" body={results.state.message} /> : null}
-          {results.state.status === "ready" && results.state.data ? <CardRows items={results.state.data.items} empty="Tidak ada kartu yang cocok di ruang ini." /> : null}
+          {data ? (
+            <>
+              <CardRows items={data.items} empty="Tidak ada kartu yang cocok di ruang ini." />
+              <PageNav label="Halaman hasil pencarian" page={list.page} shown={data.items.length} hasMore={data.page?.hasMore ?? false} onPage={(page) => setList({ ...list, page })} />
+            </>
+          ) : null}
         </>
       )}
     </RoomFrame>
@@ -124,12 +218,27 @@ export function BerkasPage({ ruangId }: { ruangId: string }) {
 }
 
 /** §8 Arsip ruang: archived cards; each opens read-only and can be restored by pj or anggota. */
+const ARSIP_DEFAULTS = { page: 1 };
+const ARSIP_QUERY: ListQueryOptions<typeof ARSIP_DEFAULTS> = { params: { page: "halaman" }, maxPage: KERJA_MAX_PAGE };
+
 export function ArsipPage({ ruangId }: { ruangId: string }) {
-  const cards = useLoad<{ items: KartuRingkas[] }>(() => kerjaFetch(`/ruang/${ruangId}/arsip`), ruangId);
+  const [list, setList] = useListQuery(ARSIP_DEFAULTS, ARSIP_QUERY);
+  const loadKey = `${ruangId}?${list.page}`;
+  const cards = useLoad<PagedCards>(() => kerjaFetch(`/ruang/${ruangId}/arsip?${kerjaPageQuery(list.page)}`), loadKey);
+  const data = cards.state.status === "ready" ? cards.state.data : null;
+  const clamp = kerjaFreshPageClamp(list.page, data ? data.items.length : null, cards.dataKey, loadKey);
+  useEffect(() => {
+    if (clamp !== null) setList({ page: clamp });
+  }, [clamp, setList]);
   return (
     <RoomFrame ruangId={ruangId} title="Arsip ruang">
-      {() => cards.state.status === "ready"
-        ? <CardRows items={cards.state.data.items} empty="Belum ada kartu yang diarsipkan." />
+      {() => data
+        ? (
+          <>
+            <CardRows items={data.items} empty="Belum ada kartu yang diarsipkan." />
+            <PageNav label="Halaman arsip" page={list.page} shown={data.items.length} hasMore={data.page?.hasMore ?? false} onPage={(page) => setList({ page })} />
+          </>
+        )
         : cards.state.status === "error" ? <StateCard kind="error" title="Arsip belum dapat dimuat" body={cards.state.message} /> : <StateCard kind="loading" title="Memuat arsip" />}
     </RoomFrame>
   );

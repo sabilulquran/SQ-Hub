@@ -68,6 +68,8 @@ function makeApp(input: {
   hubAuth?: HubAuthRuntime;
   authorize?: () => Promise<void>;
   upsertApplication?: ApplicationAccessService["upsertApplication"];
+  listAudit?: ApplicationAccessService["listAudit"];
+  countAudit?: ApplicationAccessService["countAudit"];
 }) {
   const applications = [
     {
@@ -139,18 +141,21 @@ function makeApp(input: {
         revokedAt: "2026-09-02T10:05:00.000Z",
         updatedAt: "2026-09-02T10:05:00.000Z",
       }),
-      listAudit: async () => [
-        {
-          id: "audit-001",
-          actor: { kind: "human" as const, ref: "staff:safe-hash" },
-          action: "application_access.grant",
-          targetType: "application_access",
-          targetRef: "https://login.example.test/realms/staff|opaque-staff-subject|hcis",
-          outcome: "succeeded" as const,
-          payload: { applicationKey: "hcis", reason: "UAT" },
-          occurredAt: "2026-09-02T10:00:00.000Z",
-        },
-      ],
+      listAudit:
+        input.listAudit ??
+        (async () => [
+          {
+            id: "audit-001",
+            actor: { kind: "human" as const, ref: "staff:safe-hash" },
+            action: "application_access.grant",
+            targetType: "application_access",
+            targetRef: "https://login.example.test/realms/staff|opaque-staff-subject|hcis",
+            outcome: "succeeded" as const,
+            payload: { applicationKey: "hcis", reason: "UAT" },
+            occurredAt: "2026-09-02T10:00:00.000Z",
+          },
+        ]),
+      ...(input.countAudit ? { countAudit: input.countAudit } : {}),
     },
     identityDirectory: fakeDirectory(),
   });
@@ -357,6 +362,141 @@ describe("SQ Admin Center routes", () => {
     expect(response.body).not.toContain("opaque-staff-subject");
     expect(response.body).not.toContain("targetRef");
     expect(response.json().audit[0].payload).toEqual({ applicationKey: "hcis", reason: "UAT" });
+  });
+
+  describe("audit pages", () => {
+    // 250 synthetic events, newest first, so offset/limit can be checked against a known order.
+    const events = Array.from({ length: 250 }, (_, index) => ({
+      id: `audit-${String(index).padStart(3, "0")}`,
+      actor: { kind: "human" as const, ref: "staff:safe-hash" },
+      action: index % 2 === 0 ? "application_access.grant" : "application_access.revoke",
+      targetType: "application_access",
+      targetRef: `https://login.example.test/realms/staff|opaque-${index}|hcis`,
+      outcome: "succeeded" as const,
+      payload: { applicationKey: "hcis", reason: `UAT ${index}` },
+      occurredAt: new Date(Date.UTC(2026, 8, 2, 10, 0, 0) - index * 1000).toISOString(),
+    }));
+    // Mirrors the repository's SQL search: browser-visible values only, never targetRef or payload key names.
+    const matches = (event: (typeof events)[number], search?: string) => {
+      if (!search) return true;
+      const needle = search.toLowerCase();
+      const visible = [event.action, event.targetType, event.outcome, event.actor.kind, event.actor.ref, event.occurredAt,
+        ...Object.values(event.payload)];
+      return visible.some((value) => value.toLowerCase().includes(needle));
+    };
+    function pagedApp(withCount = true) {
+      const calls: Array<{ limit?: number; offset?: number; search?: string }> = [];
+      const counts: Array<string | undefined> = [];
+      const app = makeApp({
+        listAudit: async (_target, limit = 50, offset = 0, search) => {
+          calls.push(search === undefined ? { limit, offset } : { limit, offset, search });
+          return events.filter((event) => matches(event, search)).slice(offset, offset + limit);
+        },
+        ...(withCount
+          ? {
+              countAudit: async (search?: string) => {
+                counts.push(search);
+                return events.filter((event) => matches(event, search)).length;
+              },
+            }
+          : {}),
+      });
+      return { app, calls, counts };
+    }
+    const get = (app: ReturnType<typeof makeApp>, url: string) =>
+      app.inject({ method: "GET", url, headers: { cookie: "sq_hub_session=opaque" } });
+
+    it("keeps the old first page: 100 newest, plus a look-ahead row that is never returned", async () => {
+      const { app, calls } = pagedApp();
+      const response = await get(app, "/admin/audit");
+      await app.close();
+
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(calls).toEqual([{ limit: 101, offset: 0 }]);
+      expect(body.audit).toHaveLength(100);
+      expect(body.audit[0].id).toBe("audit-000");
+      expect(body.audit[99].id).toBe("audit-099");
+      expect(body.page).toEqual({ offset: 0, limit: 100, count: 100, hasMore: true, total: 250 });
+    });
+
+    it("pages back with offset and says when the oldest page is reached", async () => {
+      const { app } = pagedApp();
+      const second = (await get(app, "/admin/audit?limit=100&offset=100")).json();
+      const last = (await get(app, "/admin/audit?limit=100&offset=200")).json();
+      const past = (await get(app, "/admin/audit?limit=100&offset=300")).json();
+      await app.close();
+
+      expect(second.audit.map((record: { id: string }) => record.id)).toEqual(
+        events.slice(100, 200).map((event) => event.id),
+      );
+      expect(second.page).toMatchObject({ offset: 100, count: 100, hasMore: true, total: 250 });
+      expect(last.audit).toHaveLength(50);
+      expect(last.page).toMatchObject({ offset: 200, count: 50, hasMore: false, total: 250 });
+      expect(past.audit).toEqual([]);
+      expect(past.page).toMatchObject({ offset: 300, count: 0, hasMore: false, total: 250 });
+    });
+
+    it("searches the whole trail through the service, so paging and total describe the matches", async () => {
+      const { app, calls, counts } = pagedApp();
+      const response = await get(app, "/admin/audit?q=revoke&limit=100&offset=100");
+      await app.close();
+
+      const body = response.json();
+      expect(calls).toEqual([{ limit: 101, offset: 100, search: "revoke" }]);
+      expect(counts).toEqual(["revoke"]);
+      // 125 revoke events: the second page of matches holds the last 25, and nothing is filtered after paging.
+      expect(body.audit).toHaveLength(25);
+      expect(body.audit.every((record: { action: string }) => record.action === "application_access.revoke")).toBe(true);
+      expect(body.page).toEqual({ offset: 100, limit: 100, count: 25, hasMore: false, total: 125 });
+    });
+
+    it("finds a match that sits on a later unfiltered page on the first page, with total = match count", async () => {
+      const { app } = pagedApp();
+      // audit-180 is on the second unfiltered page (offset 100); its reason "UAT 180" is unique.
+      const response = await get(app, "/admin/audit?q=UAT%20180");
+      await app.close();
+
+      const body = response.json();
+      expect(body.audit.map((record: { id: string }) => record.id)).toEqual(["audit-180"]);
+      expect(body.page).toEqual({ offset: 0, limit: 100, count: 1, hasMore: false, total: 1 });
+    });
+
+    it("never searches targetRef or payload key names", async () => {
+      const { app } = pagedApp();
+      const hidden = await get(app, "/admin/audit?q=opaque-150");
+      const keyName = await get(app, "/admin/audit?q=applicationKey");
+      await app.close();
+
+      // targetRef never reaches the browser, so it cannot be searched either.
+      expect(hidden.json().audit).toEqual([]);
+      expect(hidden.json().page).toMatchObject({ total: 0, hasMore: false });
+      expect(hidden.body).not.toContain("opaque-150");
+      expect(keyName.json().audit).toEqual([]);
+    });
+
+    it("treats a blank search as no search", async () => {
+      const { app, calls, counts } = pagedApp();
+      await get(app, "/admin/audit?q=%20%20");
+      await app.close();
+
+      expect(calls).toEqual([{ limit: 101, offset: 0 }]);
+      expect(counts).toEqual([undefined]);
+    });
+
+    it("rejects out-of-range paging and reports no total when counting is unavailable", async () => {
+      const { app } = pagedApp(false);
+      const negative = await get(app, "/admin/audit?offset=-1");
+      const tooLarge = await get(app, "/admin/audit?limit=201");
+      const noTotal = await get(app, "/admin/audit?limit=200");
+      await app.close();
+
+      expect(negative.statusCode).toBe(400);
+      expect(tooLarge.statusCode).toBe(400);
+      expect(noTotal.statusCode).toBe(200);
+      expect(noTotal.json().audit).toHaveLength(200);
+      expect(noTotal.json().page).toEqual({ offset: 0, limit: 200, count: 200, hasMore: true, total: null });
+    });
   });
 });
 

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
 import {
   errorMessage, formatTanggal, sekretariatFetch,
   type Jenis, type RegisterItem, type SekretariatContext,
@@ -7,11 +8,25 @@ import {
 import { Pager } from "@/sekretariat/KotakPages";
 import { ErrorNote, PageHeader, Panel, ReasonDialog, secondaryButton, StateCard, StatusBadge, useLoad } from "@/sekretariat/ui";
 
+interface SaringBuku {
+  halaman: number;
+  jenis: string;
+  tahun: string;
+  status: string;
+}
+
+/** Page and filters in the URL (`?jenis=07&tahun=2026&status=terpakai&halaman=2`), so reload and Back keep them. */
+export const BUKU_DEFAULTS: SaringBuku = { halaman: 1, jenis: "", tahun: "", status: "" };
+export const BUKU_QUERY: ListQueryOptions<SaringBuku> = { allowed: { status: ["", "terpakai", "dibatalkan"] } };
+
 /** SEK-IMPL-001 §9 Buku nomor: the combined register, scoped by the server to the viewer's issuers. */
 export function BukuPage({ context }: { context: SekretariatContext }) {
-  const [page, setPage] = useState(1);
-  const [filter, setFilter] = useState({ jenis: "", tahun: "", status: "" });
-  const query = `page=${page}${filter.jenis ? `&jenis=${filter.jenis}` : ""}${filter.tahun ? `&tahun=${filter.tahun}` : ""}${filter.status ? `&status=${filter.status}` : ""}`;
+  const [saring, setSaring] = useListQuery(BUKU_DEFAULTS, BUKU_QUERY);
+  const { halaman: page, ...filter } = saring;
+  const setPage = (halaman: number) => setSaring({ ...saring, halaman });
+  const setFilter = (next: typeof filter) => setSaring({ ...next, halaman: 1 });
+  const tahun = /^\d{4}$/.test(filter.tahun) ? filter.tahun : "";
+  const query = `page=${page}${filter.jenis ? `&jenis=${encodeURIComponent(filter.jenis)}` : ""}${tahun ? `&tahun=${tahun}` : ""}${filter.status ? `&status=${filter.status}` : ""}`;
   const { state, reload } = useLoad(
     async () => {
       const [register, jenis] = await Promise.all([
@@ -25,9 +40,17 @@ export function BukuPage({ context }: { context: SekretariatContext }) {
   const [batal, setBatal] = useState<RegisterItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (state.status === "loading") return <StateCard kind="loading" title="Memuat buku nomor" />;
-  if (state.status === "error") return <StateCard kind="error" title="Buku nomor belum dapat dimuat" body={state.message} />;
-  const data = state.data;
+  // Filtering keeps the page (and the filter being typed in) on screen with the last rows until the
+  // new ones arrive; replacing it with a loading card took the focus out of the Tahun box.
+  const terakhir = useRef<Extract<typeof state, { status: "ready" }>["data"] | null>(null);
+  if (state.status === "ready") terakhir.current = state.data;
+  // A failed filter (for example a year the register refuses) keeps the filters visible to correct.
+  const data = state.status === "ready" ? state.data : terakhir.current;
+  if (!data) {
+    return state.status === "error"
+      ? <StateCard kind="error" title="Buku nomor belum dapat dimuat" body={state.message} />
+      : <StateCard kind="loading" title="Memuat buku nomor" />;
+  }
   return (
     <div className="space-y-4">
       <PageHeader title="Buku nomor surat" eyebrow="Satu buku untuk seluruh yayasan" actions={
@@ -36,18 +59,18 @@ export function BukuPage({ context }: { context: SekretariatContext }) {
         <p className="mt-1 text-sm text-muted-foreground">Pola pedoman: [kode jenis].[urut]/[kode penerbit]/[bulan Romawi]/[tahun]. Nomor batal tetap tercatat.</p>
       </PageHeader>
       <div className="flex flex-wrap gap-2">
-        <select className="sq-admin-input !mt-0 w-auto" aria-label="Saring jenis" value={filter.jenis} onChange={(event) => { setFilter({ ...filter, jenis: event.target.value }); setPage(1); }}>
+        <select className="sq-admin-input !mt-0 w-auto" aria-label="Saring jenis" value={filter.jenis} onChange={(event) => setFilter({ ...filter, jenis: event.target.value })}>
           <option value="">Semua jenis</option>
           {data.jenis.map((item) => <option key={item.kode} value={item.kode}>{item.kode} — {item.nama}</option>)}
         </select>
-        <input className="sq-admin-input !mt-0 w-28" aria-label="Saring tahun" placeholder="Tahun" inputMode="numeric" value={filter.tahun} onChange={(event) => { setFilter({ ...filter, tahun: event.target.value.replace(/\D/g, "").slice(0, 4) }); setPage(1); }} />
-        <select className="sq-admin-input !mt-0 w-auto" aria-label="Saring status" value={filter.status} onChange={(event) => { setFilter({ ...filter, status: event.target.value }); setPage(1); }}>
+        <input className="sq-admin-input !mt-0 w-28" aria-label="Saring tahun" placeholder="Tahun" inputMode="numeric" value={filter.tahun} onChange={(event) => setFilter({ ...filter, tahun: event.target.value.replace(/\D/g, "").slice(0, 4) })} />
+        <select className="sq-admin-input !mt-0 w-auto" aria-label="Saring status" value={filter.status} onChange={(event) => setFilter({ ...filter, status: event.target.value })}>
           <option value="">Semua status</option>
           <option value="terpakai">Terpakai</option>
           <option value="dibatalkan">Dibatalkan</option>
         </select>
       </div>
-      <ErrorNote message={error} />
+      <ErrorNote message={state.status === "error" ? state.message : error} />
       {data.items.length === 0 ? (
         <StateCard kind="empty" title="Belum ada nomor pada saringan ini" body="Nomor muncul begitu surat pertama terbit, atau setelah migrasi DOC-003." />
       ) : (

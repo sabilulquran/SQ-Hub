@@ -123,7 +123,86 @@ export interface ApplicationAccessRepository {
   }): Promise<AccessRecord>;
   getAccess(identity: IdentityRef, applicationKey: string): Promise<AccessRecord | null>;
   checkAccess(identity: IdentityRef, applicationKey: string): Promise<AccessDecision>;
-  listAudit(targetRef?: string, limit?: number): Promise<AuditRecord[]>;
+  listAudit(targetRef?: string, limit?: number, offset?: number, search?: string): Promise<AuditRecord[]>;
+  countAudit(search?: string): Promise<number>;
+}
+
+/** Largest audit page; the repository accepts one more row so callers can look ahead for "is there more". */
+export const AUDIT_PAGE_MAX = 200;
+/** Deepest audit offset accepted (keeps OFFSET scans bounded). */
+export const AUDIT_OFFSET_MAX = 1_000_000;
+/** Longest audit search text accepted. */
+export const AUDIT_SEARCH_MAX = 120;
+
+/**
+ * The only payload keys the admin audit view may show, and therefore the only payload keys its search may read.
+ * A key is shown (and searched) only when its value is a string. target_ref and every other payload key stay
+ * server-side: searching them would let a search reveal what the browser never receives.
+ */
+export const AUDIT_BROWSER_PAYLOAD_KEYS: readonly string[] = [
+  "applicationKey",
+  "reason",
+  "status",
+  "canonicalUrl",
+  "governanceSummaryPath",
+  "governanceAudience",
+  "kind",
+  "whatsappCapable",
+  "machineClientId",
+  "organ",
+  "positionLabel",
+  "termStart",
+  "termEnd",
+  "provisioningPath",
+  // HUB-IMPL-023: HCIS role changes carried by the Hub. Ids only; never a token.
+  "requestId",
+  "roleId",
+  "scopeType",
+  "assignmentId",
+  "accountId",
+  "hcisCode",
+];
+
+/** LIKE treats `%`, `_` and the escape character as patterns; a search for them means them literally. */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/**
+ * WHERE clause for the audit list and count. The search matches, case-insensitively, only fields the browser
+ * receives: action, target type, outcome, actor kind/ref, the ISO occurred_at text, and the string values of
+ * AUDIT_BROWSER_PAYLOAD_KEYS (values only, never key names).
+ */
+function auditFilter(targetRef: string | undefined, search: string | undefined) {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (targetRef) {
+    params.push(targetRef);
+    clauses.push(`target_ref = $${params.length}`);
+  }
+  const needle = search?.trim();
+  if (needle) {
+    params.push(`%${escapeLikePattern(needle)}%`);
+    const pattern = `$${params.length}`;
+    params.push([...AUDIT_BROWSER_PAYLOAD_KEYS]);
+    const keys = `$${params.length}::text[]`;
+    clauses.push(`(
+      action ILIKE ${pattern} ESCAPE '\\'
+      OR target_type ILIKE ${pattern} ESCAPE '\\'
+      OR outcome ILIKE ${pattern} ESCAPE '\\'
+      OR actor_kind ILIKE ${pattern} ESCAPE '\\'
+      OR actor_ref ILIKE ${pattern} ESCAPE '\\'
+      OR to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ILIKE ${pattern} ESCAPE '\\'
+      OR EXISTS (
+        SELECT 1
+        FROM jsonb_each(CASE WHEN jsonb_typeof(payload) = 'object' THEN payload ELSE '{}'::jsonb END) AS kv(key, value)
+        WHERE kv.key = ANY(${keys})
+          AND jsonb_typeof(kv.value) = 'string'
+          AND (kv.value #>> '{}') ILIKE ${pattern} ESCAPE '\\'
+      )
+    )`);
+  }
+  return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
 }
 
 export class PgApplicationAccessRepository implements ApplicationAccessRepository {
@@ -383,46 +462,31 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
     return { allowed: true, applicationKey, decision: "active_grant" };
   }
 
-  async listAudit(targetRef?: string, limit = 50): Promise<AuditRecord[]> {
-    const safeLimit = Math.max(1, Math.min(limit, 200));
-    const result = targetRef
-      ? await this.pool.query<AuditRow>(
-          `
-            SELECT
-              id,
-              actor_kind AS "actorKind",
-              actor_ref AS "actorRef",
-              action,
-              target_type AS "targetType",
-              target_ref AS "targetRef",
-              outcome,
-              payload,
-              occurred_at AS "occurredAt"
-            FROM platform_audit_events
-            WHERE target_ref = $1
-            ORDER BY occurred_at DESC
-            LIMIT $2
-          `,
-          [targetRef, safeLimit],
-        )
-      : await this.pool.query<AuditRow>(
-          `
-            SELECT
-              id,
-              actor_kind AS "actorKind",
-              actor_ref AS "actorRef",
-              action,
-              target_type AS "targetType",
-              target_ref AS "targetRef",
-              outcome,
-              payload,
-              occurred_at AS "occurredAt"
-            FROM platform_audit_events
-            ORDER BY occurred_at DESC
-            LIMIT $1
-          `,
-          [safeLimit],
-        );
+  async listAudit(targetRef?: string, limit = 50, offset = 0, search?: string): Promise<AuditRecord[]> {
+    const safeLimit = Math.max(1, Math.min(limit, AUDIT_PAGE_MAX + 1));
+    const safeOffset = Math.max(0, Math.min(Math.trunc(offset), AUDIT_OFFSET_MAX));
+    const filter = auditFilter(targetRef, search);
+    const next = filter.params.length;
+    // id breaks ties between events written in the same instant, so pages never repeat or skip a row.
+    const result = await this.pool.query<AuditRow>(
+      `
+        SELECT
+          id,
+          actor_kind AS "actorKind",
+          actor_ref AS "actorRef",
+          action,
+          target_type AS "targetType",
+          target_ref AS "targetRef",
+          outcome,
+          payload,
+          occurred_at AS "occurredAt"
+        FROM platform_audit_events
+        ${filter.where}
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT $${next + 1} OFFSET $${next + 2}
+      `,
+      [...filter.params, safeLimit, safeOffset],
+    );
 
     return result.rows.map((row) => ({
       id: row.id,
@@ -434,6 +498,15 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
       payload: row.payload,
       occurredAt: row.occurredAt.toISOString(),
     }));
+  }
+
+  async countAudit(search?: string): Promise<number> {
+    const filter = auditFilter(undefined, search);
+    const result = await this.pool.query<{ total: string }>(
+      `SELECT count(*)::text AS total FROM platform_audit_events ${filter.where}`,
+      filter.params,
+    );
+    return Number(result.rows[0]?.total ?? 0);
   }
 
   private async insertAudit(

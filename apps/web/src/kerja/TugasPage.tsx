@@ -1,30 +1,62 @@
 import { CheckSquare, MessageSquare, Paperclip, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
+
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
-import { kerjaFetch, type RuangRingkas, type TugasSaya } from "@/kerja/api";
+import { KERJA_MAX_PAGE, kerjaFetch, type RuangRingkas, type TugasRingkasan, type TugasSaya } from "@/kerja/api";
 import { formatTanggal, JENIS_SELESAI, PERAN, relatifTenggat } from "@/kerja/format";
+import { kerjaFreshPageClamp, kerjaPageQuery, PageNav, type KerjaPageInfo } from "@/kerja/RuangPages";
 import { AvatarStack, DateTile, LabelChip, Link, PageHeader, StateCard, useLoad } from "@/kerja/ui";
 
-export type TugasData = { items: TugasSaya[]; ruang: Array<{ id: string; nama: string }> };
+export type TugasData = { items: TugasSaya[]; ruang: Array<{ id: string; nama: string }>; page?: KerjaPageInfo; ringkasan?: TugasRingkasan | null };
+
+/**
+ * Filters and page in the URL (`?status=semua&ruang=…&halaman=2`), so Back from an opened card or a reload
+ * shows the same tasks. The server orders overdue first before it cuts the page (audit 2026-12-03).
+ */
+export const TUGAS_DEFAULTS = { ruang: "", status: "terbuka", page: 1 };
+const TUGAS_QUERY: ListQueryOptions<typeof TUGAS_DEFAULTS> = {
+  params: { page: "halaman" },
+  allowed: { status: ["terbuka", "selesai", "semua"] },
+  maxPage: KERJA_MAX_PAGE,
+};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The API query for one page; a malformed `ruang` from an edited URL is dropped rather than refused. */
+export function tugasApiQuery(list: typeof TUGAS_DEFAULTS): string {
+  const filters: Array<[string, string]> = [["status", list.status]];
+  if (UUID.test(list.ruang)) filters.push(["ruang", list.ruang]);
+  return `${new URLSearchParams(filters).toString()}&${kerjaPageQuery(list.page)}`;
+}
 
 /** §8 Tugas Saya: the first page after sign-in — everything assigned to me, overdue first. */
 export function TugasPage({ preview }: { preview?: TugasData }) {
-  const [ruang, setRuang] = useState("");
-  const [status, setStatus] = useState<"terbuka" | "selesai" | "semua">("terbuka");
-  const query = new URLSearchParams({ status, ...(ruang ? { ruang } : {}) }).toString();
-  const { state } = useLoad<TugasData>(() => (preview ? Promise.resolve(preview) : kerjaFetch<TugasData>(`/tugas-saya?${query}`)), query, preview);
+  const [list, setList] = useListQuery(TUGAS_DEFAULTS, TUGAS_QUERY);
+  const { status } = list;
+  const ruang = UUID.test(list.ruang) ? list.ruang : "";
+  const query = tugasApiQuery(list);
+  const { state, dataKey } = useLoad<TugasData>(() => (preview ? Promise.resolve(preview) : kerjaFetch<TugasData>(`/tugas-saya?${query}`)), query, preview);
   const data = state.status === "ready" ? state.data : null;
   const [rooms, setRooms] = useState<TugasData["ruang"]>(preview?.ruang ?? []);
   useEffect(() => {
     if (data) setRooms(data.ruang);
   }, [data]);
+  // Only data loaded for this query may move the page: the previous page's data lingers for one render.
+  const clamp = kerjaFreshPageClamp(list.page, data ? data.items.length : null, dataKey, query);
+  useEffect(() => {
+    if (clamp !== null) setList({ ...list, page: clamp });
+  }, [clamp, list, setList]);
+  // A filter change starts again at page 1.
+  const filter = (next: Partial<Pick<typeof TUGAS_DEFAULTS, "ruang" | "status">>) => setList({ ...list, ...next, page: 1 });
   const items = data?.items ?? [];
   const now = Date.now();
   const lewat = items.filter((item) => item.lewatTenggat);
   const pekanIni = items.filter((item) => !item.lewatTenggat && item.tenggatEfektif && Date.parse(item.tenggatEfektif) - now < 7 * 86_400_000);
   const nanti = items.filter((item) => !item.lewatTenggat && item.tenggatEfektif && Date.parse(item.tenggatEfektif) - now >= 7 * 86_400_000);
   const tanpa = items.filter((item) => !item.lewatTenggat && !item.tenggatEfektif);
+  // Tiles count every matching task when the server sends totals, not only the tasks on this page.
+  const ringkasan = data?.ringkasan ?? { lewatTenggat: lewat.length, tujuhHari: pekanIni.length, tanpaTenggat: tanpa.length };
   const groups: Array<{ id: string; title: string; items: TugasSaya[]; danger?: boolean }> = [
     { id: "lewat", title: "Lewat tenggat", items: lewat, danger: true },
     { id: "pekan", title: "Tujuh hari ke depan", items: pekanIni },
@@ -39,13 +71,13 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
         actions={(
           <>
             <div className="w-full sm:w-56">
-              <select aria-label="Saring ruang" className="sq-admin-input" value={ruang} onChange={(event) => setRuang(event.target.value)}>
+              <select aria-label="Saring ruang" className="sq-admin-input" value={ruang} onChange={(event) => filter({ ruang: event.target.value })}>
                 <option value="">Semua ruang</option>
                 {rooms.map((room) => <option key={room.id} value={room.id}>{room.nama}</option>)}
               </select>
             </div>
             <div className="w-full sm:w-44">
-              <select aria-label="Saring status" className="sq-admin-input" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+              <select aria-label="Saring status" className="sq-admin-input" value={status} onChange={(event) => filter({ status: event.target.value })}>
                 <option value="terbuka">Belum selesai</option>
                 <option value="selesai">Sudah selesai</option>
                 <option value="semua">Semua</option>
@@ -58,7 +90,7 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
       </PageHeader>
       {data && items.length > 0 && status === "terbuka" ? (
         <dl className="mb-8 grid grid-cols-3 gap-3 sm:max-w-xl">
-          {[["Lewat tenggat", lewat.length, true], ["Tujuh hari ke depan", pekanIni.length, false], ["Tanpa tenggat", tanpa.length, false]].map(([label, count, danger]) => (
+          {[["Lewat tenggat", ringkasan.lewatTenggat, true], ["Tujuh hari ke depan", ringkasan.tujuhHari, false], ["Tanpa tenggat", ringkasan.tanpaTenggat, false]].map(([label, count, danger]) => (
             <div key={String(label)} className="rounded-2xl border border-border/70 bg-surface-raised px-4 py-3">
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd className={`mt-1 text-2xl font-semibold tabular-nums ${danger && Number(count) > 0 ? "text-danger-ink" : "text-foreground"}`}>{count}</dd>
@@ -68,7 +100,7 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
       ) : null}
       {state.status === "loading" ? <StateCard kind="loading" title="Memuat tugas" /> : null}
       {state.status === "error" ? <StateCard kind="error" title="Tugas belum dapat dimuat" body={state.message} /> : null}
-      {data && items.length === 0 ? (
+      {data && items.length === 0 && clamp === null ? (
         <StateCard
           kind="empty"
           title={status === "terbuka" ? "Tidak ada tugas yang menunggu Anda" : "Belum ada tugas di sini"}
@@ -86,6 +118,7 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
           </section>
         ))
         : items.length > 0 ? <TaskList items={items} /> : null}
+      {data ? <PageNav label="Halaman tugas" page={list.page} shown={items.length} hasMore={data.page?.hasMore ?? false} onPage={(page) => setList({ ...list, page })} /> : null}
       <CardDialog />
     </>
   );

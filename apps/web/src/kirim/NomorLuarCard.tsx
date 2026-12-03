@@ -11,7 +11,7 @@ import {
   type KirimGatewayNumber,
 } from "@/kirim/api";
 import { deviceStatusLabel, deviceStatusTone } from "@/kirim/labels";
-import { dangerButton, Field, Panel, primaryButton, secondaryButton, StateCard } from "@/kirim/KirimShell";
+import { dangerButton, Field, ModalFrame, Panel, primaryButton, secondaryButton, StateCard } from "@/kirim/KirimShell";
 
 /**
  * ADR-0011 amendment 2026-11-17, reshaped by the owner on 2026-11-17.
@@ -259,8 +259,7 @@ export function KunciDialogView({ state, busy, error, onClose, onRetry, onRotate
 }) {
   const title = state.status === "ready" ? `Kunci API ${gatewayCardTitle(state.nomor)}` : "Kunci API";
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] sm:rounded-2xl">
+    <ModalFrame label={title} onClose={onClose} busy={busy} className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] outline-none sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3">
           <h2 className="font-display text-lg font-bold text-brand-heading">{title}</h2>
           <a className={secondaryButton} href={DOCS_PATH} target="_blank" rel="noreferrer"><BookOpen className="h-4 w-4" aria-hidden="true" /> Dokumentasi API</a>
@@ -277,8 +276,7 @@ export function KunciDialogView({ state, busy, error, onClose, onRetry, onRotate
         <div className="mt-4 flex justify-end">
           <button type="button" className={secondaryButton} onClick={onClose}>Tutup</button>
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }
 

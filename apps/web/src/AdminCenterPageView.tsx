@@ -10,13 +10,16 @@ import {
   ShieldEllipsis,
   UserRound,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { InlineConfirm } from "@/admin-confirm";
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
 import type { HubNavKey } from "@/components/shellNavigation";
 import { useDialogParam } from "@/components/useDialogParam";
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
+import { startHubSignIn } from "@/sign-in";
 import type {
   AdminApplication,
   AdminAuditRecord,
@@ -54,6 +57,50 @@ const sectionNav: Record<Section, { key: HubNavKey; label: string }> = {
 
 function sectionFromPath(pathname: string): Section {
   return sectionByPath[pathname.replace(/\/+$/, "")] ?? "applications";
+}
+
+/**
+ * GET /api/admin/audit pages the trail newest first: `limit` (100 here, max 200) and `offset`, with
+ * `page.hasMore` and `page.total`. The search runs in SQL over the whole trail, but only over the
+ * fields the browser receives, so paging and `total` describe the matching records. Page and search
+ * live in the URL (`?halaman=&cari=`).
+ */
+export const AUDIT_PAGE_SIZE = 100;
+/** The server's deepest offset (AUDIT_OFFSET_MAX) and longest search text. */
+const AUDIT_OFFSET_MAX = 1_000_000;
+export const AUDIT_SEARCH_MAX = 120;
+const AUDIT_DEFAULTS = { page: 1, cari: "" };
+const AUDIT_QUERY: ListQueryOptions<typeof AUDIT_DEFAULTS> = {
+  params: { page: "halaman" },
+  maxPage: Math.floor(AUDIT_OFFSET_MAX / AUDIT_PAGE_SIZE) + 1,
+};
+
+export interface AuditPageInfo {
+  offset: number;
+  limit: number;
+  /** Records on this page (matching records when a search is active). */
+  count: number;
+  hasMore: boolean;
+  total: number | null;
+}
+
+/** "Catatan 101–200 dari 250", or "Hasil 1–25 dari 25" when a search is active. */
+export function auditRangeText(info: AuditPageInfo, searching: boolean): string {
+  if (info.count === 0) {
+    if (info.offset > 0) return "Tidak ada catatan pada halaman ini";
+    return searching ? "Tidak ada catatan yang cocok" : "Belum ada catatan";
+  }
+  const range = `${(info.offset + 1).toLocaleString("id-ID")}–${(info.offset + info.count).toLocaleString("id-ID")}`;
+  const of = info.total === null ? "" : ` dari ${info.total.toLocaleString("id-ID")}`;
+  return `${searching ? "Hasil" : "Catatan"} ${range}${of}`;
+}
+
+/** The page to show instead when `page` lies past the end of the trail, or null when it is fine. */
+export function auditPageClamp(page: number, info: AuditPageInfo, pageSize = AUDIT_PAGE_SIZE): number | null {
+  if (page <= 1 || info.count > 0) return null;
+  if (info.total === null) return 1;
+  const last = Math.max(1, Math.ceil(info.total / pageSize));
+  return last < page ? last : null;
 }
 
 /** `?aplikasi=baru` opens the form for a new application; any other value is an application key. */
@@ -125,9 +172,16 @@ export function AdminCenterPage({
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessReason, setAccessReason] = useState("");
   const [accessMessage, setAccessMessage] = useState<string | null>(null);
-  const [auditQuery, setAuditQuery] = useState("");
+  /** The application whose "Cabut" is waiting for the in-place confirmation. */
+  const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
+  const [auditList, setAuditList] = useListQuery(AUDIT_DEFAULTS, AUDIT_QUERY);
+  /** The search box draft; the committed search is `auditList.cari`. */
+  const [auditQuery, setAuditQuery] = useState(auditList.cari);
   const [auditLoading, setAuditLoading] = useState(false);
   const [audit, setAudit] = useState<AdminAuditRecord[]>([]);
+  const [auditPage, setAuditPage] = useState<AuditPageInfo | null>(null);
+  const [auditError, setAuditError] = useState(false);
+  const auditRequest = useRef(0);
 
   const applications = state.status === "ready" ? state.applications : [];
   // The pop-up's form is filled once per opened application (sq-core-app-shell.md "Detail views
@@ -166,7 +220,7 @@ export function AdminCenterPage({
         },
       });
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        startHubSignIn();
         throw new Error("redirecting to login");
       }
       if (response.status === 403) {
@@ -318,7 +372,7 @@ export function AdminCenterPage({
         `/api/admin/staff?q=${encodeURIComponent(query)}`,
       );
       setStaffResults(body.staff);
-      if (body.staff.length === 0) setAccessMessage("Staff tidak ditemukan pada Akun SQ staging.");
+      if (body.staff.length === 0) setAccessMessage("Staff tidak ditemukan di Akun SQ.");
     } catch (error) {
       setAccessMessage(readableError(error, "Pencarian Staff gagal. Coba lagi beberapa saat."));
     } finally {
@@ -361,6 +415,7 @@ export function AdminCenterPage({
   // person stays: the reason and the access list start empty.
   useEffect(() => {
     setAccessReason("");
+    setConfirmRevoke(null);
     setStaffAccess([]);
     if (dialogStaff) void selectStaff(dialogStaff);
     else setSelectedStaff(null);
@@ -375,9 +430,8 @@ export function AdminCenterPage({
       setAccessMessage("Alasan perubahan akses wajib diisi.");
       return;
     }
-    if (action === "revoke" && !window.confirm(`Cabut akses ${target.displayName} ke ${applicationKey}?`)) {
-      return;
-    }
+    // A revoke reaches here only from the in-place confirmation (InlineConfirm) on its row.
+    setConfirmRevoke(null);
     setAccessLoading(true);
     setAccessMessage(null);
     try {
@@ -406,25 +460,56 @@ export function AdminCenterPage({
     }
   };
 
-  const loadAudit = async () => {
+  const loadAudit = async (list: typeof AUDIT_DEFAULTS = auditList) => {
+    const request = ++auditRequest.current;
     setAuditLoading(true);
+    setAuditError(false);
     try {
-      const body = await adminFetch<{ audit: AdminAuditRecord[] }>(
-        `/api/admin/audit?q=${encodeURIComponent(auditQuery.trim())}&limit=100`,
+      const offset = (list.page - 1) * AUDIT_PAGE_SIZE;
+      const body = await adminFetch<{ audit: AdminAuditRecord[]; page?: AuditPageInfo }>(
+        `/api/admin/audit?q=${encodeURIComponent(list.cari)}&limit=${AUDIT_PAGE_SIZE}&offset=${offset}`,
       );
+      if (request !== auditRequest.current) return;
+      const info = body.page ?? { offset, limit: AUDIT_PAGE_SIZE, count: body.audit.length, hasMore: false, total: null };
+      // A page past the end (old link, trail shortened) moves to the last page that has records.
+      const clamped = auditPageClamp(list.page, info);
+      if (clamped !== null) {
+        setAuditList({ ...list, page: clamped });
+        return;
+      }
       setAudit(body.audit);
-    } catch {
+      setAuditPage(info);
+    } catch (error) {
+      if (request !== auditRequest.current) return;
       setAudit([]);
+      setAuditPage(null);
+      // A load failure is not "no results": say so and offer a retry (redirect and denial are
+      // already handled by adminFetch).
+      if (!(error instanceof Error) || !["forbidden", "reauth", "redirecting to login"].includes(error.message)) {
+        setAuditError(true);
+      }
     } finally {
-      setAuditLoading(false);
+      if (request === auditRequest.current) setAuditLoading(false);
     }
   };
 
+  /** Cari audit: a new search starts at the newest page; the same search again just reloads. */
+  const searchAudit = () => {
+    const next = { page: 1, cari: auditQuery.trim() };
+    if (next.page === auditList.page && next.cari === auditList.cari) void loadAudit(next);
+    else setAuditList(next);
+  };
+
+  // Back/Forward can bring another ?cari=: the box follows the URL.
   useEffect(() => {
-    if (section === "audit" && state.status === "ready" && !previewApplications) void loadAudit();
-    // loadAudit intentionally follows the selected audit section.
+    setAuditQuery(auditList.cari);
+  }, [auditList.cari]);
+
+  useEffect(() => {
+    if (section === "audit" && state.status === "ready" && !previewApplications) void loadAudit(auditList);
+    // loadAudit follows the section, the readiness of the page and the page/search in the URL.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section]);
+  }, [section, state.status, auditList.page, auditList.cari]);
 
   return (
     <AppShell
@@ -512,7 +597,7 @@ export function AdminCenterPage({
 
               {section === "access" ? (
                 <section className="mt-5">
-                  <SectionHeading eyebrow="Application Access" title="Akses aplikasi Staff" description="Cari identitas di Akun SQ staging, lalu berikan atau cabut pintu masuk aplikasi. Role dan permission domain tidak berubah." />
+                  <SectionHeading eyebrow="Application Access" title="Akses aplikasi Staff" description="Cari identitas di Akun SQ, lalu berikan atau cabut pintu masuk aplikasi. Role dan permission domain tidak berubah." />
                   <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
                     <input value={staffQuery} onChange={(event) => setStaffQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void searchStaff(); }} placeholder="Cari NIP, email, atau nama Staff" className="sq-admin-input flex-1" />
                     <button type="button" disabled={staffSearching || Boolean(previewApplications)} onClick={() => void searchStaff()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground disabled:opacity-50">{staffSearching ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}Cari Staff</button>
@@ -543,7 +628,17 @@ export function AdminCenterPage({
                           {staffAccess.map((item) => (
                             <div key={item.application.key} className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
                               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="font-bold text-brand-heading">{item.application.name}</p><StatusPill active={item.status === "active"} activeLabel="Akses aktif" inactiveLabel={item.status === "revoked" ? "Dicabut" : "Belum diberi"} /></div><p className="mt-1 max-w-2xl text-xs text-muted-foreground">{item.reason ?? "Belum ada alasan perubahan akses."}</p></div>
-                              <div className="flex shrink-0 gap-2"><button type="button" disabled={item.status === "active" || !accessReason.trim()} onClick={() => void mutateAccess(item.application.key, "grant")} className="rounded-xl bg-brand-primary px-3 py-2 text-xs font-bold text-brand-foreground disabled:opacity-40">Berikan</button><button type="button" disabled={item.status !== "active" || !accessReason.trim()} onClick={() => void mutateAccess(item.application.key, "revoke")} className="rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs font-bold text-destructive disabled:opacity-40">Cabut</button></div>
+                              {confirmRevoke === item.application.key && shownStaff ? (
+                                <InlineConfirm
+                                  question={`Cabut akses ${shownStaff.displayName} ke ${item.application.name}?`}
+                                  confirmLabel="Ya, cabut"
+                                  busy={accessLoading || !accessReason.trim()}
+                                  onCancel={() => setConfirmRevoke(null)}
+                                  onConfirm={() => void mutateAccess(item.application.key, "revoke")}
+                                />
+                              ) : (
+                                <div className="flex shrink-0 gap-2"><button type="button" disabled={item.status === "active" || !accessReason.trim()} onClick={() => void mutateAccess(item.application.key, "grant")} className="rounded-xl bg-brand-primary px-3 py-2 text-xs font-bold text-brand-foreground disabled:opacity-40">Berikan</button><button type="button" disabled={item.status !== "active" || !accessReason.trim()} onClick={() => setConfirmRevoke(item.application.key)} className="rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs font-bold text-destructive disabled:opacity-40">Cabut</button></div>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -556,11 +651,22 @@ export function AdminCenterPage({
               {section === "audit" ? (
                 <section className="mt-5">
                   <SectionHeading eyebrow="Platform Audit" title="Jejak administrasi" description="Perubahan registry, Application Access, dan administrasi platform ditampilkan tanpa subject OIDC mentah atau material credential." />
-                  <div className="mt-4 flex flex-col gap-2.5 sm:flex-row"><input value={auditQuery} onChange={(event) => setAuditQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void loadAudit(); }} placeholder="Cari action, aplikasi, alasan, outcome..." className="sq-admin-input flex-1" /><button type="button" disabled={auditLoading || Boolean(previewApplications)} onClick={() => void loadAudit()} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface-raised px-4 py-2.5 text-sm font-bold text-brand-primary-deep">{auditLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}Cari audit</button></div>
+                  <div className="mt-4 flex flex-col gap-2.5 sm:flex-row"><input value={auditQuery} onChange={(event) => setAuditQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") searchAudit(); }} aria-label="Cari di jejak administrasi" maxLength={AUDIT_SEARCH_MAX} placeholder="Cari action, aplikasi, alasan, outcome..." className="sq-admin-input flex-1" /><button type="button" disabled={auditLoading || Boolean(previewApplications)} onClick={searchAudit} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface-raised px-4 py-2.5 text-sm font-bold text-brand-primary-deep">{auditLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}Cari audit</button></div>
                   <div className="mt-4 overflow-hidden rounded-2xl border border-border/70 bg-surface-raised shadow-[var(--shadow-soft)]">
                     <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/45 text-[11px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3.5 py-2.5">Waktu</th><th className="px-3.5 py-2.5">Action</th><th className="px-3.5 py-2.5">Target</th><th className="px-3.5 py-2.5">Outcome</th><th className="px-3.5 py-2.5">Keterangan</th></tr></thead><tbody className="divide-y divide-border/60">{audit.map((record) => <tr key={record.id}><td className="whitespace-nowrap px-3.5 py-2.5 text-xs text-muted-foreground">{formatDate(record.occurredAt)}</td><td className="px-3.5 py-2.5 font-mono text-xs">{record.action}</td><td className="px-3.5 py-2.5 text-xs">{record.targetType}</td><td className="px-3.5 py-2.5"><StatusPill active={record.outcome === "succeeded"} activeLabel="Berhasil" inactiveLabel={record.outcome} /></td><td className="max-w-sm px-3.5 py-2.5 text-xs text-muted-foreground">{auditDescription(record)}</td></tr>)}</tbody></table></div>
-                    {audit.length === 0 && !auditLoading ? <div className="p-6"><EmptyState icon={ShieldCheck} title="Belum ada hasil" body="Jejak administrasi terbaru akan muncul di sini." /></div> : null}
+                    {auditError && !auditLoading ? <div className="p-6 text-center"><EmptyState icon={ShieldAlert} title="Jejak administrasi belum dapat dimuat" body="Tidak ada data yang ditampilkan. Coba lagi beberapa saat." /><button type="button" onClick={() => void loadAudit()} className="mt-1 inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-brand-primary-deep"><RefreshCw className="h-4 w-4" />Coba lagi</button></div> : null}
+                    {audit.length === 0 && !auditLoading && !auditError ? <div className="p-6"><EmptyState icon={ShieldCheck} title="Belum ada hasil" body={auditList.cari ? "Tidak ada catatan yang cocok dengan pencarian ini. Ubah kata kunci pencarian." : "Jejak administrasi terbaru akan muncul di sini."} /></div> : null}
                   </div>
+                  {auditPage && !auditError && (auditPage.count > 0 || auditList.page > 1) ? (
+                    <nav aria-label="Halaman jejak administrasi" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm text-muted-foreground" aria-live="polite">{auditRangeText(auditPage, Boolean(auditList.cari))}</p>
+                      <div className="flex gap-2">
+                        <button type="button" disabled={auditLoading || auditList.page <= 1} onClick={() => setAuditList({ ...auditList, page: auditList.page - 1 })} className="rounded-xl border border-border bg-surface-raised px-4 py-2.5 text-sm font-bold text-brand-primary-deep disabled:opacity-50">Lebih baru</button>
+                        <button type="button" disabled={auditLoading || !auditPage.hasMore} onClick={() => setAuditList({ ...auditList, page: auditList.page + 1 })} className="rounded-xl border border-border bg-surface-raised px-4 py-2.5 text-sm font-bold text-brand-primary-deep disabled:opacity-50">Lebih lama</button>
+                      </div>
+                    </nav>
+                  ) : null}
+                  <p className="sq-admin-helper mt-2">Menampilkan {AUDIT_PAGE_SIZE} catatan per halaman, terbaru lebih dulu. Pencarian memeriksa seluruh jejak, bukan hanya halaman ini: action, target, outcome, waktu (format 2026-12-02), dan keterangan.</p>
                 </section>
               ) : null}
             </>

@@ -1,7 +1,9 @@
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { kirimFetch, KirimRequestError, type KirimDeviceList, type KirimOptout, type KirimOptoutPage } from "@/kirim/api";
+import { readDialogParam, useDialogParam } from "@/components/useDialogParam";
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
+import { kirimFetch, kirimHasMore, kirimPageClamp, kirimRangeText, KirimRequestError, type KirimDeviceList, type KirimOptout, type KirimOptoutPage } from "@/kirim/api";
 import { cakupanText, formatTime } from "@/kirim/labels";
 import { dangerButton, Field, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard } from "@/kirim/KirimShell";
 
@@ -19,13 +21,30 @@ export interface OptoutFilter {
 
 const CAKUPAN_LABEL: Record<KirimOptout["cakupan"], string> = { semua: "Semua", device: "Nomor", consumer: "Aplikasi" };
 
+/** Page and filters in the URL (`?cakupan=device&halaman=2`), so reload and Back keep them. */
+export const OPTOUT_DEFAULTS: OptoutFilter = { cakupan: "", sumber: "", page: 1 };
+export const OPTOUT_QUERY: ListQueryOptions<OptoutFilter> = {
+  params: { page: "halaman" },
+  allowed: { cakupan: ["", "semua", "device", "consumer"], sumber: ["", "admin", "consumer"] },
+};
+
 /** Jangan hubungi (KIRIM-IMPL-002 §12): masked numbers only; admins remove only their own rows. */
 export function JanganHubungiPage({ preview }: { preview?: JanganHubungiState }) {
   const [state, setState] = useState<JanganHubungiState>(preview ?? { status: "loading" });
-  const [filter, setFilter] = useState<OptoutFilter>({ cakupan: "", sumber: "", page: 1 });
-  const [removing, setRemoving] = useState<KirimOptout | null>(null);
+  const [filter, setFilter] = useListQuery(OPTOUT_DEFAULTS, OPTOUT_QUERY);
+  // The removal confirmation is a pop-up in the URL (`?hapus=<id>`), so Back closes it.
+  const [removeId, openRemove, closeRemove] = useDialogParam("hapus");
+  const removing = state.status === "ready" && removeId ? state.page.optouts.find((optout) => optout.id === removeId && optout.bisa_dihapus) ?? null : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A link to a row that is not on this page, or not removable by this admin, opens nothing.
+  const dropped = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy || state.status !== "ready" || !removeId || removing || dropped.current === removeId) return;
+    dropped.current = removeId;
+    closeRemove();
+  }, [busy, state.status, removeId, removing, closeRemove]);
 
   const load = useCallback(async () => {
     if (preview) return;
@@ -44,12 +63,22 @@ export function JanganHubungiPage({ preview }: { preview?: JanganHubungiState })
     void load();
   }, [load]);
 
+  // A page past the end (old link, rows removed meanwhile) goes back to page 1.
+  const clamp = state.status === "ready" && !preview ? kirimPageClamp(filter.page, state.page.optouts.length) : null;
+  useEffect(() => {
+    if (clamp !== null) setFilter({ ...filter, page: clamp });
+  }, [clamp, filter, setFilter]);
+
   const act = async (task: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
       await task();
-      setRemoving(null);
+      const open = readDialogParam("hapus");
+      if (open !== null) {
+        dropped.current = open;
+        closeRemove();
+      }
       await load();
       return true;
     } catch (failure) {
@@ -69,7 +98,7 @@ export function JanganHubungiPage({ preview }: { preview?: JanganHubungiState })
         error={removing ? null : error}
         onFilter={setFilter}
         onAdd={(body) => act(() => kirimFetch("/optouts", { method: "POST", body }))}
-        onRemove={(optout) => { setError(null); setRemoving(optout); }}
+        onRemove={(optout) => { setError(null); openRemove(optout.id); }}
         onReload={() => { setState({ status: "loading" }); void load(); }}
       />
       {removing ? (
@@ -80,7 +109,7 @@ export function JanganHubungiPage({ preview }: { preview?: JanganHubungiState })
           danger
           busy={busy}
           error={error}
-          onClose={() => { setRemoving(null); setError(null); }}
+          onClose={() => { closeRemove(); setError(null); }}
           onConfirm={(alasan) => void act(() => kirimFetch(`/optouts/${removing.id}`, { method: "DELETE", body: { alasan } }))}
         />
       ) : null}
@@ -167,9 +196,10 @@ export function JanganHubungiView({
               ))}
             </ul>
           )}
-          <div className="flex justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button type="button" className={secondaryButton} disabled={filter.page <= 1} onClick={() => onFilter({ ...filter, page: filter.page - 1 })}>Sebelumnya</button>
-            <button type="button" className={secondaryButton} disabled={state.page.optouts.length < 50} onClick={() => onFilter({ ...filter, page: filter.page + 1 })}>Berikutnya</button>
+            <span className="text-xs text-muted-foreground" aria-live="polite">{kirimRangeText(filter.page, state.page.optouts.length) ?? `Halaman ${filter.page}`}</span>
+            <button type="button" className={secondaryButton} disabled={!kirimHasMore(state.page, state.page.optouts.length)} onClick={() => onFilter({ ...filter, page: filter.page + 1 })}>Berikutnya</button>
           </div>
         </>
       ) : null}

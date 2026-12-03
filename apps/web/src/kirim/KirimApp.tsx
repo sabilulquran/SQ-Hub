@@ -114,19 +114,20 @@ export function KirimAppView({
   }
   return (
     <KirimShell active={route} launcherApplications={launcherApplications ?? null} {...(displayName ? { displayName } : {})} {...(state.status === "ready" && onLogout ? { onLogout } : {})}>
-      {state.status === "loading" ? <StateCard kind="loading" title="Memeriksa akses Kirim SQ" /> : null}
+      {/* Whole-page states carry the page's h1 (Desain C "Cek antarmuka": one h1 per screen). */}
+      {state.status === "loading" ? <StateCard level={1} kind="loading" title="Memeriksa akses Kirim SQ" /> : null}
       {state.status === "forbidden" ? (
-        <StateCard kind="forbidden" title={FORBIDDEN_TEXT[state.code] ?? "Akses Kirim SQ ditolak"} body="Hubungi Kepala HCM bila Anda perlu mengelola nomor WhatsApp yayasan." />
+        <StateCard level={1} kind="forbidden" title={FORBIDDEN_TEXT[state.code] ?? "Akses Kirim SQ ditolak"} body="Hubungi Kepala HCM bila Anda perlu mengelola nomor WhatsApp yayasan." />
       ) : null}
       {state.status === "error" ? (
-        <StateCard kind="error" title="Kirim SQ belum dapat dibuka" body={state.message} action={onRetry ? <button type="button" className={secondaryButton} onClick={onRetry}>Coba lagi</button> : undefined} />
+        <StateCard level={1} kind="error" title="Kirim SQ belum dapat dibuka" body={state.message} action={onRetry ? <button type="button" className={secondaryButton} onClick={onRetry}>Coba lagi</button> : undefined} />
       ) : null}
       {state.status === "ready" && route === "nomor" ? <NomorPage {...(preview?.nomor ? { preview: preview.nomor } : {})} /> : null}
       {state.status === "ready" && route === "antrean" ? <AntreanPage {...(preview?.antrean ? { preview: preview.antrean } : {})} /> : null}
       {state.status === "ready" && route === "jangan-hubungi" ? <JanganHubungiPage {...(preview?.janganHubungi ? { preview: preview.janganHubungi } : {})} /> : null}
       {state.status === "ready" && route === "aktivitas" ? <AktivitasPage {...(preview?.aktivitas ? { preview: preview.aktivitas } : {})} /> : null}
       {state.status === "ready" && route === "impor" ? <ImporPage {...(preview?.impor ? { preview: preview.impor } : {})} /> : null}
-      {state.status === "ready" && route === "not-found" ? <StateCard kind="empty" title="Halaman tidak ditemukan" action={<a className={secondaryButton} href="/nomor">Ke Aplikasi</a>} /> : null}
+      {state.status === "ready" && route === "not-found" ? <StateCard level={1} kind="empty" title="Halaman tidak ditemukan" action={<a className={secondaryButton} href="/nomor">Ke Aplikasi</a>} /> : null}
     </KirimShell>
   );
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { KeycloakAccountSelfService } from "../src/modules/account-self-service/client.js";
 import type { HubOidcAction } from "../src/modules/hub-auth/oidc-provider.js";
+import { authErrorRedirect, safeHubReturnPath } from "../src/modules/hub-auth/return-path.js";
 import { HubAuthError, oidcCallbackRefusalCode, type HubAuthRuntime } from "../src/modules/hub-auth/service.js";
 import {
   IdentityDirectoryError,
@@ -617,5 +618,193 @@ describe("SQ Hub browser auth routes", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["set-cookie"]).toContain("Max-Age=0");
     expect(response.json()).toEqual({ logoutUrl: "https://login.example.test/logout" });
+  });
+});
+
+describe("safeHubReturnPath (open-redirect guard)", () => {
+  it("accepts the Hub pages with their query", () => {
+    expect(safeHubReturnPath("/")).toBe("/");
+    expect(safeHubReturnPath("/apps")).toBe("/apps");
+    expect(safeHubReturnPath("/account?section=security")).toBe("/account?section=security");
+    expect(safeHubReturnPath("/yayasan")).toBe("/yayasan");
+    expect(safeHubReturnPath("/admin")).toBe("/admin");
+    expect(safeHubReturnPath("/admin/access?orang=19870001")).toBe("/admin/access?orang=19870001");
+    expect(safeHubReturnPath("/admin/organ?anggota=00000000-0000-4000-8000-000000000001")).toBe("/admin/organ?anggota=00000000-0000-4000-8000-000000000001");
+    expect(safeHubReturnPath("/admin/lifecycle/")).toBe("/admin/lifecycle/");
+  });
+
+  it("drops a sign-in error marker from the query", () => {
+    expect(safeHubReturnPath("/admin/audit?authError=oidc_failed")).toBe("/admin/audit");
+  });
+
+  it.each([
+    undefined,
+    "",
+    "account",
+    "admin",
+    "//evil.example",
+    "///evil.example",
+    "/\\evil.example",
+    "\\\\evil.example",
+    "https://evil.example/admin",
+    "javascript:alert(1)",
+    "/admin/access\r\nSet-Cookie: x=1",
+    "/help",
+    "/apps/hcis",
+    "/admin/../evil",
+    "/admin/%2e%2e/evil",
+    "/admin/a/b",
+    `/admin/access?q=${"x".repeat(600)}`,
+  ])("refuses %s", (value) => {
+    expect(safeHubReturnPath(value)).toBeNull();
+  });
+
+  it("sends a sign-in error to the account page only for an account path", () => {
+    expect(authErrorRedirect("/account?section=sessions", "oidc_failed")).toBe("/account?authError=oidc_failed");
+    expect(authErrorRedirect("/admin/access", "identity_unavailable")).toBe("/?authError=identity_unavailable");
+    expect(authErrorRedirect(undefined, "oidc_failed")).toBe("/?authError=oidc_failed");
+  });
+});
+
+describe("SQ Hub deep link through sign-in", () => {
+  function recordingHub(overrides: Partial<HubAuthRuntime> = {}) {
+    const calls: Array<{ returnPath: string | undefined; replaceSessionToken: string | null | undefined }> = [];
+    const hub = fakeHub({
+      beginLogin: async (_action, returnPath, replaceSessionToken) => {
+        calls.push({ returnPath, replaceSessionToken });
+        return {
+          authorizationUrl: new URL("https://login.example.test/authorize"),
+          setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+        };
+      },
+      ...overrides,
+    });
+    return { hub, calls };
+  }
+
+  it("carries a checked Hub path into the OIDC transaction without replacing the session", async () => {
+    const { hub, calls } = recordingHub();
+    const app = appWithHub(hub);
+    const response = await app.inject({
+      method: "GET",
+      url: `/auth/oidc/start?returnTo=${encodeURIComponent("/admin/access?orang=19870001")}`,
+      headers: { cookie: "sq_hub_session=opaque" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(302);
+    expect(calls).toEqual([{ returnPath: "/admin/access?orang=19870001", replaceSessionToken: null }]);
+  });
+
+  it("falls back to / for a path outside the Hub", async () => {
+    const { hub, calls } = recordingHub();
+    const app = appWithHub(hub);
+    const response = await app.inject({
+      method: "GET",
+      url: `/auth/oidc/start?returnTo=${encodeURIComponent("//evil.example/admin")}`,
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe("https://login.example.test/authorize");
+    expect(calls[0]?.returnPath).toBe("/");
+  });
+
+  it("redirects to the checked path stored in the transaction after the callback", async () => {
+    const app = appWithHub(
+      fakeHub({
+        completeLogin: async () => ({
+          setCookies: ["sq_hub_session=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
+          returnPath: "/admin/organ?anggota=00000000-0000-4000-8000-000000000001",
+        }),
+      }),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: "/auth/callback?code=synthetic&state=synthetic",
+      headers: { cookie: "sq_hub_oidc_tx=opaque" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe("/admin/organ?anggota=00000000-0000-4000-8000-000000000001");
+  });
+
+  it("keeps the deep link in the failed-callback redirect so the automatic retry returns there", async () => {
+    const app = appWithHub(
+      fakeHub({
+        completeLogin: async () => {
+          throw new HubAuthError(400, "OIDC_TRANSACTION_EXPIRED", "expired", "/admin/access?orang=19870001");
+        },
+      }),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: "/auth/callback?code=synthetic&state=synthetic",
+      headers: { cookie: "sq_hub_oidc_tx=opaque" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe(
+      `/?authError=oidc_failed&returnTo=${encodeURIComponent("/admin/access?orang=19870001")}`,
+    );
+  });
+
+  it.each(["/", "/\t/evil.example", "//evil.example", "/help"])(
+    "does not carry an unchecked or root return path %j into the failed-callback redirect",
+    async (returnPath) => {
+      const app = appWithHub(
+        fakeHub({
+          completeLogin: async () => {
+            throw new HubAuthError(400, "OIDC_TRANSACTION_EXPIRED", "expired", returnPath);
+          },
+        }),
+      );
+      const response = await app.inject({
+        method: "GET",
+        url: "/auth/callback?code=synthetic&state=synthetic",
+        headers: { cookie: "sq_hub_oidc_tx=opaque" },
+      });
+      await app.close();
+
+      expect(response.headers.location).toBe("/?authError=oidc_failed");
+    },
+  );
+
+  it("shows an unavailable Akun SQ on the account page for an account deep link", async () => {
+    const app = appWithHub(
+      fakeHub({
+        beginLogin: async () => {
+          throw new Error("synthetic outage");
+        },
+      }),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: `/auth/oidc/start?returnTo=${encodeURIComponent("/account?section=security")}`,
+    });
+    await app.close();
+
+    expect(response.headers.location).toBe("/account?authError=identity_unavailable");
+  });
+
+  it("sends an expired session on an account action link through sign-in, not to raw JSON", async () => {
+    const { hub, calls } = recordingHub({
+      getSession: async () => {
+        throw new HubAuthError(401, "UNAUTHENTICATED", "expired");
+      },
+    });
+    const app = appWithHub(hub);
+    const response = await app.inject({
+      method: "GET",
+      url: "/auth/oidc/action/password",
+      headers: { cookie: "sq_hub_session=expired" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe("/api/auth/oidc/start?returnTo=account");
+    expect(calls).toEqual([]);
   });
 });

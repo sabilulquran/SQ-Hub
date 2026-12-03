@@ -3,10 +3,13 @@ import { z } from "zod";
 
 import { requireRoom, type Viewer } from "./access.js";
 import type { KerjaDirectory } from "./directory.js";
-import { cardSummaries, withPeople } from "./papan.js";
+import { KERJA_OFFSET_MAX, cardSummaries, pageOf, pagedOrder, withPeople } from "./papan.js";
 
 const uuid = z.string().uuid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Largest search page; also the default, which was the old fixed cap. */
+export const SEARCH_PAGE_MAX = 100;
 
 export const searchQuerySchema = z.object({
   q: z.string().trim().max(200).default(""),
@@ -17,6 +20,10 @@ export const searchQuerySchema = z.object({
   tenggat_dari: isoDate.optional(),
   tenggat_sampai: isoDate.optional(),
   arsip: z.enum(["true", "false"]).default("false"),
+  // Paging (audit 2026-12-03): the default page is the old cap of 100, so a caller that sends neither gets
+  // the same first rows as before, plus hasMore instead of a silent cut.
+  limit: z.coerce.number().int().min(1).max(SEARCH_PAGE_MAX).default(SEARCH_PAGE_MAX),
+  offset: z.coerce.number().int().min(0).max(KERJA_OFFSET_MAX).default(0),
 }).strict();
 
 /**
@@ -71,7 +78,10 @@ export class KerjaSearch {
     }
     if (query.arsip === "false") where.push("NOT k.arsip");
     const view = await this.directory.view();
-    const cards = await cardSummaries(this.pool, where.join(" AND "), params, "k.diperbarui_pada DESC LIMIT 100");
-    return { items: cards.map((card) => withPeople(card, view)) };
+    // k.id breaks ties so offset pages never repeat or skip a card updated in the same instant.
+    const order = pagedOrder("k.diperbarui_pada DESC, k.id DESC", params, query);
+    const cards = await cardSummaries(this.pool, where.join(" AND "), params, order);
+    const page = pageOf(cards, query);
+    return { items: page.items.map((card) => withPeople(card, view)), page: page.page };
   }
 }

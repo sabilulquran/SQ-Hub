@@ -1,7 +1,8 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { kirimFetch, KirimRequestError, type KirimActivityPage, type KirimActivitySummary } from "@/kirim/api";
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
+import { kirimFetch, kirimHasMore, kirimPageClamp, kirimRangeText, KirimRequestError, type KirimActivityPage, type KirimActivitySummary } from "@/kirim/api";
 import { activityLabel, formatTime } from "@/kirim/labels";
 import { Field, Panel, secondaryButton, StateCard } from "@/kirim/KirimShell";
 
@@ -19,10 +20,14 @@ export interface ActivityFilter {
 
 const FILTER_ACTIONS = ["percakapan.baca", "percakapan.balas", "media.unduh", "optout.tambah", "optout.cabut", "nomor.pairing", "antrean.batal", "riwayat.impor_ekspor"];
 
+/** Page and filters in the URL (`?aksi=media.unduh&nomor=spmb&halaman=2`), so reload and Back keep them. */
+export const ACTIVITY_DEFAULTS: ActivityFilter = { aksi: "", device: "", page: 1 };
+export const ACTIVITY_QUERY: ListQueryOptions<ActivityFilter> = { params: { device: "nomor", page: "halaman" }, allowed: { aksi: ["", ...FILTER_ACTIONS] } };
+
 /** Aktivitas (KIRIM-IMPL-002 §12): audit and daily totals, never message bodies or full numbers. */
 export function AktivitasPage({ preview }: { preview?: AktivitasState }) {
   const [state, setState] = useState<AktivitasState>(preview ?? { status: "loading" });
-  const [filter, setFilter] = useState<ActivityFilter>({ aksi: "", device: "", page: 1 });
+  const [filter, setFilter] = useListQuery(ACTIVITY_DEFAULTS, ACTIVITY_QUERY);
 
   const load = useCallback(async () => {
     if (preview) return;
@@ -40,6 +45,12 @@ export function AktivitasPage({ preview }: { preview?: AktivitasState }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A page past the end (old link) goes back to page 1 instead of "Belum ada aktivitas".
+  const clamp = state.status === "ready" && !preview ? kirimPageClamp(filter.page, state.page.aktivitas.length) : null;
+  useEffect(() => {
+    if (clamp !== null) setFilter({ ...filter, page: clamp });
+  }, [clamp, filter, setFilter]);
 
   return <AktivitasView state={state} filter={filter} onFilter={setFilter} onReload={() => { setState({ status: "loading" }); void load(); }} />;
 }
@@ -120,9 +131,10 @@ export function AktivitasView({ state, filter, onFilter, onReload }: { state: Ak
               ))}
             </ul>
           )}
-          <div className="flex justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button type="button" className={secondaryButton} disabled={filter.page <= 1} onClick={() => onFilter({ ...filter, page: filter.page - 1 })}>Sebelumnya</button>
-            <button type="button" className={secondaryButton} disabled={state.page.aktivitas.length < 50} onClick={() => onFilter({ ...filter, page: filter.page + 1 })}>Berikutnya</button>
+            <span className="text-xs text-muted-foreground" aria-live="polite">{kirimRangeText(filter.page, state.page.aktivitas.length) ?? `Halaman ${filter.page}`}</span>
+            <button type="button" className={secondaryButton} disabled={!kirimHasMore(state.page, state.page.aktivitas.length)} onClick={() => onFilter({ ...filter, page: filter.page + 1 })}>Berikutnya</button>
           </div>
         </>
       ) : null}

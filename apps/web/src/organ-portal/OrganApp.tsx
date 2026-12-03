@@ -141,9 +141,12 @@ export function OrganAppView({
   now?: Date;
 }) {
   const ready = state.status === "ready" ? state : null;
+  // An unknown address waits for the session check only; it never shows "Memuat ringkasan" and
+  // "Halaman tidak ditemukan" together, and never waits for summaries it will not show.
+  const notFound = route.name === "not-found";
   return (
     <OrganShell route={route} displayName={ready?.session.user.displayName} onLogout={ready ? onLogout : undefined}>
-      {state.status === "loading" || (ready && !ready.snapshot) ? <Pending text="Memuat ringkasan dari setiap aplikasi" /> : null}
+      {state.status === "loading" || (ready && !ready.snapshot && !notFound) ? <Pending text={notFound ? "Memeriksa akses" : "Memuat ringkasan dari setiap aplikasi"} /> : null}
       {state.status === "error" ? (
         <Notice title="Portal belum dapat dimuat" body="Coba lagi beberapa saat" action={onReload ? { label: "Coba lagi", onClick: onReload } : undefined} />
       ) : null}
@@ -160,7 +163,7 @@ export function OrganAppView({
       {ready?.snapshot && route.name === "aplikasi" ? (
         <DetailPage card={ready.snapshot.cards.find((card) => card.applicationKey === route.applicationKey)} detail={detail} />
       ) : null}
-      {route.name === "not-found" && state.status !== "refused" ? (
+      {notFound && ready ? (
         <Notice title="Halaman tidak ditemukan" body="Alamat ini tidak ada di Portal Organ" action={{ label: "Ke Ringkasan", onClick: () => window.location.assign("/") }} />
       ) : null}
     </OrganShell>
@@ -331,11 +334,12 @@ const REFUSALS: Record<string, { title: string; body: string }> = {
     title: "Akses portal belum diberikan",
     body: "Keanggotaan Organ Yayasan Anda belum disertai akses ke portal. Hubungi Admin Platform.",
   },
-  identity_unavailable: { title: "Akun Sabilul Qur'an belum dapat dihubungi", body: "Coba lagi beberapa saat." },
-  oidc_failed: { title: "Proses masuk belum selesai", body: "Proses masuk melalui Akun Sabilul Qur'an belum dapat diselesaikan. Silakan coba lagi." },
+  // Design C names the sign-in service "Akun SQ" everywhere, as Kirim SQ already does.
+  identity_unavailable: { title: "Akun SQ belum dapat dihubungi", body: "Coba lagi beberapa saat." },
+  oidc_failed: { title: "Proses masuk belum selesai", body: "Proses masuk melalui Akun SQ belum dapat diselesaikan. Silakan coba lagi." },
   organ_step_up_failed: {
     title: "Verifikasi dua langkah belum berhasil",
-    body: "Mengambil keputusan memerlukan verifikasi dua langkah yang baru melalui Akun Sabilul Qur'an. Silakan coba lagi.",
+    body: "Mengambil keputusan memerlukan verifikasi dua langkah yang baru melalui Akun SQ. Silakan coba lagi.",
   },
 };
 

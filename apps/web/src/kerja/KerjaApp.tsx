@@ -20,8 +20,9 @@ type AppState =
 
 function startupError(): string | null {
   const category = new URLSearchParams(window.location.search).get("authError");
-  if (category === "identity_unavailable") return "Akun Sabilul Qur'an belum dapat dihubungi. Coba lagi beberapa saat.";
-  if (category === "oidc_failed") return "Proses masuk melalui Akun Sabilul Qur'an belum dapat diselesaikan. Silakan coba lagi.";
+  // Design C names the sign-in service "Akun SQ"; the same two sentences as Kirim SQ and Sekretariat.
+  if (category === "identity_unavailable") return "Akun SQ belum dapat dihubungi. Coba lagi beberapa saat.";
+  if (category === "oidc_failed") return "Proses masuk melalui Akun SQ belum dapat diselesaikan. Silakan coba lagi.";
   return null;
 }
 
@@ -106,11 +107,12 @@ export function KerjaAppView({
       {...(ready ? { displayName: ready.displayName } : {})}
       {...(ready && onLogout ? { onLogout } : {})}
     >
-      {state.status === "loading" ? <StateCard kind="loading" title="Memeriksa akses Kerja" /> : null}
-      {state.status === "forbidden" ? <StateCard kind="forbidden" title={state.code === "kerja_access_denied" ? "Anda belum punya akses aplikasi Kerja" : "Akses Kerja ditolak"} body={state.code === "kerja_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Kerja." : state.message} /> : null}
-      {state.status === "error" ? <StateCard kind="error" title="Kerja belum dapat dibuka" body={state.message} action={onRetry ? <button type="button" className={secondaryButton} onClick={onRetry}>Coba lagi</button> : undefined} /> : null}
+      {/* Whole-page states carry the page's h1 (Desain C "Cek antarmuka": one h1 per screen). */}
+      {state.status === "loading" ? <StateCard level={1} kind="loading" title="Memeriksa akses Kerja" /> : null}
+      {state.status === "forbidden" ? <StateCard level={1} kind="forbidden" title={state.code === "kerja_access_denied" ? "Anda belum punya akses aplikasi Kerja" : "Akses Kerja ditolak"} body={state.code === "kerja_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Kerja." : state.message} /> : null}
+      {state.status === "error" ? <StateCard level={1} kind="error" title="Kerja belum dapat dibuka" body={state.message} action={onRetry ? <button type="button" className={secondaryButton} onClick={onRetry}>Coba lagi</button> : undefined} /> : null}
       {ready && !usable && route.name !== "admin" ? (
-        <StateCard kind="forbidden" title="Akun Anda belum tercatat di Organization Directory" body={ready.directoryTersedia ? "Kerja memakai data pegawai dari HCIS. Hubungi HCM agar akun Anda ditautkan ke data kepegawaian Anda." : "Organization Directory belum tersedia. Coba lagi beberapa saat."} />
+        <StateCard level={1} kind="forbidden" title="Akun Anda belum tercatat di Organization Directory" body={ready.directoryTersedia ? "Kerja memakai data pegawai dari HCIS. Hubungi HCM agar akun Anda ditautkan ke data kepegawaian Anda." : "Organization Directory belum tersedia. Coba lagi beberapa saat."} />
       ) : null}
       {usable || (ready && route.name === "admin") ? <ViewerContext.Provider value={ready.orang?.id ?? null}><Page route={route} /></ViewerContext.Provider> : null}
     </KerjaShell>
@@ -129,6 +131,6 @@ function Page({ route }: { route: KerjaRoute }) {
     case "arsip": return <ArsipPage key={route.ruangId} ruangId={route.ruangId} />;
     case "pengaturan": return <PengaturanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "admin": return <AdminPage />;
-    default: return <StateCard kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke Tugas saya</Link>} />;
+    default: return <StateCard level={1} kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke Tugas saya</Link>} />;
   }
 }

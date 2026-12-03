@@ -5,13 +5,20 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Akun SQ visual fixture</title>
   <link rel="stylesheet" href="../../infra/keycloak/themes/sq-hub/login/resources/css/akun-sq-login-d8bad8ac17ab.css">
+  <style>
+    /* Same inline rules as infra/keycloak/themes/sq-hub/login/login-otp.ftl. */
+    .sq-visually-hidden { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    .sq-otp-credentials { border: 0; padding: 0; min-width: 0; }
+    .sq-otp-credential { position: relative; cursor: pointer; }
+    .sq-otp-credential:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+  </style>
 </head>
 <body class="login-pf">
   <div class="pf-v5-c-login">
     <div class="pf-v5-c-login__container">
       <main class="pf-v5-c-login__main">
         <footer class="pf-v5-c-login__main-footer">
-          <div class="sq-account-brand" aria-label="Islamic Tahfizh School Sabilul Qur'an">
+          <div class="sq-account-brand" role="img" aria-label="Islamic Tahfizh School Sabilul Qur'an">
             <picture>
               <source srcset="../../infra/keycloak/themes/sq-hub/login/resources/img/logo-white.png" media="(prefers-color-scheme: dark)">
               <img
@@ -70,11 +77,34 @@
         form(field("NIP atau email", "text", "UAT-HCIS-001", "username") +
           passwordField("Kata sandi", "password") +
           '<div id="kc-form-buttons">' + submit("Masuk") + '</div>');
-    } else if (mode === "totp") {
+    } else if (mode === "totp" || mode === "totp-multi" || mode === "totp-invalid") {
+      // Mirrors infra/keycloak/themes/sq-hub/login/login-otp.ftl: radio device picker (more than one authenticator),
+      // numeric one-time-code input, and an error the input names in aria-describedby.
       title.textContent = "Masukkan kode";
+      const invalid = mode === "totp-invalid";
+      const device = (index, label, checked) =>
+        '<label id="kc-otp-credential-' + index + '" for="kc-otp-credential-input-' + index + '" class="pf-v5-c-tile sq-otp-credential' + (checked ? ' pf-m-selected' : '') + '">' +
+        '<input id="kc-otp-credential-input-' + index + '" class="sq-visually-hidden" type="radio" name="selectedCredentialId" value="cred-' + index + '"' + (checked ? ' checked' : '') + '>' +
+        '<span class="pf-v5-c-tile__header"><span class="pf-v5-c-tile__title">' + label + '</span></span></label>';
+      const devices = mode === "totp-multi"
+        ? '<fieldset id="kc-otp-credentials" class="pf-v5-c-form__group sq-otp-credentials"><legend class="sq-visually-hidden">Pilih perangkat autentikator</legend><div>' +
+          device(0, "Ponsel kerja", true) + device(1, "Ponsel pribadi", false) + '</div></fieldset>'
+        : '';
+      const otpField =
+        '<div class="pf-v5-c-form__group"><div class="pf-v5-c-form__group-label"><label class="pf-v5-c-form__label" for="otp">' +
+        '<span class="pf-v5-c-form__label-text">Kode 6 angka dari aplikasi autentikator</span></label></div>' +
+        '<span class="pf-v5-c-form-control' + (invalid ? ' pf-m-error' : '') + '">' +
+        '<input id="otp" name="otp" value="" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" autocapitalize="none" spellcheck="false"' +
+        (invalid ? ' aria-invalid="true" aria-describedby="otp-error"' : '') + '></span>' +
+        (invalid
+          ? '<div class="pf-v5-c-form__helper-text" aria-live="polite"><div class="pf-v5-c-helper-text"><div id="otp-error" class="pf-v5-c-helper-text__item pf-m-error">' +
+            '<span class="pf-v5-c-helper-text__item-text">Kode tidak cocok. Periksa kode terbaru di aplikasi autentikator.</span></div></div></div>'
+          : '') +
+        '</div>';
       state.innerHTML = form(
         attemptedUsername("198701012010011001") +
-        field("Kode 6 angka dari aplikasi autentikator", "text", "", "otp") +
+        devices +
+        otpField +
         '<div class="pf-v5-c-form__group"><label for="trustDevice">' +
         '<input id="trustDevice" name="trustDevice" type="checkbox"> Ingat perangkat ini selama 30 hari' +
         '</label></div>' +
@@ -138,7 +168,19 @@
       document.body.dataset.primaryFull = String(primaryBox.width / formBox.width >= 0.96);
       document.body.dataset.cardCompact = String(card.width <= 456 && card.height < Math.max(700, innerHeight - 8));
 
-      if (mode === "totp") {
+      if (mode === "totp" || mode === "totp-multi" || mode === "totp-invalid") {
+        const otp = document.querySelector("#otp");
+        const described = (otp.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+        const radios = Array.from(document.querySelectorAll('input[type="radio"][name="selectedCredentialId"]'));
+        document.body.dataset.otpA11y = String(
+          otp.getAttribute("inputmode") === "numeric" &&
+          otp.getAttribute("autocomplete") === "one-time-code" &&
+          document.querySelector('label[for="otp"]') !== null &&
+          described.every((id) => document.getElementById(id) !== null) &&
+          (mode !== "totp-invalid" || (otp.getAttribute("aria-invalid") === "true" && described.includes("otp-error"))) &&
+          (mode !== "totp-multi" || (radios.length === 2 && radios.filter((radio) => radio.checked).length === 1 &&
+            radios.every((radio) => radio.tabIndex >= 0 && radio.closest("label") !== null)))
+        );
         const otpGroup = document.querySelector("#otp").closest(".pf-v5-c-form__group").getBoundingClientRect();
         const trustGroup = document.querySelector("#trustDevice").closest(".pf-v5-c-form__group").getBoundingClientRect();
         const buttonGroup = document.querySelector("#kc-form-buttons").getBoundingClientRect();

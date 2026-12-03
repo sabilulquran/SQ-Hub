@@ -158,6 +158,24 @@ Finding: the OIDC transaction lives 10 minutes (`HUB_OIDC_TRANSACTION_TTL_MINUTE
   - HUB-IMPL-005-R2-D: when the marker cookie cannot be stored the behaviour is the same as before Rev 2.
   - HUB-IMPL-005-R2-E: every refused callback in every Hub-family client logs exactly the fixed refusal code and no request value.
 
+### Rev 3 - 2 December 2026: return to the page that was asked for
+
+**Status:** DRAFT (route audit 2026-12-02, stage 2). Touches authentication: needs one independent security review before merge.
+
+Finding: a 401 on any SQ Hub page started `/api/auth/oidc/start` without a return path, so a deep link such as `/admin/access?orang=<username>`, `/admin/organ?anggota=<id>` or `/yayasan` landed on `/` after signing in.
+
+- SQ Hub pages (Beranda, Aplikasi, Akun SQ, Ringkasan Yayasan, Admin SQ) send `returnTo=<path and query>` on a 401 (`apps/web/src/sign-in.ts`). `authError` is dropped from it. Beranda keeps the plain start.
+- The API accepts `returnTo` only through `safeHubReturnPath` (`apps/api/src/modules/hub-auth/return-path.ts`): a relative path that starts with exactly one `/`, at most 512 characters, no backslash, no control character, the same origin after URL parsing, and a pathname that is a Hub page (`/`, `/apps`, `/account`, `/yayasan`, `/admin`, `/admin/<section>`, each with an optional trailing slash). Anything else falls back to `/`. The value is stored in the server-side transaction row (never in `state`) and checked again when the callback reads it back.
+- `returnTo=account` keeps its meaning (re-sign-in from Akun SQ that replaces the current session). A deep link never replaces a session.
+- An explicit deep link is honoured for organ members too; only a sign-in that starts from `/` still lands on Ringkasan Yayasan (HUB-IMPL-021 §5).
+- `/api/auth/oidc/action/{password|totp|recovery-codes}` with an expired session redirects to `/api/auth/oidc/start?returnTo=account` instead of returning JSON to the browser.
+- Known limitation (`TBD`): after a failed callback (`oidc_failed`) the automatic retry of Rev 2 still restarts at `/`, so the deep link is lost only in that failure case. Kerja SQ, Kirim SQ, Sekretariat SQ and Portal Organ keep their own start routes unchanged.
+- No migration (`return_path` is already `text`).
+- Acceptance:
+  - HUB-IMPL-005-R3-A: after signing in from `/admin/access?orang=<username>` the browser lands on that address.
+  - HUB-IMPL-005-R3-B: `returnTo` values such as `//host`, `https://host`, `/\host`, `/admin/../x` or an unknown page store and return `/`.
+  - HUB-IMPL-005-R3-C: an account action link with an expired session goes through sign-in back to `/account`.
+
 The account-menu `Keluar` action:
 
 1. `POST /api/auth/logout`;

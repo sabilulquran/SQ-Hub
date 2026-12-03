@@ -1,9 +1,11 @@
 import { KeyRound, Search, UserMinus, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { adminDangerButton, InlineConfirm } from "@/admin-confirm";
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
+import { startHubSignIn } from "@/sign-in";
 import type { AdminStaff, WorkspaceSnapshot } from "@/types";
 
 interface Props {
@@ -39,7 +41,7 @@ const errors: Record<string, string> = {
   HCIS_VERIFY_UNAVAILABLE: "Verifikasi HCIS tidak tersedia; akun tidak dibuat.",
   LIFECYCLE_OPERATION_BUSY: "Operasi sedang berjalan. Coba lagi setelah selesai.",
   EMPLOYEE_IDENTITY_CONFLICT: "Akun yang ada tidak cocok dengan referensi pegawai HCIS. Eskalasi untuk penelusuran identitas.",
-  IDENTITY_ACTION_NOT_PENDING: "Akun ini tidak menunggu tindakan pembuatan password.",
+  IDENTITY_ACTION_NOT_PENDING: "Akun ini tidak menunggu tindakan pembuatan kata sandi.",
   PLATFORM_ADMIN_CREDENTIAL_FORBIDDEN: "Akun ini milik Admin Platform. Kata sandinya hanya dapat diurus lewat konsol Keycloak, bukan lewat SQ Hub.",
 };
 
@@ -62,7 +64,7 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
     });
     const body = (await response.json().catch(() => ({}))) as T & { error?: string };
     if (response.status === 401) {
-      window.location.assign("/api/auth/oidc/start");
+      startHubSignIn();
       throw new Error("redirecting");
     }
     if (response.status === 403) onAuthorizationDenied?.(body.error === "ADMIN_REAUTH_REQUIRED" ? "reauth" : "forbidden");
@@ -109,20 +111,30 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
       email: form.email.trim().toLowerCase(), enabled: true, reason: form.reason.trim(),
     };
     const result = await adminFetch<{ credentialInitialization: "sent" | "required_action_pending" | "already_complete" }>("/api/admin/staff-lifecycle/provision", { method: "POST", body: JSON.stringify(payload) });
-    setMessage(result.credentialInitialization === "sent" ? "Akun SQ mengirim instruksi verifikasi email dan pembuatan password; tautan berlaku 12 jam." : result.credentialInitialization === "already_complete" ? "Akun pegawai sudah ada dan tindakan awal selesai." : "Akun dibuat; email gagal dikirim. Tindakan tetap pending dan Admin dapat mengirim ulang.");
+    setMessage(result.credentialInitialization === "sent" ? "Akun SQ mengirim instruksi verifikasi email dan pembuatan kata sandi; tautan berlaku 12 jam." : result.credentialInitialization === "already_complete" ? "Akun pegawai sudah ada dan tindakan awal selesai." : "Akun dibuat; email gagal dikirim. Tindakan tetap pending dan Admin dapat mengirim ulang.");
     setForm(emptyForm);
   });
 
   const search = () => run(async () => {
     const result = await adminFetch<{ staff: AdminStaff[] }>(`/api/admin/staff?q=${encodeURIComponent(query.trim())}`);
     setStaff(result.staff); setSelected(null); setPreview(null);
+    if (result.staff.length === 0) setMessage("Staff tidak ditemukan di Akun SQ.");
   });
+
+  // HUB-IMPL-013 "explicit confirmation": each action first asks in place (InlineConfirm) instead of
+  // the browser's native confirm; the reason stays required before the question is shown.
+  const [confirming, setConfirming] = useState<"enable" | "password" | "offboard" | null>(null);
+  const ask = (action: "enable" | "password" | "offboard") => {
+    if (!selected || !reason.trim()) return run(async () => { throw new Error("INVALID_REQUEST"); });
+    setMessage(null);
+    setConfirming(action);
+  };
 
   const setEnabled = (enabled: boolean) => {
     const target = selected;
+    setConfirming(null);
     if (!target || !reason.trim()) return run(async () => { throw new Error("INVALID_REQUEST"); });
     return runFor(target, async () => {
-      if (!window.confirm(`${enabled ? "Aktifkan" : "Nonaktifkan"} identitas global ${target.displayName}?`)) return;
       await adminFetch("/api/admin/staff-lifecycle/status", { method: "POST", body: JSON.stringify({ subject: target.subject, enabled, reason: reason.trim(), confirm: true }) });
       const next = { ...target, enabled };
       if (staffDialog.isOpenFor(target.username)) { setSelected(next); await loadPreview(next); }
@@ -132,19 +144,19 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
 
   const initializePassword = () => {
     const target = selected;
+    setConfirming(null);
     if (!target || !reason.trim()) return run(async () => { throw new Error("INVALID_REQUEST"); });
     return runFor(target, async () => {
-      if (!window.confirm(`Kirim instruksi membuat ulang password kepada ${target.displayName}?`)) return;
       await adminFetch("/api/admin/staff-lifecycle/password-initialization", { method: "POST", body: JSON.stringify({ subject: target.subject, reason: reason.trim(), confirm: true }) });
-      if (staffDialog.mayReport(target.username)) setMessage("Akun SQ mengirim instruksi verifikasi email dan pembuatan password. Tautan berlaku 12 jam.");
+      if (staffDialog.mayReport(target.username)) setMessage("Akun SQ mengirim instruksi verifikasi email dan pembuatan kata sandi. Tautan berlaku 12 jam.");
     });
   };
 
   const offboard = () => {
     const target = selected;
+    setConfirming(null);
     if (!target || !reason.trim()) return run(async () => { throw new Error("INVALID_REQUEST"); });
     return runFor(target, async () => {
-      if (!window.confirm(`Jalankan atau ulangi offboarding ${target.displayName}? Status pegawai HCIS tidak akan diubah.`)) return;
       const result = await adminFetch<{ outcome: "succeeded" | "partial_failure" | "failed"; steps: typeof steps }>("/api/admin/staff-lifecycle/offboard", { method: "POST", body: JSON.stringify({ subject: target.subject, reason: reason.trim(), confirm: true }) });
       // The steps and the outcome belong to this person: shown in their pop-up, or on the page once
       // it closed, never under another person.
@@ -160,6 +172,7 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
   // from a link or Back) clears the previous result and its steps.
   useEffect(() => {
     setReason("");
+    setConfirming(null);
     setPreview(null);
     if (dialogStaff) {
       setSteps([]);
@@ -177,14 +190,14 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
       {message && !dialogOpen ? <div className="mt-4 rounded-xl border border-border bg-surface-raised p-3 text-sm">{message}</div> : null}
       {steps.length && !dialogOpen ? <StepList steps={steps} /> : null}
       <div className="mt-6 grid gap-6 xl:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-surface-raised p-5 shadow-sm"><h2 className="flex items-center gap-2 font-display text-lg font-bold"><UserPlus className="h-5 w-5" /> Provision Staff</h2><div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <section className="rounded-2xl border border-border bg-surface-raised p-5 shadow-sm"><h2 className="flex items-center gap-2 font-display text-lg font-bold"><UserPlus className="h-5 w-5" /> Buat identitas Staff</h2><div className="mt-4 grid gap-3 sm:grid-cols-2">
           <p className="text-xs font-bold">Pegawai HCIS dengan NIP</p>
           {form.staffType === "employee" ? <label className="text-xs font-bold">NIP / employee number<input className={input} value={form.employeeNumber} onChange={(e) => setForm({ ...form, employeeNumber: e.target.value, username: e.target.value })} /></label> : null}
           <label className="text-xs font-bold">Username<input className={input} value={form.username} readOnly={form.staffType === "employee"} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
           <label className="text-xs font-bold">Email kontak di HCIS<input className={input} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
           <label className="text-xs font-bold">Nama depan<input className={input} value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} /></label><label className="text-xs font-bold">Nama belakang<input className={input} value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} /></label>
           <label className="text-xs font-bold sm:col-span-2">Alasan<textarea className={input} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
-        </div><button disabled={busy} className={primary} onClick={provision}><UserPlus className="h-4 w-4" /> Buat identitas Staff</button><p className="mt-3 text-xs leading-5 text-muted-foreground">NIK bukan username. Browser tidak menerima password, hash, TOTP seed, recovery code, token, atau client secret.</p></section>
+        </div><button disabled={busy} className={primary} onClick={provision}><UserPlus className="h-4 w-4" /> Buat identitas Staff</button><p className="mt-3 text-xs leading-5 text-muted-foreground">NIK bukan username. Browser tidak menerima kata sandi, hash, TOTP seed, recovery code, token, atau client secret.</p></section>
         <section className="rounded-2xl border border-border bg-surface-raised p-5 shadow-sm"><h2 className="flex items-center gap-2 font-display text-lg font-bold"><UserMinus className="h-5 w-5" /> Status & Offboarding</h2><div className="mt-4 flex gap-2"><input className={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari username, email, atau nama" /><button className={secondary} disabled={busy} onClick={search}><Search className="h-4 w-4" /> Cari</button></div>
           <div className="mt-3 space-y-2">{staff.map((entry) => <button key={entry.subject} className={staffDialog.username === entry.username ? "w-full rounded-xl border border-brand-primary/40 bg-brand-primary-pale/55 p-3 text-left text-sm" : "w-full rounded-xl border border-border p-3 text-left text-sm"} onClick={() => { setMessage(null); setSteps([]); staffDialog.open(entry); }}><strong>{entry.displayName}</strong><span className="block text-xs text-muted-foreground">{entry.username} · {entry.enabled ? "aktif" : "nonaktif"}</span></button>)}</div>
           {staff.length === 0 ? <p className="mt-3 text-xs leading-5 text-muted-foreground">Pilih orang dari hasil pencarian. Status dan offboarding-nya terbuka di jendela pop-up.</p> : null}
@@ -197,7 +210,13 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
         {staffDialog.status === "loading" ? <p className="text-sm text-muted-foreground">Mencari orang di Akun SQ...</p> : null}
         {staffDialog.status === "missing" ? <p className="text-sm text-muted-foreground">Tidak ada Akun SQ dengan nama pengguna pada tautan ini. Tutup lalu cari ulang.</p> : null}
         {staffDialog.status === "error" ? <p className="text-sm text-muted-foreground">Data orang ini belum dapat dimuat. Tutup lalu coba lagi beberapa saat.</p> : null}
-        {shown ? <div>{preview ? <p className="text-xs leading-5 text-muted-foreground">Application Access aktif: {preview.activeApplications.length} · Platform Administrator: {preview.platformAdministrator ? "aktif" : "tidak aktif"} · Organ Yayasan: {preview.organMembership ? "aktif" : "tidak aktif"} · Status HCIS tidak menentukan offboarding otomatis.</p> : busy ? <p className="text-xs text-muted-foreground">Memuat ringkasan akses...</p> : null}<textarea className={input} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Alasan tindakan (wajib)" /><div className="mt-3 flex flex-wrap gap-2">{!shown.enabled ? <button className={secondary} onClick={() => setEnabled(true)}>Aktifkan global</button> : null}<button className={secondary} onClick={initializePassword}><KeyRound className="h-4 w-4" /> Instruksi password</button></div><p className="mt-3 text-xs">Offboarding mencabut semua Application Access dan hak Admin SQ, mengakhiri keanggotaan Organ Yayasan, lalu menonaktifkan Akun SQ.</p><button className={primary} onClick={offboard}><UserMinus className="h-4 w-4" /> Jalankan atau ulangi offboarding</button></div> : null}
+        {shown ? <div>{preview ? <p className="text-xs leading-5 text-muted-foreground">Application Access aktif: {preview.activeApplications.length} · Platform Administrator: {preview.platformAdministrator ? "aktif" : "tidak aktif"} · Organ Yayasan: {preview.organMembership ? "aktif" : "tidak aktif"} · Status HCIS tidak menentukan offboarding otomatis.</p> : busy ? <p className="text-xs text-muted-foreground">Memuat ringkasan akses...</p> : null}<textarea className={input} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Alasan tindakan (wajib)" />
+          {confirming === "enable" ? <div className="mt-3"><InlineConfirm question={`Aktifkan kembali Akun SQ ${shown.displayName}? Akses aplikasi tidak ikut dipulihkan.`} confirmLabel="Ya, aktifkan" tone="neutral" busy={busy} onCancel={() => setConfirming(null)} onConfirm={() => void setEnabled(true)} /></div>
+            : confirming === "password" ? <div className="mt-3"><InlineConfirm question={`Kirim instruksi membuat ulang kata sandi kepada ${shown.displayName}?`} confirmLabel="Ya, kirim" tone="neutral" busy={busy} onCancel={() => setConfirming(null)} onConfirm={() => void initializePassword()} /></div>
+            : <div className="mt-3 flex flex-wrap gap-2">{!shown.enabled ? <button className={secondary} disabled={busy} onClick={() => void ask("enable")}>Aktifkan global</button> : null}<button className={secondary} disabled={busy} onClick={() => void ask("password")}><KeyRound className="h-4 w-4" /> Instruksi kata sandi</button></div>}
+          <p className="mt-3 text-xs">Offboarding mencabut semua Application Access dan hak Admin SQ, mengakhiri keanggotaan Organ Yayasan, lalu menonaktifkan Akun SQ.</p>
+          {confirming === "offboard" ? <div className="mt-4"><InlineConfirm question={`Jalankan atau ulangi offboarding ${shown.displayName}? Status pegawai HCIS tidak akan diubah.`} confirmLabel="Ya, jalankan offboarding" busy={busy} onCancel={() => setConfirming(null)} onConfirm={() => void offboard()} /></div>
+            : <button className={`mt-4 ${adminDangerButton}`} disabled={busy} onClick={() => void ask("offboard")}><UserMinus className="h-4 w-4" /> Jalankan atau ulangi offboarding</button>}</div> : null}
       </DetailDialog> : null}
   </AppShell>;
 }

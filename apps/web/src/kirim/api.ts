@@ -151,7 +151,29 @@ export interface KirimOptout {
 
 export interface KirimOptoutPage {
   page: number;
+  /** Sent by the server since audit 2026-12-03; older servers leave it out (then a full page means "maybe more"). */
+  has_more?: boolean;
   optouts: KirimOptout[];
+}
+
+/** Page size of every Kirim admin list (server QUEUE_PAGE_SIZE). */
+export const KIRIM_PAGE_SIZE = 50;
+
+/** Whether a next page exists: the server's has_more when present, else the old full-page guess. */
+export function kirimHasMore(page: { has_more?: boolean }, rows: number): boolean {
+  return page.has_more ?? rows >= KIRIM_PAGE_SIZE;
+}
+
+/** "Baris 51–100" for page 2; the Kirim lists have no total. Null for an empty page. */
+export function kirimRangeText(page: number, rows: number): string | null {
+  if (rows === 0) return null;
+  const first = (page - 1) * KIRIM_PAGE_SIZE + 1;
+  return `Baris ${first}–${first + rows - 1}`;
+}
+
+/** An empty page after the first (old link, rows removed meanwhile) goes back to page 1; there is no total to aim at. */
+export function kirimPageClamp(page: number, rows: number): number | null {
+  return page > 1 && rows === 0 ? 1 : null;
 }
 
 export interface KirimActivity {
@@ -167,6 +189,7 @@ export interface KirimActivity {
 
 export interface KirimActivityPage {
   page: number;
+  has_more?: boolean;
   aktivitas: KirimActivity[];
 }
 

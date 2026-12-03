@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { DetailDialog } from "@/components/DetailDialog";
 import { useDialogParam } from "@/components/useDialogParam";
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
 import {
   berkasUrl, errorMessage, formatTanggal, formatUkuran, sekretariatFetch, sekretariatUpload, STATUS_SURAT_MASUK,
   type KotakRingkas, type SekretariatContext, type SuratMasukDetail, type SuratMasukRingkas,
@@ -29,6 +30,15 @@ const SARING: Array<{ value: StatusSaring; label: string }> = [
   { value: "selesai", label: "Selesai" },
   { value: "spam", label: "Spam" },
 ];
+
+interface DaftarKotak {
+  halaman: number;
+  status: StatusSaring;
+  cari: string;
+}
+
+export const KOTAK_DEFAULTS: DaftarKotak = { halaman: 1, status: "", cari: "" };
+export const KOTAK_QUERY: ListQueryOptions<DaftarKotak> = { allowed: { status: SARING.map((item) => item.value) } };
 
 function statusTone(status: SuratMasukRingkas["status"]): "biasa" | "baik" | "perhatian" | "bahaya" {
   return status === "selesai" ? "baik" : status === "didisposisi" ? "perhatian" : status === "spam" ? "bahaya" : "biasa";
@@ -65,17 +75,32 @@ export function KotakPage({ kotakId, kotak, context, onChanged }: {
   context: SekretariatContext;
   onChanged: () => void;
 }) {
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<StatusSaring>("");
-  const [ketik, setKetik] = useState("");
-  const [cari, setCari] = useState("");
+  // Page, status and search live in the URL (`?status=baru&cari=…&halaman=2`): reload, Back after
+  // leaving the inbox, and closing a letter with Back all return to the same rows.
+  const [daftar, setDaftar] = useListQuery(KOTAK_DEFAULTS, KOTAK_QUERY);
+  const { halaman: page, status, cari } = daftar;
+  const setPage = (halaman: number) => setDaftar({ ...daftar, halaman });
+  const [ketik, setKetik] = useState(cari);
   const [suratId, bukaSurat, tutupSurat] = useDialogParam("surat");
   const [catat, setCatat] = useState(false);
 
+  // The search box follows a search the URL brings back (Back, Forward) but not its own echo.
+  const ditulis = useRef(cari);
   useEffect(() => {
-    const timer = window.setTimeout(() => { setCari(ketik.trim()); setPage(1); }, 300);
+    if (cari === ditulis.current) return;
+    ditulis.current = cari;
+    setKetik(cari);
+  }, [cari]);
+
+  useEffect(() => {
+    // Only a changed search goes back to page 1; the first render keeps the page from the URL.
+    if (ketik.trim() === daftar.cari) return;
+    const timer = window.setTimeout(() => {
+      ditulis.current = ketik.trim();
+      setDaftar({ ...daftar, cari: ketik.trim(), halaman: 1 });
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [ketik]);
+  }, [ketik, daftar, setDaftar]);
 
   const query = `page=${page}${status ? `&status=${status}` : ""}${cari ? `&q=${encodeURIComponent(cari)}` : ""}`;
   const { state, reload } = useLoad(
@@ -91,7 +116,7 @@ export function KotakPage({ kotakId, kotak, context, onChanged }: {
   const ini = kotak?.find((item) => item.id === kotakId);
   const judul = ini ? kotakLabel(ini) : "Kotak masuk";
   const refresh = () => { void reload(); onChanged(); };
-  const saring = (value: StatusSaring) => { setStatus(value); setPage(1); };
+  const saring = (value: StatusSaring) => setDaftar({ ...daftar, status: value, halaman: 1 });
 
   if (state.status === "error" && state.code === "tidak_ditemukan") {
     return (
@@ -247,9 +272,15 @@ function ListSkeleton() {
 
 /** "1–25 dari 103" with previous and next, the way a mail list pages. Shared with Buku nomor. */
 export function Pager({ page, total, pageSize, onPage }: { page: number; total: number; pageSize: number; onPage: (page: number) => void }) {
-  const last = Math.max(1, Math.ceil(total / pageSize));
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
+  const last = pagerLast(total, pageSize);
+  // A page past the end (an old link, or rows removed since) moves to the last page instead of
+  // reading "2451–103 dari 103" with Berikutnya disabled.
+  useEffect(() => {
+    if (total > 0 && page > last) onPage(last);
+  }, [page, last, total, onPage]);
+  const shown = Math.min(page, last);
+  const from = total === 0 ? 0 : (shown - 1) * pageSize + 1;
+  const to = Math.min(total, shown * pageSize);
   return (
     <div className="flex items-center justify-end gap-1 border-t border-border px-3 py-2 text-xs text-muted-foreground sm:px-4">
       <span className="mr-2 tabular-nums">{from}–{to} dari {total}</span>
@@ -263,6 +294,10 @@ export function Pager({ page, total, pageSize, onPage }: { page: number; total: 
       </button>
     </div>
   );
+}
+
+export function pagerLast(total: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(total / pageSize));
 }
 
 function CatatFisikDialog({ kotakId, onClose, onCreated }: { kotakId: string; onClose: () => void; onCreated: (id: string) => void }) {

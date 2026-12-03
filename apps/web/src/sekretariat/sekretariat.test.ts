@@ -1,13 +1,17 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { readListQuery } from "@/components/useListQuery";
+import { BUKU_DEFAULTS, BUKU_QUERY } from "@/sekretariat/AdminPages";
 import { parseSender, tanggalRingkas } from "@/sekretariat/format";
-import { KotakPage } from "@/sekretariat/KotakPages";
+import { KOTAK_DEFAULTS, KOTAK_QUERY, KotakPage, Pager, pagerLast } from "@/sekretariat/KotakPages";
 import { isSekretariatHost, resolveSekretariatRoute } from "@/sekretariat/routes";
+import { REGISTER_DEFAULTS } from "@/sekretariat/SuratPages";
 
 describe("Sekretariat routes (SEK-IMPL-001 §9, SEK-IMPL-003)", () => {
   it("resolves every page", () => {
@@ -79,5 +83,53 @@ describe("Sekretariat inbox rows read like a mail client (SEK-IMPL-003)", () => 
   it("uses the Jakarta calendar day, not the browser's", () => {
     // 18.00 UTC on the 17th is already 01.00 WIB on the 18th, so it is "today".
     expect(tanggalRingkas("2026-11-17T18:00:00Z", new Date("2026-11-18T08:00:00Z"))).toMatch(/^01[.:]00$/);
+  });
+});
+
+describe("Sekretariat lists keep their place in the URL (audit rute 2026-12-02)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the inbox page, status and search from the URL and ignores an unknown status", () => {
+    expect(readListQuery("?status=spam&cari=rapat&halaman=3", KOTAK_DEFAULTS, KOTAK_QUERY)).toEqual({ halaman: 3, status: "spam", cari: "rapat" });
+    expect(readListQuery("?status=rahasia&halaman=-2", KOTAK_DEFAULTS, KOTAK_QUERY)).toEqual(KOTAK_DEFAULTS);
+    expect(readListQuery("?jenis=07&tahun=2026&status=dibatalkan&halaman=2", BUKU_DEFAULTS, BUKU_QUERY)).toEqual({ halaman: 2, jenis: "07", tahun: "2026", status: "dibatalkan" });
+    expect(readListQuery("?halaman=4", REGISTER_DEFAULTS)).toEqual({ halaman: 4 });
+  });
+
+  it("opens the inbox with the status and search a reload or link brings back", () => {
+    vi.stubGlobal("window", { location: { href: "https://sekretariat.example/kotak/x?status=spam&cari=rapat", search: "?status=spam&cari=rapat", pathname: "/kotak/x" } });
+    const context = { displayName: "Petugas", orang: null, directoryTersedia: true, pengelola: false, peran: null };
+    const html = renderToStaticMarkup(createElement(KotakPage, { kotakId: "00000000-0000-4000-8000-000000000001", kotak: null, context, onChanged: () => undefined }));
+    expect(html).toContain('value="rapat"');
+    const picker = html.slice(html.indexOf('<select aria-label="Saring status"'), html.indexOf("</select>"));
+    expect(picker).toContain('<option value="spam" selected="">Spam</option>');
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*>Spam</);
+  });
+
+  it("never reads a page past the end as a range beyond the total", () => {
+    const html = renderToStaticMarkup(createElement(Pager, { page: 99, total: 103, pageSize: 25, onPage: () => undefined }));
+    expect(html).toContain("101–103 dari 103");
+    expect(html).toMatch(/aria-label="Halaman berikutnya" disabled=""/);
+    expect(pagerLast(0, 25)).toBe(1);
+  });
+
+  it("points the register's eyebrow at Surat keluar, not the removed Ringkasan (SEK-IMPL-003 T-3)", async () => {
+    const source = await readFile(fileURLToPath(new URL("./SuratPages.tsx", import.meta.url)), "utf8");
+    expect(source).not.toMatch(/>\s*(Ke )?Ringkasan\s*</);
+    expect(source).toContain('href="/surat-keluar"');
+    expect(resolveSekretariatRoute("/surat-keluar")).toEqual({ name: "surat-keluar" });
+  });
+});
+
+describe("Sign-in wording across the Hub-process apps (Desain C: Akun SQ)", () => {
+  it("names the sign-in service Akun SQ, never Akun Sabilul Qur'an, in Kirim SQ, Portal Organ, Kerja SQ and Sekretariat SQ", async () => {
+    for (const folder of ["../kirim/", "../organ-portal/", "../kerja/", "./"]) {
+      const root = fileURLToPath(new URL(folder, import.meta.url));
+      for (const name of await readdir(root)) {
+        if (!/\.tsx?$/.test(name) || name.includes(".test.")) continue;
+        const source = await readFile(join(root, name), "utf8");
+        expect(source, `${folder}${name}`).not.toContain("Akun Sabilul Qur");
+      }
+    }
   });
 });

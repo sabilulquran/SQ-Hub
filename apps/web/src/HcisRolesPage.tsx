@@ -1,9 +1,11 @@
 import { KeyRound, RefreshCw, Search, UserMinus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { InlineConfirm } from "@/admin-confirm";
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
+import { startHubSignIn } from "@/sign-in";
 import type { AdminStaff, HcisAccountLookup, HcisRoleCatalogEntry, WorkspaceSnapshot } from "@/types";
 
 interface Props {
@@ -67,6 +69,15 @@ class RequestError extends Error {
   }
 }
 
+/**
+ * The page to load instead when `page` came back empty past the last page (a revoke removed the
+ * only role on it), or null. HCIS sends pageCount, so the target is the real last page.
+ */
+export function hcisRolesPageClamp(page: number, pageCount: number, items: number): number | null {
+  const last = Math.max(1, pageCount);
+  return items === 0 && page > last ? last : null;
+}
+
 export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Props) {
   const [catalog, setCatalog] = useState<CatalogState>({ status: "loading" });
   const [query, setQuery] = useState("");
@@ -86,6 +97,8 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
   const [page, setPage] = useState(1);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmGrant, setConfirmGrant] = useState(false);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
   const adminFetch = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
     const response = await fetch(url, {
@@ -95,7 +108,7 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
     });
     const body = (response.status === 204 ? {} : await response.json().catch(() => ({}))) as T & { error?: string; message?: string };
     if (response.status === 401) {
-      window.location.assign("/api/auth/oidc/start");
+      startHubSignIn();
       throw new RequestError("REDIRECTING");
     }
     if (response.status === 403 && (body.error === "ADMIN_FORBIDDEN" || body.error === "ADMIN_REAUTH_REQUIRED")) {
@@ -158,6 +171,12 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
     try {
       const lookup = await adminFetch<HcisAccountLookup>(`/api/admin/hcis-roles/staff/${encodeURIComponent(staff.subject)}?page=${nextPage}`);
       if (!staffDialog.isOpenFor(staff.username)) return;
+      // After a revoke the last page can disappear: show the new last page, not an empty one.
+      const clamped = hcisRolesPageClamp(nextPage, lookup.assignments.pagination.pageCount, lookup.assignments.items.length);
+      if (clamped !== null) {
+        await loadPerson(staff, clamped);
+        return;
+      }
       setPage(nextPage);
       setPerson({ status: "ready", staff, lookup });
     } catch (error) {
@@ -175,11 +194,23 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
     if (body.staff.length === 0) setMessage("Staff tidak ditemukan di Akun SQ.");
   });
 
+  /** The form's own checks; true when the grant may be asked for confirmation. */
+  const grantReady = () => {
+    if (person.status !== "ready" || !role) return false;
+    if (role.mandateRequired && !reason.trim()) { setMessage("Peran ini menuntut mandat. Tulis dasar penugasannya, misalnya nomor SK."); return false; }
+    if (role.endDateRequired && !endsOn) { setMessage("Peran ini menuntut tanggal berakhir, yaitu akhir masa jabatan."); return false; }
+    return true;
+  };
+
+  const askGrant = () => {
+    setMessage(null);
+    if (grantReady()) setConfirmGrant(true);
+  };
+
+  // Reached only from the in-place confirmation (InlineConfirm) under "Berikan peran".
   const grant = () => run(async () => {
-    if (person.status !== "ready" || !role) return;
-    if (role.mandateRequired && !reason.trim()) { setMessage("Peran ini menuntut mandat. Tulis dasar penugasannya, misalnya nomor SK."); return; }
-    if (role.endDateRequired && !endsOn) { setMessage("Peran ini menuntut tanggal berakhir, yaitu akhir masa jabatan."); return; }
-    if (!window.confirm(`Berikan peran ${role.name} kepada ${person.staff.displayName}?`)) return;
+    setConfirmGrant(false);
+    if (person.status !== "ready" || !role || !grantReady()) return;
     const target = person.staff;
     try {
       await adminFetch(`/api/admin/hcis-roles/staff/${encodeURIComponent(target.subject)}/assignments`, {
@@ -205,9 +236,10 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
     if (staffDialog.mayReport(target.username)) setMessage(`Peran ${role.name} diberikan kepada ${target.displayName}. HCIS mencatatnya atas nama Anda.`);
   });
 
+  // Reached only from the in-place confirmation (InlineConfirm) on the assignment's row.
   const revoke = (assignment: HcisAccountLookup["assignments"]["items"][number]) => run(async () => {
+    setConfirmRevokeId(null);
     if (person.status !== "ready") return;
-    if (!window.confirm(`Cabut peran ${assignment.roleName} dari ${person.staff.displayName}?`)) return;
     const target = person.staff;
     // The same requestId for every resend of this one revocation (see grantRequestId).
     const requestId = revokeRequestIds[assignment.assignmentId] ?? crypto.randomUUID();
@@ -244,6 +276,7 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
   // not exist for the next. Each time the pop-up's person changes or it closes, the form starts empty.
   useEffect(() => {
     setRoleId(""); setScopeType("organization"); setUnitId(""); setReason(""); setStartsOn(""); setEndsOn("");
+    setConfirmGrant(false); setConfirmRevokeId(null);
     if (dialogStaff) void run(() => loadPerson(dialogStaff));
     // Once per person shown in the pop-up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -292,7 +325,9 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
           {shown.lookup.assignments.items.map((assignment) => <li key={assignment.assignmentId} className="flex flex-col gap-2 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
             <span><strong>{assignment.roleName}</strong><span className="block text-xs text-muted-foreground">{scopeLabels[assignment.scopeType] ?? assignment.scopeType}{assignment.organizationalUnitName ? ` · ${assignment.organizationalUnitName}` : ""}{assignment.endsOn ? ` · sampai ${assignment.endsOn}` : ""}</span></span>
             {assignment.revocableViaHub
-              ? <button className={secondary} disabled={busy} onClick={() => void revoke(assignment)}><UserMinus className="h-4 w-4" /> Cabut</button>
+              ? confirmRevokeId === assignment.assignmentId
+                ? <InlineConfirm question={`Cabut peran ${assignment.roleName} dari ${shown.staff.displayName}?`} confirmLabel="Ya, cabut" busy={busy} onCancel={() => setConfirmRevokeId(null)} onConfirm={() => void revoke(assignment)} />
+                : <button className={secondary} disabled={busy} onClick={() => { setMessage(null); setConfirmRevokeId(assignment.assignmentId); }}><UserMinus className="h-4 w-4" /> Cabut</button>
               : <span className="text-xs text-muted-foreground">Tidak dapat dicabut lewat SQ Hub</span>}
           </li>)}
         </ul>}
@@ -320,7 +355,13 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
           <label className="text-xs font-bold">{role?.endDateRequired ? "Berakhir (wajib, akhir masa jabatan)" : "Berakhir (opsional)"}<input type="date" className={input} value={endsOn} onChange={(e) => changeGrant(() => setEndsOn(e.target.value))} /></label>
           <label className="text-xs font-bold sm:col-span-2">Mandat / alasan<textarea className={input} value={reason} onChange={(e) => changeGrant(() => setReason(e.target.value))} placeholder="Contoh: SK Ketua Pengurus No. 12/2026" /></label>
         </div>
-        <button className={primary} disabled={busy || !role || !shown.lookup.account.grantable} onClick={() => void grant()}><KeyRound className="h-4 w-4" /> Berikan peran</button>
+        {confirmGrant && role ? (
+          <div className="mt-4">
+            <InlineConfirm question={`Berikan peran ${role.name} kepada ${shown.staff.displayName}?`} confirmLabel="Ya, berikan" tone="neutral" busy={busy || !shown.lookup.account.grantable} onCancel={() => setConfirmGrant(false)} onConfirm={() => void grant()} />
+          </div>
+        ) : (
+          <button className={primary} disabled={busy || !role || !shown.lookup.account.grantable} onClick={askGrant}><KeyRound className="h-4 w-4" /> Berikan peran</button>
+        )}
       </> : null}
     </DetailDialog> : null}
   </AppShell>;

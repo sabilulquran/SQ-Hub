@@ -126,12 +126,19 @@ class KarirIdentityIT {
         assertTrue(page.has("#kc-otp-code-form"), page.text());
         assertTrue(page.text().contains(maskWa(wa)), page.text());
         assertTrue(page.text().contains("Verifikasi nomor WhatsApp"), page.text());
+        // Code field: labelled, numeric keyboard, one-time-code autofill, no aria-invalid before an error.
+        assertTrue(page.has("label[for=code]"), page.html());
+        assertTrue(page.has("#code[inputmode=numeric][autocomplete=one-time-code][pattern]"), page.html());
+        assertFalse(page.has("#code[aria-invalid]"), page.html());
         FakeServices.Delivery delivery = keycloak.fakes.lastDeliveryTo(e164(wa)).orElseThrow();
         assertEquals("verify", delivery.purpose());
         assertTrue(delivery.signatureValid());
 
         Browser.Page wrong = browser.submit(page, "#kc-otp-code-form", fields("code", otherCode(delivery.code())));
         assertTrue(wrong.text().contains(MSG_CODE_WRONG), wrong.text());
+        // The wrong-code message is the element the input names in aria-describedby.
+        assertTrue(wrong.has("#code[aria-invalid=true][aria-describedby=code-error]"), wrong.html());
+        assertTrue(wrong.has("#code-error"), wrong.html());
 
         Browser.Page done = browser.follow(browser.submit(wrong, "#kc-otp-code-form", fields("code", delivery.code())), keycloak.baseUrl);
         JsonNode tokens = keycloak.exchangeCode(callbackCode(done), verifier);

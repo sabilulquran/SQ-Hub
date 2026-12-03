@@ -118,5 +118,8 @@ Still allowed in place: editing a single field inline, dropdown menus and popove
 | --- | --- | --- |
 | SQ Hub | Kerja card (`?kartu=<id>`) | Follows the rule. |
 | SQ Hub | Admin Center: Registry aplikasi (`?aplikasi=<key>`, `?aplikasi=baru`), Akses aplikasi, Peran HCIS, Pegawai masuk & keluar and Admin Platform (`?orang=<username>`), Organ Yayasan member (`?anggota=<id>`) | Follows the rule since 2026-11-13. The URL carries the Akun SQ username, never the raw OIDC subject. Still in place by design: the "Tambah anggota" column on Organ Yayasan (a create form beside the list, not an item's detail). |
+| Kirim SQ | Aplikasi: every card action (`?tindakan=<aksi>.<kode>`, for example `nonaktifkan.spmb`, `pasang.spmb`, `kunci.luar`); Antrean cancel (`?batalkan=<id>`); Jangan hubungi removal (`?hapus=<id>`) | Follows the rule since the 2026-12-02 route audit (branch). A dialog leading to the next (Nonaktifkan → Sambungkan ulang, pairing → Pakai nomor yang ada, Tambah → Pasang) replaces its history entry. The URL never carries a QR, pairing code or phone number: after a reload pairing reopens on its first step. |
+| Portal Organ | Keputusan: one request (`?pengajuan=<applicationKey>.<stepId>`) | Follows the rule since the 2026-12-02 route audit (branch); the step-up sign-in still leaves the page, so the pop-up does not survive it. |
+| Sekretariat SQ | Letter (`?surat=<id>`) | Follows the rule (SEK-IMPL-003 T-6). Disposisi and Tandai selesai stack once on the open letter and stay in memory (T-7), as allowed above. |
 
 Each app ships this as one PR referencing this document, with light and dark screenshots of desktop, the admin area (where present), and 390 px with the Lainnya sheet open.

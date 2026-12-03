@@ -3,7 +3,14 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-import { MachineClientInUseError, UnknownApplicationError } from "../application-access/repository.js";
+import {
+  AUDIT_BROWSER_PAYLOAD_KEYS,
+  AUDIT_OFFSET_MAX,
+  AUDIT_PAGE_MAX,
+  AUDIT_SEARCH_MAX,
+  MachineClientInUseError,
+  UnknownApplicationError,
+} from "../application-access/repository.js";
 import {
   applicationKeySchema,
   machineClientIdSchema,
@@ -63,10 +70,18 @@ const accessMutationSchema = z
   .strict();
 
 const staffQuerySchema = z.object({ q: z.string().trim().min(2).max(120) });
+// limit keeps its old default (100) and maximum; offset (default 0) pages back through older events.
 const auditQuerySchema = z.object({
-  q: z.string().trim().max(120).optional().default(""),
-  limit: z.coerce.number().int().min(1).max(200).optional().default(100),
+  q: z.string().trim().max(AUDIT_SEARCH_MAX).optional().default(""),
+  limit: z.coerce.number().int().min(1).max(AUDIT_PAGE_MAX).optional().default(100),
+  offset: z.coerce.number().int().min(0).max(AUDIT_OFFSET_MAX).optional().default(0),
 });
+
+type AdminApplicationAccess = Pick<
+  ApplicationAccessService,
+  "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit"
+> &
+  Partial<Pick<ApplicationAccessService, "countAudit">>;
 
 class AdminOriginError extends Error {
   readonly statusCode = 403;
@@ -80,10 +95,7 @@ export function registerPlatformAdminRoutes(
     platformAdmin: Pick<PlatformAdminService, "authorize">;
     applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication">;
     allowedOrigin?: string;
-    applicationAccess?: Pick<
-      ApplicationAccessService,
-      "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit"
-    >;
+    applicationAccess?: AdminApplicationAccess;
     identityDirectory?: IdentityDirectory;
     capabilities?: { hcisRoleAdministration: boolean; platformAdministrators: boolean };
   },
@@ -275,13 +287,23 @@ export function registerPlatformAdminRoutes(
       await authorizeSession(request.headers.cookie, input);
       const accessService = requireAccessService(input.applicationAccess);
       const query = auditQuerySchema.parse(request.query);
-      const records = await accessService.listAudit(undefined, query.limit);
-      const safeRecords = records.map(toBrowserAudit);
-      const needle = query.q.toLowerCase();
-      const filtered = needle
-        ? safeRecords.filter((record) => JSON.stringify(record).toLowerCase().includes(needle))
-        : safeRecords;
-      return reply.send({ audit: filtered });
+      // The search runs in SQL over the whole trail, but only over the fields toBrowserAudit returns (action,
+      // target type, outcome, actor, occurredAt and AUDIT_BROWSER_PAYLOAD_KEYS string values); target_ref and
+      // other payload keys are never searched. Paging and total then describe the matches, not the whole trail.
+      const search = query.q === "" ? undefined : query.q;
+      // One look-ahead row tells whether an older page exists without counting on every request.
+      const rows = search
+        ? await accessService.listAudit(undefined, query.limit + 1, query.offset, search)
+        : await accessService.listAudit(undefined, query.limit + 1, query.offset);
+      const hasMore = rows.length > query.limit;
+      const safeRecords = rows.slice(0, query.limit).map(toBrowserAudit);
+      const total = accessService.countAudit
+        ? await (search ? accessService.countAudit(search) : accessService.countAudit())
+        : null;
+      return reply.send({
+        audit: safeRecords,
+        page: { offset: query.offset, limit: query.limit, count: safeRecords.length, hasMore, total },
+      });
     } catch (error) {
       return sendAdminError(reply, error);
     }
@@ -311,11 +333,7 @@ function requireDirectory(directory: IdentityDirectory | undefined): IdentityDir
   return directory;
 }
 
-function requireAccessService(
-  service:
-    | Pick<ApplicationAccessService, "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit">
-    | undefined,
-) {
+function requireAccessService(service: AdminApplicationAccess | undefined) {
   if (!service) throw new Error("Application Access administration is unavailable");
   return service;
 }
@@ -370,29 +388,8 @@ function toBrowserAccess(record: {
 
 function toBrowserAudit(record: AuditRecord) {
   const safePayload: Record<string, unknown> = {};
-  for (const key of [
-    "applicationKey",
-    "reason",
-    "status",
-    "canonicalUrl",
-    "governanceSummaryPath",
-    "governanceAudience",
-    "kind",
-    "whatsappCapable",
-    "machineClientId",
-    "organ",
-    "positionLabel",
-    "termStart",
-    "termEnd",
-    "provisioningPath",
-    // HUB-IMPL-023: HCIS role changes carried by the Hub. Ids only; never a token.
-    "requestId",
-    "roleId",
-    "scopeType",
-    "assignmentId",
-    "accountId",
-    "hcisCode",
-  ]) {
+  // The same list bounds the SQL audit search, so nothing searchable is hidden from the browser.
+  for (const key of AUDIT_BROWSER_PAYLOAD_KEYS) {
     const value = record.payload[key];
     if (typeof value === "string" || value === null) safePayload[key] = value;
   }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { AUDIT_OFFSET_MAX, AUDIT_PAGE_MAX, AUDIT_SEARCH_MAX } from "./repository.js";
 import type { ApplicationAccessRepository, ApplicationUpsertInput } from "./repository.js";
 import type { AccessDecision, AccessRecord, ActorRef, ApplicationRecord, AuditRecord } from "./types.js";
 
@@ -9,6 +10,13 @@ import type { AccessDecision, AccessRecord, ActorRef, ApplicationRecord, AuditRe
  * caller believes Hub read a field it never read. The 400 now names the rejected paths
  * (see `invalid-request.ts`), which is what made the strictness hard to diagnose before.
  */
+/** An empty or blank search means no search. */
+function parseAuditSearch(search: string | undefined): string | undefined {
+  if (search === undefined) return undefined;
+  const trimmed = z.string().trim().max(AUDIT_SEARCH_MAX).parse(search);
+  return trimmed === "" ? undefined : trimmed;
+}
+
 export const identityRefSchema = z
   .object({
     issuer: z.string().url().max(2048),
@@ -231,9 +239,25 @@ export class ApplicationAccessService {
     return this.repository.checkAccess(identityRefSchema.parse(identity), applicationKeySchema.parse(applicationKey));
   }
 
-  listAudit(targetRef?: string, limit?: number): Promise<AuditRecord[]> {
+  /**
+   * Newest audit events first (occurred_at DESC, id DESC). `limit` may be one more than AUDIT_PAGE_MAX so a page
+   * reader can fetch a look-ahead row; `offset` skips that many events. `search` keeps only events whose
+   * browser-visible fields contain it (see the repository's auditFilter); target_ref is never searched.
+   */
+  listAudit(targetRef?: string, limit?: number, offset?: number, search?: string): Promise<AuditRecord[]> {
     const safeTarget = targetRef === undefined ? undefined : z.string().trim().min(1).max(4096).parse(targetRef);
-    const safeLimit = limit === undefined ? undefined : z.number().int().min(1).max(200).parse(limit);
-    return this.repository.listAudit(safeTarget, safeLimit);
+    const safeLimit =
+      limit === undefined ? undefined : z.number().int().min(1).max(AUDIT_PAGE_MAX + 1).parse(limit);
+    const safeOffset = offset === undefined ? undefined : z.number().int().min(0).max(AUDIT_OFFSET_MAX).parse(offset);
+    const safeSearch = parseAuditSearch(search);
+    return safeSearch === undefined
+      ? this.repository.listAudit(safeTarget, safeLimit, safeOffset)
+      : this.repository.listAudit(safeTarget, safeLimit, safeOffset, safeSearch);
+  }
+
+  /** Every audit event, or with `search` only the events listAudit would return for that search. */
+  countAudit(search?: string): Promise<number> {
+    const safeSearch = parseAuditSearch(search);
+    return safeSearch === undefined ? this.repository.countAudit() : this.repository.countAudit(safeSearch);
   }
 }

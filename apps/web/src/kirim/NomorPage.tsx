@@ -1,7 +1,8 @@
 import { AlertTriangle, History, Link2, Merge, Pause, Play, Plus, PlugZap, Power, QrCode, RefreshCw, RotateCcw, Settings2, Smartphone, Unplug } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { applicationAppearance } from "@/components/applicationAppearance";
+import { DIALOG_PARAM_EVENT, readDialogParam, useDialogParam } from "@/components/useDialogParam";
 import {
   kirimFetch,
   KirimRequestError,
@@ -15,7 +16,7 @@ import {
 } from "@/kirim/api";
 import { KunciDialog, NomorLuarCard, TambahNomorLuarTile } from "@/kirim/NomorLuarCard";
 import { deviceStatusLabel, deviceStatusTone } from "@/kirim/labels";
-import { dangerButton, Field, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard } from "@/kirim/KirimShell";
+import { dangerButton, Field, ModalFrame, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard } from "@/kirim/KirimShell";
 
 export type NomorState =
   | { status: "loading" }
@@ -23,7 +24,7 @@ export type NomorState =
   | { status: "forbidden" }
   | { status: "ready"; list: KirimModuleList; consumers: KirimConsumer[] };
 
-type Dialog =
+export type Dialog =
   | { kind: "disconnect" | "deactivate" | "pause" | "resume"; device: KirimDevice }
   | { kind: "edit"; device: KirimDevice }
   | { kind: "pair"; device: KirimDevice }
@@ -89,10 +90,106 @@ export function hapusNomorText(device: KirimDevice & { peran?: "pemilik" | "pema
   };
 }
 
+/**
+ * docs/design/sq-core-app-shell.md "Detail views open as a pop-up": the open dialog lives in
+ * `?tindakan=<aksi>.<kode>` (for example `?tindakan=nonaktifkan.spmb`), so the browser's Back
+ * closes it, a reload reopens it, and Escape or Batal agree with Back. Only the action and the
+ * number or application code go into the URL: never a QR, pairing code or phone number (KIRIM-
+ * IMPL-001 §12 web). Pairing therefore reopens on its first step after a reload; the QR itself
+ * stays in PairingDialog's memory and polling stops when the dialog closes, Back included.
+ */
+export const DIALOG_PARAM = "tindakan";
+
+const DIALOG_SLUG: Record<Dialog["kind"], string> = {
+  disconnect: "putuskan",
+  deactivate: "nonaktifkan",
+  pause: "jeda",
+  resume: "lanjutkan",
+  edit: "ubah",
+  pair: "pasang",
+  "sambung-ulang": "sambung-ulang",
+  "ganti-nomor": "ganti-nomor",
+  gabung: "gabung",
+  tambah: "tambah",
+  "ubah-pemakai": "ubah-pemakai",
+  "putuskan-modul": "putuskan-modul",
+  "hapus-nomor": "hapus",
+  kunci: "kunci",
+};
+const SLUG_KIND = Object.fromEntries(Object.entries(DIALOG_SLUG).map(([kind, slug]) => [slug, kind])) as Record<string, Dialog["kind"]>;
+
+/** `?tindakan=` value for a dialog. Codes are `[a-z0-9-]`, so "." separates the parts safely. */
+export function dialogParam(dialog: Dialog): string {
+  const slug = DIALOG_SLUG[dialog.kind];
+  switch (dialog.kind) {
+    case "tambah":
+    case "ubah-pemakai":
+    case "putuskan-modul":
+      return `${slug}.${dialog.card.application_key}`;
+    case "kunci":
+      return `${slug}.${dialog.kode}`;
+    case "gabung":
+      return `${slug}.${dialog.device.kode}.${dialog.ke.kode}`;
+    default:
+      return `${slug}.${dialog.device.kode}`;
+  }
+}
+
+/**
+ * The dialog a `?tindakan=` value names, rebuilt from the loaded list; null when the value is
+ * unknown or the number or card is no longer there (the page then drops the parameter).
+ */
+export function dialogFromParam(value: string | null, list: Pick<KirimModuleList, "devices" | "modules" | "gerbang">): Dialog | null {
+  if (!value) return null;
+  const [slug, target, extra] = value.split(".");
+  const kind = slug ? SLUG_KIND[slug] : undefined;
+  if (!kind || !target) return null;
+  const card = list.modules.find((item) => item.application_key === target);
+  const outside = (list.gerbang?.nomor ?? []).find((item) => item.kode === target);
+  // A module's own number first: an outside application that only uses that number carries the same code.
+  const device = list.devices.find((item) => item.kode === target)
+    ?? list.modules.find((item) => item.nomor?.kode === target)?.nomor
+    ?? outside;
+  switch (kind) {
+    case "tambah":
+    case "ubah-pemakai":
+      return card ? { kind, card } : null;
+    case "putuskan-modul":
+      return card?.nomor ? { kind, card } : null;
+    case "kunci":
+      return outside ? { kind, kode: target } : null;
+    case "hapus-nomor":
+      return outside ? { kind, device: outside } : null;
+    case "ganti-nomor": {
+      const owner = device ? list.modules.find((item) => item.peran === "pemilik" && item.nomor?.kode === device.kode) : undefined;
+      return device && owner ? { kind, device, modul: owner.nama } : null;
+    }
+    case "gabung": {
+      if (!device || !extra) return null;
+      const label = list.devices.find((item) => item.kode === extra)?.label
+        ?? (device.nomor_ganda?.kode === extra ? device.nomor_ganda.label : extra);
+      return { kind, device, ke: { kode: extra, label } };
+    }
+    default:
+      return device ? { kind, device } : null;
+  }
+}
+
+/** One dialog leading straight to the next (Nonaktifkan → Sambungkan ulang) replaces its entry instead of stacking another. */
+function replaceDialogParam(value: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set(DIALOG_PARAM, value);
+  window.history.replaceState(window.history.state, "", url);
+  window.dispatchEvent(new Event(DIALOG_PARAM_EVENT));
+}
+
+const PAIRING_KINDS = new Set<Dialog["kind"]>(["pair", "sambung-ulang", "ganti-nomor"]);
+
 /** KIRIM-IMPL-003: the Kirim SQ home page, one card per module that may use WhatsApp. */
 export function NomorPage({ preview }: { preview?: NomorState }) {
   const [state, setState] = useState<NomorState>(preview ?? { status: "loading" });
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [param, openParam, closeParam] = useDialogParam(DIALOG_PARAM);
+  const dialog = state.status === "ready" ? dialogFromParam(param, state.list) : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,12 +210,50 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
     void load();
   }, [load]);
 
+  // A new or changed dialog starts without the previous one's error; closing a pairing dialog,
+  // by its button or by Back, reloads the cards because the number's status may have changed.
+  const previous = useRef<string | null>(param);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = param;
+    if (before === param) return;
+    setError(null);
+    const kind = before ? SLUG_KIND[before.split(".")[0] ?? ""] : undefined;
+    if (param === null && kind && PAIRING_KINDS.has(kind)) void load();
+  }, [param, load]);
+
+  // A link or reload naming a number or card that is gone leaves no dialog behind. Not while a
+  // request runs: a number made a moment ago opens its pairing before the list has reloaded.
+  const dropped = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy || state.status !== "ready" || param === null || dialog !== null || dropped.current === param) return;
+    dropped.current = param;
+    closeParam();
+  }, [busy, state.status, param, dialog, closeParam]);
+
+  /** Opens `next` over the page, or in place of the dialog already open; null closes it. */
+  const show = (next: Dialog | null) => {
+    setError(null);
+    // Read the URL itself: a handler made before the last render may hold an older value.
+    const open = readDialogParam(DIALOG_PARAM);
+    if (next === null) {
+      if (open !== null) {
+        dropped.current = open;
+        closeParam();
+      }
+    } else if (open !== null) {
+      replaceDialogParam(dialogParam(next));
+    } else {
+      openParam(dialogParam(next));
+    }
+  };
+
   const run = async <T,>(task: () => Promise<T>, next?: (result: T) => Dialog | null) => {
     setBusy(true);
     setError(null);
     try {
       const result = await task();
-      setDialog(next ? next(result) : null);
+      show(next ? next(result) : null);
       await load();
     } catch (failure) {
       setError(messageFor(failure));
@@ -127,10 +262,7 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
     }
   };
 
-  const close = () => {
-    setDialog(null);
-    setError(null);
-  };
+  const close = () => show(null);
 
   const ownerCard = (device: KirimDevice) =>
     state.status === "ready" ? state.list.modules.find((card) => card.peran === "pemilik" && card.nomor?.kode === device.kode) ?? null : null;
@@ -138,7 +270,7 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
   /** §12: a module's own number moves to another WhatsApp with Ganti nomor, never through Nonaktifkan. */
   const ganti = (device: KirimDevice) => {
     const card = ownerCard(device);
-    return card && canReconnect(device) ? () => { setError(null); setDialog({ kind: "ganti-nomor", device, modul: card.nama }); } : undefined;
+    return card && canReconnect(device) ? () => show({ kind: "ganti-nomor", device, modul: card.nama }) : undefined;
   };
 
   /**
@@ -152,7 +284,9 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
 
   return (
     <>
-      <NomorView state={state} busy={busy} onAddNumber={addNumber} onOpen={(next) => { setError(null); setDialog(next); }} onRetry={() => { setState({ status: "loading" }); void load(); }} />
+      <NomorView state={state} busy={busy} onAddNumber={addNumber} onOpen={show} onRetry={() => { setState({ status: "loading" }); void load(); }} />
+      {/* Keyed by the URL value, so a dialog replacing another of the same type starts fresh. */}
+      <Fragment key={param ?? ""}>
       {dialog?.kind === "kunci" ? <KunciDialog kode={dialog.kode} onClose={close} onChanged={load} /> : null}
       {dialog?.kind === "hapus-nomor" ? (
         <ReasonDialog
@@ -174,7 +308,7 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
       ) : null}
       {dialog?.kind === "deactivate" ? (
         <DeactivateDialog device={dialog.device} sharers={shared(dialog.device)} busy={busy} error={error} onClose={close}
-          onReconnect={canReconnect(dialog.device) ? () => { setError(null); setDialog({ kind: "sambung-ulang", device: dialog.device }); } : undefined}
+          onReconnect={canReconnect(dialog.device) ? () => show({ kind: "sambung-ulang", device: dialog.device }) : undefined}
           onGanti={ganti(dialog.device)}
           onConfirm={(alasan) => void run(() => kirimFetch(`/devices/${dialog.device.kode}/deactivate`, { method: "POST", body: { alasan, konfirmasi: true } }))} />
       ) : null}
@@ -247,10 +381,11 @@ export function NomorPage({ preview }: { preview?: NomorState }) {
           reconnect={dialog.kind !== "pair"}
           ganti={dialog.kind === "ganti-nomor" ? dialog.modul : undefined}
           sharers={dialog.kind === "ganti-nomor" ? shared(dialog.device) : []}
-          onDuplicate={(ke) => { setError(null); setDialog({ kind: "gabung", device: dialog.device, ke }); void load(); }}
-          onClose={() => { close(); void load(); }}
+          onDuplicate={(ke) => { show({ kind: "gabung", device: dialog.device, ke }); void load(); }}
+          onClose={close}
         />
       ) : null}
+      </Fragment>
     </>
   );
 }
@@ -545,7 +680,7 @@ export function TambahDialog({ card, numbers, owners = {}, editing, busy, error,
   const option = "flex gap-3 rounded-xl border p-3 text-sm";
   const ownLabels = own.map((item) => item.label).join(", ");
   return (
-    <DialogFrame title={editing ? `Ubah ${card.nama}` : `Tambah WhatsApp untuk ${card.nama}`}>
+    <DialogFrame title={editing ? `Ubah ${card.nama}` : `Tambah WhatsApp untuk ${card.nama}`} onClose={onClose} busy={busy}>
       {!editing ? <p className="mt-1.5 text-sm text-muted-foreground">Pilih salah satu. Kode nomor, identitas aplikasi, dan kunci webhook disiapkan otomatis.</p> : null}
       <div className="mt-3 space-y-3">
         {own.length > 0 ? (
@@ -641,14 +776,12 @@ function Warnings({ list }: { list: KirimModuleList }) {
   );
 }
 
-function DialogFrame({ title, children }: { title: string; children: ReactNode }) {
+function DialogFrame({ title, onClose, busy = false, children }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] sm:rounded-2xl">
-        <h2 className="font-display text-lg font-bold text-brand-heading">{title}</h2>
-        {children}
-      </div>
-    </div>
+    <ModalFrame label={title} onClose={onClose} busy={busy} className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] outline-none sm:rounded-2xl">
+      <h2 className="font-display text-lg font-bold text-brand-heading">{title}</h2>
+      {children}
+    </ModalFrame>
   );
 }
 
@@ -670,7 +803,7 @@ export function EditDeviceDialog({ device, consumers, busy, error, onClose, onSa
     // The Yayasan's own engine needs no tenant typed in: it always uses the number code.
     && (!providerChanged || (form.alasan.trim() && (form.provider !== "jalurpesan" || form.provider_ref.trim())));
   return (
-    <DialogFrame title={`Ubah ${device.label}`}>
+    <DialogFrame title={`Ubah ${device.label}`} onClose={onClose} busy={busy}>
       <GantiHint onGanti={onGanti} />
       <div className="mt-3 space-y-3">
         <Field label="Label"><input className="sq-admin-input" value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} /></Field>
@@ -837,8 +970,9 @@ function PairingDialog({ device, reconnect = false, ganti, sharers = [], onClose
     }
   };
 
+  // Escape, the backdrop and Back close it like Tutup; unmounting stops the polling (effect above).
   return (
-    <DialogFrame title={ganti ? `Ganti nomor WhatsApp ${ganti}` : reconnect ? `Sambungkan ulang ${device.label}` : `Pasang ${device.label}`}>
+    <DialogFrame title={ganti ? `Ganti nomor WhatsApp ${ganti}` : reconnect ? `Sambungkan ulang ${device.label}` : `Pasang ${device.label}`} onClose={() => { stop(); onClose(); }}>
       <PairingContent
         view={view}
         phone={phone}

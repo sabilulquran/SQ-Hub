@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { readListQuery } from "@/components/useListQuery";
 import { governanceFixture } from "@/dev/governanceFixture";
 import { collectDecisions, requestIdFor, type DecisionDirection } from "@/organ-portal/decisions";
-import { EmployeeListView } from "@/organ-portal/EmployeeList";
+import { decisionParam, findDecision } from "@/organ-portal/DecisionsInbox";
+import { EMPLOYEE_DEFAULTS, EMPLOYEE_QUERY, EmployeeListView } from "@/organ-portal/EmployeeList";
 import { OrganAppView } from "@/organ-portal/OrganApp";
 import { detailHref, isOrganHost, resolveOrganRoute } from "@/organ-portal/routes";
 import type { GovernanceSnapshot } from "@/types";
@@ -123,6 +125,50 @@ describe("Daftar pegawai (ORG-014)", () => {
   it("says so when nothing matches", () => {
     const empty = { ...page, items: [], pagination: { page: 1, pageSize: 25, total: 0, pageCount: 0 } };
     expect(text(renderToStaticMarkup(<EmployeeListView state={{ status: "ready", page: empty }} filters={{ page: 1, q: "zz", unitId: "" }} />))).toContain("Tidak ada pegawai yang cocok");
+  });
+});
+
+describe("Portal Organ screens and pop-up (audit rute 2026-12-02)", () => {
+  it("never shows Memuat and Halaman tidak ditemukan together", () => {
+    const loading = text(renderToStaticMarkup(<OrganAppView route={{ name: "not-found" }} state={{ status: "loading" }} />));
+    expect(loading).not.toContain("Halaman tidak ditemukan");
+    expect(loading).not.toContain("Memuat ringkasan");
+    const waitingForSummaries = text(renderToStaticMarkup(<OrganAppView route={{ name: "not-found" }} state={{ status: "ready", session, snapshot: null }} />));
+    expect(waitingForSummaries).toContain("Halaman tidak ditemukan");
+    expect(waitingForSummaries).not.toContain("Memuat");
+    const known = text(renderToStaticMarkup(<OrganAppView route={{ name: "ringkasan" }} state={{ status: "ready", session, snapshot: null }} />));
+    expect(known).toContain("Memuat ringkasan");
+  });
+
+  it.each([
+    ["identity_unavailable", "Akun SQ belum dapat dihubungi", 'href="/api/auth/oidc/start"'],
+    ["oidc_failed", "melalui Akun SQ belum dapat diselesaikan", 'href="/api/auth/oidc/start"'],
+    ["organ_step_up_failed", "melalui Akun SQ. Silakan coba lagi", 'href="/api/auth/oidc/start?stepUp=1"'],
+  ])("explains ?authError=%s with Akun SQ, an h1 and a way to sign in again", (code, phrase, href) => {
+    const html = renderToStaticMarkup(<OrganAppView route={{ name: "ringkasan" }} state={{ status: "refused", code }} />);
+    expect(text(html)).toContain(phrase);
+    expect(html).toContain("<h1");
+    expect(html).toContain(href);
+    expect(html).not.toContain("Akun Sabilul Qur");
+    expect(html).not.toMatch(/[{}"]error["]?:/);
+  });
+
+  it("names the open request in ?pengajuan= and finds it again after a reload", () => {
+    const item = {
+      stepId: "step-1", requestId: "r", kind: "annual", requester: { name: "Pegawai Sintetis", positionLabel: null, unitName: null },
+      period: { startOn: "2026-12-01", endOn: "2026-12-02", workingDays: 2 }, reason: null, submittedAt: "2026-11-30T02:00:00Z", history: [],
+    };
+    const cards = [{ applicationKey: "hcis", name: "HCIS", state: "ready" as const, items: [item] }];
+    expect(decisionParam(cards[0]!, item)).toBe("hcis.step-1");
+    expect(findDecision(cards, "hcis.step-1")).toMatchObject({ card: { applicationKey: "hcis" }, item: { stepId: "step-1" } });
+    for (const value of [null, "", "hcis", ".step-1", "hcis.step-2", "aset-sq.step-1"]) expect(findDecision(cards, value)).toBeNull();
+    // A step id with a dot still resolves: only the first dot separates the application key.
+    expect(findDecision([{ ...cards[0]!, items: [{ ...item, stepId: "a.b" }] }], "hcis.a.b")).not.toBeNull();
+  });
+
+  it("reads the employee list's page, search and unit from the URL", () => {
+    expect(readListQuery("?cari=guru&unit=u-1&halaman=3", EMPLOYEE_DEFAULTS, EMPLOYEE_QUERY)).toEqual({ page: 3, q: "guru", unitId: "u-1" });
+    expect(readListQuery("?halaman=nol", EMPLOYEE_DEFAULTS, EMPLOYEE_QUERY)).toEqual(EMPLOYEE_DEFAULTS);
   });
 });
 

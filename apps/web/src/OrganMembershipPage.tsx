@@ -8,6 +8,7 @@ import { useDialogParam } from "@/components/useDialogParam";
 import { useWizardStep } from "@/components/useWizardStep";
 import { WizardSteps } from "@/components/WizardSteps";
 import { organLabel } from "@/organ";
+import { startHubSignIn } from "@/sign-in";
 import type {
   AdminStaff,
   OrganMembershipDetail,
@@ -96,7 +97,7 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
     });
     const body = (await response.json().catch(() => ({}))) as T & { error?: string };
     if (response.status === 401) {
-      window.location.assign("/api/auth/oidc/start");
+      startHubSignIn();
       throw new Error("redirecting");
     }
     if (response.status === 403) onAuthorizationDenied?.(body.error === "ADMIN_REAUTH_REQUIRED" ? "reauth" : "forbidden");
@@ -248,6 +249,9 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
           <p className="text-sm text-muted-foreground">Daftar Organ Yayasan belum dapat dimuat.</p>
           <button type="button" className={secondary} onClick={() => void load()}><RefreshCw className="h-4 w-4" /> Coba lagi</button>
         </Panel>
+      ) : null}
+      {!overview && !loadError ? (
+        <p className="mt-5 flex items-center gap-2 text-sm text-muted-foreground" role="status"><RefreshCw className="h-4 w-4 animate-spin" /> Memuat daftar Organ Yayasan...</p>
       ) : null}
 
       {overview ? (

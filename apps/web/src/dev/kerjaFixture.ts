@@ -33,6 +33,18 @@ let cards: KartuRingkas[] = [
   card(4, "Rapat wali kelas", 2, { selesaiJenis: "tuntas", orang: [WAKA] }),
 ];
 
+const archivedCards: KartuRingkas[] = Array.from({ length: 120 }, (_, index) => ({
+  ...card(4, `Kartu arsip ${index + 1}`, 2, { selesaiJenis: "tuntas" }),
+  id: `66666666-6666-4666-8666-${String(index + 1).padStart(12, "0")}`,
+  arsip: true,
+}));
+
+function pagedCards<T>(items: T[], url: URL, max: number) {
+  const limit = Math.min(max, Math.max(1, Number(url.searchParams.get("limit") ?? max) || max));
+  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
+  return { items: items.slice(offset, offset + limit), page: { offset, limit, hasMore: offset + limit < items.length } };
+}
+
 function board(): Papan {
   return {
     id: PAPAN, nama: "Papan kerja", ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" },
@@ -77,13 +89,31 @@ const notifications: Notifikasi[] = [
   { id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002", jenis: "sebutan", kartuId: K(1), judul: cards[0]!.judul, ruang: "SMPIT Tahfizh Sabilul Qur'an", dibuatPada: day(-2), dibaca: true, tenggatPada: null, mulaiPada: null },
 ];
 
-function tasks(): { items: TugasSaya[]; ruang: Array<{ id: string; nama: string }> } {
-  const mine = cards.filter((item) => !item.selesaiJenis);
-  return {
-    ruang: rooms.map((room) => ({ id: room.id, nama: room.nama })),
-    items: mine.map((item) => ({ ...item, ditugaskanKeSaya: true, butirSaya: [], tenggatEfektif: item.tenggatPada, lewatTenggat: item.tenggatPada !== null && Date.parse(item.tenggatPada) < Date.now() }))
-      .sort((a, b) => Number(b.lewatTenggat) - Number(a.lewatTenggat) || (a.tenggatEfektif ?? "9").localeCompare(b.tenggatEfektif ?? "9")),
+// 70 extra open tasks in the committee room (a few overdue) so Tugas Saya has more than one page of 50.
+const panitiaTasks: KartuRingkas[] = Array.from({ length: 70 }, (_, index) => ({
+  ...card(1, `Tugas panitia SPMB ${index + 1}`, 0, { tenggatPada: index % 10 === 0 ? null : day(index % 7 === 0 ? -3 : index), orang: [KEPALA] }),
+  id: `cccccccc-cccc-4ccc-8ccc-${String(index + 1).padStart(12, "0")}`,
+  ruangId: "11111111-1111-4111-8111-111111111112",
+  ruangNama: "Panitia SPMB 2027",
+}));
+
+/** Filters, overdue-first order and paging (limit/offset, max 300) like `GET /tugas-saya`. */
+function tasks(url: URL) {
+  const status = url.searchParams.get("status") ?? "terbuka";
+  const ruang = url.searchParams.get("ruang");
+  const now = Date.now();
+  const matching = [...cards, ...panitiaTasks]
+    .filter((item) => (status === "semua" ? true : status === "selesai" ? item.selesaiJenis !== null : item.selesaiJenis === null))
+    .filter((item) => !ruang || item.ruangId === ruang)
+    .map((item): TugasSaya => ({ ...item, ditugaskanKeSaya: true, butirSaya: [], tenggatEfektif: item.tenggatPada, lewatTenggat: item.selesaiJenis === null && item.tenggatPada !== null && Date.parse(item.tenggatPada) < now }))
+    .sort((a, b) => Number(b.lewatTenggat) - Number(a.lewatTenggat) || (a.tenggatEfektif ?? "9").localeCompare(b.tenggatEfektif ?? "9") || a.id.localeCompare(b.id));
+  const ringkasan = {
+    lewatTenggat: matching.filter((item) => item.lewatTenggat).length,
+    tujuhHari: matching.filter((item) => !item.lewatTenggat && item.tenggatEfektif && Date.parse(item.tenggatEfektif) - now < 7 * 86_400_000).length,
+    tanpaTenggat: matching.filter((item) => !item.tenggatEfektif).length,
   };
+  const paged = pagedCards(matching, url, 300);
+  return { ruang: rooms.map((room) => ({ id: room.id, nama: room.nama })), ...paged, ringkasan: paged.items.length > 0 || paged.page.offset === 0 ? ringkasan : null };
 }
 
 function roomDetail(): RuangDetail {
@@ -100,7 +130,7 @@ export function installKerjaPreview(): void {
     const method = init?.method ?? "GET";
     if (path === "/context") return json(context);
     if (path === "/launcher") return json({ applications: [{ key: "kerja-sq", name: "Kerja", canonicalUrl: "/" }, { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id" }] });
-    if (path === "/tugas-saya") return json(tasks());
+    if (path === "/tugas-saya") return json(tasks(url));
     if (path.startsWith("/notifikasi")) return json({ belumDibaca: notifications.filter((item) => !item.dibaca).length, items: notifications });
     if (path === "/ruang" && method === "GET") return json(url.pathname.includes("/admin/") ? { items: [] } : { items: rooms });
     if (path === `/ruang/${RUANG}`) return json(roomDetail());
@@ -120,6 +150,13 @@ export function installKerjaPreview(): void {
     const kartu = /^\/kartu\/([0-9a-f-]{36})$/.exec(path);
     if (kartu) return json(detail(kartu[1]!));
     if (path === "/unit") return json({ items: [], directory: { stale: false } });
+    // Arsip and Cari page like the server (limit/offset + page.hasMore), with 120 archived cards to page through.
+    if (path === `/ruang/${RUANG}/arsip`) return json(pagedCards(archivedCards, url, 200));
+    if (path === `/ruang/${RUANG}/cari`) {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const pool = url.searchParams.get("arsip") === "true" ? [...cards, ...archivedCards] : cards;
+      return json(pagedCards(pool.filter((item) => item.judul.toLowerCase().includes(q)), url, 100));
+    }
     return json({ error: "tidak_ditemukan", message: "Pratinjau tidak punya data ini." }, 404);
   };
 }

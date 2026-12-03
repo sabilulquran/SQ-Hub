@@ -66,7 +66,8 @@ export function buildApp(input: {
   adminApplicationAccess?: Pick<
     ApplicationAccessService,
     "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit"
-  >;
+  > &
+    Partial<Pick<ApplicationAccessService, "countAudit">>;
   identityDirectory?: IdentityDirectory;
   accountSelfService?: KeycloakAccountSelfService;
   staffLifecycle?: StaffLifecycleService;

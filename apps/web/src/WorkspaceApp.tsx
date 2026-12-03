@@ -7,7 +7,9 @@ import { WorkspaceShell } from "@/WorkspaceShell";
 import { BrandLockup } from "@/components/BrandLockup";
 import { GovernanceRoute } from "@/governance/GovernancePage";
 import { adminRouteStateFromResponse, type AdminRouteState } from "@/admin-route-state";
+import { NeutralPage, NotFoundPage } from "@/NotFoundPage";
 import { resolveHubRoute } from "@/routes";
+import { pathWithoutAuthError, startHubSignIn } from "@/sign-in";
 import type { WorkspaceSnapshot } from "@/types";
 
 type RuntimeState =
@@ -26,7 +28,6 @@ function startupError(): string | null {
   return null;
 }
 
-
 export function WorkspaceApp() {
   const [state, setState] = useState<RuntimeState>(() => {
     const error = startupError();
@@ -43,7 +44,7 @@ export function WorkspaceApp() {
       });
 
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        startHubSignIn();
         return;
       }
       if (!response.ok) {
@@ -142,7 +143,8 @@ export function WorkspaceApp() {
             <button
               type="button"
               onClick={() => {
-                window.history.replaceState({}, "", "/");
+                // Keep the page that was asked for; only the error marker goes.
+                window.history.replaceState({}, "", pathWithoutAuthError(window.location.pathname, window.location.search));
                 void loadWorkspace();
               }}
               className="mt-5 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)] transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -176,7 +178,7 @@ function AdminRoute({
       });
 
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        startHubSignIn();
         return;
       }
 
@@ -209,18 +211,8 @@ function AdminRoute({
   return <LoadingPage />;
 }
 
-function NeutralPage({ children }: { children: ReactNode }) {
-  return (
-    <main className="flex min-h-screen items-center justify-center px-5 py-10">
-      <div className="w-full max-w-lg rounded-2xl border border-border/75 bg-surface-raised p-6 text-center shadow-[var(--shadow-raised)] sm:p-8">
-        <div className="flex justify-center">
-          <BrandLockup />
-        </div>
-        {children}
-      </div>
-    </main>
-  );
-}
+// Kept importable from here for main.tsx and the existing tests.
+export { NotFoundPage };
 
 function LoadingPage() {
   return (
@@ -233,33 +225,39 @@ function LoadingPage() {
   );
 }
 
-export function NotFoundPage() {
+const neutralPrimaryButton = "rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]";
+const neutralSecondaryLink = "inline-flex rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-brand-primary-deep";
+
+/** The way back to Beranda on every admin state screen (sq-core-app-shell.md: no dead ends). */
+function NeutralActions({ children }: { children: ReactNode }) {
   return (
-    <NeutralPage>
-      <p className="mt-7 text-sm font-bold uppercase tracking-[0.16em] text-muted-foreground">404</p>
-      <h1 className="mt-2 font-display text-2xl font-bold tracking-[-0.025em] text-brand-heading">Halaman tidak ditemukan</h1>
-      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">Halaman yang Anda cari tidak tersedia.</p>
-      <a href="/" className="mt-5 inline-flex rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]">Kembali ke SQ Hub</a>
-    </NeutralPage>
+    <div className="mt-5 flex flex-col items-center justify-center gap-2 sm:flex-row">
+      {children}
+      <a href="/" className={neutralSecondaryLink}>Kembali ke SQ Hub</a>
+    </div>
   );
 }
 
-function ReauthenticationPage({ onLogout }: { onLogout: () => void | Promise<void> }) {
+export function ReauthenticationPage({ onLogout }: { onLogout: () => void | Promise<void> }) {
   return (
     <NeutralPage>
       <h1 className="mt-7 font-display text-2xl font-bold tracking-[-0.025em] text-brand-heading">Masuk ulang diperlukan</h1>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">Keluar lalu masuk kembali melalui Akun SQ untuk memperbarui sesi Anda.</p>
-      <button type="button" onClick={() => void onLogout()} className="mt-5 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]">Keluar dan masuk kembali</button>
+      <NeutralActions>
+        <button type="button" onClick={() => void onLogout()} className={neutralPrimaryButton}>Keluar dan masuk kembali</button>
+      </NeutralActions>
     </NeutralPage>
   );
 }
 
-function UnavailablePage({ onRetry }: { onRetry: () => void | Promise<void> }) {
+export function UnavailablePage({ onRetry }: { onRetry: () => void | Promise<void> }) {
   return (
     <NeutralPage>
       <h1 className="mt-7 font-display text-2xl font-bold tracking-[-0.025em] text-brand-heading">Halaman belum dapat dibuka</h1>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">Coba lagi beberapa saat.</p>
-      <button type="button" onClick={() => void onRetry()} className="mt-5 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]">Coba lagi</button>
+      <NeutralActions>
+        <button type="button" onClick={() => void onRetry()} className={neutralPrimaryButton}>Coba lagi</button>
+      </NeutralActions>
     </NeutralPage>
   );
 }

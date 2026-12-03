@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
 import { formatDay } from "@/organ-portal/format";
 
 export interface OrganEmployee {
@@ -30,9 +31,13 @@ interface Filters {
   unitId: string;
 }
 
+/** Page, search and unit in the URL (`?cari=…&unit=…&halaman=2`), so reload and Back keep the list where it was. */
+export const EMPLOYEE_DEFAULTS: Filters = { page: 1, q: "", unitId: "" };
+export const EMPLOYEE_QUERY: ListQueryOptions<Filters> = { params: { page: "halaman", q: "cari", unitId: "unit" } };
+
 /** Loads one page of HCIS ORG-014 through the portal (`/api/organ/applications/:key/employees`). */
 export function EmployeeList({ applicationKey }: { applicationKey: string }) {
-  const [filters, setFilters] = useState<Filters>({ page: 1, q: "", unitId: "" });
+  const [filters, setFilters] = useListQuery(EMPLOYEE_DEFAULTS, EMPLOYEE_QUERY);
   const [state, setState] = useState<EmployeeListState>({ status: "loading" });
   const latest = useRef(0);
 
@@ -59,11 +64,18 @@ export function EmployeeList({ applicationKey }: { applicationKey: string }) {
       }
       if (!response.ok) throw new Error(String(response.status));
       const body = (await response.json()) as OrganEmployeePage;
-      if (request === latest.current) setState({ status: "ready", page: body });
+      if (request !== latest.current) return;
+      // A page past the end (an old link, or fewer employees since) moves to the last page
+      // instead of showing "2451–26 dari 26".
+      if (body.pagination.pageCount > 0 && next.page > body.pagination.pageCount) {
+        setFilters({ ...next, page: body.pagination.pageCount });
+        return;
+      }
+      setState({ status: "ready", page: body });
     } catch {
       if (request === latest.current) setState({ status: "error" });
     }
-  }, [applicationKey]);
+  }, [applicationKey, setFilters]);
 
   useEffect(() => {
     void load(filters);
@@ -74,9 +86,9 @@ export function EmployeeList({ applicationKey }: { applicationKey: string }) {
     <EmployeeListView
       state={state}
       filters={filters}
-      onSearch={(q) => setFilters((current) => ({ ...current, q, page: 1 }))}
-      onUnit={(unitId) => setFilters((current) => ({ ...current, unitId, page: 1 }))}
-      onPage={(page) => setFilters((current) => ({ ...current, page }))}
+      onSearch={(q) => setFilters({ ...filters, q, page: 1 })}
+      onUnit={(unitId) => setFilters({ ...filters, unitId, page: 1 })}
+      onPage={(page) => setFilters({ ...filters, page })}
       onRetry={() => void load(filters)}
     />
   );

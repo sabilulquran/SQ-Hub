@@ -108,7 +108,7 @@ Protected contracts:
 - `PUT /admin/applications/:applicationKey`
 - `POST /admin/application-access/grant`
 - `POST /admin/application-access/revoke`
-- `GET /admin/audit?q=...&limit=...`
+- `GET /admin/audit?q=...&limit=...&offset=...` — amended 2026-12-03 (route audit): `limit` 1–200, default 100 (unchanged); `offset` ≥ 0, default 0; order `occurred_at DESC, id DESC`. The response keeps `audit` and adds `page: { offset, limit, count, hasMore, total }` (`count` = records on the page before the search, `total` = all audit events or `null`). `q` still filters only the sanitized records of the requested page, never raw rows, so a search cannot match fields the browser never receives.
 
 ## UI
 

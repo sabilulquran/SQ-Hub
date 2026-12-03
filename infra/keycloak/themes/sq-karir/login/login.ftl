@@ -15,6 +15,7 @@
                 <@karir.turnstile />
                 <@buttons.loginButton />
             </form>
+            <@karir.linkError input="password" name="nik"/>
           </div>
         </div>
     <#elseif section = "info">

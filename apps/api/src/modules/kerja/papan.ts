@@ -46,11 +46,46 @@ export const copySchema = z.object({
   ceklis_isi: z.boolean().default(false),
   lampiran: z.boolean().default(false),
 }).strict();
+/** Deepest offset accepted for Kerja's paged lists (Cari, Arsip, Tugas Saya). */
+export const KERJA_OFFSET_MAX = 100_000;
+/** Largest Tugas Saya page; also the default, which was the old fixed cap of 300. */
+export const TASKS_PAGE_MAX = 300;
 export const tasksQuerySchema = z.object({
   ruang: uuid.optional(),
   label: uuid.optional(),
   status: z.enum(["terbuka", "selesai", "semua"]).default("terbuka"),
+  // Paging (audit 2026-12-03): no limit/offset gives the same first 300 rows as before, now cut after the
+  // overdue-first order instead of before it, plus hasMore instead of a silent cut.
+  limit: z.coerce.number().int().min(1).max(TASKS_PAGE_MAX).default(TASKS_PAGE_MAX),
+  offset: z.coerce.number().int().min(0).max(KERJA_OFFSET_MAX).default(0),
 }).strict();
+/** Largest archive page; also the default, which was the old fixed cap of 200. */
+export const ARCHIVE_PAGE_MAX = 200;
+/**
+ * Arsip ruang paging (audit 2026-12-03). Not strict: the route ignored its query before, so a client that
+ * sends something else must keep working.
+ */
+export const archiveQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(ARCHIVE_PAGE_MAX).default(ARCHIVE_PAGE_MAX),
+  offset: z.coerce.number().int().min(0).max(KERJA_OFFSET_MAX).default(0),
+});
+
+/**
+ * Appends `LIMIT limit+1 OFFSET offset` (as bound parameters) to an ORDER BY clause; the extra row only tells
+ * whether another page exists and is dropped by `pageOf`.
+ */
+export function pagedOrder(order: string, params: unknown[], page: { limit: number; offset: number }) {
+  params.push(page.limit + 1, page.offset);
+  return `${order} LIMIT $${params.length - 1} OFFSET $${params.length}`;
+}
+
+/** The page's rows plus the paging facts the web needs for "x–y" and the next button. */
+export function pageOf<T>(rows: T[], page: { limit: number; offset: number }) {
+  return {
+    items: rows.slice(0, page.limit),
+    page: { offset: page.offset, limit: page.limit, hasMore: rows.length > page.limit },
+  };
+}
 
 /** §6.1: a column is rebalanced when two neighbours are closer than this. */
 export const REBALANCE_GAP = "0.000000001";
@@ -67,6 +102,7 @@ export class KerjaBoards {
     private readonly pool: Pool,
     private readonly directory: KerjaDirectory,
     private readonly attachments: CopyAttachments,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   // ---- boards, columns, labels (pj, §7.3) ----
@@ -188,20 +224,31 @@ export class KerjaBoards {
     };
   }
 
-  /** The room's archive (§8): archived cards, newest first. */
-  async archive(viewer: Viewer, ruangId: string) {
+  /** The room's archive (§8): archived cards, newest first, a page at a time (default: the first 200). */
+  async archive(viewer: Viewer, ruangId: string, query: z.infer<typeof archiveQuerySchema> = archiveQuerySchema.parse({})) {
     await requireRoom(this.pool, ruangId, viewer, "baca");
     const view = await this.directory.view();
-    const cards = await cardSummaries(this.pool, "k.ruang_id = $1 AND k.arsip", [ruangId], "k.diperbarui_pada DESC LIMIT 200");
-    return { items: cards.map((card) => withPeople(card, view)) };
+    const params: unknown[] = [ruangId];
+    // k.id breaks ties so offset pages never repeat or skip a card archived in the same instant.
+    const order = pagedOrder("k.diperbarui_pada DESC, k.id DESC", params, query);
+    const cards = await cardSummaries(this.pool, "k.ruang_id = $1 AND k.arsip", params, order);
+    const page = pageOf(cards, query);
+    return { items: page.items.map((card) => withPeople(card, view)), page: page.page };
   }
 
   /**
    * §8 Tugas Saya: cards and checklist items assigned to me in every room I still belong to.
-   * Overdue first, then nearest deadline, then no deadline (KERJA-001 §6.7).
+   * Overdue first, then nearest deadline, then no deadline (KERJA-001 §6.7), a page at a time
+   * (default: the first 300).
+   *
+   * The order is computed in SQL before LIMIT/OFFSET (audit 2026-12-03): it used to be applied in JS after
+   * a `LIMIT 300` ordered by the card deadline only, so an overdue task whose deadline comes from my
+   * checklist item could fall outside the cut. The effective deadline is the card's when the card itself
+   * is assigned to me and has one, else my nearest open item deadline, else the card's.
    */
   async myTasks(viewer: Viewer, query: z.infer<typeof tasksQuerySchema>) {
     const view = await this.directory.view();
+    const now = this.now();
     const conditions = [
       "k.ruang_id IN (SELECT ruang_id FROM kerja_ruang_anggota WHERE person_id = $1)",
       "NOT k.arsip",
@@ -209,7 +256,7 @@ export class KerjaBoards {
         "SELECT c.kartu_id FROM kerja_ceklis c JOIN kerja_ceklis_item i ON i.ceklis_id = c.id JOIN kerja_ceklis_item_orang o ON o.item_id = i.id " +
         "WHERE o.person_id = $1 AND NOT c.dihapus AND NOT i.dihapus))",
     ];
-    const params: unknown[] = [viewer.personId];
+    const params: unknown[] = [viewer.personId, now];
     if (query.ruang) {
       params.push(query.ruang);
       conditions.push(`k.ruang_id = $${params.length}`);
@@ -220,38 +267,62 @@ export class KerjaBoards {
     }
     if (query.status === "terbuka") conditions.push("k.selesai_jenis IS NULL");
     if (query.status === "selesai") conditions.push("k.selesai_jenis IS NOT NULL");
-    const cards = await cardSummaries(this.pool, conditions.join(" AND "), params, "k.tenggat_pada NULLS LAST, k.dibuat_pada LIMIT 300");
-    const ids = cards.map((card) => card.id);
+    // Overdue first, nearest effective deadline, none last; then the old pre-sort (card deadline, creation),
+    // and k.id so offset pages never repeat or skip a task.
+    const order = pagedOrder("l.lewat DESC, t.tenggat_efektif ASC NULLS LAST, k.tenggat_pada ASC NULLS LAST, k.dibuat_pada, k.id", params, query);
+    // The summary tiles count open tasks only, whatever the status filter: a finished task is never
+    // "due this week" or "without a deadline" (lewat already requires selesai_jenis IS NULL).
+    const ranked = (await this.pool.query<{
+      id: string; saya: boolean; tenggat_efektif: Date | null; lewat: boolean; total_lewat: string; total_pekan: string; total_tanpa: string;
+    }>(
+      `SELECT k.id, s.saya, t.tenggat_efektif, l.lewat,
+              count(*) FILTER (WHERE l.lewat) OVER () AS total_lewat,
+              count(*) FILTER (WHERE k.selesai_jenis IS NULL AND t.tenggat_efektif >= $2::timestamptz
+                                 AND t.tenggat_efektif < $2::timestamptz + interval '7 days') OVER () AS total_pekan,
+              count(*) FILTER (WHERE k.selesai_jenis IS NULL AND t.tenggat_efektif IS NULL) OVER () AS total_tanpa
+       FROM kerja_kartu k
+       CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM kerja_kartu_orang ko WHERE ko.kartu_id = k.id AND ko.person_id = $1) AS saya) s
+       CROSS JOIN LATERAL (SELECT CASE WHEN s.saya AND k.tenggat_pada IS NOT NULL THEN k.tenggat_pada
+         ELSE COALESCE((SELECT min(i.tenggat_pada) FROM kerja_ceklis c JOIN kerja_ceklis_item i ON i.ceklis_id = c.id
+                          JOIN kerja_ceklis_item_orang o ON o.item_id = i.id
+                        WHERE c.kartu_id = k.id AND o.person_id = $1 AND NOT c.dihapus AND NOT i.dihapus AND NOT i.selesai), k.tenggat_pada)
+         END AS tenggat_efektif) t
+       CROSS JOIN LATERAL (SELECT (k.selesai_jenis IS NULL AND COALESCE(t.tenggat_efektif < $2::timestamptz, false)) AS lewat) l
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY ${order}`,
+      params,
+    )).rows;
+    const page = pageOf(ranked, query);
+    const ids = page.items.map((row) => row.id);
+    const summaries = ids.length === 0 ? [] : await cardSummaries(this.pool, "k.id = ANY($1::uuid[])", [ids], "k.id");
+    const byId = new Map(summaries.map((card) => [card.id, card]));
     const items = ids.length === 0 ? [] : (await this.pool.query<{ kartu_id: string; id: string; nama: string; tenggat_pada: Date | null; selesai: boolean }>(
       `SELECT c.kartu_id, i.id, i.nama, i.tenggat_pada, i.selesai FROM kerja_ceklis c JOIN kerja_ceklis_item i ON i.ceklis_id = c.id
        JOIN kerja_ceklis_item_orang o ON o.item_id = i.id
        WHERE o.person_id = $1 AND c.kartu_id = ANY($2::uuid[]) AND NOT c.dihapus AND NOT i.dihapus ORDER BY i.urutan`,
       [viewer.personId, ids],
     )).rows;
-    const mine = new Set((await this.pool.query<{ kartu_id: string }>("SELECT kartu_id FROM kerja_kartu_orang WHERE person_id = $1 AND kartu_id = ANY($2::uuid[])", [viewer.personId, ids])).rows.map((r) => r.kartu_id));
-    const now = Date.now();
-    const shaped = cards.map((card) => {
-      const myItems = items.filter((item) => item.kartu_id === card.id).map((item) => ({ id: item.id, nama: item.nama, tenggatPada: item.tenggat_pada?.toISOString() ?? null, selesai: item.selesai }));
-      const nearestItem = myItems.filter((item) => !item.selesai && item.tenggatPada).map((item) => Date.parse(item.tenggatPada!)).sort((a, b) => a - b)[0];
-      const deadline = mine.has(card.id) && card.tenggatPada ? Date.parse(card.tenggatPada) : nearestItem ?? (card.tenggatPada ? Date.parse(card.tenggatPada) : null);
-      return {
+    const shaped = page.items.flatMap((row) => {
+      const card = byId.get(row.id);
+      if (!card) return [];
+      return [{
         ...withPeople(card, view),
-        ditugaskanKeSaya: mine.has(card.id),
-        butirSaya: myItems,
-        tenggatEfektif: deadline === null || deadline === undefined ? null : new Date(deadline).toISOString(),
-        lewatTenggat: card.selesaiJenis === null && deadline !== null && deadline !== undefined && deadline < now,
-      };
-    });
-    shaped.sort((a, b) => {
-      if (a.lewatTenggat !== b.lewatTenggat) return a.lewatTenggat ? -1 : 1;
-      if (a.tenggatEfektif === null || b.tenggatEfektif === null) return a.tenggatEfektif === null ? (b.tenggatEfektif === null ? 0 : 1) : -1;
-      return Date.parse(a.tenggatEfektif) - Date.parse(b.tenggatEfektif);
+        ditugaskanKeSaya: row.saya,
+        butirSaya: items.filter((item) => item.kartu_id === card.id).map((item) => ({ id: item.id, nama: item.nama, tenggatPada: item.tenggat_pada?.toISOString() ?? null, selesai: item.selesai })),
+        tenggatEfektif: row.tenggat_efektif?.toISOString() ?? null,
+        lewatTenggat: row.lewat,
+      }];
     });
     const rooms = await this.pool.query<{ id: string; nama: string }>(
       "SELECT r.id, r.nama FROM kerja_ruang r JOIN kerja_ruang_anggota a ON a.ruang_id = r.id WHERE a.person_id = $1 ORDER BY r.nama",
       [viewer.personId],
     );
-    return { items: shaped, ruang: rooms.rows };
+    // Totals over every matching task, not just this page, for the summary tiles. Absent on a page past the end.
+    const first = ranked[0];
+    const ringkasan = first
+      ? { lewatTenggat: Number(first.total_lewat), tujuhHari: Number(first.total_pekan), tanpaTenggat: Number(first.total_tanpa) }
+      : (query.offset === 0 ? { lewatTenggat: 0, tujuhHari: 0, tanpaTenggat: 0 } : null);
+    return { items: shaped, ruang: rooms.rows, page: page.page, ringkasan };
   }
 
   // ---- cards ----

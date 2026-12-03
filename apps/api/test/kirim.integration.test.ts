@@ -852,6 +852,37 @@ describe("Admin R2: Jangan hubungi, Aktivitas, Impor riwayat (KIRIM-IMPL-002 §1
     expect((await admin("GET", `/optouts?nomor=${encodeURIComponent(PHONE)}`)).json().optouts).toHaveLength(0);
   });
 
+  // Audit 2026-12-03: both lists answered without has_more, so the web guessed "maybe more" from a full page.
+  it("says whether another page of opt-outs and activity exists (has_more), exactly at 50 and 51 rows", async () => {
+    await adminAs("admin-session");
+    const add = async (index: number) => {
+      const response = await admin("POST", "/optouts", { payload: { nomor: `08120001${String(index).padStart(4, "0")}`, cakupan: "semua", alasan: "Uji halaman" } });
+      expect(response.statusCode).toBe(201);
+    };
+    for (let index = 0; index < 50; index += 1) await add(index);
+    const exactlyFull = (await admin("GET", "/optouts")).json();
+    expect(exactlyFull.optouts).toHaveLength(50);
+    expect(exactlyFull.has_more).toBe(false);
+
+    await add(50);
+    const first = (await admin("GET", "/optouts?page=1")).json();
+    const second = (await admin("GET", "/optouts?page=2")).json();
+    expect(first).toMatchObject({ page: 1, has_more: true });
+    expect(first.optouts).toHaveLength(50);
+    expect(second).toMatchObject({ page: 2, has_more: false });
+    expect(second.optouts).toHaveLength(1);
+    const ids = [...first.optouts, ...second.optouts].map((row: { id: string }) => row.id);
+    expect(new Set(ids).size).toBe(51);
+
+    // Every admin opt-out wrote one optout.tambah audit row.
+    const activityFirst = (await admin("GET", "/activity?aksi=optout.tambah")).json();
+    const activitySecond = (await admin("GET", "/activity?aksi=optout.tambah&page=2")).json();
+    expect(activityFirst).toMatchObject({ page: 1, has_more: true });
+    expect(activityFirst.aktivitas).toHaveLength(50);
+    expect(activitySecond).toMatchObject({ page: 2, has_more: false });
+    expect(activitySecond.aktivitas).toHaveLength(1);
+  });
+
   it("shows activity and a daily summary without bodies or full numbers", async () => {
     await adminAs("admin-session");
     await allDay();

@@ -1,6 +1,7 @@
 <#import "template.ftl" as layout>
 <#import "field.ftl" as field>
 <#import "buttons.ftl" as buttons>
+<#import "karir-fields.ftl" as karir>
 <@layout.registrationLayout displayMessage=!messagesPerField.existsError('code','wa'); section>
 <!-- template: sq-karir login-otp-code.ftl -->
     <#if section = "header">
@@ -17,7 +18,7 @@
             <p class="sq-karir-help">${msg("karirCodeEnter")}</p>
         </#if>
         <form id="kc-otp-code-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate">
-            <@field.input name="code" label=msg("karirCodeLabel") autocomplete="one-time-code" autofocus=true />
+            <@karir.code />
             <@buttons.actionGroup>
                 <@buttons.button id="kc-verify-code" label="doVerify"/>
             </@buttons.actionGroup>
@@ -37,12 +38,13 @@
         </form>
         <#if karirOtpCanChangeNumber?? && karirOtpCanChangeNumber>
         <form id="kc-otp-change-number-form" class="${properties.kcFormClass!} sq-karir-secondary-actions" action="${url.loginAction}" method="post" novalidate="novalidate">
-            <@field.group name="wa" label=msg("karirChangeWaLabel") error=messagesPerField.get('wa')>
+            <@field.group name="wa" label=msg("karirChangeWaLabel") error="">
                 <span class="${properties.kcInputClass} <#if messagesPerField.existsError('wa')>${properties.kcError}</#if>">
                     <input id="wa" name="wa" value="" type="tel" inputmode="tel" autocomplete="tel"
-                           aria-describedby="wa-help" aria-invalid="<#if messagesPerField.existsError('wa')>true</#if>"/>
+                           <@karir.describedBy name="wa" help=true/>/>
                 </span>
                 <p id="wa-help" class="sq-karir-help">${msg("karirChangeWaHelp")}</p>
+                <@karir.fieldError name="wa"/>
             </@field.group>
             <@buttons.actionGroup>
                 <button id="kc-change-number" name="changeNumber" type="submit" class="${properties.kcButtonSecondaryClass} ${properties.kcButtonBlockClass}">${msg("karirDoChangeNumber")}</button>

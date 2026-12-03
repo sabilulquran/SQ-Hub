@@ -1,4 +1,4 @@
-import { CheckSquare, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
+import { Archive, CheckSquare, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type JenisSelesai, type KartuRingkas, type Papan } from "@/kerja/api";
@@ -6,7 +6,7 @@ import { JENIS_SELESAI, relatifTenggat } from "@/kerja/format";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
 import { navigate } from "@/kerja/routes";
 import { CardCounters } from "@/kerja/TugasPage";
-import { AvatarStack, DueText, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
+import { AvatarStack, DueText, ErrorNote, LabelChip, Link, ModalFrame, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
 
 interface DragState {
   kartuId: string;
@@ -210,6 +210,8 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
           <div className="flex flex-wrap gap-2">
             <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
             <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
+            {/* KERJA-IMPL-001 §8 lists Arsip ruang beside Pencarian and Berkas ruang; without this link it was reachable by typing the URL only. */}
+            <Link href={`/ruang/${data.ruang.id}/arsip`} className={secondaryButton}><Archive className="h-4 w-4" aria-hidden="true" />Arsip</Link>
             {data.ruang.peranSaya === "pj" ? <Link href={`/ruang/${data.ruang.id}/pengaturan`} className={secondaryButton}><Settings2 className="h-4 w-4" aria-hidden="true" />Pengaturan</Link> : null}
           </div>
         </div>
@@ -321,20 +323,19 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
       <CardDialog papan={data} onChanged={() => void reload()} />
 
       {askKind ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-modal="true" aria-label="Pilih jenis selesai">
-          <div className="w-full max-w-sm rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] sm:rounded-2xl">
-            <h2 className="font-display text-lg font-bold text-brand-heading">Kartu ini selesai sebagai apa?</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Kolom tujuan menandai kartu selesai. Jenisnya dipakai untuk laporan.</p>
-            <div className="mt-4 grid gap-2">
-              {(Object.keys(JENIS_SELESAI) as JenisSelesai[]).map((jenis) => (
-                <button key={jenis} type="button" className={jenis === "tuntas" ? primaryButton : secondaryButton} onClick={() => { const pending = askKind; setAskKind(null); void move(pending.kartuId, pending.kolomId, pending.indeks, jenis); }}>
-                  {JENIS_SELESAI[jenis]}
-                </button>
-              ))}
-              <button type="button" className="min-h-10 text-sm font-bold text-muted-foreground hover:underline" onClick={() => setAskKind(null)}>Jangan pindahkan</button>
-            </div>
+        // A short confirmation, allowed in place (sq-core-app-shell.md); Escape and the backdrop mean "Jangan pindahkan".
+        <ModalFrame label="Pilih jenis selesai" onClose={() => setAskKind(null)} className="w-full max-w-sm rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] outline-none sm:rounded-2xl">
+          <h2 className="font-display text-lg font-bold text-brand-heading">Kartu ini selesai sebagai apa?</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Kolom tujuan menandai kartu selesai. Jenisnya dipakai untuk laporan.</p>
+          <div className="mt-4 grid gap-2">
+            {(Object.keys(JENIS_SELESAI) as JenisSelesai[]).map((jenis) => (
+              <button key={jenis} type="button" className={jenis === "tuntas" ? primaryButton : secondaryButton} onClick={() => { const pending = askKind; setAskKind(null); void move(pending.kartuId, pending.kolomId, pending.indeks, jenis); }}>
+                {JENIS_SELESAI[jenis]}
+              </button>
+            ))}
+            <button type="button" className="min-h-10 text-sm font-bold text-muted-foreground hover:underline" onClick={() => setAskKind(null)}>Jangan pindahkan</button>
           </div>
-        </div>
+        </ModalFrame>
       ) : null}
     </div>
   );

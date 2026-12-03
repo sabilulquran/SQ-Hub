@@ -1,5 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 
+import { DetailDialog } from "@/components/DetailDialog";
+import { useDialogParam } from "@/components/useDialogParam";
 import { requestIdFor, type DecisionDirection } from "@/organ-portal/decisions";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -62,9 +64,40 @@ function goStepUp(stepUpPath: string | undefined) {
   window.location.assign(stepUpPath ?? "/api/auth/oidc/start?stepUp=1");
 }
 
+/**
+ * The open request lives in `?pengajuan=<applicationKey>.<stepId>` (sq-core-app-shell.md
+ * "Detail views open as a pop-up"), so the browser's Back closes it and a link reopens it.
+ * Application keys are `[a-z0-9-]`, so the first "." separates the two parts.
+ */
+export const DECISION_PARAM = "pengajuan";
+
+export function decisionParam(card: Pick<DecisionCard, "applicationKey">, item: Pick<DecisionItem, "stepId">): string {
+  return `${card.applicationKey}.${item.stepId}`;
+}
+
+export function findDecision(cards: DecisionCard[], value: string | null): { card: DecisionCard; item: DecisionItem } | null {
+  if (!value) return null;
+  const dot = value.indexOf(".");
+  if (dot <= 0) return null;
+  const applicationKey = value.slice(0, dot);
+  const stepId = value.slice(dot + 1);
+  const card = cards.find((candidate) => candidate.applicationKey === applicationKey);
+  const item = card?.items.find((candidate) => candidate.stepId === stepId);
+  return card && item ? { card, item } : null;
+}
+
 export function DecisionsInbox() {
   const [state, setState] = useState<InboxState>({ status: "loading" });
-  const [open, setOpen] = useState<{ card: DecisionCard; item: DecisionItem } | null>(null);
+  const [param, openParam, closeParam] = useDialogParam(DECISION_PARAM);
+  const open = state.status === "ready" ? findDecision(state.cards, param) : null;
+
+  // A request that was decided meanwhile, or a link to one that is not this member's, opens nothing.
+  const dropped = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status !== "ready" || param === null || open || dropped.current === param) return;
+    dropped.current = param;
+    closeParam();
+  }, [state.status, param, open, closeParam]);
 
   const load = useCallback(async () => {
     setState({ status: "loading" });
@@ -141,7 +174,7 @@ export function DecisionsInbox() {
                 <li key={`${card.applicationKey}-${item.stepId}`}>
                   <button
                     type="button"
-                    onClick={() => setOpen({ card, item })}
+                    onClick={() => openParam(decisionParam(card, item))}
                     className="flex min-h-14 w-full items-center justify-between gap-4 px-5 py-3 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <span className="min-w-0">
@@ -161,11 +194,13 @@ export function DecisionsInbox() {
 
       {open ? (
         <DecisionDialog
+          key={param ?? ""}
           card={open.card}
           item={open.item}
-          onClose={() => setOpen(null)}
+          onClose={closeParam}
           onDecided={() => {
-            setOpen(null);
+            dropped.current = param;
+            closeParam();
             void load();
           }}
         />
@@ -249,19 +284,11 @@ function DecisionDialog({
     }
   }, [card.applicationKey, item.stepId, note, onDecided]);
 
+  // The shared pop-up brings Escape, focus in and back to the row, the focus trap and the
+  // scroll lock that the hand-made overlay lacked; the URL parameter makes Back close it.
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" role="presentation" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${kindLabel(item.kind)} ${item.requester.name}`}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-border bg-surface-raised p-5 shadow-xl sm:rounded-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 className="text-lg font-semibold text-brand-heading">{kindLabel(item.kind)}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{card.name}</p>
-
-        <dl className="mt-4 space-y-3 text-sm">
+    <DetailDialog title={`${kindLabel(item.kind)} · ${item.requester.name}`} description={card.name} onClose={onClose}>
+        <dl className="space-y-3 text-sm">
           <div>
             <dt className="text-muted-foreground">Pemohon</dt>
             <dd className="font-medium text-brand-heading">
@@ -334,7 +361,6 @@ function DecisionDialog({
             {sending?.decision === "approve" ? "Mengirim…" : "Setujui"}
           </button>
         </div>
-      </div>
-    </div>
+    </DetailDialog>
   );
 }

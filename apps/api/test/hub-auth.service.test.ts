@@ -276,6 +276,27 @@ describe("HubAuthService", () => {
     ).rejects.toMatchObject({ code: "OIDC_TRANSACTION_EXPIRED" });
   });
 
+  it("keeps the re-checked return path on an expired transaction, never an unchecked one", async () => {
+    const { auth, store, provider } = service();
+    const begin = await auth.beginLogin(undefined, "/admin/access?orang=19870001");
+    const token = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+    store.transaction!.expiresAt = new Date(Date.now() - 1_000);
+
+    await expect(
+      auth.completeLogin(new URL("https://hub-staging.sabilulquran.or.id/auth/callback?code=x&state=state-001"), token, context),
+    ).rejects.toMatchObject({ code: "OIDC_TRANSACTION_EXPIRED", returnPath: "/admin/access?orang=19870001" });
+    expect(provider.completedWith).toBeNull();
+
+    // A tampered stored value is checked again and only "/" comes back.
+    const tampered = await auth.beginLogin(undefined, "/");
+    const tamperedToken = cookieValue(tampered.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+    store.transaction!.transaction.returnPath = "/\t/evil.example";
+    store.transaction!.expiresAt = new Date(Date.now() - 1_000);
+    await expect(
+      auth.completeLogin(new URL("https://hub-staging.sabilulquran.or.id/auth/callback"), tamperedToken, context),
+    ).rejects.toMatchObject({ code: "OIDC_TRANSACTION_EXPIRED", returnPath: "/" });
+  });
+
   it("binds an account action to the current principal and replaces the old Hub session", async () => {
     const { auth, store } = service();
     const initial = await auth.beginLogin(undefined, "/account");
@@ -618,5 +639,56 @@ describe("ADR-0012 D4 step-up is verified, not trusted", () => {
       context,
     );
     expect(store.session?.record.steppedUpAt).toBeNull();
+  });
+});
+
+/** Deep link after sign-in: a checked Hub path survives the round trip, anything else becomes `/`. */
+describe("HubAuthService return path", () => {
+  async function roundTrip(auth: ReturnType<typeof service>["auth"], returnPath: string) {
+    const begin = await auth.beginLogin(undefined, returnPath);
+    return auth.completeLogin(
+      new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
+      cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
+      context,
+    );
+  }
+
+  it("brings a person back to the admin page and pop-up they opened", async () => {
+    const { auth, store } = service(true);
+    const begin = await auth.beginLogin(undefined, "/admin/access?orang=19870001");
+    expect(store.transaction?.transaction.returnPath).toBe("/admin/access?orang=19870001");
+    const completed = await auth.completeLogin(
+      new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
+      cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
+      context,
+    );
+    expect(completed.returnPath).toBe("/admin/access?orang=19870001");
+  });
+
+  it.each(["//evil.example/x", "https://evil.example/", "/\\evil.example", "/help", "/admin/../../x"])(
+    "stores and returns / for the unsafe or unknown path %s",
+    async (unsafe) => {
+      const { auth, store } = service();
+      await auth.beginLogin(undefined, unsafe);
+      expect(store.transaction?.transaction.returnPath).toBe("/");
+    },
+  );
+
+  it("re-checks a stored path on the way out and falls back to /", async () => {
+    const { auth, store } = service();
+    const begin = await auth.beginLogin(undefined, "/apps");
+    // A row that somehow holds an unchecked value (older code, manual edit) is never redirected to.
+    store.transaction!.transaction.returnPath = "//evil.example";
+    const completed = await auth.completeLogin(
+      new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
+      cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
+      context,
+    );
+    expect(completed.returnPath).toBe("/");
+  });
+
+  it("still sends an organ member who signed in from / to Ringkasan Yayasan, but keeps an explicit deep link", async () => {
+    expect((await roundTrip(service(false, "pengurus").auth, "/")).returnPath).toBe("/yayasan");
+    expect((await roundTrip(service(false, "pengurus").auth, "/apps")).returnPath).toBe("/apps");
   });
 });

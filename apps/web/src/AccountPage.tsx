@@ -1090,6 +1090,51 @@ function IdentityApplicationCard({
   );
 }
 
+/**
+ * "Putuskan" asks first, like ending a session or revoking consent on this page: the button turns
+ * into "Putuskan akun ini? Batal / Ya, putuskan" (UX-FLOW-001 in-place confirmation).
+ */
+function UnlinkAction({
+  providerAlias,
+  onMutate,
+}: {
+  providerAlias: string;
+  onMutate: AccountContentProps["onMutate"];
+}) {
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) {
+    return (
+      <button type="button" onClick={() => setConfirming(true)} className={dangerButtonClass}>
+        <Unlink className="h-4 w-4" aria-hidden="true" />
+        Putuskan
+      </button>
+    );
+  }
+  return (
+    <div className="flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-danger-line bg-danger-soft px-3 py-2">
+      <span className="text-[11px] font-semibold text-danger-ink">
+        Putuskan akun ini? Anda tidak dapat lagi masuk ke Akun SQ dengan akun tersebut.
+      </span>
+      <button type="button" onClick={() => setConfirming(false)} className={secondaryButtonClass}>
+        Batal
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setConfirming(false);
+          void onMutate("Memutus akun terhubung", {
+            url: `/api/account/linked-accounts/${encodeURIComponent(providerAlias)}`,
+            method: "DELETE",
+          });
+        }}
+        className={dangerButtonClass}
+      >
+        Ya, putuskan
+      </button>
+    </div>
+  );
+}
+
 function LinkedAccountsSection({
   account,
   onMutate,
@@ -1109,21 +1154,7 @@ function LinkedAccountsSection({
             <LinkedRow
               key={linked.providerAlias}
               account={linked}
-              action={
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onMutate("Memutus akun terhubung", {
-                      url: `/api/account/linked-accounts/${encodeURIComponent(linked.providerAlias)}`,
-                      method: "DELETE",
-                    })
-                  }
-                  className={dangerButtonClass}
-                >
-                  <Unlink className="h-4 w-4" aria-hidden="true" />
-                  Putuskan
-                </button>
-              }
+              action={<UnlinkAction providerAlias={linked.providerAlias} onMutate={onMutate} />}
             />
           ))}
         </div>

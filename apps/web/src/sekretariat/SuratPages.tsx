@@ -4,6 +4,7 @@ import {
   berkasUrl, errorMessage, formatTanggal, formatUkuran, sekretariatFetch, sekretariatUpload,
   type Jenis, type SuratKeluar,
 } from "@/sekretariat/api";
+import { useListQuery } from "@/components/useListQuery";
 import { Pager, type PenerbitRingkas } from "@/sekretariat/KotakPages";
 import { navigate } from "@/sekretariat/routes";
 import { ErrorNote, Field, Link, PageHeader, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard, StatusBadge, useLoad } from "@/sekretariat/ui";
@@ -14,9 +15,13 @@ function suratTone(status: SuratKeluar["status"]): "biasa" | "baik" | "bahaya" {
 
 const STATUS_SURAT: Record<SuratKeluar["status"], string> = { draf: "Draf", terbit: "Terbit", dibatalkan: "Dibatalkan" };
 
+/** The register's page in the URL (`?halaman=2`), so reload and Back from a letter keep it. */
+export const REGISTER_DEFAULTS = { halaman: 1 };
+
 /** One issuer's outgoing letters: the register, a new draft, and a retroactive entry (§6). */
 export function PenerbitSuratPage({ penerbitId }: { penerbitId: string }) {
-  const [page, setPage] = useState(1);
+  const [{ halaman: page }, setDaftar] = useListQuery(REGISTER_DEFAULTS);
+  const setPage = (halaman: number) => setDaftar({ halaman });
   const { state } = useLoad(
     async () => {
       const [surat, jenis, penerbit] = await Promise.all([
@@ -32,14 +37,15 @@ export function PenerbitSuratPage({ penerbitId }: { penerbitId: string }) {
   if (state.status === "loading") return <StateCard kind="loading" title="Memuat surat keluar" />;
   if (state.status === "error") {
     return state.code === "tidak_ditemukan"
-      ? <StateCard kind="forbidden" title="Penerbit ini bukan milik Anda" body="Register surat hanya terbuka bagi petugas penerbitnya." action={<Link className={secondaryButton} href="/">Ke Ringkasan</Link>} />
+      ? <StateCard kind="forbidden" title="Penerbit ini bukan milik Anda" body="Register surat hanya terbuka bagi petugas penerbitnya." action={<Link className={secondaryButton} href="/surat-keluar">Ke Surat keluar</Link>} />
       : <StateCard kind="error" title="Surat keluar belum dapat dimuat" body={state.message} />;
   }
   const data = state.data;
+  // SEK-IMPL-003 T-3 removed Ringkasan ("/" opens the first inbox); the register's parent is the Surat keluar list.
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={<Link href="/" className="hover:underline">Ringkasan</Link>}
+        eyebrow={<Link href="/surat-keluar" className="hover:underline">Surat keluar</Link>}
         title={`Surat keluar ${data.penerbit?.kode ?? ""}`}
         actions={
           <>

@@ -5,16 +5,20 @@ import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { readListQuery } from "@/components/useListQuery";
 import { kirimAntreanFixture, kirimGerbangDetailFixture, kirimNomorFixture } from "@/dev/kirimFixture";
-import { AktivitasView, type AktivitasState } from "@/kirim/AktivitasPage";
-import { AntreanView, type AntreanFilter } from "@/kirim/AntreanPage";
+import { ACTIVITY_DEFAULTS, ACTIVITY_QUERY, AktivitasView, type AktivitasState } from "@/kirim/AktivitasPage";
+import { ANTREAN_DEFAULTS, ANTREAN_QUERY, AntreanView, type AntreanFilter } from "@/kirim/AntreanPage";
 import { ImporView, type ImporState } from "@/kirim/ImporPage";
-import { JanganHubungiView, type JanganHubungiState, type OptoutFilter } from "@/kirim/JanganHubungiPage";
+import { JanganHubungiView, OPTOUT_DEFAULTS, OPTOUT_QUERY, type JanganHubungiState, type OptoutFilter } from "@/kirim/JanganHubungiPage";
 import { KirimAppView } from "@/kirim/KirimApp";
-import { KirimShell } from "@/kirim/KirimShell";
-import type { KirimDevice } from "@/kirim/api";
+import { KirimShell, ReasonDialog } from "@/kirim/KirimShell";
+import { KIRIM_PAGE_SIZE, kirimHasMore, kirimPageClamp, kirimRangeText, type KirimDevice } from "@/kirim/api";
 import { KunciDialogView, NomorLuarCard } from "@/kirim/NomorLuarCard";
-import { DeactivateDialog, DeactivateWarning, EditDeviceDialog, gabungText, GantiHint, hapusNomorText, ModuleCard, NomorView, PairingContent, TambahDialog } from "@/kirim/NomorPage";
+import {
+  DeactivateDialog, DeactivateWarning, dialogFromParam, dialogParam, EditDeviceDialog, gabungText, GantiHint, hapusNomorText, ModuleCard, NomorView, PairingContent, TambahDialog,
+  type Dialog,
+} from "@/kirim/NomorPage";
 import { isKirimHost, resolveKirimRoute } from "@/kirim/routes";
 
 const noop = () => undefined;
@@ -379,6 +383,33 @@ describe("KIRIM-IMPL-002 §12 screens", () => {
     expect(renderToStaticMarkup(<AktivitasView state={{ ...state, page: { page: 1, aktivitas: [] } }} filter={{ aksi: "", device: "", page: 1 }} onFilter={noop} onReload={noop} />)).toContain("Belum ada aktivitas");
   });
 
+  // Audit 2026-12-03: Jangan hubungi and Aktivitas now get has_more from the server (like Antrean)
+  // instead of guessing from a full page; every Kirim list names its range.
+  it("pages Kirim lists by the server's has_more and names the range", () => {
+    expect(KIRIM_PAGE_SIZE).toBe(50);
+    expect(kirimHasMore({ has_more: false }, 50)).toBe(false);
+    expect(kirimHasMore({ has_more: true }, 50)).toBe(true);
+    // An older server without has_more: the old full-page guess.
+    expect(kirimHasMore({}, 50)).toBe(true);
+    expect(kirimHasMore({}, 12)).toBe(false);
+    expect(kirimRangeText(1, 50)).toBe("Baris 1–50");
+    expect(kirimRangeText(3, 4)).toBe("Baris 101–104");
+    expect(kirimRangeText(2, 0)).toBeNull();
+    expect(kirimPageClamp(5, 0)).toBe(1);
+    expect(kirimPageClamp(1, 0)).toBeNull();
+    expect(kirimPageClamp(2, 3)).toBeNull();
+
+    const optout = { id: "a", nomor_tersamar: "+62 812-••••-7890", cakupan: "semua" as const, nomor: null, modul: null, alasan: "x", sumber: "admin" as const, dibuat: "2026-10-19T02:00:00Z", bisa_dihapus: true };
+    const fullPage = Array.from({ length: 50 }, (_, index) => ({ ...optout, id: `o${index}` }));
+    const view = (hasMore: boolean) => renderToStaticMarkup(
+      <JanganHubungiView state={{ status: "ready", devices: [], page: { page: 2, has_more: hasMore, optouts: fullPage } }} filter={{ cakupan: "", sumber: "", page: 2 }} busy={false} error={null} onFilter={noop} onAdd={async () => true} onRemove={noop} onReload={noop} />,
+    );
+    // Exactly 50 rows and nothing after them: Berikutnya is off (the old guess left it on).
+    expect(view(false)).toMatch(/disabled=""[^>]*>Berikutnya/);
+    expect(view(true)).not.toMatch(/disabled=""[^>]*>Berikutnya/);
+    expect(view(false)).toContain("Baris 51–100");
+  });
+
   it("explains when the engine cannot import history yet and offers the export file path", () => {
     const state: ImporState = {
       status: "ready",
@@ -631,6 +662,83 @@ describe("Kartu per nomor aplikasi luar (keputusan owner 2026-11-17)", () => {
     expect(html).toContain("Buat kunci");
     expect(html).toContain("belum ada");
     expect(html).not.toContain("Putar ulang");
+  });
+});
+
+describe("Kirim SQ pop-ups and lists keep to the URL (audit rute 2026-12-02)", () => {
+  if (kirimNomorFixture.status !== "ready") throw new Error("fixture must be ready");
+  const list = kirimNomorFixture.list;
+  const spmb = list.devices.find((item) => item.kode === "spmb")!;
+  const keuangan = list.modules.find((item) => item.application_key === "keuangan")!;
+
+  it("names every page dialog in ?tindakan= and rebuilds it from the loaded list, so Back closes it and a reload reopens it", () => {
+    const dialogs: Dialog[] = [
+      { kind: "deactivate", device: spmb },
+      { kind: "disconnect", device: spmb },
+      { kind: "pause", device: spmb },
+      { kind: "resume", device: spmb },
+      { kind: "edit", device: spmb },
+      { kind: "pair", device: spmb },
+      { kind: "sambung-ulang", device: spmb },
+      { kind: "tambah", card: keuangan },
+    ];
+    for (const dialog of dialogs) {
+      const value = dialogParam(dialog);
+      expect(value).toMatch(/^[a-z-]+\.[a-z0-9-]+$/);
+      expect(dialogFromParam(value, list)).toMatchObject({ kind: dialog.kind });
+    }
+    expect(dialogParam({ kind: "deactivate", device: spmb })).toBe("nonaktifkan.spmb");
+    // Ganti nomor carries the owning module, rebuilt from the card that owns the number.
+    const ganti = dialogFromParam("ganti-nomor.spmb", list);
+    expect(ganti).toMatchObject({ kind: "ganti-nomor", modul: list.modules.find((card) => card.peran === "pemilik" && card.nomor?.kode === "spmb")!.nama });
+    // Pakai nomor yang ada names both numbers.
+    expect(dialogFromParam(dialogParam({ kind: "gabung", device: spmb, ke: { kode: "hcis", label: "x" } }), list)).toMatchObject({ kind: "gabung", ke: { kode: "hcis" } });
+    // Outside numbers: Hapus and Kunci API resolve to the outside card's number.
+    const luar = list.gerbang!.nomor[0]!;
+    expect(dialogFromParam(`hapus.${luar.kode}`, list)).toMatchObject({ kind: "hapus-nomor", device: { kode: luar.kode } });
+    expect(dialogFromParam(`kunci.${luar.kode}`, list)).toEqual({ kind: "kunci", kode: luar.kode });
+    // Unknown actions and numbers that are gone open nothing.
+    for (const value of [null, "", "rahasia.spmb", "nonaktifkan.tidak-ada", "tambah.tidak-ada", "kunci.spmb", "nonaktifkan"]) {
+      expect(dialogFromParam(value, list)).toBeNull();
+    }
+  });
+
+  it("never puts a QR, pairing code or phone number into ?tindakan=", () => {
+    const values = (["pair", "sambung-ulang"] as const).map((kind) => dialogParam({ kind, device: spmb }));
+    values.push(dialogParam({ kind: "ganti-nomor", device: spmb, modul: "SPMB SQ" }));
+    for (const value of values) {
+      expect(value).not.toMatch(/qr|data:|\d{6,}/i);
+      expect(value.split(".")).toHaveLength(2);
+    }
+  });
+
+  it("gives Kirim's own dialogs a focusable labelled panel over a closable backdrop", () => {
+    const html = renderToStaticMarkup(<ReasonDialog title="Putuskan SPMB?" body="x" confirmLabel="Putuskan" busy={false} error={null} onConfirm={noop} onClose={noop} />);
+    expect(html).toMatch(/^<div[^>]*role="presentation"/);
+    expect(html).toMatch(/role="dialog" aria-modal="true" aria-label="Putuskan SPMB\?" tabindex="-1"/);
+    const tambah = renderToStaticMarkup(<TambahDialog card={keuangan} numbers={[]} editing={false} busy={false} error={null} onClose={noop} onNewNumber={noop} onUseNumber={noop} />);
+    expect(tambah).toMatch(/role="dialog" aria-modal="true" aria-label="Tambah WhatsApp untuk Keuangan" tabindex="-1"/);
+  });
+
+  it("reads Antrean, Jangan hubungi and Aktivitas page and filters from the URL, ignoring values the screen does not offer", () => {
+    expect(readListQuery("?nomor=spmb&status=gagal&halaman=3", ANTREAN_DEFAULTS, ANTREAN_QUERY)).toEqual({ device: "spmb", status: "gagal", page: 3 });
+    expect(readListQuery("?status=hilang&halaman=0", ANTREAN_DEFAULTS, ANTREAN_QUERY)).toEqual(ANTREAN_DEFAULTS);
+    expect(readListQuery("?cakupan=device&sumber=admin&halaman=2", OPTOUT_DEFAULTS, OPTOUT_QUERY)).toEqual({ cakupan: "device", sumber: "admin", page: 2 });
+    expect(readListQuery("?aksi=media.unduh&nomor=spmb", ACTIVITY_DEFAULTS, ACTIVITY_QUERY)).toEqual({ aksi: "media.unduh", device: "spmb", page: 1 });
+    expect(readListQuery("?aksi=hapus.semua", ACTIVITY_DEFAULTS, ACTIVITY_QUERY).aksi).toBe("");
+  });
+
+  it("gives whole-page states their h1 and names the way back from Impor riwayat after the Aplikasi section", () => {
+    expect(renderToStaticMarkup(<KirimAppView state={ready} route="not-found" />)).toMatch(/<h1[^>]*>Halaman tidak ditemukan<\/h1>/);
+    expect(renderToStaticMarkup(<KirimAppView state={{ status: "loading" }} route="nomor" />)).toMatch(/<h1[^>]*>Memeriksa akses Kirim SQ<\/h1>/);
+    const error = renderToStaticMarkup(<KirimAppView state={{ status: "error", message: "Akun SQ belum dapat dihubungi. Coba lagi beberapa saat." }} route="nomor" onRetry={noop} />);
+    expect(error).toMatch(/<h1[^>]*>Kirim SQ belum dapat dibuka<\/h1>/);
+    expect(error).toContain("Coba lagi");
+    // A card inside a page keeps h2 under the page's own h1.
+    expect(renderToStaticMarkup(<NomorView state={{ status: "loading" }} onOpen={noop} onRetry={noop} />)).not.toContain("<h1 class=\"mt-3");
+    const impor = renderToStaticMarkup(<KirimAppView state={ready} route="impor" preview={{ impor: { status: "missing" } }} />);
+    expect(impor).toContain("← Aplikasi");
+    expect(impor).not.toContain("← Nomor");
   });
 });
 

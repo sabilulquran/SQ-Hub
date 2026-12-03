@@ -428,6 +428,10 @@ Rute yang dibangun:
 /api/admin/kerja/{ruang[/:id[/pj]],unit,orang}
 ```
 
+Paging (amandemen 2026-12-03, audit rute): `GET /ruang/:id/cari` dan `GET /ruang/:id/arsip` menerima `limit` (cari 1–100, arsip 1–200; default = batas lama 100/200) dan `offset` (0–100.000, default 0), diurutkan `diperbarui_pada DESC, id DESC`, dan menjawab `{ items, page: { offset, limit, hasMore } }`. Pemanggil yang tidak mengirim keduanya mendapat baris pertama yang sama seperti sebelumnya. Layar Cari dan Arsip menampilkan 50 kartu per halaman dengan `?halaman=` di URL.
+
+`GET /tugas-saya` (amandemen yang sama) menerima `limit` (1–300, default = batas lama 300) dan `offset` (0–100.000, default 0) di samping `status`, `ruang`, `label`; parameter lain atau nilai di luar rentang dijawab 400. Urutan lewat-tenggat-dulu kini dihitung di SQL **sebelum** potongan: `lewat DESC, tenggat_efektif ASC NULLS LAST, tenggat_pada ASC NULLS LAST, dibuat_pada, id`, dengan tenggat efektif = tenggat kartu bila kartunya ditugaskan kepada saya dan bertenggat, selain itu tenggat butir saya yang terdekat dan belum selesai, selain itu tenggat kartu. Sebelumnya `LIMIT 300` memotong menurut tenggat kartu saja lalu mengurutkan di JS, sehingga tugas lewat tenggat dari butir ceklis bisa hilang. Jawaban: `{ items, ruang, page: { offset, limit, hasMore }, ringkasan: { lewatTenggat, tujuhHari, tanpaTenggat } }`; `ringkasan` menghitung semua tugas yang cocok (bukan hanya halaman ini) dan `null` pada halaman kosong di belakang akhir. Pemanggil tanpa `limit`/`offset` mendapat 300 baris pertama dalam urutan yang sudah benar. Layar Tugas saya menampilkan 50 tugas per halaman, `?halaman=`, `?status=` dan `?ruang=` di URL; mengganti saringan kembali ke halaman 1.
+
 ## Riwayat
 
 | Tanggal | Perubahan |

@@ -36,6 +36,28 @@ describe("HUB-IMPL-005 Rev 2 automatic sign-in retry", () => {
     expect(oidcRetryStartPath("/account/", "?authError=oidc_failed")).toBe("/api/auth/oidc/start?returnTo=account");
   });
 
+  it("carries the page asked for from the failed callback into the retry", () => {
+    expect(oidcRetryStartPath("/", "?authError=oidc_failed&returnTo=%2Fadmin%2Faccess%3Forang%3D19870001")).toBe(
+      "/api/auth/oidc/start?returnTo=%2Fadmin%2Faccess%3Forang%3D19870001",
+    );
+    // The account page keeps its own re-sign-in, whatever else is in the query.
+    expect(oidcRetryStartPath("/account", "?authError=oidc_failed&returnTo=%2Fadmin")).toBe("/api/auth/oidc/start?returnTo=account");
+  });
+
+  it.each([
+    "account",
+    "%2F",
+    "%2F%2Fevil.example",
+    "%2F%09%2Fevil.example",
+    "%2F%0D%0A%2Fevil.example",
+    "%2F%5Cevil.example",
+    "https%3A%2F%2Fevil.example",
+    "javascript%3Aalert(1)",
+    `%2Fadmin%3Fq%3D${"x".repeat(600)}`,
+  ])("does not forward an unsafe returnTo %s", (value) => {
+    expect(oidcRetryStartPath("/", `?authError=oidc_failed&returnTo=${value}`)).toBe("/api/auth/oidc/start");
+  });
+
   it("claims the first retry and stores only a timestamp", () => {
     const storage = memoryStorage();
     expect(claimOidcRetry(storage, now)).toBe(true);

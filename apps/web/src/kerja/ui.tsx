@@ -6,7 +6,7 @@ import { CalendarDays } from "lucide-react";
 import { navigate } from "@/kerja/routes";
 
 // Shared SQ Core primitives already used by Kirim SQ; reused here rather than copied.
-export { dangerButton, Field, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard } from "@/kirim/KirimShell";
+export { dangerButton, Field, ModalFrame, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard } from "@/kirim/KirimShell";
 
 /** In-app link: plain `<a>` for middle-click and screen readers, history navigation for clicks. */
 export function Link({ href, className, children, ariaCurrent, onNavigate }: { href: string; className?: string; children: ReactNode; ariaCurrent?: boolean; onNavigate?: () => void }) {
@@ -95,17 +95,28 @@ export function AvatarStack({ people, max = 3 }: { people: Orang[]; max?: number
 
 export type Loaded<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string; code?: string };
 
-/** Loads once per key; `reload` keeps the old data visible while refreshing. */
-export function useLoad<T>(load: () => Promise<T>, key: string, initial?: T): { state: Loaded<T>; reload: () => Promise<void>; setData: (data: T) => void } {
+/**
+ * Loads once per key; `reload` keeps the old data visible while refreshing. `dataKey` is the key the shown
+ * data was loaded for: right after a key change the old data is still in `state` for one render, so a caller
+ * that acts on the data (a page clamp) must check `dataKey === key` first.
+ */
+export function useLoad<T>(load: () => Promise<T>, key: string, initial?: T): { state: Loaded<T>; dataKey: string | null; reload: () => Promise<void>; setData: (data: T) => void } {
   const [state, setState] = useState<Loaded<T>>(initial === undefined ? { status: "loading" } : { status: "ready", data: initial });
+  const [dataKey, setDataKey] = useState<string | null>(initial === undefined ? null : key);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const keyRef = useRef(key);
+  keyRef.current = key;
   const latest = useRef(0);
   const run = useCallback(async () => {
     const request = ++latest.current;
+    const requestKey = keyRef.current;
     try {
       const data = await loadRef.current();
-      if (request === latest.current) setState({ status: "ready", data });
+      if (request === latest.current) {
+        setState({ status: "ready", data });
+        setDataKey(requestKey);
+      }
     } catch (error) {
       if (request !== latest.current) return;
       const code = (error as { code?: string }).code;
@@ -122,7 +133,15 @@ export function useLoad<T>(load: () => Promise<T>, key: string, initial?: T): { 
     setState({ status: "loading" });
     void run();
   }, [key, run]);
-  return { state, reload: run, setData: (data: T) => setState({ status: "ready", data }) };
+  return {
+    state,
+    dataKey,
+    reload: run,
+    setData: (data: T) => {
+      setState({ status: "ready", data });
+      setDataKey(keyRef.current);
+    },
+  };
 }
 
 /** The signed-in person, so screens can mark what is their own (comments, uploads). */

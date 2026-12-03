@@ -127,7 +127,8 @@ export function ImporView({
   return (
     <div className="space-y-4">
       <div>
-        <a href="/nomor" className="text-sm font-bold text-brand-primary-deep">← Nomor</a>
+        {/* The section is called Aplikasi in the navigation and the empty state, not Nomor. */}
+        <a href="/nomor" className="text-sm font-bold text-brand-primary-deep">← Aplikasi</a>
         <h1 className="mt-1 font-display text-2xl font-bold text-brand-heading">Impor riwayat{state.status === "ready" ? ` · ${state.kode}` : ""}</h1>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
           Memindahkan chat lama nomor ini ke Kirim SQ. Pesan hasil impor ditandai &ldquo;impor&rdquo; dan tidak memicu pemberitahuan atau balasan otomatis.

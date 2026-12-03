@@ -18,22 +18,23 @@
         <form id="kc-register-form" class="${properties.kcFormClass!}" action="${url.registrationAction}" method="post" novalidate="novalidate">
             <@karir.nik value=(register.formData.nik!'') />
             <@field.input name="firstName" label=msg("karirFullName") value=(register.formData.firstName!'') autocomplete="name" />
-            <@field.group name="waNumber" label=msg("karirWaNumber") error=messagesPerField.get('waNumber')>
+            <@field.group name="waNumber" label=msg("karirWaNumber") error="">
                 <span class="${properties.kcInputClass} <#if messagesPerField.existsError('waNumber')>${properties.kcError}</#if>">
                     <input id="waNumber" name="waNumber" value="${register.formData.waNumber!''}" type="tel" inputmode="tel"
-                           autocomplete="tel" aria-describedby="waNumber-help"
-                           aria-invalid="<#if messagesPerField.existsError('waNumber')>true</#if>"/>
+                           autocomplete="tel" <@karir.describedBy name="waNumber" help=true/>/>
                 </span>
                 <p id="waNumber-help" class="sq-karir-help">${msg("karirWaNumberHelp")}</p>
+                <@karir.fieldError name="waNumber"/>
             </@field.group>
             <@field.password name="password" label=msg("password") autocomplete="new-password" />
             <@field.password name="password-confirm" label=msg("passwordConfirm") autocomplete="new-password" />
-            <@field.group name="consent" label=msg("karirConsentLabel") error=messagesPerField.get('consent')>
+            <@field.group name="consent" label=msg("karirConsentLabel") error="">
                 <label class="sq-karir-consent" for="consent">
                     <input id="consent" name="consent" type="checkbox" <#if (register.formData.consent!'') == 'on'>checked</#if>
-                           aria-invalid="<#if messagesPerField.existsError('consent')>true</#if>"/>
+                           <@karir.describedBy name="consent"/>/>
                     <span>${msg("karirConsentText")}</span>
                 </label>
+                <@karir.fieldError name="consent"/>
             </@field.group>
             <@karir.turnstile />
             <@buttons.actionGroup>

@@ -51,7 +51,8 @@ export interface HubOidcAuthorizationTransaction {
   state: string;
   codeVerifier: string;
   nonce: string;
-  returnPath?: "/" | "/account";
+  /** Checked by `safeHubReturnPath` before it is stored and again when it is read back. */
+  returnPath?: string;
   replaceSessionTokenHash?: string;
   expectedIssuer?: string;
   expectedSubject?: string;

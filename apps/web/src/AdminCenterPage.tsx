@@ -3,6 +3,8 @@ import { HcisRolesPage } from "@/HcisRolesPage";
 import { OrganMembershipPage } from "@/OrganMembershipPage";
 import { PlatformAdministratorsPage } from "@/PlatformAdministratorsPage";
 import { StaffLifecyclePage } from "@/StaffLifecyclePage";
+import { NotFoundPage } from "@/NotFoundPage";
+import { adminPath } from "@/routes";
 import type { AdminApplication, OrganMembershipOverview, WorkspaceSnapshot } from "@/types";
 
 interface AdminCenterPageProps {
@@ -14,31 +16,23 @@ interface AdminCenterPageProps {
 }
 
 export function AdminCenterPage(props: AdminCenterPageProps) {
-  if (window.location.pathname === "/admin/lifecycle") {
-    return (
-      <StaffLifecyclePage
-        workspace={props.workspace}
-        {...(props.onLogout ? { onLogout: props.onLogout } : {})}
-        {...(props.onAuthorizationDenied ? { onAuthorizationDenied: props.onAuthorizationDenied } : {})}
-      />
-    );
-  }
-
-  const path = window.location.pathname.replace(/\/+$/, "");
+  // `/admin/lifecycle/` and `/admin/lifecycle` are the same page; an unknown `/admin/...` is not
+  // the registry (routes.ts ADMIN_PATHS).
+  const path = adminPath(window.location.pathname);
   const shared = {
     workspace: props.workspace,
     ...(props.onLogout ? { onLogout: props.onLogout } : {}),
     ...(props.onAuthorizationDenied ? { onAuthorizationDenied: props.onAuthorizationDenied } : {}),
   };
+  if (path === null) return <NotFoundPage />;
+  if (path === "/admin/lifecycle") return <StaffLifecyclePage {...shared} />;
   if (path === "/admin/hcis-roles") return <HcisRolesPage {...shared} />;
   if (path === "/admin/platform-administrators") return <PlatformAdministratorsPage {...shared} />;
 
   if (path === "/admin/organ") {
     return (
       <OrganMembershipPage
-        workspace={props.workspace}
-        {...(props.onLogout ? { onLogout: props.onLogout } : {})}
-        {...(props.onAuthorizationDenied ? { onAuthorizationDenied: props.onAuthorizationDenied } : {})}
+        {...shared}
         {...(props.previewOrganOverview ? { previewOverview: props.previewOrganOverview } : {})}
       />
     );

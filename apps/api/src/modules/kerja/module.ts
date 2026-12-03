@@ -66,7 +66,7 @@ export function createKerjaModule(input: {
     minFreeDiskBytes: config.minFreeDiskBytes,
     ...(input.freeBytes ? { freeBytes: input.freeBytes } : {}),
   });
-  const boards = new KerjaBoards(pool, directory, attachments);
+  const boards = new KerjaBoards(pool, directory, attachments, input.now);
   const cards = new KerjaCards(pool, directory);
   let searchConfig: string | null = null;
   const search = new KerjaSearch(pool, directory, async () => {

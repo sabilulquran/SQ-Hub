@@ -1,5 +1,5 @@
 import { Activity, AlertTriangle, Ban, BookOpen, ListOrdered, LoaderCircle, LogOut, ShieldAlert, Smartphone } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AppLauncher } from "@/components/AppLauncher";
 import { BrandLockup } from "@/components/BrandLockup";
@@ -144,15 +144,20 @@ export const primaryButton = "inline-flex min-h-11 max-w-full items-center justi
 export const secondaryButton = "inline-flex min-h-10 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface-raised px-3 py-2 text-center text-sm font-bold text-brand-primary-deep disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:shrink-0";
 export const dangerButton = "inline-flex min-h-10 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-destructive/30 bg-danger-soft px-3 py-2 text-center text-sm font-bold text-destructive disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:shrink-0";
 
-/** Loading, empty, error and forbidden states share one card (§8: every screen checks them). */
-export function StateCard({ kind, title, body, action }: { kind: "loading" | "empty" | "error" | "forbidden"; title: string; body?: string; action?: ReactNode }) {
+/**
+ * Loading, empty, error and forbidden states share one card (§8: every screen checks them).
+ * `level={1}` when the card is the whole page (access check, sign-in error, page not found), so
+ * the screen still has its one h1.
+ */
+export function StateCard({ kind, title, body, action, level = 2 }: { kind: "loading" | "empty" | "error" | "forbidden"; title: string; body?: string; action?: ReactNode; level?: 1 | 2 }) {
   const Icon = kind === "loading" ? LoaderCircle : kind === "forbidden" ? ShieldAlert : AlertTriangle;
+  const Heading = level === 1 ? "h1" : "h2";
   return (
     <Panel className="text-center" >
       <div className={`mx-auto flex h-11 w-11 items-center justify-center rounded-xl ${kind === "error" || kind === "forbidden" ? "bg-warning-soft text-warning-ink" : "bg-brand-primary-pale text-brand-primary-deep"}`}>
         <Icon className={`h-5 w-5 ${kind === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
       </div>
-      <h2 className="mt-3 font-display text-lg font-bold text-brand-heading" data-state={kind}>{title}</h2>
+      <Heading className="mt-3 font-display text-lg font-bold text-brand-heading" data-state={kind}>{title}</Heading>
       {body ? <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-muted-foreground">{body}</p> : null}
       {action ? <div className="mt-4 flex justify-center">{action}</div> : null}
     </Panel>
@@ -188,28 +193,76 @@ export function ReasonDialog({
 }) {
   const [reason, setReason] = useState("");
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] sm:rounded-2xl">
-        <h2 className="font-display text-lg font-bold text-brand-heading">{title}</h2>
-        <p className="mt-1.5 text-sm leading-6 text-muted-foreground">{body}</p>
+    <ModalFrame label={title} onClose={onClose} busy={busy} className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] outline-none sm:rounded-2xl">
+      <h2 className="font-display text-lg font-bold text-brand-heading">{title}</h2>
+      <p className="mt-1.5 text-sm leading-6 text-muted-foreground">{body}</p>
+      {children}
+      <div className="mt-4">
+        <Field label={reasonRequired ? "Alasan" : "Alasan (opsional)"}>
+          <textarea className="sq-admin-input" rows={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+      </div>
+      {error ? <p role="alert" className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{error}</p> : null}
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <button type="button" className={secondaryButton} onClick={onClose} disabled={busy}>Batal</button>
+        <button
+          type="button"
+          className={danger ? dangerButton : primaryButton}
+          disabled={busy || confirmBlocked || (reasonRequired && !reason.trim())}
+          onClick={() => onConfirm(reason.trim())}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </ModalFrame>
+  );
+}
+
+/**
+ * The bottom-sheet frame of Kirim's own dialogs (also reused by Kerja and Sekretariat through
+ * ReasonDialog) with the pop-up behaviour of docs/design/sq-core-app-shell.md: focus moves into
+ * the dialog on open and back to the element that opened it on close; the page behind does not
+ * scroll; Escape and a click on the backdrop close it, but not while a request is running
+ * (`busy`), like the Batal button. Only the top-most dialog answers Escape, so a confirmation
+ * stacked on a DetailDialog closes alone.
+ */
+export function ModalFrame({ label, onClose, busy = false, className, children }: { label: string; onClose: () => void; busy?: boolean; className: string; children: ReactNode }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || busyRef.current) return;
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== panelRef.current) return;
+      event.preventDefault();
+      closeRef.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+      role="presentation"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busyRef.current) closeRef.current();
+      }}
+    >
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={className}>
         {children}
-        <div className="mt-4">
-          <Field label={reasonRequired ? "Alasan" : "Alasan (opsional)"}>
-            <textarea className="sq-admin-input" rows={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
-          </Field>
-        </div>
-        {error ? <p role="alert" className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{error}</p> : null}
-        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" className={secondaryButton} onClick={onClose} disabled={busy}>Batal</button>
-          <button
-            type="button"
-            className={danger ? dangerButton : primaryButton}
-            disabled={busy || confirmBlocked || (reasonRequired && !reason.trim())}
-            onClick={() => onConfirm(reason.trim())}
-          >
-            {confirmLabel}
-          </button>
-        </div>
       </div>
     </div>
   );

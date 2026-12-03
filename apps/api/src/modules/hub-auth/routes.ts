@@ -9,6 +9,7 @@ import type { IdentityDirectory } from "../identity-directory/client.js";
 import { IdentityDirectoryError } from "../identity-directory/client.js";
 import type { HubOidcAction } from "./oidc-provider.js";
 import type { HubRequestContext } from "./repository.js";
+import { authErrorRedirect, LEGACY_ACCOUNT_RETURN, safeHubReturnPath } from "./return-path.js";
 import {
   HUB_OIDC_TRANSACTION_COOKIE_NAME,
   HUB_SESSION_COOKIE_NAME,
@@ -35,6 +36,19 @@ function requestContext(request: FastifyRequest): HubRequestContext {
     ipAddress: request.ip || null,
     userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null,
   };
+}
+
+/**
+ * Where a refused Hub callback goes. Account paths keep their own error page; any other checked Hub
+ * deep link rides along as `returnTo` so the one automatic retry (apps/web auth-retry.ts) starts
+ * sign-in for that page instead of Beranda. The value is re-checked here and again at
+ * /auth/oidc/start, so the query parameter never widens what may be redirected to.
+ */
+function failedCallbackRedirect(returnPath: string): string {
+  const base = authErrorRedirect(returnPath, "oidc_failed");
+  const checked = safeHubReturnPath(returnPath);
+  if (!checked || checked === "/" || base.startsWith("/account")) return base;
+  return `${base}&returnTo=${encodeURIComponent(checked)}`;
 }
 
 function normalizedIssuer(value: string): string {
@@ -75,10 +89,14 @@ export function registerHubAuthRoutes(
 
   app.get<{ Querystring: { returnTo?: string } }>("/auth/oidc/start", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const returnPath = request.query.returnTo === "account" ? "/account" : "/";
+    // `returnTo=account` keeps its meaning (re-sign-in from the account page, replacing the current
+    // session). Any other value is a deep link the page asks to come back to; only a checked Hub
+    // path is used (return-path.ts), anything else falls back to `/`.
+    const accountReauth = request.query.returnTo === LEGACY_ACCOUNT_RETURN;
+    const returnPath = accountReauth ? "/account" : safeHubReturnPath(request.query.returnTo) ?? "/";
     try {
       let replaceSessionToken: string | null = null;
-      if (returnPath === "/account") {
+      if (accountReauth) {
         const candidate = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
         if (candidate) {
           try {
@@ -99,11 +117,7 @@ export function registerHubAuthRoutes(
       reply.header("Set-Cookie", result.setCookie);
       return reply.redirect(result.authorizationUrl.href);
     } catch {
-      return reply.redirect(
-        returnPath === "/account"
-          ? "/account?authError=identity_unavailable"
-          : "/?authError=identity_unavailable",
-      );
+      return reply.redirect(authErrorRedirect(returnPath, "identity_unavailable"));
     }
   });
 
@@ -121,6 +135,12 @@ export function registerHubAuthRoutes(
       reply.header("Set-Cookie", result.setCookie);
       return reply.redirect(result.authorizationUrl.href);
     } catch (error) {
+      // This route is opened by a plain link from the account page. An expired session therefore
+      // goes back through sign-in to the account page, as the page itself does on a 401, instead
+      // of showing the browser a raw JSON error.
+      if (error instanceof HubAuthError && error.statusCode === 401) {
+        return reply.redirect(`/api/auth/oidc/start?returnTo=${LEGACY_ACCOUNT_RETURN}`);
+      }
       if (error instanceof HubAuthError) {
         return reply.status(error.statusCode).send({ error: error.code });
       }
@@ -154,11 +174,7 @@ export function registerHubAuthRoutes(
           : accountAction
             ? "/account"
             : "/";
-      return reply.redirect(
-        returnPath === "/account"
-          ? "/account?authError=oidc_failed"
-          : "/?authError=oidc_failed",
-      );
+      return reply.redirect(failedCallbackRedirect(returnPath));
     }
   });
 

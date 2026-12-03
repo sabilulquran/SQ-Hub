@@ -1,8 +1,12 @@
 import { RefreshCw, RotateCcw, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { readDialogParam, useDialogParam } from "@/components/useDialogParam";
+import { useListQuery, type ListQueryOptions } from "@/components/useListQuery";
 import {
   kirimFetch,
+  kirimPageClamp,
+  kirimRangeText,
   KirimRequestError,
   type KirimDeviceList,
   type KirimQueueItem,
@@ -27,13 +31,27 @@ export interface AntreanFilter {
 
 const STATUSES: OutboxStatus[] = ["antre", "diserahkan", "terkirim", "dibaca", "gagal", "dibatalkan"];
 
+/** Page and filters in the URL (`?nomor=spmb&status=gagal&halaman=2`), so reload and Back keep them. */
+export const ANTREAN_DEFAULTS: AntreanFilter = { device: "", status: "", page: 1 };
+export const ANTREAN_QUERY: ListQueryOptions<AntreanFilter> = { params: { device: "nomor", page: "halaman" }, allowed: { status: ["", ...STATUSES] } };
+
 /** Antrean (KIRIM-IMPL-001 §8): counts, filters and retry/cancel. Never shows message bodies. */
 export function AntreanPage({ preview }: { preview?: AntreanState }) {
   const [state, setState] = useState<AntreanState>(preview ?? { status: "loading" });
-  const [filter, setFilter] = useState<AntreanFilter>({ device: "", status: "", page: 1 });
-  const [cancelling, setCancelling] = useState<KirimQueueItem | null>(null);
+  const [filter, setFilter] = useListQuery(ANTREAN_DEFAULTS, ANTREAN_QUERY);
+  // The cancel confirmation is a pop-up in the URL (`?batalkan=<id>`), so Back closes it.
+  const [cancelId, openCancel, closeCancel] = useDialogParam("batalkan");
+  const cancelling = state.status === "ready" && cancelId ? state.queue.items.find((item) => item.id === cancelId && item.status === "antre") ?? null : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A link to a message that is not on this page, or no longer queued, opens nothing.
+  const dropped = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy || state.status !== "ready" || !cancelId || cancelling || dropped.current === cancelId) return;
+    dropped.current = cancelId;
+    closeCancel();
+  }, [busy, state.status, cancelId, cancelling, closeCancel]);
 
   const load = useCallback(async () => {
     if (preview) return;
@@ -56,12 +74,22 @@ export function AntreanPage({ preview }: { preview?: AntreanState }) {
     void load();
   }, [load]);
 
+  // A page past the end (old link, queue drained meanwhile) goes back to page 1 instead of "Antrean kosong".
+  const clamp = state.status === "ready" && !preview ? kirimPageClamp(filter.page, state.queue.items.length) : null;
+  useEffect(() => {
+    if (clamp !== null) setFilter({ ...filter, page: clamp });
+  }, [clamp, filter, setFilter]);
+
   const act = async (task: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
       await task();
-      setCancelling(null);
+      const open = readDialogParam("batalkan");
+      if (open !== null) {
+        dropped.current = open;
+        closeCancel();
+      }
       await load();
     } catch (failure) {
       setError(failure instanceof KirimRequestError ? failure.message : "Kirim SQ sedang tidak dapat dihubungi.");
@@ -77,9 +105,9 @@ export function AntreanPage({ preview }: { preview?: AntreanState }) {
         filter={filter}
         busy={busy}
         actionError={cancelling ? null : error}
-        onFilter={(next) => setFilter({ ...next, page: next.page })}
+        onFilter={setFilter}
         onRetry={(item) => void act(() => kirimFetch(`/queue/${item.id}/retry`, { method: "POST", body: {} }))}
-        onCancel={(item) => { setError(null); setCancelling(item); }}
+        onCancel={(item) => { setError(null); openCancel(item.id); }}
         onReload={() => { setState({ status: "loading" }); void load(); }}
       />
       {cancelling ? (
@@ -90,7 +118,7 @@ export function AntreanPage({ preview }: { preview?: AntreanState }) {
           danger
           busy={busy}
           error={error}
-          onClose={() => { setCancelling(null); setError(null); }}
+          onClose={() => { closeCancel(); setError(null); }}
           onConfirm={(alasan) => void act(() => kirimFetch(`/queue/${cancelling.id}/cancel`, { method: "POST", body: { alasan } }))}
         />
       ) : null}
@@ -159,7 +187,7 @@ export function AntreanView({
               )}
               <div className="mt-4 flex items-center justify-between gap-2">
                 <button type="button" className={secondaryButton} disabled={filter.page <= 1} onClick={() => onFilter({ ...filter, page: filter.page - 1 })}>Sebelumnya</button>
-                <span className="text-xs text-muted-foreground">Halaman {state.queue.page}</span>
+                <span className="text-xs text-muted-foreground" aria-live="polite">{kirimRangeText(state.queue.page, state.queue.items.length) ?? `Halaman ${state.queue.page}`}</span>
                 <button type="button" className={secondaryButton} disabled={!state.queue.has_more} onClick={() => onFilter({ ...filter, page: filter.page + 1 })}>Berikutnya</button>
               </div>
             </Panel>

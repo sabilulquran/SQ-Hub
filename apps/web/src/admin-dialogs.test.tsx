@@ -1,11 +1,15 @@
+import { readFile } from "node:fs/promises";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { InlineConfirm } from "@/admin-confirm";
 import { answerStillWanted, findStaffByUsername } from "@/admin-staff-dialog";
-import { AdminCenterPage } from "@/AdminCenterPageView";
+import { AdminCenterPage as AdminRouter } from "@/AdminCenterPage";
+import { AdminCenterPage, auditPageClamp, auditRangeText } from "@/AdminCenterPageView";
 import { organOverviewFixture } from "@/dev/organFixture";
 import { workspaceFixture } from "@/dev/workspaceFixture";
-import { HcisRolesPage } from "@/HcisRolesPage";
+import { HcisRolesPage, hcisRolesPageClamp } from "@/HcisRolesPage";
 import { OrganMembershipPage } from "@/OrganMembershipPage";
 import { PlatformAdministratorsPage } from "@/PlatformAdministratorsPage";
 import { StaffLifecyclePage } from "@/StaffLifecyclePage";
@@ -161,6 +165,119 @@ describe("answerStillWanted", () => {
     expect(answerStillWanted("A", "B", true)).toBe(false);
     expect(answerStillWanted("A", null, true)).toBe(true);
     expect(answerStillWanted("A", "A", true)).toBe(true);
+  });
+});
+
+// Audit 2026-12-02 (tahap 2): routing, wording, confirmations and the audit cap on Admin SQ.
+describe("Admin SQ routing", () => {
+  it("shows not-found for an unknown admin page instead of the registry", () => {
+    at("/admin/tidak-ada");
+    const html = renderToStaticMarkup(<AdminRouter workspace={workspaceFixture} previewApplications={applications} />);
+    expect(html).toContain("Halaman tidak ditemukan");
+    expect(html).not.toContain("Aplikasi platform");
+  });
+
+  it("opens Pegawai masuk & keluar with a trailing slash too", () => {
+    at("/admin/lifecycle/");
+    const html = renderToStaticMarkup(<AdminRouter workspace={workspaceFixture} previewApplications={applications} />);
+    expect(html).toContain("Status &amp; Offboarding");
+    expect(html).not.toContain("Aplikasi platform");
+  });
+});
+
+describe("Admin SQ wording and states", () => {
+  it("does not call production Akun SQ 'staging'", () => {
+    at("/admin/access");
+    const html = renderToStaticMarkup(<AdminCenterPage workspace={workspaceFixture} previewApplications={applications} />);
+    expect(html).toContain("Cari identitas di Akun SQ, lalu");
+    expect(html).not.toContain("staging");
+  });
+
+  it("states how the audit trail is paged and what the search covers", () => {
+    at("/admin/audit");
+    const html = renderToStaticMarkup(<AdminCenterPage workspace={workspaceFixture} previewApplications={applications} />);
+    expect(html).toContain("Menampilkan 100 catatan per halaman, terbaru lebih dulu");
+    expect(html).toContain("Pencarian memeriksa seluruh jejak, bukan hanya halaman ini");
+    expect(html).not.toContain("Pencarian memeriksa catatan pada halaman yang tampil");
+    expect(html).toMatch(/aria-label="Cari di jejak administrasi" maxlength="120"/i);
+    expect(html).not.toContain("paling banyak 100");
+    expect(html).toContain("Belum ada hasil");
+    expect(html).not.toContain("Jejak administrasi belum dapat dimuat");
+  });
+
+  it("reads the audit search from ?cari= into the search box", () => {
+    at("/admin/audit?halaman=3&cari=hcis");
+    const html = renderToStaticMarkup(<AdminCenterPage workspace={workspaceFixture} previewApplications={applications} />);
+    expect(html).toContain('aria-label="Cari di jejak administrasi"');
+    expect(html).toContain('value="hcis"');
+  });
+});
+
+describe("Audit pages (server offset/limit)", () => {
+  const info = (offset: number, count: number, hasMore: boolean, total: number | null) => ({ offset, limit: 100, count, hasMore, total });
+
+  it("names the range and total of the page", () => {
+    expect(auditRangeText(info(0, 100, true, 250), false)).toBe("Catatan 1–100 dari 250");
+    expect(auditRangeText(info(200, 50, false, 250), false)).toBe("Catatan 201–250 dari 250");
+    expect(auditRangeText(info(100, 100, true, null), false)).toBe("Catatan 101–200");
+    // With a search the server pages the matches, so the range and total are of matching records.
+    expect(auditRangeText(info(100, 7, false, 107), true)).toBe("Hasil 101–107 dari 107");
+    expect(auditRangeText(info(0, 0, false, 0), true)).toBe("Tidak ada catatan yang cocok");
+    expect(auditRangeText(info(0, 0, false, 0), false)).toBe("Belum ada catatan");
+  });
+
+  it("moves a page past the end to the last page, and leaves real pages alone", () => {
+    expect(auditPageClamp(9, info(800, 0, false, 250))).toBe(3);
+    expect(auditPageClamp(9, info(800, 0, false, null))).toBe(1);
+    expect(auditPageClamp(3, info(200, 50, false, 250))).toBeNull();
+    expect(auditPageClamp(1, info(0, 0, false, 0))).toBeNull();
+    // Trail emptied completely: page 2 goes back to page 1.
+    expect(auditPageClamp(2, info(100, 0, false, 0))).toBe(1);
+  });
+
+  it("moves HCIS roles to the new last page when a revoke empties the page shown", () => {
+    expect(hcisRolesPageClamp(3, 2, 0)).toBe(2);
+    expect(hcisRolesPageClamp(2, 0, 0)).toBe(1);
+    expect(hcisRolesPageClamp(2, 2, 5)).toBeNull();
+    expect(hcisRolesPageClamp(1, 0, 0)).toBeNull();
+  });
+});
+
+describe("Admin SQ routing (continued)", () => {
+
+  it("says kata sandi, not password, on Pegawai masuk & keluar", async () => {
+    const source = await readFile(new URL("./StaffLifecyclePage.tsx", import.meta.url), "utf8");
+    expect(source).toContain("Instruksi kata sandi");
+    expect(source).not.toContain("Instruksi password");
+    expect(source).not.toContain("pembuatan password");
+    expect(source).not.toContain("ulang password");
+    expect(source).not.toContain("Provision Staff");
+    expect(source).toContain("adminDangerButton");
+  });
+});
+
+describe("Admin SQ asks in place, never with the browser's confirm or prompt", () => {
+  it.each(["AdminCenterPageView.tsx", "PlatformAdministratorsPage.tsx", "StaffLifecyclePage.tsx", "HcisRolesPage.tsx", "OrganMembershipPage.tsx"])(
+    "%s has no window.confirm or window.prompt",
+    async (file) => {
+      const source = await readFile(new URL(`./${file}`, import.meta.url), "utf8");
+      expect(source).not.toMatch(/window\.(confirm|prompt)\s*\(/);
+    },
+  );
+
+  it("renders the question with Batal and the confirming button", () => {
+    const html = renderToStaticMarkup(<InlineConfirm question="Cabut akses Ahmad ke HCIS?" confirmLabel="Ya, cabut" onCancel={() => undefined} onConfirm={() => undefined} />);
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-label="Cabut akses Ahmad ke HCIS?"');
+    expect(html).toContain(">Batal</button>");
+    expect(html).toContain(">Ya, cabut</button>");
+    expect(html).toContain("bg-danger-soft");
+  });
+
+  it("keeps the confirming button disabled while busy, e.g. until a required reason is typed", () => {
+    const html = renderToStaticMarkup(<InlineConfirm question="Cabut?" confirmLabel="Ya, cabut" busy onCancel={() => undefined} onConfirm={() => undefined}><span>Alasan</span></InlineConfirm>);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Ya, cabut<\/button>/);
+    expect(html).toContain("Alasan");
   });
 });
 

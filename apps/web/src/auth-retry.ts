@@ -25,10 +25,28 @@ export interface RetryStorage {
  * `identity_unavailable` would only fail the same way.
  */
 export function oidcRetryStartPath(pathname: string, search: string): string | null {
-  if (new URLSearchParams(search).get("authError") !== "oidc_failed") return null;
-  return pathname === "/account" || pathname === "/account/"
-    ? "/api/auth/oidc/start?returnTo=account"
+  const params = new URLSearchParams(search);
+  if (params.get("authError") !== "oidc_failed") return null;
+  if (pathname === "/account" || pathname === "/account/") return "/api/auth/oidc/start?returnTo=account";
+  // The Hub callback passes the page that was asked for (already checked server-side); it is
+  // forwarded only when it looks like a local path, and /auth/oidc/start checks it again.
+  const returnTo = params.get("returnTo");
+  return returnTo && isLocalPath(returnTo)
+    ? `/api/auth/oidc/start?returnTo=${encodeURIComponent(returnTo)}`
     : "/api/auth/oidc/start";
+}
+
+const MAX_RETRY_RETURN_LENGTH = 512;
+
+/** A single leading `/`, no backslash, no control character (browsers strip tab/CR/LF before parsing). */
+function isLocalPath(value: string): boolean {
+  if (value === "/" || value.length > MAX_RETRY_RETURN_LENGTH) return false;
+  if (!value.startsWith("/") || value.startsWith("//")) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f || code === 0x5c) return false;
+  }
+  return true;
 }
 
 /**

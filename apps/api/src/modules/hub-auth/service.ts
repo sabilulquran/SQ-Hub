@@ -6,6 +6,7 @@ import type {
   HubRequestContext,
   HubSessionRecord,
 } from "./repository.js";
+import { safeHubReturnPath, type HubReturnPath } from "./return-path.js";
 import { HubTokenVault } from "./token-vault.js";
 import type { HubSessionClient } from "./repository.js";
 import type { HubWorkspaceApplicationSource } from "./workspace-repository.js";
@@ -49,7 +50,7 @@ export class HubAuthError extends Error {
     public readonly statusCode: number,
     public readonly code: string,
     message: string,
-    public readonly returnPath?: "/" | "/account",
+    public readonly returnPath?: HubReturnPath,
   ) {
     super(message);
     this.name = "HubAuthError";
@@ -59,7 +60,7 @@ export class HubAuthError extends Error {
 export interface HubAuthRuntime {
   beginLogin(
     action?: HubOidcAction,
-    returnPath?: "/" | "/account",
+    returnPath?: HubReturnPath,
     replaceSessionToken?: string | null,
     stepUp?: HubOidcStepUp,
   ): Promise<{ authorizationUrl: URL; setCookie: string }>;
@@ -67,7 +68,7 @@ export interface HubAuthRuntime {
     callbackUrl: URL,
     transactionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" | "/yayasan" }>;
+  ): Promise<{ setCookies: string[]; returnPath: HubReturnPath }>;
   getWorkspace(sessionToken: string | null): Promise<HubWorkspaceSnapshot>;
   getSession(sessionToken: string | null): Promise<HubSessionRecord>;
   getAccountAccess(sessionToken: string | null): Promise<{
@@ -139,10 +140,12 @@ export class HubAuthService implements HubAuthRuntime {
 
   async beginLogin(
     action?: HubOidcAction,
-    returnPath: "/" | "/account" = "/",
+    requestedReturnPath: HubReturnPath = "/",
     replaceSessionToken?: string | null,
     stepUp?: HubOidcStepUp,
   ): Promise<{ authorizationUrl: URL; setCookie: string }> {
+    // Defence in depth: whatever a caller passes, only a checked Hub path is stored.
+    const returnPath = safeHubReturnPath(requestedReturnPath) ?? "/";
     const request = await this.oidcProvider.createAuthorizationRequest(action, stepUp);
     const transactionToken = generateOpaqueToken();
     const replacementSession = replaceSessionToken
@@ -179,14 +182,21 @@ export class HubAuthService implements HubAuthRuntime {
     callbackUrl: URL,
     transactionToken: string | null,
     context: HubRequestContext,
-  ): Promise<{ setCookies: string[]; returnPath: "/" | "/account" | "/yayasan" }> {
+  ): Promise<{ setCookies: string[]; returnPath: HubReturnPath }> {
     if (!transactionToken) {
       throw new HubAuthError(400, "OIDC_TRANSACTION_MISSING", "Transaksi masuk tidak ditemukan.");
     }
 
     const stored = await this.repository.consumeTransaction(hashOpaqueToken(transactionToken));
-    if (!stored || stored.expiresAt.getTime() <= Date.now()) {
+    if (!stored) {
       throw new HubAuthError(400, "OIDC_TRANSACTION_EXPIRED", "Transaksi masuk sudah berakhir.");
+    }
+    // Re-checked on the way out: a stored value is only ever redirected to after it passes again.
+    const storedReturnPath = safeHubReturnPath(stored.transaction.returnPath) ?? "/";
+    if (stored.expiresAt.getTime() <= Date.now()) {
+      // The usual cause is an Akun SQ page left open too long; the automatic retry
+      // (apps/web auth-retry.ts) needs the page that was asked for to bring the person back to it.
+      throw new HubAuthError(400, "OIDC_TRANSACTION_EXPIRED", "Transaksi masuk sudah berakhir.", storedReturnPath);
     }
 
     let completed;
@@ -200,7 +210,7 @@ export class HubAuthService implements HubAuthRuntime {
         400,
         "OIDC_COMPLETION_FAILED",
         "Proses masuk Akun SQ belum dapat diselesaikan.",
-        stored.transaction.returnPath ?? "/",
+        storedReturnPath,
       );
     }
     if (
@@ -218,7 +228,7 @@ export class HubAuthService implements HubAuthRuntime {
           400,
           "OIDC_IDENTITY_SWITCH_REJECTED",
           "Aksi Akun SQ harus diselesaikan oleh akun yang sama.",
-          stored.transaction.returnPath ?? "/",
+          storedReturnPath,
         );
       }
     }
@@ -239,7 +249,7 @@ export class HubAuthService implements HubAuthRuntime {
           400,
           "OIDC_STEP_UP_FAILED",
           "Verifikasi dua langkah belum terbukti. Coba lagi.",
-          stored.transaction.returnPath ?? "/",
+          storedReturnPath,
         );
       }
       steppedUpAt = new Date(authTime! * 1000);
@@ -269,7 +279,7 @@ export class HubAuthService implements HubAuthRuntime {
     );
 
     return {
-      returnPath: await this.landingPath(stored.transaction.returnPath ?? "/", completed.identity),
+      returnPath: await this.landingPath(storedReturnPath, completed.identity),
       setCookies: [
         buildCookie(
           this.sessionCookieName,
@@ -319,9 +329,9 @@ export class HubAuthService implements HubAuthRuntime {
    * lands on Ringkasan Yayasan; everyone else lands on Beranda as before.
    */
   private async landingPath(
-    returnPath: "/" | "/account",
+    returnPath: HubReturnPath,
     identity: { issuer: string; subject: string },
-  ): Promise<"/" | "/account" | "/yayasan"> {
+  ): Promise<HubReturnPath> {
     // ORGAN-IMPL-001 §1.3: with the portal live, members land on Beranda and reach the portal by link.
     if (returnPath !== "/" || !this.governanceMembership || this.organPortalUrl) return returnPath;
     try {

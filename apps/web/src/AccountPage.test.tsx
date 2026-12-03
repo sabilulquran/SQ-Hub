@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -106,6 +108,17 @@ describe("native Akun SQ account route", () => {
     expect(html).toContain("Google");
     expect(html).toContain("Putuskan");
     expect(html).not.toContain("Keycloak");
+    // Audit 2026-12-02: "Putuskan" asks first; the confirmation is not on screen until it is pressed.
+    expect(html).not.toContain("Ya, putuskan");
+  });
+
+  it("asks before disconnecting a linked account instead of calling DELETE on the first press", async () => {
+    const text = await readFile(new URL("./AccountPage.tsx", import.meta.url), "utf8");
+    const unlink = text.slice(text.indexOf("function UnlinkAction"), text.indexOf("function LinkedAccountsSection"));
+    expect(unlink).toContain("setConfirming(true)");
+    expect(unlink).toContain("Ya, putuskan");
+    // The DELETE is only in the confirming branch, after "Batal".
+    expect(unlink.indexOf("method: \"DELETE\"")).toBeGreaterThan(unlink.indexOf("Batal"));
   });
 
   it("hides linked-account navigation when the provider exposes no linked-account capability", () => {

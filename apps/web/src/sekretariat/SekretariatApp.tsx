@@ -18,8 +18,9 @@ type AppState =
 
 function startupError(): string | null {
   const category = new URLSearchParams(window.location.search).get("authError");
-  if (category === "identity_unavailable") return "Akun Sabilul Qur'an belum dapat dihubungi. Coba lagi beberapa saat.";
-  if (category === "oidc_failed") return "Proses masuk melalui Akun Sabilul Qur'an belum dapat diselesaikan. Silakan coba lagi.";
+  // Design C names the sign-in service "Akun SQ"; the same two sentences as Kirim SQ and Kerja.
+  if (category === "identity_unavailable") return "Akun SQ belum dapat dihubungi. Coba lagi beberapa saat.";
+  if (category === "oidc_failed") return "Proses masuk melalui Akun SQ belum dapat diselesaikan. Silakan coba lagi.";
   return null;
 }
 
@@ -108,9 +109,11 @@ export function SekretariatApp() {
       {...(ready ? { displayName: ready.displayName } : {})}
       {...(ready ? { onLogout: logout } : {})}
     >
-      {state.status === "loading" ? <StateCard kind="loading" title="Memeriksa akses Sekretariat" /> : null}
+      {/* Whole-page states carry the page's h1 (Desain C "Cek antarmuka": one h1 per screen). */}
+      {state.status === "loading" ? <StateCard level={1} kind="loading" title="Memeriksa akses Sekretariat" /> : null}
       {state.status === "forbidden" ? (
         <StateCard
+          level={1}
           kind="forbidden"
           title={state.code === "sekretariat_access_denied" ? "Anda belum punya akses aplikasi Sekretariat" : "Akses Sekretariat ditolak"}
           body={state.code === "sekretariat_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Sekretariat." : state.message}
@@ -118,6 +121,7 @@ export function SekretariatApp() {
       ) : null}
       {state.status === "error" ? (
         <StateCard
+          level={1}
           kind="error"
           title="Sekretariat belum dapat dibuka"
           body={state.message}
@@ -126,6 +130,7 @@ export function SekretariatApp() {
       ) : null}
       {ready && !usable ? (
         <StateCard
+          level={1}
           kind="forbidden"
           title="Akun Anda belum tercatat di Organization Directory"
           body={ready.directoryTersedia ? "Sekretariat memakai data pegawai dari HCIS. Hubungi HCM agar akun Anda ditautkan ke data kepegawaian Anda." : "Organization Directory belum tersedia. Coba lagi beberapa saat."}
@@ -133,6 +138,7 @@ export function SekretariatApp() {
       ) : null}
       {usable && kotak === null && kotakGagal ? (
         <StateCard
+          level={1}
           kind="error"
           title="Daftar kotak masuk belum dapat dimuat"
           body="Periksa sambungan, lalu coba lagi."
@@ -154,7 +160,7 @@ function Page({ route, context, kotak, onChanged }: { route: SekretariatRoute; c
     case "buku": return <BukuPage context={context} />;
     case "pengaturan": return context.pengelola
       ? <PengaturanPage key={route.bagian} bagian={route.bagian} />
-      : <StateCard kind="forbidden" title="Pengaturan hanya untuk pengelola Sekretariat" body="Hubungi Kepala HCM bila Anda seharusnya mengelola Sekretariat." />;
-    default: return <StateCard kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke kotak masuk</Link>} />;
+      : <StateCard level={1} kind="forbidden" title="Pengaturan hanya untuk pengelola Sekretariat" body="Hubungi Kepala HCM bila Anda seharusnya mengelola Sekretariat." />;
+    default: return <StateCard level={1} kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke kotak masuk</Link>} />;
   }
 }

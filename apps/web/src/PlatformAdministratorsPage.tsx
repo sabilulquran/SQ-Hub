@@ -1,9 +1,11 @@
 import { Check, RefreshCw, Search, ShieldCheck, UserMinus, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { InlineConfirm } from "@/admin-confirm";
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
+import { startHubSignIn } from "@/sign-in";
 import type {
   AdminStaff,
   PlatformAdministratorAuditEntry,
@@ -43,6 +45,8 @@ const actionLabels: Record<string, string> = {
 
 class RequestError extends Error {}
 
+const AUDIT_LIMIT = 100;
+
 /** HUB-IMPL-023 H-9 and H-11: who the Platform Administrators are, with four-eyes appointment. */
 export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizationDenied }: Props) {
   const [overview, setOverview] = useState<PlatformAdministratorOverview | null>(null);
@@ -61,7 +65,7 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
     });
     const body = (await response.json().catch(() => ({}))) as T & { error?: string };
     if (response.status === 401) {
-      window.location.assign("/api/auth/oidc/start");
+      startHubSignIn();
       throw new RequestError("REDIRECTING");
     }
     if (response.status === 403 && (body.error === "ADMIN_FORBIDDEN" || body.error === "ADMIN_REAUTH_REQUIRED")) {
@@ -71,10 +75,12 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
     return body;
   }, [onAuthorizationDenied]);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const load = useCallback(async () => {
+    setLoadFailed(false);
     const [next, log] = await Promise.all([
       adminFetch<PlatformAdministratorOverview>("/api/admin/platform-administrators"),
-      adminFetch<{ audit: PlatformAdministratorAuditEntry[] }>("/api/admin/platform-administrators/audit?limit=100"),
+      adminFetch<{ audit: PlatformAdministratorAuditEntry[] }>(`/api/admin/platform-administrators/audit?limit=${AUDIT_LIMIT}`),
     ]);
     setOverview(next);
     setAudit(log.audit);
@@ -88,7 +94,12 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
     } finally { setBusy(false); }
   }, []);
 
-  useEffect(() => { void run(load); }, [run, load]);
+  // The first load: a failure leaves the page with an explicit error and a retry, not an empty list.
+  const loadPage = useCallback(() => run(async () => {
+    try { await load(); } catch (error) { setLoadFailed(true); throw error; }
+  }), [run, load]);
+
+  useEffect(() => { void loadPage(); }, [loadPage]);
 
   // The picked person opens a small pop-up for the reason, `?orang=<username>` (sq-core-app-shell.md
   // "Detail views open as a pop-up"); a link or Back to that address opens the same person.
@@ -118,17 +129,27 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
     if (staffDialog.mayReport(target.username)) setMessage("Usulan dibuat. Admin Platform lain harus mengonfirmasinya dalam 7 hari.");
   });
 
+  // Confirming an appointment and revoking ask in place (InlineConfirm), not with the browser's
+  // native confirm/prompt; the requests and the required reason are unchanged.
+  const [confirmProposal, setConfirmProposal] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const [revokeReason, setRevokeReason] = useState("");
+
   const decide = (proposalId: string, decision: "confirm" | "cancel") => run(async () => {
-    if (decision === "confirm" && !window.confirm("Konfirmasi pengangkatan Admin Platform ini?")) return;
+    setConfirmProposal(null);
     await adminFetch(`/api/admin/platform-administrators/proposals/${encodeURIComponent(proposalId)}/${decision}`, { method: "POST" });
     await load();
     setMessage(decision === "confirm" ? "Admin Platform diangkat. Ia perlu masuk ulang ke SQ Hub sebelum kewenangannya berlaku." : "Usulan dibatalkan.");
   });
 
+  const startRevoke = (person: PlatformAdministratorPerson) => { setRevoking(person.subject); setRevokeReason(""); };
+  const cancelRevoke = () => { setRevoking(null); setRevokeReason(""); };
+
   const revoke = (person: PlatformAdministratorPerson) => run(async () => {
-    const why = window.prompt(`Alasan mencabut ${person.displayName ?? person.subject} sebagai Admin Platform:`);
-    if (!why?.trim()) return;
-    await adminFetch("/api/admin/platform-administrators/revoke", { method: "POST", body: JSON.stringify({ subject: person.subject, reason: why.trim() }) });
+    const why = revokeReason.trim();
+    if (!why) throw new RequestError("INVALID_REQUEST");
+    await adminFetch("/api/admin/platform-administrators/revoke", { method: "POST", body: JSON.stringify({ subject: person.subject, reason: why }) });
+    cancelRevoke();
     await load();
     setMessage("Kewenangan Admin Platform dicabut.");
   });
@@ -144,14 +165,28 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
     </div>
     {message && !staffDialog.username ? <div className="mt-4 rounded-xl border border-border bg-surface-raised p-3 text-sm" role="status">{message}</div> : null}
     {!overview && busy ? <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><RefreshCw className="h-4 w-4 animate-spin" /> Memuat daftar Admin Platform...</p> : null}
+    {!overview && loadFailed && !busy ? <div className="mt-6 rounded-2xl border border-border bg-surface-raised p-5 text-sm shadow-sm"><p className="font-bold text-brand-heading">Daftar Admin Platform belum dapat dimuat.</p><p className="mt-1 text-muted-foreground">Tidak ada data yang ditampilkan.</p><button className={`mt-3 ${secondary}`} onClick={() => void loadPage()}><RefreshCw className="h-4 w-4" /> Coba lagi</button></div> : null}
 
     {overview ? <div className="mt-6 grid gap-6 xl:grid-cols-2">
       <section className="rounded-2xl border border-border bg-surface-raised p-5 shadow-sm">
         <h2 className="flex items-center gap-2 font-display text-lg font-bold"><ShieldCheck className="h-5 w-5" /> Admin Platform aktif ({active.length})</h2>
         <ul className="mt-3 divide-y divide-border/60">
-          {active.map((entry) => <li key={entry.person.subject} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+          {active.map((entry) => <li key={entry.person.subject} className="flex flex-col gap-2 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between">
             <span><strong>{name(entry.person)}</strong>{entry.person.subject === viewer ? " (Anda)" : ""}<span className="block text-xs text-muted-foreground">Sejak {formatDate(entry.grantedAt)}{entry.reason ? ` · ${entry.reason}` : ""}</span></span>
-            <button className={secondary} disabled={busy} onClick={() => void revoke(entry.person)}><UserMinus className="h-4 w-4" /> Cabut</button>
+            {revoking === entry.person.subject ? (
+              <InlineConfirm
+                question={`Cabut ${entry.person.displayName ?? "orang ini"} sebagai Admin Platform?`}
+                confirmLabel="Ya, cabut"
+                busy={busy || !revokeReason.trim()}
+                focusCancel={false}
+                onCancel={cancelRevoke}
+                onConfirm={() => void revoke(entry.person)}
+              >
+                <label className="w-full text-xs font-bold">Alasan (wajib)<textarea autoFocus className={input} value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} /></label>
+              </InlineConfirm>
+            ) : (
+              <button className={secondary} disabled={busy} onClick={() => startRevoke(entry.person)}><UserMinus className="h-4 w-4" /> Cabut</button>
+            )}
           </li>)}
         </ul>
       </section>
@@ -170,10 +205,21 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
             const aboutViewer = proposal.person.subject === viewer;
             return <li key={proposal.id} className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
               <span><strong>{name(proposal.person)}</strong><span className="block text-xs text-muted-foreground">Diusulkan {name(proposal.proposedBy)} · {formatDate(proposal.createdAt)} · berlaku sampai {formatDate(proposal.expiresAt)} · {proposal.reason}</span></span>
-              <span className="flex gap-2">
-                <button className={secondary} disabled={busy || ownProposal || aboutViewer} title={ownProposal ? "Pengusul tidak dapat mengonfirmasi usulannya sendiri" : undefined} onClick={() => void decide(proposal.id, "confirm")}><Check className="h-4 w-4" /> Konfirmasi</button>
-                <button className={secondary} disabled={busy} onClick={() => void decide(proposal.id, "cancel")}><X className="h-4 w-4" /> Batalkan</button>
-              </span>
+              {confirmProposal === proposal.id ? (
+                <InlineConfirm
+                  question={`Angkat ${proposal.person.displayName ?? "orang ini"} sebagai Admin Platform?`}
+                  confirmLabel="Ya, angkat"
+                  tone="neutral"
+                  busy={busy}
+                  onCancel={() => setConfirmProposal(null)}
+                  onConfirm={() => void decide(proposal.id, "confirm")}
+                />
+              ) : (
+                <span className="flex gap-2">
+                  <button className={secondary} disabled={busy || ownProposal || aboutViewer} title={ownProposal ? "Pengusul tidak dapat mengonfirmasi usulannya sendiri" : undefined} onClick={() => setConfirmProposal(proposal.id)}><Check className="h-4 w-4" /> Konfirmasi</button>
+                  <button className={secondary} disabled={busy} onClick={() => void decide(proposal.id, "cancel")}><X className="h-4 w-4" /> Batalkan</button>
+                </span>
+              )}
             </li>;
           })}
         </ul>}
@@ -189,6 +235,9 @@ export function PlatformAdministratorsPage({ workspace, onLogout, onAuthorizatio
             <td className="px-3.5 py-2.5 text-xs">{entry.target ? name(entry.target) : "—"}</td>
             <td className="max-w-sm px-3.5 py-2.5 text-xs text-muted-foreground">{[entry.proposedBy ? `diusulkan ${name(entry.proposedBy)}` : null, entry.reason].filter(Boolean).join(" · ")}</td>
           </tr>)}</tbody></table></div>
+        {audit.length === 0 ? <p className="px-5 py-4 text-sm text-muted-foreground">Belum ada perubahan tercatat.</p> : null}
+        {/* GET /api/admin/platform-administrators/audit has only `limit` (max 200), no page or cursor. */}
+        <p className="px-5 pb-4 pt-2 text-xs text-muted-foreground">Menampilkan paling banyak {AUDIT_LIMIT} perubahan terbaru.</p>
       </section>
     </div> : null}
 

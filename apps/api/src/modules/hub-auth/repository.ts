@@ -71,7 +71,7 @@ interface TransactionRow {
   state: string;
   codeVerifier: string;
   nonce: string;
-  returnPath: "/" | "/account" | null;
+  returnPath: string | null;
   replaceSessionTokenHash: string | null;
   expectedIssuer: string | null;
   expectedSubject: string | null;

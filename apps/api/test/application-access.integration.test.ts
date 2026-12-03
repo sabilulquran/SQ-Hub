@@ -165,6 +165,93 @@ describe("Application Access", () => {
       "application_access.grant",
     ]);
   });
+
+  it("pages the audit trail newest first with a stable order, and counts every event", async () => {
+    const identity = {
+      issuer: "https://login.sabilulquran.or.id/realms/sq-staff-staging",
+      subject: "user-004",
+    };
+    for (let round = 0; round < 3; round += 1) {
+      await service.grant({ identity, applicationKey: "hcis", actor, reason: `needed ${round}` });
+      await service.revoke({ identity, applicationKey: "hcis", actor, reason: `removed ${round}` });
+    }
+    const all = await service.listAudit(undefined, 200);
+    // beforeEach's HCIS upsert plus at least the 6 access events.
+    expect(all.length).toBeGreaterThanOrEqual(7);
+    await expect(service.countAudit()).resolves.toBe(all.length);
+
+    const pages: Array<typeof all> = [];
+    for (let offset = 0; offset < all.length; offset += 3) {
+      pages.push(await service.listAudit(undefined, 3, offset));
+    }
+    expect(pages.slice(0, -1).every((page) => page.length === 3)).toBe(true);
+    // Pages concatenate to exactly the unpaged list: no event repeated or skipped.
+    expect(pages.flat().map((item) => item.id)).toEqual(all.map((item) => item.id));
+    await expect(service.listAudit(undefined, 3, all.length)).resolves.toEqual([]);
+    // One look-ahead row above the page maximum is allowed; anything larger is refused.
+    await expect(service.listAudit(undefined, 201)).resolves.toHaveLength(all.length);
+    await expect(service.listAudit(undefined, 202)).rejects.toThrow();
+    await expect(service.listAudit(undefined, 10, -1)).rejects.toThrow();
+  });
+
+  it("searches the whole trail over browser-visible fields only, and counts the matches", async () => {
+    const identity = {
+      issuer: "https://login.sabilulquran.or.id/realms/sq-staff-staging",
+      subject: "subject-sentinel-777",
+    };
+    // The oldest event carries the unique reason; eight newer events push it past the first page of 3.
+    await service.grant({ identity, applicationKey: "hcis", actor, reason: "alasan-unik 50%_x" });
+    for (let round = 0; round < 4; round += 1) {
+      await service.revoke({ identity, applicationKey: "hcis", actor, reason: `removed ${round}` });
+      await service.grant({ identity, applicationKey: "hcis", actor, reason: `needed ${round}` });
+    }
+    // A raw event with a payload key the browser never sees, and a non-string value under an allowed key.
+    await pool.query(
+      `INSERT INTO platform_audit_events (id, actor_kind, actor_ref, action, target_type, target_ref, outcome, payload)
+       VALUES (gen_random_uuid(), 'system', 'test:raw', 'raw.event', 'raw', 'raw-target-sentinel', 'noop', $1::jsonb)`,
+      [JSON.stringify({ secretToken: "token-sentinel", whatsappCapable: true, status: "status-visible" })],
+    );
+
+    const unpaged = await service.listAudit(undefined, 3, 0);
+    expect(unpaged.some((item) => item.payload.reason === "alasan-unik 50%_x")).toBe(false);
+
+    // Found on the first page, and the total is the match count, not the whole trail.
+    const found = await service.listAudit(undefined, 3, 0, "ALASAN-UNIK");
+    expect(found.map((item) => item.payload.reason)).toEqual(["alasan-unik 50%_x"]);
+    await expect(service.countAudit("alasan-unik")).resolves.toBe(1);
+
+    // Paging and counting a broader search agree.
+    const grants = await service.listAudit(undefined, 200, 0, "application_access.grant");
+    expect(grants).toHaveLength(5);
+    await expect(service.countAudit("application_access.grant")).resolves.toBe(5);
+    expect((await service.listAudit(undefined, 2, 4, "application_access.grant")).map((item) => item.id)).toEqual(
+      grants.slice(4).map((item) => item.id),
+    );
+
+    // LIKE wildcards are literal.
+    await expect(service.countAudit("50%_x")).resolves.toBe(1);
+    await expect(service.countAudit("%")).resolves.toBe(1);
+    await expect(service.countAudit("_")).resolves.toBeGreaterThanOrEqual(1);
+    await expect(service.countAudit("5_%")).resolves.toBe(0);
+
+    // Allowed string payload values, actor and the ISO occurredAt text are searchable.
+    await expect(service.countAudit("status-visible")).resolves.toBe(1);
+    await expect(service.countAudit("test:raw")).resolves.toBe(1);
+    const isoDay = found[0]!.occurredAt.slice(0, 10);
+    await expect(service.countAudit(isoDay)).resolves.toBeGreaterThanOrEqual(1);
+
+    // Never target_ref, never a payload key outside the allowlist, never key names, never a non-string value.
+    await expect(service.countAudit("subject-sentinel-777")).resolves.toBe(0);
+    await expect(service.countAudit("raw-target-sentinel")).resolves.toBe(0);
+    await expect(service.countAudit("token-sentinel")).resolves.toBe(0);
+    await expect(service.countAudit("secretToken")).resolves.toBe(0);
+    await expect(service.countAudit("whatsappCapable")).resolves.toBe(0);
+    await expect(service.listAudit(undefined, 10, 0, "subject-sentinel-777")).resolves.toEqual([]);
+
+    // A blank search is no search; an over-long one is refused.
+    await expect(service.countAudit("  ")).resolves.toBe(await service.countAudit());
+    await expect(service.countAudit("x".repeat(121))).rejects.toThrow();
+  });
 });
 
 // ADR-0011 amendment 2026-11-16: applications outside SQ Core are registered from the GUI and get

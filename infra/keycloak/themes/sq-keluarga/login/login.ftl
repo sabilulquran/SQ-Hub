@@ -15,6 +15,7 @@
                 <@karir.turnstile />
                 <@buttons.loginButton />
             </form>
+            <@karir.linkError input="password" name="identifier"/>
             <#if social?? && social.providers?? && social.providers?has_content>
               <div class="sq-keluarga-staff">
                 <p class="sq-karir-help">${msg("keluargaStaffHelp")}</p>

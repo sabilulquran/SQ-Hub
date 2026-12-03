@@ -2,6 +2,12 @@ import type { WorkspaceApplication } from "@/types";
 
 /** Browser contract for `/api/kerja/*` and `/api/admin/kerja/*` (KERJA-IMPL-001 §2, §8). */
 
+/** Cards per page for Cari, Arsip and Tugas Saya. */
+export const KERJA_PAGE_SIZE = 50;
+/** The server's deepest list offset (KERJA_OFFSET_MAX) as a page, so a URL page never asks past it. */
+const KERJA_OFFSET_MAX = 100_000;
+export const KERJA_MAX_PAGE = Math.floor(KERJA_OFFSET_MAX / KERJA_PAGE_SIZE) + 1;
+
 export type Peran = "pj" | "anggota" | "peninjau";
 export type JenisSelesai = "tuntas" | "batal" | "ditunda";
 export type Warna = "abu" | "merah" | "oranye" | "kuning" | "hijau" | "teal" | "biru" | "ungu" | "merah-muda";
@@ -51,6 +57,13 @@ export interface TugasSaya extends KartuRingkas {
   butirSaya: Array<{ id: string; nama: string; tenggatPada: string | null; selesai: boolean }>;
   tenggatEfektif: string | null;
   lewatTenggat: boolean;
+}
+
+/** `GET /tugas-saya` totals over every matching task, not just the page; null on a page past the end. */
+export interface TugasRingkasan {
+  lewatTenggat: number;
+  tujuhHari: number;
+  tanpaTenggat: number;
 }
 
 export interface RuangRingkas {

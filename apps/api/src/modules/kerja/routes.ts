@@ -17,7 +17,7 @@ import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, 
 import type { KerjaAttachments, OwnerKind } from "./lampiran.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
-  labelsSchema, labelUpdateSchema, moveSchema, peopleSchema, tasksQuerySchema, type KerjaBoards,
+  archiveQuerySchema, labelsSchema, labelUpdateSchema, moveSchema, peopleSchema, tasksQuerySchema, type KerjaBoards,
 } from "./papan.js";
 import {
   adminRoomSchema, candidateQuerySchema, createRoomSchema, memberSchema, memberUpdateSchema, reasonSchema, updateRoomSchema, type KerjaRooms,
@@ -206,7 +206,7 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("POST", "/usulan/:id/terima", (request, v) => deps.rooms.actOnProposal(v, z.string().uuid().parse(params(request).id), true, reasonSchema.parse(body(request))));
   write("POST", "/usulan/:id/tolak", (request, v) => deps.rooms.actOnProposal(v, z.string().uuid().parse(params(request).id), false, reasonSchema.parse(body(request))));
   get("/ruang/:id/yatim", (request, v) => deps.rooms.orphans(v, params(request).id!));
-  get("/ruang/:id/arsip", (request, v) => deps.boards.archive(v, params(request).id!));
+  get("/ruang/:id/arsip", (request, v) => deps.boards.archive(v, params(request).id!, archiveQuerySchema.parse(request.query ?? {})));
   get("/ruang/:id/berkas", (request, v) => deps.attachments.roomFiles(v, params(request).id!));
   get("/ruang/:id/cari", (request, v) => deps.search.search(v, params(request).id!, searchQuerySchema.parse(request.query)));
   write("POST", "/ruang/:id/papan", (request, v) => deps.boards.createBoard(v, params(request).id!, boardSchema.parse(body(request))), 201);
