@@ -1,9 +1,10 @@
 import { CheckSquare, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
 import { JENIS_SELESAI, KATEGORI, relatifTenggat } from "@/kerja/format";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
+import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan } from "@/kerja/massal";
 import { navigate } from "@/kerja/routes";
 import { CardCounters } from "@/kerja/TugasPage";
 import { AvatarStack, DueText, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
@@ -29,6 +30,8 @@ interface DragState {
 export function PapanPage({ papanId, preview }: { papanId: string; preview?: Papan }) {
   const { state, reload, setData } = useLoad<Papan>(() => (preview ? Promise.resolve(preview) : kerjaFetch<Papan>(`/papan/${papanId}`)), papanId, preview);
   const openCardId = useOpenCard();
+  const pilih = usePilihan();
+  const [flash, setFlash] = useState<string | null>(null);
   const [labelFilter, setLabelFilter] = useState("");
   const [personFilter, setPersonFilter] = useState("");
   const [mobileColumn, setMobileColumn] = useState(0);
@@ -190,6 +193,13 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
 
   useEffect(() => () => document.removeEventListener("touchmove", preventTouchScroll), [preventTouchScroll]);
 
+  // The bulk-action result line clears itself so it does not linger over the board.
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+
   const columns = useMemo(() => board?.kolom ?? [], [board]);
 
   if (state.status === "loading") return <StateCard kind="loading" title="Memuat papan" />;
@@ -208,6 +218,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
             <h1 className="font-display text-2xl font-semibold tracking-[-0.01em] text-brand-heading">{data.nama}</h1>
           </div>
           <div className="flex flex-wrap gap-2">
+            {canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
             <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
             <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
             {data.ruang.peranSaya === "pj" ? <Link href={`/ruang/${data.ruang.id}/pengaturan`} className={secondaryButton}><Settings2 className="h-4 w-4" aria-hidden="true" />Pengaturan</Link> : null}
@@ -230,6 +241,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
             {data.anggota.filter((member) => member.peran !== "peninjau").map((member) => <option key={member.id} value={member.id}>{member.nama}</option>)}
           </select></div>
         </div>
+        <FlashNote message={flash} />
         <ErrorNote message={error} />
         {totalCards === 0 && canWork ? <p className="mb-3 rounded-xl bg-info-soft px-3 py-2 text-sm text-info-ink">Papan ini masih kosong. Buat kartu pertama di kolom paling kiri, lalu tugaskan kepada anggota ruang.</p> : null}
 
@@ -274,7 +286,10 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
                         card={card}
                         dragging={drag?.active === true && drag.kartuId === card.id}
                         selected={openCardId === card.id}
-                        draggable={canWork}
+                        draggable={canWork && !pilih.mode}
+                        selectMode={pilih.mode}
+                        checked={pilih.ada(card.id)}
+                        onToggle={() => pilih.alih(card.id)}
                         onPointerDown={(event) => onPointerDown(event, card)}
                         onPointerMove={onPointerMove}
                         onPointerUp={(event) => onPointerUp(event, card)}
@@ -298,18 +313,29 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
         </div>
       ) : null}
 
+      {pilih.ids.length > 0 ? <div aria-hidden="true" className="h-20" /> : null}
+      <BilahMassal
+        papan={data}
+        kartu={pilih.ids}
+        onBatal={pilih.kosongkan}
+        onSelesai={(ringkas) => { setFlash(ringkas); pilih.kosongkan(); void reload(); }}
+      />
+
       <CardDialog papan={data} onChanged={() => void reload()} />
     </div>
   );
 }
 
 function CardTile({
-  card, dragging, selected, draggable, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onOpen,
+  card, dragging, selected, draggable, selectMode, checked, onToggle, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onOpen,
 }: {
   card: KartuRingkas;
   dragging: boolean;
   selected: boolean;
   draggable: boolean;
+  selectMode: boolean;
+  checked: boolean;
+  onToggle: () => void;
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -317,27 +343,40 @@ function CardTile({
   onOpen: () => void;
 }) {
   const due = relatifTenggat(card.tenggatPada);
+  // While selecting, the whole card is a checkbox: a tap toggles it and dragging is off (§8).
+  const selectHandlers = selectMode
+    ? {
+        role: "button" as const,
+        "aria-pressed": checked,
+        onClick: onToggle,
+        onKeyDown: (event: ReactKeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onToggle(); }
+        },
+      }
+    : {
+        role: "button" as const,
+        onKeyDown: (event: ReactKeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(); }
+        },
+        onPointerDown,
+        onPointerMove,
+        onPointerUp,
+        onPointerCancel,
+        onContextMenu: (event: ReactMouseEvent) => { if (draggable) event.preventDefault(); },
+      };
   return (
     <div
-      role="button"
       tabIndex={0}
       data-kartu-id={card.id}
       aria-label={card.judul}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onContextMenu={(event) => draggable && event.preventDefault()}
-      className={`cursor-pointer select-none rounded-xl border bg-surface-raised p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none transition-colors hover:border-brand-primary/40 focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-brand-primary" : "border-border/70"} ${dragging ? "opacity-40" : ""}`}
+      {...selectHandlers}
+      className={`cursor-pointer select-none rounded-xl border p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none transition-colors hover:border-brand-primary/40 focus-visible:ring-2 focus-visible:ring-ring ${selectMode && checked ? "border-brand-primary bg-brand-primary-pale/50 ring-2 ring-brand-primary" : `bg-surface-raised ${selected ? "border-brand-primary" : "border-border/70"}`} ${dragging ? "opacity-40" : ""}`}
       style={{ touchAction: "manipulation", WebkitTouchCallout: "none" }}
     >
-      <p className={`text-sm font-medium leading-snug ${card.selesaiJenis ? "text-muted-foreground" : "text-foreground"}`}>{card.judul}</p>
+      <div className="flex items-start gap-2">
+        {selectMode ? <span className="mt-0.5"><PilihKotak checked={checked} /></span> : null}
+        <p className={`min-w-0 flex-1 text-sm font-medium leading-snug ${card.selesaiJenis ? "text-muted-foreground" : "text-foreground"}`}>{card.judul}</p>
+      </div>
       {card.label.length > 0 ? <div className="mt-2 flex flex-wrap gap-1">{card.label.map((label) => <LabelChip key={label.id} label={label} />)}</div> : null}
       {card.ceklis.total > 0 ? (
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted" aria-label={`Ceklis ${card.ceklis.selesai} dari ${card.ceklis.total}`}>
