@@ -121,6 +121,8 @@ describe("reconnect", () => {
       connectedAt: null,
       lastDisconnectReason: "logged_out",
       lastDisconnectCode: DisconnectReason.loggedOut,
+      // §19.7: whatever the socket said on its way out, kept beside the code.
+      lastDisconnectDetail: "closed",
       lastDisconnectedAt: "2026-11-17T12:00:00.000Z",
       loggedOut: true,
       requiresReset: true,

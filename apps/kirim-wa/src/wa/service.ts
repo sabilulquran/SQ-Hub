@@ -34,6 +34,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { safeReason, safeText } from "../safe-reason.js";
 import { normalizeMimeType, type MediaType, type OutboundMediaType } from "./media-types.js";
 import { isSupportedIndividualJid } from "./identity.js";
 
@@ -49,6 +50,13 @@ export interface DeviceState {
   connectedAt: string | null;
   lastDisconnectReason: string | null;
   lastDisconnectCode: number | null;
+  /**
+   * KIRIM-IMPL-005 §19.7. What WhatsApp itself said when it closed the socket, scrubbed. The
+   * status code alone cannot answer "why": Baileys falls back to 500 for every `<stream:error>`
+   * whose reason it does not recognise, so 500 means "unmapped" at least as often as it means
+   * "the session is bad". This carries the sentence that tells the two apart.
+   */
+  lastDisconnectDetail: string | null;
   lastDisconnectedAt: string | null;
   loggedOut: boolean;
   requiresReset: boolean;
@@ -499,6 +507,33 @@ export interface DisconnectDiagnostic {
   loggedOut: boolean;
 }
 
+/**
+ * KIRIM-IMPL-005 §19.7. What WhatsApp said, in its own words, when it closed the socket.
+ *
+ * The status code on its own cannot answer "why". Baileys builds it in `getErrorCodeFromStreamError`
+ * as `node.attrs.code || CODE_MAP[reason] || 500`, and `CODE_MAP` holds exactly one entry
+ * (`conflict`). So 500 is the fallback for every `<stream:error>` whose reason Baileys has no
+ * number for — it means "unmapped" at least as often as it means "this session is finished". The
+ * sentence Baileys puts on the Boom is what tells them apart: a stream error reads
+ * `Stream Errored (<tag>)` and names its reason, while a `<failure>` node reads `Connection Failure`
+ * and carries its own `reason` attribute. Until 2026-12-03 the engine kept the number and dropped
+ * the sentence, so a number could flap hourly with nothing in the log to say what was closing it.
+ *
+ * Everything here goes through the §12 scrubbing: a stream error's attributes can carry a JID.
+ */
+export function closeDetail(error: unknown): string | undefined {
+  const message = safeReason(error);
+  const data = (error as { data?: unknown } | undefined)?.data;
+  // Only these two scalars, never the node itself: a binary node's `content` can hold a message.
+  const detail =
+    typeof data === "object" && data !== null
+      ? (safeText((data as { reason?: unknown }).reason) ?? safeText((data as { tag?: unknown }).tag))
+      : undefined;
+  if (!detail) return message;
+  if (!message) return detail;
+  return message.includes(detail) ? message : `${message} (${detail})`;
+}
+
 export function classifyDisconnect(code: number | null): DisconnectDiagnostic {
   switch (code) {
     case DisconnectReason.loggedOut:
@@ -570,6 +605,7 @@ export class WhatsAppService {
     connectedAt: null,
     lastDisconnectReason: null,
     lastDisconnectCode: null,
+    lastDisconnectDetail: null,
     lastDisconnectedAt: null,
     loggedOut: false,
     requiresReset: false,
@@ -951,6 +987,7 @@ export class WhatsAppService {
       connectedAt: null,
       lastDisconnectReason: "logged_out",
       lastDisconnectCode: DisconnectReason.loggedOut,
+      lastDisconnectDetail: null,
       lastDisconnectedAt: this.dependencies.now(),
       loggedOut: true,
       requiresReset: false,
@@ -975,6 +1012,7 @@ export class WhatsAppService {
       connectedAt: null,
       lastDisconnectReason: reason,
       lastDisconnectCode: null,
+      lastDisconnectDetail: null,
       lastDisconnectedAt: this.dependencies.now(),
       requiresReset: false,
       reconnectAttempts: 0,
@@ -1213,6 +1251,7 @@ export class WhatsAppService {
           connectedAt: this.dependencies.now(),
           lastDisconnectReason: null,
           lastDisconnectCode: null,
+          lastDisconnectDetail: null,
           lastDisconnectedAt: null,
           loggedOut: false,
           requiresReset: false,
@@ -1245,6 +1284,7 @@ export class WhatsAppService {
           connectedAt: null,
           lastDisconnectReason: diagnostic.reason,
           lastDisconnectCode: diagnostic.code,
+          lastDisconnectDetail: closeDetail(lastDisconnect?.error) ?? null,
           lastDisconnectedAt: this.dependencies.now(),
           loggedOut: diagnostic.loggedOut,
           requiresReset: diagnostic.requiresReset,

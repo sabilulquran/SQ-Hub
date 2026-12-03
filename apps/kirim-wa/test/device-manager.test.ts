@@ -38,6 +38,7 @@ const disconnected: DeviceState = {
   connectedAt: null,
   lastDisconnectReason: null,
   lastDisconnectCode: null,
+  lastDisconnectDetail: null,
   lastDisconnectedAt: null,
   loggedOut: false,
   requiresReset: false,
@@ -224,6 +225,7 @@ describe("device manager", () => {
     options: {
       maxActiveDevices?: number;
       onDisconnect?: (deviceId: string, state: DeviceState) => void;
+      onConnect?: (deviceId: string, state: DeviceState) => void;
     } = {},
   ) =>
     new DeviceManager(
@@ -393,23 +395,61 @@ describe("device manager", () => {
 
   it("reports every disconnect and every retry once, so the engine log can carry them", async () => {
     const registry = new MemoryRegistry();
-    const reported: Array<{ device: string; reason: string | null; attempt: number }> = [];
+    const reported: Array<{ device: string; reason: string | null; attempt: number; detail: string | null }> = [];
     const devices = manager(registry, {
       onDisconnect: (device, state) =>
-        reported.push({ device, reason: state.lastDisconnectReason, attempt: state.reconnectAttempts }),
+        reported.push({
+          device,
+          reason: state.lastDisconnectReason,
+          attempt: state.reconnectAttempts,
+          // §19.7: what WhatsApp said has to survive the trip to the reporter, or the log is back
+          // to a bare status code that cannot tell two different faults apart.
+          detail: state.lastDisconnectDetail,
+        }),
     });
     devices.provisionTenantDevice("sq-hub", "hcis", "Nomor HCIS");
     await devices.connectDevice("hcis");
     const service = services.get("hcis")!;
     service.connected = false;
 
-    service.emitState({ lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectedAt: "2026-12-02T06:43:14.087Z", reconnectAttempts: 1 });
-    service.emitState({ lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectedAt: "2026-12-02T06:43:14.087Z", reconnectAttempts: 1 });
-    service.emitState({ lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectedAt: "2026-12-02T06:43:14.087Z", reconnectAttempts: 2 });
+    const close = { lastDisconnectReason: "connection_throttled", lastDisconnectCode: 405, lastDisconnectDetail: "Stream Errored (frequent-disconnects)", lastDisconnectedAt: "2026-12-02T06:43:14.087Z" };
+    service.emitState({ ...close, reconnectAttempts: 1 });
+    service.emitState({ ...close, reconnectAttempts: 1 });
+    service.emitState({ ...close, reconnectAttempts: 2 });
 
     expect(reported).toEqual([
-      { device: "hcis", reason: "connection_throttled", attempt: 1 },
-      { device: "hcis", reason: "connection_throttled", attempt: 2 },
+      { device: "hcis", reason: "connection_throttled", attempt: 1, detail: "Stream Errored (frequent-disconnects)" },
+      { device: "hcis", reason: "connection_throttled", attempt: 2, detail: "Stream Errored (frequent-disconnects)" },
+    ]);
+  });
+
+  /**
+   * KIRIM-IMPL-005 §19.7. Without a line for the connection itself, how long a number stayed up
+   * can only be guessed from the gap between two failures — which is how a number closing every
+   * fifty minutes went unnoticed. A connected number keeps emitting state changes, so the line
+   * has to be tied to the connection rather than to the update that carried it.
+   */
+  it("reports a connection once, however many updates that connection goes on to produce", async () => {
+    const registry = new MemoryRegistry();
+    const reported: Array<{ device: string; connectedAt: string | null }> = [];
+    const devices = manager(registry, {
+      onConnect: (device, state) => reported.push({ device, connectedAt: state.connectedAt }),
+    });
+    devices.provisionTenantDevice("sq-hub", "hcis", "Nomor HCIS");
+    await devices.connectDevice("hcis");
+    const service = services.get("hcis")!;
+
+    service.emitState({ status: "connected", connectedAt: "2026-12-03T04:50:49.302Z", jid: "x@s.whatsapp.net" });
+    service.emitState({ status: "connected", connectedAt: "2026-12-03T04:50:49.302Z", name: "HCM" });
+    // Closed, then back: a second connection, so a second line — this is the pair the uptime is
+    // measured between.
+    service.connected = false;
+    service.emitState({ status: "connecting", connectedAt: null, lastDisconnectReason: "bad_session", lastDisconnectCode: 500, lastDisconnectedAt: "2026-12-03T05:41:20.118Z" });
+    service.emitState({ status: "connected", connectedAt: "2026-12-03T05:41:52.004Z" });
+
+    expect(reported).toEqual([
+      { device: "hcis", connectedAt: "2026-12-03T04:50:49.302Z" },
+      { device: "hcis", connectedAt: "2026-12-03T05:41:52.004Z" },
     ]);
   });
 

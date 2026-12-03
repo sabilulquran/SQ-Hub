@@ -154,6 +154,7 @@ const disconnectedState: DeviceState = {
   connectedAt: null,
   lastDisconnectReason: null,
   lastDisconnectCode: null,
+  lastDisconnectDetail: null,
   lastDisconnectedAt: null,
   loggedOut: false,
   requiresReset: false,
@@ -169,6 +170,8 @@ export class DeviceManager {
   private readonly reconnectAttempts = new Map<string, Promise<DeviceState>>();
   private readonly capacityReservations = new Set<string>();
   private readonly reportedDisconnects = new Map<string, string>();
+  /** The `connectedAt` already reported per number, so one connection is logged once (§19.7). */
+  private readonly reportedConnects = new Map<string, string>();
   private readonly lifecycleOperations = new Map<string, Promise<unknown>>();
   private readonly legacyAuthDirectory: string;
   private readonly deviceAuthRoot: string;
@@ -206,6 +209,8 @@ export class DeviceManager {
       connectStaggerMs?: number;
       /** Called once per disconnect and once per retry, so the engine log can carry both. */
       onDisconnect?: (deviceId: string, state: DeviceState) => void;
+      /** Called once each time a number reaches `connected`, so uptime is readable (§19.7). */
+      onConnect?: (deviceId: string, state: DeviceState) => void;
     } = {},
   ) {
     this.legacyAuthDirectory = resolve(legacyAuthDirectory);
@@ -795,6 +800,12 @@ export class DeviceManager {
     return revived;
   }
 
+  /** Numbers in one sweep connect apart from each other, so a boot is not one burst of handshakes. */
+  private async stagger(alreadyRevived: number): Promise<void> {
+    if (alreadyRevived === 0 || !this.options.connectStaggerMs) return;
+    await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
+  }
+
   /**
    * KIRIM-IMPL-005 §19.5. "This session must be re-paired" is WhatsApp's opinion, and it is
    * sometimes wrong: the HCIS number was given up on at 09:41 on 2026-12-02 and connected on the
@@ -804,12 +815,6 @@ export class DeviceManager {
    * only clears the flag, and a session that really is gone fails and sets it straight back. A
    * number WhatsApp logged out is never touched — that one needs a person.
    */
-  /** Numbers in one sweep connect apart from each other, so a boot is not one burst of handshakes. */
-  private async stagger(alreadyRevived: number): Promise<void> {
-    if (alreadyRevived === 0 || !this.options.connectStaggerMs) return;
-    await new Promise((done) => setTimeout(done, this.options.connectStaggerMs));
-  }
-
   private async retryResetRequiredDevice(deviceId: string, stagger: () => Promise<void>): Promise<boolean> {
     // Read from the registry, not the socket: after a restart the service remembers nothing, and
     // only `bad_session` is a verdict worth doubting. A number WhatsApp logged out (401), banned
@@ -931,6 +936,7 @@ export class DeviceManager {
 
   private persistLiveMetadata(deviceId: string, state: DeviceState): void {
     this.reportDisconnect(deviceId, state);
+    this.reportConnect(deviceId, state);
     try {
       if (state.status === "connected" && state.connectedAt) {
         // It worked, so the next time this number is flagged it is retried at once rather than
@@ -961,6 +967,23 @@ export class DeviceManager {
     const fingerprint = `${state.lastDisconnectedAt}|${state.reconnectAttempts}|${state.status}`;
     if (this.reportedDisconnects.get(deviceId) === fingerprint) return;
     this.reportedDisconnects.set(deviceId, fingerprint);
+    try {
+      report(deviceId, state);
+    } catch {
+      // A log must never break a socket's state change.
+    }
+  }
+
+  /**
+   * The other half of `reportDisconnect` (§19.7). `persistLiveMetadata` runs on every state
+   * change, and a connected number keeps producing them, so this is keyed on the connection's own
+   * `connectedAt`: one line per connection, not one per update.
+   */
+  private reportConnect(deviceId: string, state: DeviceState): void {
+    const report = this.options.onConnect;
+    if (!report || state.status !== "connected" || !state.connectedAt) return;
+    if (this.reportedConnects.get(deviceId) === state.connectedAt) return;
+    this.reportedConnects.set(deviceId, state.connectedAt);
     try {
       report(deviceId, state);
     } catch {

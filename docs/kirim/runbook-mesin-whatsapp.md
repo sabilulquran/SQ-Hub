@@ -115,6 +115,27 @@ Lampiran yang gagal tidak bisa diambil ulang belakangan; pesannya tetap ada deng
 
 ---
 
+## 4d. Kalau sebuah nomor putus-nyambung sendiri
+
+Gejalanya: di GUI nomornya **Tersambung**, tapi sesekali pesan tertunda sebentar. Lihat seberapa lama ia bertahan tiap kali:
+
+```
+grep -E 'kirim_wa.(connected|disconnected)' /srv/sq-hub/logs/kirim-wa.log | tail -20
+```
+
+Sejak 2026-12-03 ada baris `kirim_wa.connected` tiap kali sebuah nomor tersambung. Jarak antara `connected` dan `disconnected` berikutnya adalah lama nomor itu bertahan. **Selang yang sangat teratur** (beda antar-selang di bawah beberapa detik) berarti ada yang berjadwal, bukan jaringan yang labil.
+
+Pada baris `disconnected`, yang menjawab "kenapa" adalah `detail`, bukan `code`:
+
+- `detail: "Stream Errored (<tag>)"` — WhatsApp menutup aliran dengan alasan yang tidak dikenali Baileys. `code: 500` di sini **tidak** berarti sesinya rusak; 500 cuma nilai jatuhan. Bawa `<tag>`-nya ke KIRIM-IMPL-005 §19.7.
+- `detail: "Connection Failure (<n>)"` — WhatsApp menolak sesinya dan menyebut alasannya sendiri. Ini yang benar-benar soal sesi.
+- `detail: "Connection Failure"` tanpa angka — ditolak tanpa alasan yang disebutkan.
+- Tidak ada `detail` sama sekali — soketnya putus tanpa pesan dari WhatsApp (jaringan, ponsel tidur).
+
+Selama `requiresReset` tetap `false` dan nomornya kembali tersambung sendiri, **tidak perlu tindakan apa pun**: §19.5 sudah menahannya. Jangan pernah `/device/reset` karena ini — itu menghapus kunci dan membuat pindai QR jadi satu-satunya jalan kembali.
+
+---
+
 ## 5. Memindahkan sebuah nomor antar mesin
 
 Dilakukan satu nomor per langkah, tidak pernah dua sekaligus. Yang bisa dikerjakan dari halaman Kirim:
