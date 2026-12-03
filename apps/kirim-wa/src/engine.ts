@@ -30,8 +30,12 @@ export type WaLog = (entry: Record<string, unknown>, message: string) => void;
  * worth more here than the one attempt this used to make.
  */
 export const MEDIA_DOWNLOAD_ATTEMPTS = 2;
-/** Long enough that a retry is not the same second as the failure, short enough to stay inline. */
-export const MEDIA_DOWNLOAD_RETRY_MS = 2_000;
+/**
+ * The wait between the two tries. The copy is awaited before the message reaches the event log, so
+ * every millisecond here is a millisecond this one message lands behind messages that arrived
+ * after it; a second is enough for a passing fault and small against that cursor's own ordering.
+ */
+export const MEDIA_DOWNLOAD_RETRY_MS = 1_000;
 
 /**
  * An error's own words, which are what actually say what broke — with anything that could be a
@@ -40,15 +44,22 @@ export const MEDIA_DOWNLOAD_RETRY_MS = 2_000;
  */
 export function safeReason(error: unknown): string | undefined {
   if (!(error instanceof Error) || typeof error.message !== "string" || error.message === "") return undefined;
-  return error.message
-    .replace(/https?:\/\/\S+/gi, "<url>")
-    .replace(/\d[\d-]{6,}/g, "<digits>")
-    // A long unbroken run of id characters is a hash, a key id or a message id — never a word
-    // anyone needs to read, and the one shape a leak would most likely take.
-    .replace(/[A-Za-z0-9+/=_-]{24,}/g, "<token>")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
+  return (
+    error.message
+      // Bounded before the scrubbing, not after: a megabyte-long message should not be scanned in
+      // full only to be thrown away. Four hundred leaves room for the placeholders to shorten it.
+      .slice(0, 400)
+      .replace(/https?:\/\/\S+/gi, "<url>")
+      // Long runs first. A hash usually contains a run of digits, so masking digits first would
+      // cut the hash into fragments too short for this rule and leave most of it in the log.
+      .replace(/[A-Za-z0-9+/=_-]{24,}/g, "<token>")
+      // Then anything shaped like a phone number, however it is written: a person's WhatsApp name
+      // is very often their own number with spaces, dots or brackets in it.
+      .replace(/[+(]?\d[\d\s().-]{5,}\d/g, "<digits>")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160)
+  );
 }
 
 /**
@@ -58,7 +69,13 @@ export function safeReason(error: unknown): string | undefined {
  */
 function isWorthRefetching(error: unknown): boolean {
   const name = error instanceof Error ? error.name : "";
-  return name !== "MediaTooLargeError" && name !== "MediaTypeError";
+  // This worker's own verdicts on bytes it already holds, and a store that already cleaned up
+  // after itself: all three give the same answer next time.
+  if (name === "MediaTooLargeError" || name === "MediaTypeError" || name === "MediaNotStoredError") return false;
+  // WhatsApp's media host answering 4xx means the file is gone from their side, which is the
+  // ordinary fate of an old attachment. Asking twice only costs the phone another request.
+  const status = statusOf(error);
+  return status === undefined || status < 400 || status >= 500;
 }
 
 /** Boom carries WhatsApp's own status code; it separates "the host said no" from "our code broke". */
@@ -329,7 +346,10 @@ export class WaEngine {
   // ----------------------------------------------------------------------------- media
 
   private async copyInboundMedia(deviceId: string, message: { mediaType: string; mimeType: string; originalFilename: string | null; download: () => Promise<Readable> }): Promise<StoredMediaRecord | null> {
-    for (let attempt = 1; attempt <= MEDIA_DOWNLOAD_ATTEMPTS; attempt += 1) {
+    // At least one pass whatever the constant says: a file dropped with no log line at all is the
+    // exact silence this is here to end.
+    const attempts = Math.max(1, MEDIA_DOWNLOAD_ATTEMPTS);
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
         const stream = await message.download();
         return await this.stores.media.storeStream({
@@ -344,7 +364,7 @@ export class WaEngine {
       } catch (error) {
         // A file this worker has already refused on its own terms — too large, a type it will not
         // keep — fails the same way every time, so it is reported once and not fetched again.
-        const retry = attempt < MEDIA_DOWNLOAD_ATTEMPTS && isWorthRefetching(error);
+        const retry = attempt < attempts && isWorthRefetching(error);
         this.failed("media_download", deviceId, error, { mediaType: message.mediaType, attempt, retrying: retry });
         // The message is still delivered without its file; Kirim SQ records it as not copied.
         if (!retry) return null;

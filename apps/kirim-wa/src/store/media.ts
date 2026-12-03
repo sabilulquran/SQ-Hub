@@ -43,6 +43,20 @@ export class MediaTooLargeError extends Error {
   }
 }
 
+/**
+ * The bytes arrived but this worker could not keep them: the disk refused the write, or the row
+ * would not insert. Named apart from the download's own failures because fetching the file again
+ * cannot help — the fetch already worked — and because the file is removed before this is thrown,
+ * so nothing is left behind for a caller that decides to try once more.
+ */
+export class MediaNotStoredError extends Error {
+  constructor(cause: unknown) {
+    super(`storing media failed: ${cause instanceof Error ? cause.message : "unknown"}`);
+    this.name = "MediaNotStoredError";
+    this.cause = cause;
+  }
+}
+
 export class MediaNotFoundError extends Error {
   constructor(readonly mediaId: string) {
     super(`Media not found: ${mediaId}`);
@@ -80,7 +94,6 @@ export class MediaStore {
     const sha256 = createHash("sha256").update(input.data).digest("hex");
     const path = this.pathFor(id);
     await mkdir(this.root, { recursive: true, mode: 0o700 });
-    await writeFile(path, this.crypto.sealFileLike(input.data, columnAad("kirim_wa_media", "bytes", id)), { mode: 0o600 });
 
     const record: StoredMediaRecord = {
       id,
@@ -93,11 +106,20 @@ export class MediaStore {
       originalFilename: safeOriginalFilename(input.originalFilename),
       createdAt: new Date().toISOString(),
     };
-    await this.pool.query(
-      `INSERT INTO kirim_wa_media (id, kode, source, media_type, mime, size_bytes, sha256, original_filename, path, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())`,
-      [record.id, record.kode, record.source, record.mediaType, record.mimeType, record.sizeBytes, record.sha256, record.originalFilename, path],
-    );
+    // The bytes and the row are written together or not at all. `expire` only removes files whose
+    // row it has just marked, so a file written without its row would never be swept: it would sit
+    // on a phone's flash, unreachable and uncounted, for as long as the device lives.
+    try {
+      await writeFile(path, this.crypto.sealFileLike(input.data, columnAad("kirim_wa_media", "bytes", id)), { mode: 0o600 });
+      await this.pool.query(
+        `INSERT INTO kirim_wa_media (id, kode, source, media_type, mime, size_bytes, sha256, original_filename, path, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())`,
+        [record.id, record.kode, record.source, record.mediaType, record.mimeType, record.sizeBytes, record.sha256, record.originalFilename, path],
+      );
+    } catch (error) {
+      await rm(path, { force: true }).catch(() => undefined);
+      throw new MediaNotStoredError(error);
+    }
     return record;
   }
 
