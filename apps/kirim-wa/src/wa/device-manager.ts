@@ -335,6 +335,7 @@ export class DeviceManager {
         await service.stop("session_reset");
         await this.clearCredentials(deviceId);
         this.services.delete(deviceId);
+        this.resetRetryAt.delete(deviceId);
         this.devices.clearIdentity(deviceId);
         await this.connectDevice(deviceId);
         return this.getDevice(deviceId);
@@ -362,6 +363,7 @@ export class DeviceManager {
       }
       await this.clearCredentials(deviceId);
       this.services.delete(deviceId);
+      this.resetRetryAt.delete(deviceId);
       this.devices.softDelete(deviceId);
     });
   }
@@ -809,9 +811,12 @@ export class DeviceManager {
   }
 
   private async retryResetRequiredDevice(deviceId: string, stagger: () => Promise<void>): Promise<boolean> {
-    // From the registry, not the socket: after a restart the service has no memory of a logout,
-    // and a number WhatsApp unlinked must not be dialled every hour for the rest of its life.
-    if (this.getDeviceState(deviceId).loggedOut) return false;
+    // Read from the registry, not the socket: after a restart the service remembers nothing, and
+    // only `bad_session` is a verdict worth doubting. A number WhatsApp logged out (401), banned
+    // (403) or refused for a device mismatch (411) cannot be helped by the same keys, so it is
+    // never dialled again on its own; that one needs a person.
+    const state = this.getDeviceState(deviceId);
+    if (state.loggedOut || state.lastDisconnectReason !== "bad_session") return false;
 
     const service = this.getOrCreateService(deviceId);
     if (!service.hasStoredCredentials()) return false;
@@ -826,13 +831,22 @@ export class DeviceManager {
     // state listener, so `connectDevice` cannot refuse the very retry this method exists to make.
     await stagger();
     await service.stop("reset_retry");
-    this.devices.updateDisconnected(deviceId, {
-      reason: "reset_retry",
-      code: null,
-      disconnectedAt: new Date().toISOString(),
-      requiresSessionReset: false,
-    });
-    await this.connectDevice(deviceId);
+    const flagged = {
+      reason: state.lastDisconnectReason,
+      code: state.lastDisconnectCode,
+      disconnectedAt: state.lastDisconnectedAt ?? new Date().toISOString(),
+      requiresSessionReset: true,
+    };
+    this.devices.updateDisconnected(deviceId, { ...flagged, requiresSessionReset: false });
+    try {
+      await this.connectDevice(deviceId);
+    } catch (error) {
+      // Capacity, a lifecycle call that landed first, an auth folder that will not open: the
+      // attempt never reached a socket, so nothing will ever put the flag back by itself. Left
+      // cleared, the number would drop out of this hourly gate and into the two-minute sweep.
+      this.devices.updateDisconnected(deviceId, flagged);
+      throw error;
+    }
     return true;
   }
 
@@ -919,6 +933,9 @@ export class DeviceManager {
     this.reportDisconnect(deviceId, state);
     try {
       if (state.status === "connected" && state.connectedAt) {
+        // It worked, so the next time this number is flagged it is retried at once rather than
+        // waiting out an hour measured from an attempt that has since been overtaken.
+        this.resetRetryAt.delete(deviceId);
         this.devices.updateConnected(deviceId, {
           whatsappJid: state.jid,
           whatsappPhone: phoneFromJid(state.jid),

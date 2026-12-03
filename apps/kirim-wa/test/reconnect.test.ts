@@ -189,6 +189,28 @@ describe("reconnect", () => {
     }
   });
 
+  it("gives a connect asked for from outside the whole tolerance, not what is left of a run", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "kirim-wa-reconnect-manual-"));
+    const sockets: FakeSocket[] = [];
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "creds.json"), "{}", "utf8");
+      // The ladder never gets past its first sleep, so every socket here is one this test asked for.
+      const service = new WhatsAppService(directory, undefined, dependencies({ sockets, sleep: () => new Promise<void>(() => undefined) }));
+
+      for (let attempt = 0; attempt < BAD_SESSION_CLOSES_BEFORE_RESET; attempt += 1) {
+        await service.connect();
+        expect(sockets).toHaveLength(attempt + 1);
+        sockets[attempt]!.emitClose(DisconnectReason.badSession);
+        await flushAsyncWork();
+        // Each of these is a first rejection, not the next in a run, so none is ever believed.
+        expect(service.getState().requiresReset).toBe(false);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("makes one reconnect out of duplicate close events and never stops trying after that", async () => {
     const sockets: FakeSocket[] = [];
     let releaseDelay: (() => void) | undefined;

@@ -904,6 +904,10 @@ export class WhatsAppService {
       throw new WhatsAppSessionResetRequiredError();
     }
     this.cancelAutoReconnect();
+    // A connect asked for from outside — an operator, the sweep, a boot — is a fresh start, so it
+    // is given the whole `BAD_SESSION_CLOSES_BEFORE_RESET` tolerance rather than whatever is left
+    // of a run the ladder was part way through. The ladder itself calls `start`, not this.
+    this.badSessionCloses = 0;
     this.starting = true;
     this.updateState({ loggedOut: false, status: "connecting", reconnectAttempts: 0 });
     try {
