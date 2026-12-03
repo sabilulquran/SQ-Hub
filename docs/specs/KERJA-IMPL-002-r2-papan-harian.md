@@ -91,13 +91,13 @@ wa.ts           port WhatsAppSender + adapter log/kirim
 
 ## 4. Data
 
-Migration **`0030_kerja_r2.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`).
+Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya. Daftar di bawah tetap acuan skema R2 utuh.
 
 ### 4.1 Perubahan tabel yang sudah ada
 
 | Tabel | Perubahan |
 | --- | --- |
-| `kerja_kolom` | `+ kategori text NOT NULL DEFAULT 'akan' CHECK (kategori IN ('akan','dikerjakan','selesai','batal'))`. Kolom `menandai_selesai` **dipertahankan sampai cutover selesai**, lalu dibuang di migration berikutnya (§4.4) |
+| `kerja_kolom` | `+ kategori text NOT NULL DEFAULT 'akan' CHECK (kategori IN ('akan','dikerjakan','selesai','batal'))` dan `+ kategori_ditinjau boolean NOT NULL DEFAULT false` — menandai kolom yang sudah ditinjau PJ, penggerak bilah §4.3. Kolom `menandai_selesai` **dipertahankan sampai cutover selesai**, lalu dibuang di migration berikutnya (§4.4) |
 | `kerja_kartu` | `+ diperbarui_oleh text NULL` — aksi massal perlu tahu aktor terakhir tanpa membaca riwayat |
 | `kerja_pengingat` | `+ wa_opt_out` tidak ditambahkan di sini; opt-out ada pada orang, bukan kartu (§4.2 `kerja_preferensi`) |
 

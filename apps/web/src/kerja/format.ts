@@ -1,4 +1,4 @@
-import type { JenisSelesai, Notifikasi, Peran, Warna } from "@/kerja/api";
+import type { JenisSelesai, Kategori, Notifikasi, Peran, Warna } from "@/kerja/api";
 
 /**
  * KERJA-001 §13: stored in UTC, shown in Asia/Jakarta, 24-hour clock. Jakarta has no daylight
@@ -47,6 +47,14 @@ export function relatifTenggat(iso: string | null, now = new Date()): { teks: st
 }
 
 export const JENIS_SELESAI: Record<JenisSelesai, string> = { tuntas: "Tuntas", batal: "Batal", ditunda: "Ditunda" };
+
+/** §5.1 column categories: the label shown on the board and the chip colour in Pengaturan. */
+export const KATEGORI: Record<Kategori, { nama: string; kelas: string }> = {
+  akan: { nama: "Akan", kelas: "bg-muted text-muted-foreground" },
+  dikerjakan: { nama: "Dikerjakan", kelas: "bg-info-soft text-info-ink" },
+  selesai: { nama: "Selesai", kelas: "bg-success-soft text-success-ink" },
+  batal: { nama: "Batal", kelas: "bg-warning-soft text-warning-ink" },
+};
 export const PERAN: Record<Peran, string> = { pj: "Penanggung jawab", anggota: "Anggota", peninjau: "Peninjau" };
 
 export const NOTIFIKASI: Record<Notifikasi["jenis"], string> = {

@@ -17,13 +17,14 @@ const KABID = person(4, "Kepala Bidang");
 const board = (peranSaya: "pj" | "anggota" | "peninjau"): Papan => ({
   id: ID, nama: "Papan kerja", ruang: { id: ID, nama: "SMPIT", status: "aktif", peranSaya }, papanRuang: [{ id: ID, nama: "Papan kerja" }],
   label: [{ id: "l1", nama: "Penting", warna: "merah" }], anggota: [{ ...KEPALA, peran: "pj" }, { ...KABID, peran: "peninjau" }],
+  kategoriPerluTinjau: false,
   kolom: [
-    { id: "k1", nama: "Akan dikerjakan", menandaiSelesai: false, kartu: [{
+    { id: "k1", nama: "Akan dikerjakan", kategori: "akan", menandaiSelesai: false, ditinjau: true, kartu: [{
       id: "c1", ruangId: ID, ruangNama: "SMPIT", papanId: ID, papanNama: "Papan kerja", kolomId: "k1", kolomNama: "Akan dikerjakan", judul: "Susun jadwal ujian",
       mulaiPada: null, tenggatPada: "2026-11-20T02:00:00Z", selesaiJenis: null, arsip: false, posisi: "1024", label: [{ id: "l1", nama: "Penting", warna: "merah" }],
       orang: [KEPALA], ceklis: { selesai: 1, total: 3 }, komentar: 2, lampiran: 0,
     }] },
-    { id: "k2", nama: "Selesai", menandaiSelesai: true, kartu: [] },
+    { id: "k2", nama: "Selesai", kategori: "selesai", menandaiSelesai: true, ditinjau: true, kartu: [] },
   ],
 });
 

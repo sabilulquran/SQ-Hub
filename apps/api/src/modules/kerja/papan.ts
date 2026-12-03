@@ -14,10 +14,19 @@ const personId = z.string().regex(/^hcis:employee:[0-9a-f-]{36}$/);
 const instant = z.string().datetime({ offset: true });
 const warna = z.enum(["abu", "merah", "oranye", "kuning", "hijau", "teal", "biru", "ungu", "merah-muda"]);
 const jenisSelesai = z.enum(["tuntas", "batal", "ditunda"]);
+const kategoriKolom = z.enum(["akan", "dikerjakan", "selesai", "batal"]);
+
+/** §5.1: the two categories that close a card, and the kind each closes it with. */
+function kategoriMenutup(kategori: string): boolean {
+  return kategori === "selesai" || kategori === "batal";
+}
+function kategoriJenis(kategori: string): "tuntas" | "batal" | null {
+  return kategori === "selesai" ? "tuntas" : kategori === "batal" ? "batal" : null;
+}
 
 export const boardSchema = z.object({ nama: z.string().trim().min(1).max(80) }).strict();
-export const columnSchema = z.object({ nama: z.string().trim().min(1).max(60), menandai_selesai: z.boolean().default(false) }).strict();
-export const columnUpdateSchema = z.object({ nama: z.string().trim().min(1).max(60).optional(), menandai_selesai: z.boolean().optional(), urutan: z.number().int().min(0).max(1000).optional() }).strict();
+export const columnSchema = z.object({ nama: z.string().trim().min(1).max(60), kategori: kategoriKolom.default("akan") }).strict();
+export const columnUpdateSchema = z.object({ nama: z.string().trim().min(1).max(60).optional(), kategori: kategoriKolom.optional(), urutan: z.number().int().min(0).max(1000).optional() }).strict();
 export const labelSchema = z.object({ nama: z.string().trim().min(1).max(40), warna }).strict();
 export const labelUpdateSchema = z.object({ nama: z.string().trim().min(1).max(40).optional(), warna: warna.optional() }).strict();
 export const cardCreateSchema = z.object({
@@ -33,7 +42,7 @@ export const cardUpdateSchema = z.object({
   mulai_pada: instant.nullable().optional(),
   tenggat_pada: instant.nullable().optional(),
 }).strict();
-export const moveSchema = z.object({ kolom_id: uuid, indeks: z.number().int().min(0).max(100000), selesai_jenis: jenisSelesai.optional() }).strict();
+export const moveSchema = z.object({ kolom_id: uuid, indeks: z.number().int().min(0).max(100000) }).strict();
 export const closeSchema = z.object({ jenis: jenisSelesai }).strict();
 export const peopleSchema = z.object({ orang: z.array(personId).max(20) }).strict();
 export const labelsSchema = z.object({ label: z.array(uuid).max(20) }).strict();
@@ -85,10 +94,12 @@ export class KerjaBoards {
 
   async createColumn(viewer: Viewer, papanId: string, input: z.infer<typeof columnSchema>) {
     await requireVia(this.pool, "papan", papanId, viewer, "kelola");
+    // §4.4 dual-write: `kategori` is authoritative, `menandai_selesai` is kept in step for rollback.
+    // A column the pj just created carries the category they chose, so it is reviewed from the start.
     await this.pool.query(
-      `INSERT INTO kerja_kolom (id, papan_id, nama, urutan, menandai_selesai)
-       SELECT $1, $2, $3, COALESCE(max(urutan) + 1, 0), $4 FROM kerja_kolom WHERE papan_id = $2 AND NOT dihapus`,
-      [randomUUID(), papanId, input.nama, input.menandai_selesai],
+      `INSERT INTO kerja_kolom (id, papan_id, nama, urutan, kategori, menandai_selesai, kategori_ditinjau)
+       SELECT $1, $2, $3, COALESCE(max(urutan) + 1, 0), $4, $5, true FROM kerja_kolom WHERE papan_id = $2 AND NOT dihapus`,
+      [randomUUID(), papanId, input.nama, input.kategori, kategoriMenutup(input.kategori)],
     );
     return this.board(viewer, papanId);
   }
@@ -96,18 +107,35 @@ export class KerjaBoards {
   async updateColumn(viewer: Viewer, kolomId: string, input: z.infer<typeof columnUpdateSchema>) {
     await requireVia(this.pool, "kolom", kolomId, viewer, "kelola");
     const papanId = await withTransaction(this.pool, async (client) => {
-      const column = (await client.query<{ papan_id: string; urutan: number }>("SELECT papan_id, urutan FROM kerja_kolom WHERE id = $1 FOR UPDATE", [kolomId])).rows[0]!;
+      const column = (await client.query<{ papan_id: string; urutan: number; kategori: string }>("SELECT papan_id, urutan, kategori FROM kerja_kolom WHERE id = $1 FOR UPDATE", [kolomId])).rows[0]!;
       if (input.urutan !== undefined) {
         const ids = (await client.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND id <> $2 ORDER BY urutan, id", [column.papan_id, kolomId])).rows.map((r) => r.id);
         ids.splice(Math.min(input.urutan, ids.length), 0, kolomId);
         for (const [index, id] of ids.entries()) await client.query("UPDATE kerja_kolom SET urutan = $2 WHERE id = $1", [id, index]);
       }
+      // §5.2: a board must keep at least one 'selesai' column, or a card has nowhere to end.
+      if (input.kategori !== undefined && input.kategori !== "selesai" && column.kategori === "selesai") {
+        const other = await client.query("SELECT 1 FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND id <> $2 AND kategori = 'selesai' LIMIT 1", [column.papan_id, kolomId]);
+        if (!other.rowCount) throw new KerjaError(409, "kolom_selesai_terakhir", "Papan harus punya setidaknya satu kolom berkategori Selesai.");
+      }
+      // Setting a category both dual-writes `menandai_selesai` and counts as reviewing it (§4.3).
       await client.query(
-        "UPDATE kerja_kolom SET nama = COALESCE($2, nama), menandai_selesai = COALESCE($3, menandai_selesai) WHERE id = $1",
-        [kolomId, input.nama ?? null, input.menandai_selesai ?? null],
+        `UPDATE kerja_kolom SET nama = COALESCE($2, nama),
+           kategori = COALESCE($3, kategori),
+           menandai_selesai = CASE WHEN $3::text IS NULL THEN menandai_selesai ELSE $3 IN ('selesai', 'batal') END,
+           kategori_ditinjau = CASE WHEN $3::text IS NULL THEN kategori_ditinjau ELSE true END
+         WHERE id = $1`,
+        [kolomId, input.nama ?? null, input.kategori ?? null],
       );
       return column.papan_id;
     });
+    return this.board(viewer, papanId);
+  }
+
+  /** §4.3: the pj confirms every column's category at once; the review bar then disappears. */
+  async reviewColumns(viewer: Viewer, papanId: string) {
+    await requireVia(this.pool, "papan", papanId, viewer, "kelola");
+    await this.pool.query("UPDATE kerja_kolom SET kategori_ditinjau = true WHERE papan_id = $1 AND NOT dihapus", [papanId]);
     return this.board(viewer, papanId);
   }
 
@@ -115,9 +143,14 @@ export class KerjaBoards {
   async deleteColumn(viewer: Viewer, kolomId: string) {
     await requireVia(this.pool, "kolom", kolomId, viewer, "kelola");
     const papanId = await withTransaction(this.pool, async (client) => {
-      const column = (await client.query<{ papan_id: string }>("SELECT papan_id FROM kerja_kolom WHERE id = $1 FOR UPDATE", [kolomId])).rows[0]!;
+      const column = (await client.query<{ papan_id: string; kategori: string }>("SELECT papan_id, kategori FROM kerja_kolom WHERE id = $1 FOR UPDATE", [kolomId])).rows[0]!;
       const open = await client.query("SELECT 1 FROM kerja_kartu WHERE kolom_id = $1 AND NOT arsip LIMIT 1", [kolomId]);
       if (open.rowCount) throw new KerjaError(409, "kolom_berisi", "Pindahkan atau arsipkan kartu di kolom ini dulu.");
+      // §5.2: removing the last 'selesai' column leaves cards nowhere to end.
+      if (column.kategori === "selesai") {
+        const otherSelesai = await client.query("SELECT 1 FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND id <> $2 AND kategori = 'selesai' LIMIT 1", [column.papan_id, kolomId]);
+        if (!otherSelesai.rowCount) throw new KerjaError(409, "kolom_selesai_terakhir", "Papan harus punya setidaknya satu kolom berkategori Selesai.");
+      }
       const others = await client.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND id <> $2 ORDER BY urutan LIMIT 1", [column.papan_id, kolomId]);
       if (!others.rows[0]) throw new KerjaError(409, "kolom_terakhir", "Papan harus punya setidaknya satu kolom.");
       await client.query("UPDATE kerja_kartu SET kolom_id = $2 WHERE kolom_id = $1", [kolomId, others.rows[0].id]);
@@ -161,8 +194,8 @@ export class KerjaBoards {
       `SELECT p.id, p.nama, p.ruang_id, r.nama AS ruang_nama, r.status AS ruang_status FROM kerja_papan p JOIN kerja_ruang r ON r.id = p.ruang_id WHERE p.id = $1`,
       [papanId],
     )).rows[0]!;
-    const columns = await this.pool.query<{ id: string; nama: string; menandai_selesai: boolean }>(
-      "SELECT id, nama, menandai_selesai FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus ORDER BY urutan, id",
+    const columns = await this.pool.query<{ id: string; nama: string; kategori: string; menandai_selesai: boolean; kategori_ditinjau: boolean }>(
+      "SELECT id, nama, kategori, menandai_selesai, kategori_ditinjau FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus ORDER BY urutan, id",
       [papanId],
     );
     const labels = await this.pool.query<{ id: string; nama: string; warna: string }>(
@@ -179,10 +212,14 @@ export class KerjaBoards {
       papanRuang: otherBoards.rows,
       label: labels.rows,
       anggota: members.rows.map((member) => ({ ...personRef(view, member.person_id), peran: member.peran })),
+      // §4.3: the Kolom screen shows a notice until every column of this board has been reviewed once.
+      kategoriPerluTinjau: columns.rows.some((column) => !column.kategori_ditinjau),
       kolom: columns.rows.map((column) => ({
         id: column.id,
         nama: column.nama,
+        kategori: column.kategori,
         menandaiSelesai: column.menandai_selesai,
+        ditinjau: column.kategori_ditinjau,
         kartu: cards.filter((card) => card.kolomId === column.id).map((card) => withPeople(card, view)),
       })),
     };
@@ -265,8 +302,8 @@ export class KerjaBoards {
     assertAssignable(orang, members);
     const id = randomUUID();
     await withTransaction(this.pool, async (client) => {
-      const column = (await client.query<{ menandai_selesai: boolean }>("SELECT menandai_selesai FROM kerja_kolom WHERE id = $1", [kolomId])).rows[0]!;
-      if (column.menandai_selesai) throw new KerjaError(400, "kolom_selesai", "Kartu baru dibuat di kolom yang belum selesai.");
+      const column = (await client.query<{ kategori: string }>("SELECT kategori FROM kerja_kolom WHERE id = $1", [kolomId])).rows[0]!;
+      if (kategoriMenutup(column.kategori)) throw new KerjaError(400, "kolom_selesai", "Kartu baru dibuat di kolom yang belum selesai.");
       await lockColumn(client, kolomId);
       const position = await client.query<{ posisi: string }>("SELECT COALESCE(max(posisi), 0) + $2 AS posisi FROM kerja_kartu WHERE kolom_id = $1 AND NOT arsip", [kolomId, STEP]);
       await client.query(
@@ -331,23 +368,21 @@ export class KerjaBoards {
   /**
    * §6.1 and §6.2: `indeks` is the card's place among the target column's other open cards. The
    * new position is the midpoint of its neighbours, computed in `numeric`; a column whose gap is
-   * below REBALANCE_GAP is renumbered in the same transaction. Moving into a "done" column asks
-   * for the closing kind instead of guessing it; moving out of one reopens the card.
+   * below REBALANCE_GAP is renumbered in the same transaction. §5.1: the target column's category
+   * decides what happens — `selesai`/`batal` close the card with the matching kind, `akan`/
+   * `dikerjakan` reopen a closed one. A card closed `ditunda` by hand stays closed as-is.
    */
   async move(viewer: Viewer, kartuId: string, input: z.infer<typeof moveSchema>) {
     const akses = await requireVia(this.pool, "kartu", kartuId, viewer, "kerja");
     await requireCardWritable(this.pool, kartuId);
     await withTransaction(this.pool, async (client) => {
-      const target = (await client.query<{ ruang_id: string; papan_id: string; menandai_selesai: boolean }>(
-        "SELECT p.ruang_id, k.papan_id, k.menandai_selesai FROM kerja_kolom k JOIN kerja_papan p ON p.id = k.papan_id WHERE k.id = $1 AND NOT k.dihapus",
+      const target = (await client.query<{ ruang_id: string; papan_id: string; kategori: string }>(
+        "SELECT p.ruang_id, k.papan_id, k.kategori FROM kerja_kolom k JOIN kerja_papan p ON p.id = k.papan_id WHERE k.id = $1 AND NOT k.dihapus",
         [input.kolom_id],
       )).rows[0];
       // R1 does not move cards between rooms (§6.5); a column elsewhere is simply not found.
       if (!target || target.ruang_id !== akses.ruangId) notFound();
       const card = (await client.query<{ kolom_id: string; selesai_jenis: string | null }>("SELECT kolom_id, selesai_jenis FROM kerja_kartu WHERE id = $1 FOR UPDATE", [kartuId])).rows[0]!;
-      if (target.menandai_selesai && card.selesai_jenis === null && !input.selesai_jenis) {
-        throw new KerjaError(400, "jenis_selesai_wajib", "Pilih jenis selesai: tuntas, batal, atau ditunda.");
-      }
       await lockColumn(client, input.kolom_id);
       const posisi = await positionAt(client, input.kolom_id, kartuId, input.indeks);
       await client.query("UPDATE kerja_kartu SET kolom_id = $2, posisi = $3, diperbarui_pada = now() WHERE id = $1", [kartuId, input.kolom_id, posisi]);
@@ -358,11 +393,11 @@ export class KerjaBoards {
       if (card.kolom_id !== input.kolom_id) {
         await writeHistory(client, { kartuId, aksi: "pindah_kolom", aktor: viewer.actor, lama: { kolom_id: card.kolom_id }, baru: { kolom_id: input.kolom_id } });
       }
-      if (target.menandai_selesai && card.selesai_jenis === null) {
-        await closeCard(client, kartuId, input.selesai_jenis!, viewer.actor);
-      } else if (!target.menandai_selesai && card.selesai_jenis !== null && card.kolom_id !== input.kolom_id) {
-        const previous = (await client.query<{ menandai_selesai: boolean }>("SELECT menandai_selesai FROM kerja_kolom WHERE id = $1", [card.kolom_id])).rows[0];
-        if (previous?.menandai_selesai) await reopenCard(client, kartuId, card.selesai_jenis, viewer.actor);
+      const jenis = kategoriJenis(target.kategori);
+      if (jenis && card.selesai_jenis === null) {
+        await closeCard(client, kartuId, jenis, viewer.actor);
+      } else if (!jenis && card.selesai_jenis !== null && card.kolom_id !== input.kolom_id) {
+        await reopenCard(client, kartuId, card.selesai_jenis, viewer.actor);
       }
     });
     return { id: kartuId };
@@ -383,15 +418,15 @@ export class KerjaBoards {
     await requireVia(this.pool, "kartu", kartuId, viewer, "kerja");
     await requireCardWritable(this.pool, kartuId);
     await withTransaction(this.pool, async (client) => {
-      const card = (await client.query<{ selesai_jenis: string | null; kolom_id: string; papan_id: string; menandai_selesai: boolean }>(
-        `SELECT k.selesai_jenis, k.kolom_id, c.papan_id, c.menandai_selesai FROM kerja_kartu k JOIN kerja_kolom c ON c.id = k.kolom_id WHERE k.id = $1 FOR UPDATE OF k`,
+      const card = (await client.query<{ selesai_jenis: string | null; kolom_id: string; papan_id: string; kategori: string }>(
+        `SELECT k.selesai_jenis, k.kolom_id, c.papan_id, c.kategori FROM kerja_kartu k JOIN kerja_kolom c ON c.id = k.kolom_id WHERE k.id = $1 FOR UPDATE OF k`,
         [kartuId],
       )).rows[0]!;
       if (card.selesai_jenis === null) throw new KerjaError(409, "belum_selesai", "Kartu ini belum ditutup.");
       await reopenCard(client, kartuId, card.selesai_jenis, viewer.actor);
-      if (card.menandai_selesai) {
-        // A reopened card cannot stay in a "done" column: it goes to the end of the first open one.
-        const first = (await client.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND NOT menandai_selesai ORDER BY urutan LIMIT 1", [card.papan_id])).rows[0];
+      if (kategoriMenutup(card.kategori)) {
+        // A reopened card cannot stay in a closing column: it goes to the end of the first open one.
+        const first = (await client.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND kategori IN ('akan', 'dikerjakan') ORDER BY urutan LIMIT 1", [card.papan_id])).rows[0];
         if (first) {
           await lockColumn(client, first.id);
           const posisi = await positionAt(client, first.id, kartuId, 100000);
@@ -476,13 +511,13 @@ export class KerjaBoards {
       [kartuId],
     )).rows[0]!;
     let kolomId = input.kolom_id ?? source.kolom_id;
-    const target = (await this.pool.query<{ ruang_id: string; papan_id: string; menandai_selesai: boolean }>(
-      "SELECT p.ruang_id, k.papan_id, k.menandai_selesai FROM kerja_kolom k JOIN kerja_papan p ON p.id = k.papan_id WHERE k.id = $1 AND NOT k.dihapus",
+    const target = (await this.pool.query<{ ruang_id: string; papan_id: string; kategori: string }>(
+      "SELECT p.ruang_id, k.papan_id, k.kategori FROM kerja_kolom k JOIN kerja_papan p ON p.id = k.papan_id WHERE k.id = $1 AND NOT k.dihapus",
       [kolomId],
     )).rows[0];
     if (!target || target.ruang_id !== akses.ruangId) notFound();
-    if (target.menandai_selesai) {
-      const first = (await this.pool.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND NOT menandai_selesai ORDER BY urutan LIMIT 1", [target.papan_id])).rows[0];
+    if (kategoriMenutup(target.kategori)) {
+      const first = (await this.pool.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND kategori IN ('akan', 'dikerjakan') ORDER BY urutan LIMIT 1", [target.papan_id])).rows[0];
       if (!first) throw new KerjaError(409, "kolom_selesai", "Papan ini tidak punya kolom terbuka untuk salinan.");
       kolomId = first.id;
     }

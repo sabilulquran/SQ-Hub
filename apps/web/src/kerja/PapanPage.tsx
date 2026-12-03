@@ -1,8 +1,8 @@
 import { CheckSquare, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
-import { errorMessage, KerjaRequestError, kerjaFetch, type JenisSelesai, type KartuRingkas, type Papan } from "@/kerja/api";
-import { JENIS_SELESAI, relatifTenggat } from "@/kerja/format";
+import { errorMessage, KerjaRequestError, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
+import { JENIS_SELESAI, KATEGORI, relatifTenggat } from "@/kerja/format";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
 import { navigate } from "@/kerja/routes";
 import { CardCounters } from "@/kerja/TugasPage";
@@ -33,7 +33,6 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
   const [personFilter, setPersonFilter] = useState("");
   const [mobileColumn, setMobileColumn] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [askKind, setAskKind] = useState<{ kartuId: string; kolomId: string; indeks: number } | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const pressTimer = useRef<number | null>(null);
@@ -51,31 +50,32 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
     return true;
   }, [labelFilter, personFilter]);
 
-  const move = useCallback(async (kartuId: string, kolomId: string, indeks: number, jenis?: JenisSelesai) => {
+  const move = useCallback(async (kartuId: string, kolomId: string, indeks: number) => {
     if (!board) return;
     const source = board.kolom.find((column) => column.kartu.some((card) => card.id === kartuId));
     const card = source?.kartu.find((item) => item.id === kartuId);
     const target = board.kolom.find((column) => column.id === kolomId);
     if (!source || !card || !target) return;
-    if (target.menandaiSelesai && !card.selesaiJenis && !jenis) {
-      setAskKind({ kartuId, kolomId, indeks });
-      return;
-    }
-    // Optimistic: the card shows in its new place at once.
+    // §5.1: the target column's category decides whether this move closes, reopens, or neither.
+    const closes = target.kategori === "selesai" || target.kategori === "batal";
+    const nextJenis = closes && !card.selesaiJenis ? (target.kategori === "selesai" ? "tuntas" : "batal") : card.selesaiJenis;
+    const reopened = !closes && card.selesaiJenis;
+    // Optimistic: the card shows in its new place at once, with its new closed state.
     const next: Papan = {
       ...board,
       kolom: board.kolom.map((column) => {
         const without = column.kartu.filter((item) => item.id !== kartuId);
         if (column.id !== kolomId) return { ...column, kartu: without };
-        const moved = { ...card, kolomId, ...(jenis ? { selesaiJenis: jenis } : {}) };
+        const moved = { ...card, kolomId, selesaiJenis: reopened ? null : nextJenis };
         return { ...column, kartu: [...without.slice(0, indeks), moved, ...without.slice(indeks)] };
       }),
     };
     setData(next);
     setError(null);
     try {
-      await kerjaFetch(`/kartu/${kartuId}/pindah`, { method: "POST", body: { kolom_id: kolomId, indeks, ...(jenis ? { selesai_jenis: jenis } : {}) } });
-      if (jenis || card.selesaiJenis) await reload();
+      await kerjaFetch(`/kartu/${kartuId}/pindah`, { method: "POST", body: { kolom_id: kolomId, indeks } });
+      // A move that changes the closed state touches history; reload to show it.
+      if (closes || card.selesaiJenis) await reload();
     } catch (failure) {
       setError(errorMessage(failure, "Kartu belum bisa dipindah."));
       await reload();
@@ -261,9 +261,10 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
                 aria-label={`Kolom ${column.nama}`}
                 className={`w-full shrink-0 rounded-[20px] bg-muted/60 p-2 sm:w-72 ${index === mobileColumn ? "block" : "hidden sm:block"} ${isTarget ? "ring-2 ring-brand-primary" : ""}`}
               >
-                <h2 className="flex items-center justify-between px-2 pb-2 pt-1 text-sm font-semibold text-brand-heading">
-                  <span className="truncate">{column.nama}</span>
-                  <span className="text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
+                <h2 className="flex items-center gap-2 px-2 pb-2 pt-1 text-sm font-semibold text-brand-heading">
+                  <span className="min-w-0 flex-1 truncate">{column.nama}</span>
+                  {column.kategori !== "akan" ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${KATEGORI[column.kategori].kelas}`}>{KATEGORI[column.kategori].nama}</span> : null}
+                  <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
                 </h2>
                 <ul className="flex min-h-12 flex-col gap-2">
                   {cards.map((card, cardIndex) => (
@@ -284,7 +285,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
                   ))}
                   {isTarget && drag.target && drag.target.indeks >= cards.filter((card) => card.id !== drag.kartuId).length ? <li className="h-1 rounded-full bg-brand-primary" /> : null}
                 </ul>
-                {canWork && !column.menandaiSelesai ? <AddCard kolomId={column.id} onAdded={(id) => { void reload(); openPanel(id); }} /> : null}
+                {canWork && column.kategori !== "selesai" && column.kategori !== "batal" ? <AddCard kolomId={column.id} onAdded={(id) => { void reload(); openPanel(id); }} /> : null}
               </section>
             );
           })}
@@ -298,23 +299,6 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
       ) : null}
 
       <CardDialog papan={data} onChanged={() => void reload()} />
-
-      {askKind ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-modal="true" aria-label="Pilih jenis selesai">
-          <div className="w-full max-w-sm rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] sm:rounded-2xl">
-            <h2 className="font-display text-lg font-bold text-brand-heading">Kartu ini selesai sebagai apa?</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Kolom tujuan menandai kartu selesai. Jenisnya dipakai untuk laporan.</p>
-            <div className="mt-4 grid gap-2">
-              {(Object.keys(JENIS_SELESAI) as JenisSelesai[]).map((jenis) => (
-                <button key={jenis} type="button" className={jenis === "tuntas" ? primaryButton : secondaryButton} onClick={() => { const pending = askKind; setAskKind(null); void move(pending.kartuId, pending.kolomId, pending.indeks, jenis); }}>
-                  {JENIS_SELESAI[jenis]}
-                </button>
-              ))}
-              <button type="button" className="min-h-10 text-sm font-bold text-muted-foreground hover:underline" onClick={() => setAskKind(null)}>Jangan pindahkan</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -2,8 +2,8 @@ import { ArrowDown, ArrowUp, Trash2, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
-import { errorMessage, kerjaFetch, type Calon, type Orang, type Papan, type Peran, type RuangDetail, type Warna } from "@/kerja/api";
-import { formatTanggal, PERAN, WARNA } from "@/kerja/format";
+import { errorMessage, kerjaFetch, type Calon, type Kategori, type Orang, type Papan, type Peran, type RuangDetail, type Warna } from "@/kerja/api";
+import { formatTanggal, KATEGORI, PERAN, WARNA } from "@/kerja/format";
 import { ErrorNote, LabelChip, Link, PageHeader, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
 
 type Pending = { title: string; body: string; confirm: string; danger?: boolean; run: (alasan: string) => Promise<unknown> };
@@ -229,11 +229,21 @@ function BoardSettings({ papanId, act }: { papanId: string; act: (run: () => Pro
       <SectionTitle>{data.nama}</SectionTitle>
       <InlineAdd label="Ganti nama papan" placeholder={data.nama} maxLength={80} submitLabel="Ganti nama" onAdd={(nama) => act(() => kerjaFetch(`/papan/${papanId}`, { method: "PATCH", body: { nama } }))} />
       <p className="mb-1 mt-3 text-xs font-bold text-muted-foreground">Kolom</p>
+      {data.kategoriPerluTinjau ? (
+        <div className="mb-2 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
+          <p>Kolom papan ini sekarang punya kategori. Periksa tiap kolom di bawah, lalu tandai sudah ditinjau. Kategori <b>Selesai</b> dan <b>Batal</b> menutup kartu yang masuk; <b>Akan</b> dan <b>Dikerjakan</b> membukanya kembali.</p>
+          <button type="button" className={`${secondaryButton} mt-2`} onClick={() => void act(() => kerjaFetch(`/papan/${papanId}/kolom-ditinjau`, { method: "POST" }))}>Tandai semua kolom sudah ditinjau</button>
+        </div>
+      ) : null}
       <ul className="space-y-1.5">
         {columns.map((column, index) => (
-          <li key={column.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-sm">
+          <li key={column.id} className={`flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5 text-sm ${column.ditinjau ? "border-border" : "border-warning-soft bg-warning-soft/30"}`}>
             <span className="min-w-0 flex-1 font-semibold">{column.nama} <span className="text-xs font-normal text-muted-foreground">({column.kartu.length})</span></span>
-            <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={column.menandaiSelesai} onChange={(event) => void act(() => kerjaFetch(`/kolom/${column.id}`, { method: "PATCH", body: { menandai_selesai: event.target.checked } }))} />Menandai selesai</label>
+            <label className="inline-flex items-center gap-1 text-xs">Kategori
+              <select aria-label={`Kategori kolom ${column.nama}`} className="sq-admin-input w-auto py-0.5 text-xs" value={column.kategori} onChange={(event) => void act(() => kerjaFetch(`/kolom/${column.id}`, { method: "PATCH", body: { kategori: event.target.value as Kategori } }))}>
+                {(Object.keys(KATEGORI) as Kategori[]).map((value) => <option key={value} value={value}>{KATEGORI[value].nama}</option>)}
+              </select>
+            </label>
             <button type="button" aria-label={`Naikkan ${column.nama}`} disabled={index === 0} className="disabled:opacity-30" onClick={() => void act(() => kerjaFetch(`/kolom/${column.id}`, { method: "PATCH", body: { urutan: index - 1 } }))}><ArrowUp className="h-4 w-4" aria-hidden="true" /></button>
             <button type="button" aria-label={`Turunkan ${column.nama}`} disabled={index === columns.length - 1} className="disabled:opacity-30" onClick={() => void act(() => kerjaFetch(`/kolom/${column.id}`, { method: "PATCH", body: { urutan: index + 1 } }))}><ArrowDown className="h-4 w-4" aria-hidden="true" /></button>
             <button type="button" aria-label={`Hapus kolom ${column.nama}`} className="text-muted-foreground hover:text-destructive" onClick={() => void act(() => kerjaFetch(`/kolom/${column.id}`, { method: "DELETE" }))}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
