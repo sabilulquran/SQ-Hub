@@ -23,6 +23,7 @@ import { KerjaBoards } from "./papan.js";
 import { KerjaReminders } from "./pengingat.js";
 import { jakartaDate, jakartaHour, KerjaRooms } from "./ruang.js";
 import { KERJA_OIDC_TRANSACTION_COOKIE_NAME, KERJA_SESSION_COOKIE_NAME, registerKerjaAuthRoutes, registerKerjaRoutes } from "./routes.js";
+import { KerjaViews } from "./tampilan.js";
 
 export type KerjaLog = (entry: Record<string, unknown>, message: string) => void;
 
@@ -39,6 +40,7 @@ export interface KerjaModule {
   templates: KerjaTemplates;
   announcements: KerjaAnnouncements;
   appreciations: KerjaAppreciations;
+  views: KerjaViews;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
@@ -80,6 +82,7 @@ export function createKerjaModule(input: {
   const templates = new KerjaTemplates(pool, directory, { maxKartu: config.cetakanMaxKartu, ...(input.now ? { now: input.now } : {}) });
   const announcements = new KerjaAnnouncements(pool, directory);
   const appreciations = new KerjaAppreciations(pool, directory);
+  const views = new KerjaViews(pool);
   let searchConfig: string | null = null;
   const search = new KerjaSearch(pool, directory, async () => {
     if (!searchConfig) {
@@ -137,6 +140,7 @@ export function createKerjaModule(input: {
     templates,
     announcements,
     appreciations,
+    views,
     attachments,
     search,
     reminders,
@@ -156,6 +160,7 @@ export function createKerjaModule(input: {
         templates,
         announcements,
         appreciations,
+        views,
         attachments,
         search,
         publicOrigin: config.publicOrigin,

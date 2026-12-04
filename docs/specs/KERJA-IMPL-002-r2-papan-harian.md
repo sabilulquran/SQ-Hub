@@ -91,7 +91,7 @@ wa.ts           port WhatsAppSender + adapter log/kirim
 
 ## 4. Data
 
-Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`, `0033_kerja_pengumuman.sql`, `0034_kerja_apresiasi.sql`). Daftar di bawah tetap acuan skema R2 utuh.
+Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`, `0033_kerja_pengumuman.sql`, `0034_kerja_apresiasi.sql`, `0035_kerja_tampilan.sql`). Daftar di bawah tetap acuan skema R2 utuh.
 
 ### 4.1 Perubahan tabel yang sudah ada
 
@@ -111,7 +111,7 @@ Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` rak
 | `kerja_cetakan_kartu_label` | `cetakan_kartu_id`, `label_id` |
 | `kerja_cetakan_ceklis` | `cetakan_kartu_id`, `urutan`, `nama`, `butir` (jsonb: daftar `{nama, offset_hari}`) |
 | `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi: tanggal periode `YYYY-MM-DD` untuk tugas berulang, `manual:<uuid>` untuk paket tugas), `kartu_dibuat` (integer) |
-| `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan` |
+| `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan`. Rinciannya di §21 |
 | `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, selalu `false` sampai §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
 | `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1. Satu baris per pembaca dan objek (kunci utama ketiganya); rincian di §19.2 |
 | `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur` (`papan`/`berkas`/`pengumuman`), `pada`. Satu baris per pemberi, objek, dan penerima; rincian di §20 |
@@ -307,7 +307,7 @@ Semua sakelar baru **bawaannya mati**, sama seperti `KERJA_ENABLED` di R1.
 | WhatsApp | Adapter `log` dipakai saat mati; kegagalan Kirim SQ tidak menggagalkan in-app dan tidak menutup penanda; opt-out dihormati; isi pesan hanya yang di §7.2 |
 | Pengumuman | Pembersih HTML; penanda terbaca; peninjau bisa membaca, tidak bisa menulis |
 | Apresiasi | Empat jenis objek; objek di ruang lain 404; penerima tercatat |
-| Tampilan tersimpan | Hanya milik sendiri; penyaring tersimpan, bukan hasil |
+| Tampilan tersimpan | Hanya milik sendiri; penyaring tersimpan, bukan hasil; batas nama (`tampilan_nama_dipakai`), batas jumlah (`tampilan_penuh`), dan urutan seluruh daftar (`tampilan_berubah`) |
 
 ## 13. Gate Mi8
 
@@ -450,6 +450,39 @@ Apresiasi adalah pengakuan antar orang, jadi setiap baris menyebut penerimanya.
 - **Kartu yang diarsipkan** di ruang aktif tetap bisa diberi apresiasi, sama seperti penanda terbacanya.
 - **Pemberi yang sudah keluar dari ruang** tetap tampil sebagai pemberi, seperti namanya tetap tampil pada komentar yang ia tulis. `DRAFT`
 
+## 21. Tampilan tersimpan
+
+Bagian ini merinci butir 3 dari §1 (D-16). Yang bertanda `DRAFT` adalah bawaan yang diambil saat implementasi dan belum diputuskan Product Owner.
+
+### 21.1 Menyimpan dan memakai
+
+- **Milik orang, bukan ruang.** Setiap baca dan tulis menyaring dengan `person_id` pemanggil. Tampilan orang lain menjawab 404 yang sama dengan id yang tidak ada, juga bagi rekan seruang.
+- **Dua tempat:** Tugas Saya (`GET` dan `POST /tampilan`) dan satu ruang (`GET` dan `POST /ruang/:id/tampilan`). Tampilan ruang berlaku untuk semua papan di ruang itu dan menyebut papan yang disaringnya.
+- **Siapa:** semua peran ruang, termasuk peninjau (§9). Bukan anggota ruang mendapat 404, sama dengan ruang yang tidak ada.
+- **Ruang terarsip tetap menerima** tampilan anggotanya: tampilan adalah milik orangnya dan tidak mengubah isi ruang. `DRAFT`
+- **Mengubah:** `PATCH /tampilan/:id` mengganti nama, mengganti penyaring, atau keduanya. `DELETE /tampilan/:id` menghapus.
+- **Yang disimpan adalah penyaring, bukan hasil.** Tidak ada id kartu dan tidak ada isi kartu di tabel ini. Layar membaca penyaringnya lalu meminta daftar seperti biasa, sehingga kartu yang muncul selalu kartu hari ini dan izinnya diperiksa saat itu (§14 nomor 17).
+
+### 21.2 Isi penyaring
+
+Penyaring hanya memuat apa yang ditawarkan layarnya. Kunci lain ditolak (`tidak_sah`).
+
+| Tempat | Isi `penyaring` |
+| --- | --- |
+| Tugas Saya | `ruang` (opsional), `status` (`terbuka`, `selesai`, `semua`; bawaan `terbuka`) |
+| Ruang | `papan` (wajib), `label` (opsional, label milik papan itu), `orang` (opsional, anggota ruang) |
+
+- **Diperiksa saat disimpan:** ruang harus ruang yang diikuti penyimpan; papan harus papan ruang itu; label harus label papan itu; orang harus anggota ruang itu. Yang tidak memenuhi ditolak dengan `penyaring_tidak_tersedia`, dengan jawaban yang sama untuk id yang tidak ada dan id milik ruang lain, sehingga menyimpan tampilan tidak memberi tahu apa yang ada di tempat lain.
+- **Penyaring yang kemudian usang** tidak dihapus dan tidak ditulis ulang. Bila ruangnya ditinggalkan, label dihapus, atau orangnya keluar dari ruang, daftar menandai tampilan itu `tersedia: false`. Pemiliknya menyimpannya ulang atau menghapusnya. `DRAFT`
+- **Keluar dari ruang:** tampilan ruang itu tidak terjangkau lagi (404, seperti ruangnya) tetapi tetap tersimpan dan kembali bila orangnya masuk lagi. Pemiliknya tetap bisa menghapusnya lewat id. `DRAFT`
+
+### 21.3 Batas
+
+- **Nama** 1 sampai 60 huruf, dipakai satu kali per orang dan tempat tanpa membedakan huruf besar dan kecil (`tampilan_nama_dipakai`). Nama yang sama boleh dipakai di tempat lain. `DRAFT`
+- **Paling banyak 20 tampilan** per orang dan tempat (`tampilan_penuh`); daftar membawa angkanya sebagai `batas`. `DRAFT`
+- **Urutan** milik orangnya. Tampilan baru masuk paling akhir. `PUT /tampilan/urutan` dan `PUT /ruang/:id/tampilan/urutan` menerima seluruh daftar tempat itu dalam urutan barunya; daftar yang tidak lengkap, berlebih, atau memuat tampilan tempat lain ditolak dengan `tampilan_berubah`, supaya dua perangkat tidak saling menimpa diam-diam. Id milik orang lain juga `tampilan_berubah`, jawaban yang sama persis dengan id yang tidak ada, jadi urutan tidak menjadi cara menebak id. Daftar yang memuat id yang sama dua kali ditolak `tidak_sah`.
+- **Tidak bisa dibagikan** di R2 (D-16).
+
 ## Riwayat
 
 | Tanggal | Perubahan |
@@ -465,3 +498,4 @@ Apresiasi adalah pengakuan antar orang, jadi setiap baris menyebut penerimanya.
 | 2026-12-04 | Apresiasi (API): §20 baru (satu kali per pemberi dan objek, boleh ditarik `DRAFT`; penerima ditentukan server dan tidak ditulis ulang; tanpa pemberitahuan `DRAFT`; ruang terarsip beku); §4.2 merujuk ke sana |
 | 2026-12-04 | Apresiasi, hasil review independen: §20.1 menarik butuh peran yang sama dengan memberi, apresiasi juga tampil di Berkas ruang; §20.3 objek yang dihapus dan tulis yang tidak mengubah apa pun. Indeks per penerima ditunda sampai ada layar yang membacanya |
 | 2026-12-04 | Apresiasi (web): §8 menyebut tempat tombol apresiasi tampil dan kapan ia tidak digambar |
+| 2026-12-04 | Tampilan tersimpan (API): §21 baru (milik orang, dua tempat, isi penyaring per tempat dan pemeriksaannya saat disimpan, `tersedia`, batas nama dan 20 per tempat `DRAFT`, urutan seluruh daftar); §4.2 merujuk ke sana |
