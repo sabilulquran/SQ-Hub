@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { addDays, diffDays, duePeriod, maxLahirHMinus, periodAfter, periodOnOrBefore, upcomingPeriod } from "../src/modules/kerja/cetakan.js";
 import { loadKerjaConfig } from "../src/modules/kerja/config.js";
 import { sanitizeHtml, safeHref } from "../src/modules/kerja/html.js";
 import { detectKind, safeFilename } from "../src/modules/kerja/lampiran.js";
@@ -90,6 +91,9 @@ describe("KERJA-IMPL-001 §11 configuration", () => {
     // D-6: 1 GB per room by default.
     expect(config.roomQuotaBytes).toBe(1024 * 1024 * 1024);
     expect(config.minFreeDiskBytes).toBe(10 * 1024 * 1024 * 1024);
+    // KERJA-IMPL-002 §11: D-15 and D-14.
+    expect(config.massalMaxKartu).toBe(100);
+    expect(config.cetakanMaxKartu).toBe(20);
   });
 });
 
@@ -98,5 +102,58 @@ describe("Asia/Jakarta dates", () => {
     expect(jakartaDate(new Date("2026-11-10T16:59:00Z"))).toBe("2026-11-10");
     expect(jakartaDate(new Date("2026-11-10T17:00:00Z"))).toBe("2026-11-11");
     expect(jakartaHour(new Date("2026-11-10T22:00:00Z"))).toBe(5);
+  });
+});
+
+describe("KERJA-IMPL-002 §6.3: cetakan periods", () => {
+  it("finds the latest period on or before a date, and the next one after it", () => {
+    expect(periodOnOrBefore({ jenis: "harian" }, "2026-11-10")).toBe("2026-11-10");
+    expect(periodAfter({ jenis: "harian" }, "2026-12-31")).toBe("2027-01-01");
+    // 10 Nov 2026 is a Tuesday (hari 2).
+    expect(periodOnOrBefore({ jenis: "mingguan", hari: 2 }, "2026-11-10")).toBe("2026-11-10");
+    expect(periodOnOrBefore({ jenis: "mingguan", hari: 5 }, "2026-11-10")).toBe("2026-11-06");
+    expect(periodOnOrBefore({ jenis: "mingguan", hari: 7 }, "2026-11-10")).toBe("2026-11-08");
+    expect(periodAfter({ jenis: "mingguan", hari: 2 }, "2026-11-10")).toBe("2026-11-17");
+    expect(periodAfter({ jenis: "mingguan", hari: 1 }, "2026-11-10")).toBe("2026-11-16");
+    expect(periodOnOrBefore({ jenis: "bulanan", tanggal: 15 }, "2027-01-10")).toBe("2026-12-15");
+    expect(periodAfter({ jenis: "bulanan", tanggal: 5 }, "2026-12-05")).toBe("2027-01-05");
+    expect(periodOnOrBefore({ jenis: "tahunan", tanggal: 17, bulan: 8 }, "2027-08-16")).toBe("2026-08-17");
+    expect(periodAfter({ jenis: "tahunan", tanggal: 17, bulan: 8 }, "2026-08-17")).toBe("2027-08-17");
+  });
+
+  it("puts the 29th to 31st of a shorter month on that month's last day, never in the next month", () => {
+    expect(periodOnOrBefore({ jenis: "bulanan", tanggal: 31 }, "2027-02-28")).toBe("2027-02-28");
+    expect(periodOnOrBefore({ jenis: "bulanan", tanggal: 31 }, "2027-02-27")).toBe("2027-01-31");
+    expect(periodOnOrBefore({ jenis: "bulanan", tanggal: 30 }, "2028-02-29")).toBe("2028-02-29");
+    expect(periodOnOrBefore({ jenis: "bulanan", tanggal: 31 }, "2027-03-01")).toBe("2027-02-28");
+    expect(periodAfter({ jenis: "bulanan", tanggal: 30 }, "2027-01-30")).toBe("2027-02-28");
+    expect(periodAfter({ jenis: "bulanan", tanggal: 31 }, "2027-02-28")).toBe("2027-03-31");
+    expect(periodOnOrBefore({ jenis: "tahunan", tanggal: 29, bulan: 2 }, "2027-03-01")).toBe("2027-02-28");
+    expect(periodAfter({ jenis: "tahunan", tanggal: 29, bulan: 2 }, "2027-02-28")).toBe("2028-02-29");
+  });
+
+  it("bears a period H-n ahead, and never one dated before `sejak`", () => {
+    const jadwal = { jenis: "bulanan", tanggal: 25, sejak: "2026-11-20" } as const;
+    expect(duePeriod(jadwal, 7, "2026-11-17")).toBeNull();
+    expect(duePeriod(jadwal, 7, "2026-11-18")).toBe("2026-11-25");
+    expect(duePeriod(jadwal, 0, "2026-11-24")).toBeNull();
+    expect(duePeriod(jadwal, 0, "2026-12-03")).toBe("2026-11-25");
+    // Saved on the 26th: this month's 25th has passed and is not born late.
+    expect(duePeriod({ ...jadwal, sejak: "2026-11-26" }, 7, "2026-11-26")).toBeNull();
+    expect(upcomingPeriod(jadwal, 7, "2026-11-20", null)).toEqual({ periode: "2026-11-25", lahirPada: "2026-11-20" });
+    expect(upcomingPeriod(jadwal, 7, "2026-11-20", "2026-11-25")).toEqual({ periode: "2026-12-25", lahirPada: "2026-12-18" });
+    expect(upcomingPeriod({ ...jadwal, sejak: "2026-11-26" }, 0, "2026-11-26", null)).toEqual({ periode: "2026-12-25", lahirPada: "2026-12-25" });
+    // n was lowered after December's card was born early: the screen must not offer a born period again.
+    expect(upcomingPeriod(jadwal, 0, "2026-11-26", "2026-12-25")).toEqual({ periode: "2027-01-25", lahirPada: "2027-01-25" });
+    // The cap stays below each schedule's shortest interval.
+    expect([{ jenis: "harian" as const }, { jenis: "mingguan" as const, hari: 1 }, { jenis: "bulanan" as const, tanggal: 31 }, { jenis: "tahunan" as const, tanggal: 1, bulan: 7 }].map(maxLahirHMinus))
+      .toEqual([0, 6, 27, 60]);
+  });
+
+  it("counts days on plain dates, across a year end", () => {
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDays("2027-03-01", -1)).toBe("2027-02-28");
+    expect(diffDays("2026-11-20", "2026-11-23")).toBe(3);
+    expect(diffDays("2026-11-20", "2026-11-19")).toBe(-1);
   });
 });

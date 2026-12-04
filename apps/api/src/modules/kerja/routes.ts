@@ -11,6 +11,7 @@ import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime 
 import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { Viewer } from "./access.js";
 import { searchQuerySchema, type KerjaSearch } from "./cari.js";
+import { cetakanAktifSchema, cetakanDariKartuSchema, cetakanSchema, type KerjaTemplates } from "./cetakan.js";
 import { KerjaError } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, itemUpdateSchema, type KerjaCards } from "./kartu.js";
@@ -40,6 +41,7 @@ export interface KerjaRouteDeps {
   boards: KerjaBoards;
   cards: KerjaCards;
   bulk: KerjaBulk;
+  templates: KerjaTemplates;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   publicOrigin: string;
@@ -249,6 +251,17 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("POST", "/kartu/:id/komentar", (request, v) => deps.cards.comment(v, params(request).id!, commentSchema.parse(body(request))), 201);
   write("PATCH", "/komentar/:id", (request, v) => deps.cards.editComment(v, params(request).id!, commentUpdateSchema.parse(body(request))));
   write("DELETE", "/komentar/:id", (request, v) => deps.cards.deleteComment(v, params(request).id!));
+
+  // ---- cetakan: tugas berulang and paket tugas (KERJA-IMPL-002 §6, §9) ----
+
+  get("/ruang/:id/cetakan", (request, v) => deps.templates.list(v, params(request).id!));
+  write("POST", "/ruang/:id/cetakan", (request, v) => deps.templates.create(v, params(request).id!, cetakanSchema.parse(body(request))), 201);
+  // §6.4: "Jadikan paket tugas" from the cards chosen on the board.
+  write("POST", "/ruang/:id/cetakan/dari-kartu", (request, v) => deps.templates.fromCards(v, params(request).id!, cetakanDariKartuSchema.parse(body(request))), 201);
+  get("/cetakan/:id", (request, v) => deps.templates.get(v, params(request).id!));
+  write("PUT", "/cetakan/:id", (request, v) => deps.templates.update(v, params(request).id!, cetakanSchema.parse(body(request))));
+  write("POST", "/cetakan/:id/aktif", (request, v) => deps.templates.setActive(v, params(request).id!, cetakanAktifSchema.parse(body(request)).aktif));
+  write("POST", "/cetakan/:id/jalankan", (request, v) => deps.templates.run(v, params(request).id!));
 
   // ---- attachments (§9) ----
 

@@ -11,6 +11,7 @@ import { HubAuthService, type HubAuthRuntime } from "../hub-auth/service.js";
 import { HubTokenVault } from "../hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import { KerjaSearch } from "./cari.js";
+import { KerjaTemplates } from "./cetakan.js";
 import type { KerjaConfig } from "./config.js";
 import { KerjaDirectory, type KerjaDirectorySource } from "./directory.js";
 import { KerjaCards } from "./kartu.js";
@@ -33,12 +34,13 @@ export interface KerjaModule {
   boards: KerjaBoards;
   cards: KerjaCards;
   bulk: KerjaBulk;
+  templates: KerjaTemplates;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
   directory: KerjaDirectory;
   register(app: FastifyInstance): void;
-  runDaily(now?: Date): Promise<{ usulan: number | null; ruangBerakhir: number; berkasDibuang: number }>;
+  runDaily(now?: Date): Promise<{ usulan: number | null; ruangBerakhir: number; berkasDibuang: number; kartuCetakan: number }>;
   start(log: KerjaLog): Promise<() => Promise<void>>;
 }
 
@@ -71,6 +73,7 @@ export function createKerjaModule(input: {
   const boards = new KerjaBoards(pool, directory, attachments);
   const cards = new KerjaCards(pool, directory);
   const bulk = new KerjaBulk(pool, config.massalMaxKartu);
+  const templates = new KerjaTemplates(pool, directory, { maxKartu: config.cetakanMaxKartu, ...(input.now ? { now: input.now } : {}) });
   let searchConfig: string | null = null;
   const search = new KerjaSearch(pool, directory, async () => {
     if (!searchConfig) {
@@ -107,13 +110,17 @@ export function createKerjaModule(input: {
     const comparison = await rooms.compareWithDirectory();
     if (comparison.skipped) log({ event: "kerja.directory_compare.skipped", reason: comparison.skipped }, "kerja directory comparison skipped");
     const ruangBerakhir = await rooms.expireCommittees();
+    // KERJA-IMPL-002 §6.3: after the committees expire, so a room that ended yesterday bears nothing today.
+    const cetakan = await templates.runScheduled(now);
+    // Ids and error codes only, never card content (§10 nomor 7).
+    for (const failure of cetakan.galat) log({ event: "kerja.cetakan.failed", ...failure }, "kerja scheduled cetakan failed");
     const berkasDibuang = await attachments.purgeDeleted();
     await removeStaleTemporaryFiles(config.mediaRoot, now);
     await pool.query(
       `INSERT INTO kerja_status (kunci, nilai) VALUES ('harian', $1) ON CONFLICT (kunci) DO UPDATE SET nilai = EXCLUDED.nilai, diperbarui_pada = now()`,
       [JSON.stringify({ tanggal: jakartaDate(now) })],
     );
-    return { usulan: comparison.skipped ? null : comparison.created, ruangBerakhir, berkasDibuang };
+    return { usulan: comparison.skipped ? null : comparison.created, ruangBerakhir, berkasDibuang, kartuCetakan: cetakan.kartu };
   }
 
   return {
@@ -121,6 +128,7 @@ export function createKerjaModule(input: {
     boards,
     cards,
     bulk,
+    templates,
     attachments,
     search,
     reminders,
@@ -137,6 +145,7 @@ export function createKerjaModule(input: {
         boards,
         cards,
         bulk,
+        templates,
         attachments,
         search,
         publicOrigin: config.publicOrigin,
@@ -151,7 +160,13 @@ export function createKerjaModule(input: {
         const now = input.now?.() ?? new Date();
         if (jakartaHour(now) < config.directorySyncHour) return;
         const last = (await pool.query<{ tanggal: string }>("SELECT nilai->>'tanggal' AS tanggal FROM kerja_status WHERE kunci = 'harian'")).rows[0]?.tanggal;
-        if (last === jakartaDate(now)) return;
+        if (last === jakartaDate(now)) {
+          // KERJA-IMPL-002 §6.3: a period that could not be born in the daily round (a failed
+          // transaction, a board without an open column) is tried again on every later tick.
+          const retry = await templates.runScheduled(now);
+          if (retry.kartu > 0) startLog({ event: "kerja.cetakan.retried", kartu: retry.kartu }, "kerja scheduled cetakan born on a later round");
+          return;
+        }
         const result = await runDaily(now);
         startLog({ event: "kerja.daily", ...result }, "kerja daily jobs ran");
       };

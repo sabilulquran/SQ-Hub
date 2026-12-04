@@ -13,6 +13,8 @@ export interface KerjaConfig {
   minFreeDiskBytes: number;
   /** KERJA-IMPL-002 §11 (D-15): most cards one bulk action may touch at once. */
   massalMaxKartu: number;
+  /** KERJA-IMPL-002 §11 (D-14): most baku cards one cetakan may carry. */
+  cetakanMaxKartu: number;
 }
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
@@ -31,6 +33,7 @@ const envSchema = z.object({
   KERJA_DIRECTORY_SYNC_HOUR: z.coerce.number().int().min(0).max(23).default(5),
   KERJA_MIN_FREE_DISK_BYTES: z.coerce.number().int().min(0).default(10 * 1024 * 1024 * 1024),
   KERJA_MASSAL_MAX_KARTU: z.coerce.number().int().min(1).max(1000).default(100),
+  KERJA_CETAKAN_MAX_KARTU: z.coerce.number().int().min(1).max(100).default(20),
 });
 
 /** Returns null when KERJA_ENABLED is not true: no route, no timer, no launcher tile. */
@@ -50,5 +53,6 @@ export function loadKerjaConfig(env: NodeJS.ProcessEnv = process.env): KerjaConf
     directorySyncHour: parsed.KERJA_DIRECTORY_SYNC_HOUR,
     minFreeDiskBytes: parsed.KERJA_MIN_FREE_DISK_BYTES,
     massalMaxKartu: parsed.KERJA_MASSAL_MAX_KARTU,
+    cetakanMaxKartu: parsed.KERJA_CETAKAN_MAX_KARTU,
   };
 }
