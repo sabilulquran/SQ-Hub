@@ -1,4 +1,4 @@
-import { CheckSquare, MessageSquare, Paperclip, Users } from "lucide-react";
+import { CheckSquare, Megaphone, MessageSquare, Paperclip, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
@@ -218,6 +218,9 @@ export function RuangListPage({ preview }: { preview?: RuangData }) {
                     <span><span className="text-2xl font-semibold text-foreground">{room.kartuTerbuka}</span> <span className="text-xs text-muted-foreground">terbuka</span></span>
                     {room.kartuLewatTenggat > 0 ? <span><span className="text-2xl font-semibold text-danger-ink">{room.kartuLewatTenggat}</span> <span className="text-xs text-muted-foreground">lewat tenggat</span></span> : null}
                   </span>
+                  {(room.pengumumanBaru ?? 0) > 0 ? (
+                    <span className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-brand-primary-deep"><Megaphone className="h-3.5 w-3.5" aria-hidden="true" />{room.pengumumanBaru} pengumuman baru</span>
+                  ) : null}
                   {room.berakhirPada ? (
                     <span className={`mt-3 text-xs ${room.akanBerakhir ? "text-warning-ink" : "text-muted-foreground"}`}>
                       Berakhir {formatTanggal(`${room.berakhirPada}T00:00:00+07:00`, false)}

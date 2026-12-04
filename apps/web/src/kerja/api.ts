@@ -64,6 +64,8 @@ export interface RuangRingkas {
   peran: Peran;
   kartuTerbuka: number;
   kartuLewatTenggat: number;
+  /** KERJA-IMPL-002 §19.1: unread among the room's newest pengumuman; absent from an older API. */
+  pengumumanBaru?: number;
 }
 
 export interface RuangDetail {
@@ -77,12 +79,13 @@ export interface RuangDetail {
   papan: Array<{ id: string; nama: string }>;
   anggota: Array<Orang & { peran: Peran }>;
   kuota: { terpakai: number; batas: number };
+  pengumumanBaru?: number;
 }
 
 export interface Papan {
   id: string;
   nama: string;
-  ruang: { id: string; nama: string; status: "aktif" | "arsip"; peranSaya: Peran };
+  ruang: { id: string; nama: string; status: "aktif" | "arsip"; peranSaya: Peran; pengumumanBaru?: number };
   papanRuang: Array<{ id: string; nama: string }>;
   label: Label[];
   anggota: Array<Orang & { peran: Peran }>;
@@ -303,3 +306,32 @@ export interface CetakanBody {
     ceklis: Array<{ nama: string; butir: Array<{ nama: string; offset_hari: number | null }> }>;
   }>;
 }
+
+/** KERJA-IMPL-002 §19: pengumuman ruang and penanda terbaca. */
+export interface Pengumuman {
+  id: string;
+  penulis: Orang;
+  /** Server-cleaned HTML. */
+  isi: string;
+  dibuatPada: string;
+  /** How many of the room's current members have read it. */
+  dibaca: number;
+  dibacaSaya: boolean;
+}
+
+export interface DaftarPengumuman {
+  peranSaya: Peran;
+  /** The room's current members, every role: who a pengumuman is for. */
+  anggota: number;
+  items: Pengumuman[];
+  /** Cursor for the next (older) page, or null on the last one. */
+  berikutnya: string | null;
+}
+
+export interface PembacaPengumuman {
+  sudah: Array<Orang & { peran: Peran; pada: string }>;
+  belum: Array<Orang & { peran: Peran }>;
+}
+
+/** Someone who opened a card, with the first time they did. */
+export type Pembaca = Orang & { pada: string };

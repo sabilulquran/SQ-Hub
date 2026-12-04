@@ -9,6 +9,7 @@ export type KerjaRoute =
   | { name: "berkas"; ruangId: string }
   | { name: "arsip"; ruangId: string }
   | { name: "cetakan"; ruangId: string }
+  | { name: "pengumuman"; ruangId: string }
   | { name: "pengaturan"; ruangId: string }
   | { name: "admin" }
   | { name: "not-found" };
@@ -25,7 +26,7 @@ export function resolveKerjaRoute(pathname: string): KerjaRoute {
   if (papan) return { name: "papan", papanId: papan };
   const kartu = match(`/kartu/${ID}`);
   if (kartu) return { name: "kartu", kartuId: kartu };
-  for (const name of ["cari", "berkas", "arsip", "cetakan", "pengaturan"] as const) {
+  for (const name of ["cari", "berkas", "arsip", "cetakan", "pengumuman", "pengaturan"] as const) {
     const ruangId = match(`/ruang/${ID}/${name}`);
     if (ruangId) return { name, ruangId };
   }

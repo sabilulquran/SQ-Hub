@@ -1,4 +1,4 @@
-import { CheckSquare, CopyPlus, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
+import { CheckSquare, CopyPlus, FolderOpen, Megaphone, Plus, Search, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
@@ -209,6 +209,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
   }
   const data = state.data;
   const totalCards = data.kolom.reduce((sum, column) => sum + column.kartu.length, 0);
+  const pengumumanBaru = data.ruang.pengumumanBaru ?? 0;
 
   return (
     <div>
@@ -220,6 +221,15 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
           </div>
           <div className="flex flex-wrap gap-2">
             {canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
+            <Link href={`/ruang/${data.ruang.id}/pengumuman`} className={secondaryButton}>
+              <Megaphone className="h-4 w-4" aria-hidden="true" />Pengumuman
+              {pengumumanBaru > 0 ? (
+                <>
+                  <span aria-hidden="true" className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-primary px-1 text-[11px] font-bold tabular-nums text-brand-foreground">{pengumumanBaru}</span>
+                  <span className="sr-only">, {pengumumanBaru} belum dibaca</span>
+                </>
+              ) : null}
+            </Link>
             <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
             <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
             <Link href={`/ruang/${data.ruang.id}/cetakan`} className={secondaryButton}><CopyPlus className="h-4 w-4" aria-hidden="true" />Cetakan</Link>

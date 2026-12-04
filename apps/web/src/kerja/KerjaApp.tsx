@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminPage } from "@/kerja/AdminPage";
 import { kerjaFetch, KerjaRequestError, loadKerjaLauncher, type KerjaContext } from "@/kerja/api";
 import { CetakanPage } from "@/kerja/CetakanPage";
+import { PengumumanPage } from "@/kerja/PengumumanPage";
 import { KartuRedirect } from "@/kerja/KartuRedirect";
 import { KerjaShell } from "@/kerja/KerjaShell";
 import { PapanPage, RuangRedirect } from "@/kerja/PapanPage";
@@ -129,6 +130,7 @@ function Page({ route }: { route: KerjaRoute }) {
     case "berkas": return <BerkasPage key={route.ruangId} ruangId={route.ruangId} />;
     case "arsip": return <ArsipPage key={route.ruangId} ruangId={route.ruangId} />;
     case "cetakan": return <CetakanPage key={route.ruangId} ruangId={route.ruangId} />;
+    case "pengumuman": return <PengumumanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "pengaturan": return <PengaturanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "admin": return <AdminPage />;
     default: return <StateCard kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke Tugas saya</Link>} />;

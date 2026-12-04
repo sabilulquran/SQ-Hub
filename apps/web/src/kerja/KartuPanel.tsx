@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { DetailDialog } from "@/components/DetailDialog";
 import { useDismiss } from "@/components/useDismiss";
 
-import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type Lampiran, type Orang, type Papan } from "@/kerja/api";
+import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type Lampiran, type Orang, type Papan, type Pembaca } from "@/kerja/api";
 import { Composer, RichText } from "@/kerja/Composer";
 import { formatTanggal, fromWibInput, JENIS_SELESAI, RIWAYAT, toWibInput, ukuranBerkas } from "@/kerja/format";
 import { Avatar, dangerButton, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad, useViewerId } from "@/kerja/ui";
@@ -15,7 +15,7 @@ interface KartuPanelProps {
   papan?: Papan | null;
   onClose?: () => void;
   onChanged?: () => void;
-  preview?: { detail: KartuDetail; papan: Papan };
+  preview?: { detail: KartuDetail; papan: Papan; dibaca?: Pembaca[] };
 }
 
 /**
@@ -137,9 +137,59 @@ export function KartuPanel({ kartuId, papan: boardFromParent, onClose, onChanged
               {(papan?.label ?? card.label).length === 0 ? <p className="text-xs leading-5 text-muted-foreground">Belum ada label. Penanggung jawab ruang menambahkannya di Pengaturan</p> : null}
             </div>
           </Section>
+
+          <DibacaOleh kartuId={card.id} {...(preview ? { preview: preview.dibaca ?? [] } : {})} />
         </aside>
       </div>
     </article>
+  );
+}
+
+/**
+ * KERJA-IMPL-002 §8, §19.2: opening the panel records the viewer as a reader, once, and the same
+ * request answers with everyone who has opened the card. Names and times stay folded until asked.
+ */
+function DibacaOleh({ kartuId, preview }: { kartuId: string; preview?: Pembaca[] }) {
+  const [daftar, setDaftar] = useState<Pembaca[] | "gagal" | null>(preview ?? null);
+  const [rinci, setRinci] = useState(false);
+  useEffect(() => {
+    if (preview) return;
+    let alive = true;
+    kerjaFetch<{ dibaca: Pembaca[] }>(`/kartu/${kartuId}/terbaca`, { method: "POST" })
+      .then((body) => { if (alive) setDaftar(body.dibaca); })
+      .catch(() => { if (alive) setDaftar("gagal"); });
+    return () => { alive = false; };
+  }, [kartuId, preview]);
+
+  const MAKS = 8;
+  return (
+    <Section title="Dibaca oleh" {...(Array.isArray(daftar) ? { count: daftar.length } : {})}>
+      {daftar === null ? <p className="text-xs text-muted-foreground">Memuat</p> : null}
+      {daftar === "gagal" ? <p className="text-xs leading-5 text-muted-foreground">Daftar pembaca belum dapat dimuat</p> : null}
+      {Array.isArray(daftar) && daftar.length === 0 ? <p className="text-xs leading-5 text-muted-foreground">Belum ada yang membuka kartu ini</p> : null}
+      {Array.isArray(daftar) && daftar.length > 0 ? (
+        <>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="sr-only">{daftar.map((orang) => orang.nama).join(", ")}</span>
+            {daftar.slice(0, MAKS).map((orang) => <Avatar key={orang.id} orang={orang} />)}
+            {daftar.length > MAKS ? <span aria-hidden="true" className="text-xs font-semibold text-muted-foreground">+{daftar.length - MAKS}</span> : null}
+          </div>
+          <button type="button" aria-expanded={rinci} onClick={() => setRinci((open) => !open)} className="-ml-1 mt-1 inline-flex min-h-9 items-center rounded-lg px-1 text-xs font-semibold text-brand-primary-deep hover:underline">
+            {rinci ? "Sembunyikan rincian" : "Lihat nama dan waktu"}
+          </button>
+          {rinci ? (
+            <ul className="mt-1 space-y-1.5">
+              {daftar.map((orang) => (
+                <li key={orang.id} className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="min-w-0 truncate text-foreground">{orang.nama}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">{formatTanggal(orang.pada)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+    </Section>
   );
 }
 
