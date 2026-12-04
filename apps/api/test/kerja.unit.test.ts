@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addDays, diffDays, duePeriod, periodAfter, periodOnOrBefore, upcomingPeriod } from "../src/modules/kerja/cetakan.js";
+import { addDays, diffDays, duePeriod, maxLahirHMinus, periodAfter, periodOnOrBefore, upcomingPeriod } from "../src/modules/kerja/cetakan.js";
 import { loadKerjaConfig } from "../src/modules/kerja/config.js";
 import { sanitizeHtml, safeHref } from "../src/modules/kerja/html.js";
 import { detectKind, safeFilename } from "../src/modules/kerja/lampiran.js";
@@ -143,6 +143,11 @@ describe("KERJA-IMPL-002 §6.3: cetakan periods", () => {
     expect(upcomingPeriod(jadwal, 7, "2026-11-20", null)).toEqual({ periode: "2026-11-25", lahirPada: "2026-11-20" });
     expect(upcomingPeriod(jadwal, 7, "2026-11-20", "2026-11-25")).toEqual({ periode: "2026-12-25", lahirPada: "2026-12-18" });
     expect(upcomingPeriod({ ...jadwal, sejak: "2026-11-26" }, 0, "2026-11-26", null)).toEqual({ periode: "2026-12-25", lahirPada: "2026-12-25" });
+    // n was lowered after December's card was born early: the screen must not offer a born period again.
+    expect(upcomingPeriod(jadwal, 0, "2026-11-26", "2026-12-25")).toEqual({ periode: "2027-01-25", lahirPada: "2027-01-25" });
+    // The cap stays below each schedule's shortest interval.
+    expect([{ jenis: "harian" as const }, { jenis: "mingguan" as const, hari: 1 }, { jenis: "bulanan" as const, tanggal: 31 }, { jenis: "tahunan" as const, tanggal: 1, bulan: 7 }].map(maxLahirHMinus))
+      .toEqual([0, 6, 27, 60]);
   });
 
   it("counts days on plain dates, across a year end", () => {

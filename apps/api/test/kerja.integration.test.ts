@@ -856,12 +856,12 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
     expect((await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body.berikutnya).toEqual({ periode: "2026-11-30", lahirPada: "2026-11-25" });
 
     // 24 Nov WIB: one day too early.
-    expect(await kerja.templates.runScheduled(new Date("2026-11-24T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-24T03:00:00Z"))).toMatchObject({ kartu: 0, gagal: 0 });
     // 25 Nov WIB is H−5 of 30 Nov (the 31st falls on the 30th). The daily job bears it.
     expect(await kerja.runDaily(new Date("2026-11-24T23:00:00Z"))).toMatchObject({ kartuCetakan: 1 });
     // The daily job again on the same date, and the days after, bear nothing more.
     expect(await kerja.runDaily(new Date("2026-11-24T23:30:00Z"))).toMatchObject({ kartuCetakan: 0 });
-    expect(await kerja.templates.runScheduled(new Date("2026-11-27T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-27T03:00:00Z"))).toMatchObject({ kartu: 0, gagal: 0 });
     let rows = await cards();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.tenggat_pada.toISOString()).toBe("2026-11-30T09:00:00.000Z");
@@ -872,9 +872,9 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
     expect((await call(TU_SMP, "GET", "/notifikasi")).body.items).toHaveLength(1);
 
     // December: November's card is still open, and the new period is born anyway (§6.3).
-    expect(await kerja.templates.runScheduled(new Date("2026-12-26T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-12-26T03:00:00Z"))).toMatchObject({ kartu: 1, gagal: 0 });
     // February 2027: the 31st falls on the 28th, not in March.
-    expect(await kerja.templates.runScheduled(new Date("2027-02-23T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2027-02-23T03:00:00Z"))).toMatchObject({ kartu: 1, gagal: 0 });
     rows = await cards();
     expect(rows.map((row) => row.tenggat_pada.toISOString().slice(0, 10))).toEqual(["2026-11-30", "2026-12-31", "2027-02-28"]);
 
@@ -901,7 +901,7 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
 
     // The default assignee leaves the room: the next card is born without them, not refused (§6.2).
     expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { alasan: "Pindah" })).status).toBe(200);
-    expect(await kerja.templates.runScheduled(new Date("2026-11-11T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-11T03:00:00Z"))).toMatchObject({ kartu: 1, gagal: 0 });
     const orphan = await pool.query(
       "SELECT 1 FROM kerja_kartu_orang o JOIN kerja_kartu k ON k.id = o.kartu_id WHERE k.tenggat_pada = '2026-11-11T09:00:00Z'",
     );
@@ -910,7 +910,7 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
 
     // Switched off: nothing on the 12th. Switched on again on the 14th: the 14th is born, the 12th and 13th are not.
     expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/aktif`, { aktif: false })).status).toBe(200);
-    expect(await kerja.templates.runScheduled(new Date("2026-11-12T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-12T03:00:00Z"))).toMatchObject({ kartu: 0, gagal: 0 });
     now = new Date("2026-11-14T03:00:00Z");
     expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/aktif`, { aktif: true })).status).toBe(200);
     expect(await dates()).toEqual(["2026-11-10", "2026-11-11", "2026-11-14"]);
@@ -923,13 +923,13 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
     })).status).toBe(201);
     const inPanitia = async () => Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_kartu WHERE ruang_id = $1", [panitia.id])).rows[0]!.c);
     expect(await inPanitia()).toBe(1);
-    expect(await kerja.templates.runScheduled(new Date("2026-11-15T03:00:00Z"))).toEqual({ kartu: 2, gagal: 0 });
-    expect(await kerja.templates.runScheduled(new Date("2026-11-16T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-15T03:00:00Z"))).toMatchObject({ kartu: 2, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-16T03:00:00Z"))).toMatchObject({ kartu: 1, gagal: 0 });
     expect(await inPanitia()).toBe(2);
 
     // An archived room bears nothing at all.
     await pool.query("UPDATE kerja_ruang SET status = 'arsip' WHERE id = $1", [seed.smp]);
-    expect(await kerja.templates.runScheduled(new Date("2026-11-17T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-17T03:00:00Z"))).toMatchObject({ kartu: 0, gagal: 0 });
     expect((await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body.berikutnya).toBeNull();
   });
 
@@ -998,6 +998,71 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
     expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`)).body).toEqual({ kartuDibuat: 2 });
     const board = (await call(KEPALA_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body;
     expect(board.kolom[0].kartu.map((k: Named) => k.judul)).toEqual(["Berita acara", "Serah kunci"]);
+  });
+
+  it("§6.3: caps how early a card is born below the schedule's interval", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const body = (jadwal: unknown, n: number) => ({ nama: "Rutin", jadwal, lahir_h_minus: n, kartu: [{ kolom_id: todo, judul: "Rutin" }] });
+    const save = (jadwal: unknown, n: number) => call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, body(jadwal, n));
+    expect((await save({ jenis: "harian" }, 1)).body.error).toBe("lahir_terlalu_awal");
+    expect((await save({ jenis: "mingguan", hari: 1 }, 7)).body.error).toBe("lahir_terlalu_awal");
+    expect((await save({ jenis: "bulanan", tanggal: 15 }, 28)).body.error).toBe("lahir_terlalu_awal");
+    expect(await count("kerja_cetakan")).toBe(0);
+    // Exactly at the cap: 15 Nov is born at once (H−27 has passed), and only that period.
+    const ok = await save({ jenis: "bulanan", tanggal: 15 }, 27);
+    expect(ok.status).toBe(201);
+    expect(await count("kerja_kartu")).toBe(1);
+    expect((await call(KEPALA_SMP, "PUT", `/cetakan/${ok.body.id}`, body({ jenis: "harian" }, 3))).body.error).toBe("lahir_terlalu_awal");
+    // A paket tugas has no schedule, so the number is ignored and stored as 0.
+    expect((await save(null, 45)).status).toBe(201);
+  });
+
+  it("§6.3: a room that reopens does not bear the periods that passed while it was archived", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Laporan tengah bulan", jadwal: { jenis: "bulanan", tanggal: 15 }, kartu: [{ kolom_id: todo, judul: "Laporan tengah bulan", tenggat_offset_hari: 0 }],
+    })).body.id as string;
+    await pool.query("UPDATE kerja_ruang SET status = 'arsip' WHERE id = $1", [seed.smp]);
+    expect(await kerja.templates.runScheduled(new Date("2026-11-16T03:00:00Z"))).toMatchObject({ kartu: 0, gagal: 0 });
+
+    // Reopened on 10 Dec: the 15 Nov period passed in the archive and stays unborn.
+    now = new Date("2026-12-10T03:00:00Z");
+    await kerja.rooms.adminUpdate("operator:test", seed.smp, { status: "aktif", alasan: "Dipakai lagi" });
+    expect(await kerja.templates.runScheduled(now)).toMatchObject({ kartu: 0, gagal: 0 });
+    expect((await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body.berikutnya).toEqual({ periode: "2026-12-15", lahirPada: "2026-12-15" });
+    expect(await kerja.templates.runScheduled(new Date("2026-12-15T03:00:00Z"))).toMatchObject({ kartu: 1, gagal: 0 });
+    const born = await pool.query<{ tenggat_pada: Date }>("SELECT tenggat_pada FROM kerja_kartu");
+    expect(born.rows.map((row) => row.tenggat_pada.toISOString())).toEqual(["2026-12-15T09:00:00.000Z"]);
+  });
+
+  it("§6.3: a run that cannot place a card bears nothing and consumes no period; later rounds bear it once", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const harian = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Cek harian", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: todo, judul: "Cek harian", tenggat_offset_hari: 0 }],
+    })).body.id as string;
+    const manual = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, paket(todo))).body.id as string;
+    expect(await count("kerja_kartu")).toBe(1);
+
+    // The board loses every open column.
+    await pool.query("UPDATE kerja_kolom SET dihapus = true WHERE papan_id = $1 AND kategori IN ('akan', 'dikerjakan')", [seed.smpBoard.id]);
+    const tomorrow = new Date("2026-11-11T03:00:00Z");
+    expect(await kerja.templates.runScheduled(tomorrow)).toEqual({ kartu: 0, gagal: 1, galat: [{ cetakanId: harian, kode: "kolom_selesai" }] });
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${manual}/jalankan`)).body.error).toBe("kolom_selesai");
+    expect(await count("kerja_kartu")).toBe(1);
+    expect(await count("kerja_cetakan_jalan")).toBe(1);
+
+    // An open column is back: two rounds at the same moment bear the missed period exactly once.
+    await pool.query("UPDATE kerja_kolom SET dihapus = false WHERE id = $1", [todo]);
+    const rounds = await Promise.all([kerja.templates.runScheduled(tomorrow), kerja.templates.runScheduled(tomorrow)]);
+    expect(rounds.map((round) => round.kartu).sort()).toEqual([0, 1]);
+    expect(rounds.every((round) => round.gagal === 0)).toBe(true);
+    expect(await count("kerja_kartu")).toBe(2);
+    expect(await count("kerja_cetakan_jalan")).toBe(2);
+    // Nothing left to do: the next round stops at the cheap check.
+    expect(await kerja.templates.runScheduled(tomorrow)).toEqual({ kartu: 0, gagal: 0, galat: [] });
   });
 });
 

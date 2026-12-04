@@ -180,20 +180,21 @@ Penanggung jawab baku yang sudah tidak menjadi anggota ruang pada saat cetakan b
 Tiga catatan implementasi:
 
 - **Jam bawaan** `DRAFT`: offset hanya menyimpan hari, jadi tenggat kartu dan butir ceklis yang lahir jatuh pada **16.00 WIB** dan mulai pada **08.00 WIB** hari itu. Jamnya bisa diubah di kartu setelah lahir.
-- **Kolom tujuan yang sudah dihapus atau kini berkategori `selesai`/`batal`** diganti kolom terbuka pertama papan itu, supaya kartu tetap lahir. Penyunting cetakan menandai kartu yang kolomnya berubah.
+- **Kolom tujuan yang sudah dihapus atau kini berkategori `selesai`/`batal`** diganti kolom terbuka pertama papan itu, supaya kartu tetap lahir. Penyunting cetakan menandai kartu yang kolomnya berubah. Bila papan itu sama sekali tidak punya kolom terbuka, jalan itu gagal seluruhnya (`kolom_selesai`) dan tidak ada kartu yang lahir setengah-setengah.
 - **Tidak ada hapus cetakan.** Cetakan yang tidak dipakai lagi dinonaktifkan (`aktif = false`): tugas berulang berhenti lahir, paket tugas tidak bisa dijalankan, dan riwayat jalannya tetap ada.
 
 ### 6.3 Penjadwalan
 
 - Jadwal: harian, mingguan (pilih hari), bulanan (pilih tanggal), atau tahunan (pilih tanggal dan bulan).
-- Kartu lahir **H−n sebelum tenggat**, `n` diatur per cetakan (`lahir_h_minus`), sesuai KERJA-001 §6.8.
+- Kartu lahir **H−n sebelum tenggat**, `n` diatur per cetakan (`lahir_h_minus`), sesuai KERJA-001 §6.8. `n` dibatasi di bawah jarak antarperiode jadwalnya — harian 0, mingguan paling banyak 6, bulanan 27, tahunan 60 — supaya tidak pernah ada dua periode satu cetakan yang sama-sama menunggu lahir. Di luar batas itu simpan ditolak (`lahir_terlalu_awal`).
 - Bila kartu periode sebelumnya belum selesai, kartu baru **tetap lahir**. Periode lama tetap terbuka sebagai terlambat.
 - **Idempotensi:** `kerja_cetakan_jalan.periode` unik per cetakan. Pekerjaan harian yang berjalan dua kali pada tanggal yang sama tidak melahirkan kartu dua kali — pola yang sama dengan penanda pengingat di R1.
 - Tanggal 29–31 pada bulan yang lebih pendek jatuh pada **hari terakhir bulan itu**, tidak melompat ke bulan berikutnya.
 - Cetakan di ruang yang diarsipkan atau ruang panitia yang sudah berakhir **tidak** berjalan.
 - **Tugas berulang tidak dijalankan dengan tombol.** Tombol *Jalankan sekarang* hanya untuk paket tugas (§6.1).
-- **`sejak`**: server mencatat tanggal jadwal mulai berlaku — saat cetakan dibuat, saat jadwalnya diubah, dan saat diaktifkan kembali. Periode yang bertanggal sebelum `sejak` tidak pernah lahir, supaya cetakan baru tidak langsung melahirkan kartu yang sudah terlambat.
+- **`sejak`**: server mencatat tanggal jadwal mulai berlaku — saat cetakan dibuat, saat jadwalnya diubah, saat diaktifkan kembali, dan saat ruangnya dibuka kembali dari arsip. Periode yang bertanggal sebelum `sejak` tidak pernah lahir, supaya cetakan baru tidak langsung melahirkan kartu yang sudah terlambat.
 - **Jatuh tempo saat disimpan**: tugas berulang yang periodenya sudah masuk H−n pada saat disimpan atau diaktifkan langsung melahirkan kartunya, tidak menunggu pekerjaan harian besok.
+- **Jalan yang gagal dicoba lagi**: bila satu cetakan gagal lahir (transaksi gagal, atau papan tujuannya tidak punya kolom terbuka), tidak ada kartu yang lahir dan periodenya **tidak** dianggap sudah jalan. Setelah pekerjaan harian, server memeriksa ulang tiap sepuluh menit dan melahirkannya begitu penyebabnya hilang. Log hanya memuat id cetakan dan kode galat.
 - **Periode terlewat** `DRAFT`: tiap jalan hanya melahirkan **periode terbaru** yang sudah jatuh tempo. Bila server mati lebih lama dari satu periode (misalnya tugas harian saat server mati tiga hari), periode di antaranya tidak dilahirkan belakangan; yang lahir hanya periode terakhir.
 
 ### 6.4 Membuat cetakan dari kartu yang sudah ada
@@ -393,3 +394,4 @@ Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menye
 | 2026-12-03 | DRAFT pertama. Delapan butir R2 dari KERJA-001 §9 ditambah tiga butir dari bedah Timwok 1.0.0; permintaan ke ruang lain dan isian khusus dipindah ke KERJA-IMPL-003 |
 | 2026-12-03 | ACCEPTED. Kelima pertanyaan §16 dijawab Product Owner, seluruh saran diterima; D-14 dan D-22 dikunci, §5.2 dikunci. Implementasi R2 di repository diizinkan |
 | 2026-12-04 | Cetakan (API): §4.2 mencatat `sejak` dan bentuk `periode`; §6.2 jam bawaan `DRAFT`, kolom tujuan pengganti, nonaktif tanpa hapus; §6.3 `sejak`, lahir saat disimpan, periode terlewat `DRAFT`; §6.4 rincian *Jadikan paket tugas* |
+| 2026-12-04 | Cetakan, hasil review independen: §6.2 papan tanpa kolom terbuka menggagalkan seluruh jalan; §6.3 batas `n` per jenis jadwal, `sejak` diatur ulang saat ruang dibuka kembali, jalan yang gagal dicoba lagi tiap sepuluh menit |

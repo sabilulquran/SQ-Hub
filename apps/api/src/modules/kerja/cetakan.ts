@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isUuid, requireRoom, roomMembers, type Peran, type RuangAkses, type Tingkat, type Viewer } from "./access.js";
 import { invalid, KerjaError, notFound, withTransaction, writeHistory, type Db } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
-import { sanitizeHtml } from "./html.js";
+import { sanitizeForDisplay, sanitizeHtml } from "./html.js";
 import { assertAssignable, kategoriMenutup, notify } from "./papan.js";
 import { jakartaDate, personRef } from "./ruang.js";
 
@@ -129,8 +129,21 @@ export function periodAfter(jadwal: Jadwal, date: string): string {
  * before `sejak` is never born.
  */
 export function duePeriod(jadwal: StoredJadwal, lahirHMinus: number, today: string): string | null {
+  // `lahirHMinus` is below the schedule's shortest interval (`maxLahirHMinus`), so at most one
+  // period is dated between `sejak` and today + n without having been due before.
   const period = periodOnOrBefore(jadwal, addDays(today, lahirHMinus));
   return period >= jadwal.sejak ? period : null;
+}
+
+/**
+ * §6.3: cards are born at most this many days ahead. It stays below the schedule's shortest
+ * interval, so the window "born but not yet due" never holds two periods of one cetakan.
+ */
+export function maxLahirHMinus(jadwal: Jadwal): number {
+  if (jadwal.jenis === "harian") return 0;
+  if (jadwal.jenis === "mingguan") return 6;
+  if (jadwal.jenis === "bulanan") return 27;
+  return 60;
 }
 
 /** What the screen shows as "berikutnya": the period that will be born next, and on which day. */
@@ -138,7 +151,8 @@ export function upcomingPeriod(jadwal: StoredJadwal, lahirHMinus: number, today:
   const due = duePeriod(jadwal, lahirHMinus, today);
   if (due !== null && (lastPeriod === null || due > lastPeriod)) return { periode: due, lahirPada: today };
   let next = periodAfter(jadwal, addDays(today, lahirHMinus));
-  while (next < jadwal.sejak) next = periodAfter(jadwal, next);
+  // Also past the last period already born: lowering n must not offer a born period again.
+  while (next < jadwal.sejak || (lastPeriod !== null && next <= lastPeriod)) next = periodAfter(jadwal, next);
   return { periode: next, lahirPada: addDays(next, -lahirHMinus) };
 }
 
@@ -283,7 +297,7 @@ export class KerjaTemplates {
         // board's first open column instead (§6.2).
         kolom: { id: card.kolom_id, nama: card.kolom_nama, tersedia: !card.kolom_dihapus && !kategoriMenutup(card.kolom_kategori) },
         judul: card.judul,
-        uraian: card.uraian,
+        uraian: sanitizeForDisplay(card.uraian),
         mulaiOffsetHari: card.mulai_offset_hari,
         tenggatOffsetHari: card.tenggat_offset_hari,
         // `anggota` false: this person left the room and is skipped when the cetakan runs (§6.2).
@@ -307,6 +321,7 @@ export class KerjaTemplates {
 
   async create(viewer: Viewer, ruangId: string, input: CetakanInput) {
     await requireRoom(this.pool, ruangId, viewer, "kelola");
+    assertLahirHMinus(input);
     const id = randomUUID();
     const now = this.now();
     await withTransaction(this.pool, async (client) => {
@@ -318,13 +333,14 @@ export class KerjaTemplates {
       await this.writeCards(client, id, cards);
     });
     // A tugas berulang whose period is already due is born now, not at tomorrow's daily round.
-    if (input.jadwal) await this.runScheduled(now, id);
+    if (input.jadwal) await this.bearNow(now, id);
     return { id };
   }
 
   /** Replaces the whole content: the editor always sends every baku card. */
   async update(viewer: Viewer, cetakanId: string, input: CetakanInput) {
     const akses = await this.require(this.pool, cetakanId, viewer, "kelola");
+    assertLahirHMinus(input);
     const now = this.now();
     await withTransaction(this.pool, async (client) => {
       const current = (await client.query<{ jadwal: unknown }>("SELECT jadwal FROM kerja_cetakan WHERE id = $1 FOR UPDATE", [cetakanId])).rows[0]!;
@@ -339,7 +355,7 @@ export class KerjaTemplates {
       await client.query("DELETE FROM kerja_cetakan_kartu WHERE cetakan_id = $1", [cetakanId]);
       await this.writeCards(client, cetakanId, cards);
     });
-    if (input.jadwal) await this.runScheduled(now, cetakanId);
+    if (input.jadwal) await this.bearNow(now, cetakanId);
     return { id: cetakanId };
   }
 
@@ -354,7 +370,7 @@ export class KerjaTemplates {
        WHERE id = $1 RETURNING jadwal`,
       [cetakanId, aktif, jakartaDate(now)],
     )).rows[0]!;
-    if (aktif && row.jadwal !== null) await this.runScheduled(now, cetakanId);
+    if (aktif && row.jadwal !== null) await this.bearNow(now, cetakanId);
     return { id: cetakanId };
   }
 
@@ -411,8 +427,8 @@ export class KerjaTemplates {
           ceklis.push({ nama: list.nama, butir: items.map((item) => ({ nama: item.nama, offset_hari: relative(item.tenggat_pada) })) });
         }
         // The message never names the card (§10 nomor 7).
-        if (ceklis.reduce((sum, list) => sum + list.butir.length, 0) > CETAKAN_MAX_BUTIR) {
-          throw new KerjaError(400, "butir_terlalu_banyak", `Salah satu kartu punya lebih dari ${CETAKAN_MAX_BUTIR} butir ceklis; paket tugas dibatasi ${CETAKAN_MAX_BUTIR} butir per kartu.`);
+        if (ceklis.length > CETAKAN_MAX_BUTIR || ceklis.reduce((sum, list) => sum + list.butir.length, 0) > CETAKAN_MAX_BUTIR) {
+          throw new KerjaError(400, "butir_terlalu_banyak", `Salah satu kartu punya lebih dari ${CETAKAN_MAX_BUTIR} ceklis atau butir ceklis; paket tugas dibatasi ${CETAKAN_MAX_BUTIR} per kartu.`);
         }
         const tenggat = relative(card.tenggat_pada);
         resolved.push({
@@ -443,7 +459,6 @@ export class KerjaTemplates {
         [cetakanId, viewer.actor, `manual:${randomUUID()}`],
       )).rows[0]!;
       const created = await this.bear(client, cetakanId, row.ruang_id, today, viewer.actor, viewer.personId);
-      if (created === 0) throw new KerjaError(409, "kolom_selesai", "Papan tujuan paket ini tidak punya kolom terbuka.");
       await client.query("UPDATE kerja_cetakan_jalan SET kartu_dibuat = $2 WHERE id = $1", [run.id, created]);
       await client.query("UPDATE kerja_cetakan SET terakhir_jalan_pada = now() WHERE id = $1", [cetakanId]);
       return created;
@@ -454,20 +469,29 @@ export class KerjaTemplates {
   /**
    * §6.3, called by the daily job (and right after a schedule is saved, for that cetakan only).
    * Rooms that are archived, and committee rooms past their end date, do not run. One cetakan that
-   * fails is counted and does not stop the others; it is tried again at the next round.
+   * fails is counted and does not stop the others: its period stays unborn (the whole transaction
+   * rolls back) and the next round tries it again. The module runs a round every ten minutes after
+   * the daily hour, so this is also the retry; a round with nothing due costs one query.
+   * `galat` names the cetakan and an error code for the log, never card content.
    */
-  async runScheduled(now: Date, onlyId?: string): Promise<{ kartu: number; gagal: number }> {
+  async runScheduled(now: Date, onlyId?: string): Promise<{ kartu: number; gagal: number; galat: Array<{ cetakanId: string; kode: string }> }> {
     const today = jakartaDate(now);
-    const due = await this.pool.query<{ id: string; ruang_id: string }>(
-      `SELECT c.id, c.ruang_id FROM kerja_cetakan c JOIN kerja_ruang r ON r.id = c.ruang_id
+    const due = await this.pool.query<{ id: string; ruang_id: string; jadwal: unknown; lahir_h_minus: number; periode_terakhir: string | null }>(
+      `SELECT c.id, c.ruang_id, c.jadwal, c.lahir_h_minus,
+              (SELECT max(j.periode) FROM kerja_cetakan_jalan j WHERE j.cetakan_id = c.id AND j.periode NOT LIKE 'manual:%') AS periode_terakhir
+       FROM kerja_cetakan c JOIN kerja_ruang r ON r.id = c.ruang_id
        WHERE c.aktif AND c.jadwal IS NOT NULL AND r.status = 'aktif' AND (r.berakhir_pada IS NULL OR r.berakhir_pada >= $1::date)
          AND ($2::uuid IS NULL OR c.id = $2)
        ORDER BY c.dibuat_pada, c.id`,
       [today, onlyId ?? null],
     );
     let kartu = 0;
-    let gagal = 0;
+    const galat: Array<{ cetakanId: string; kode: string }> = [];
     for (const row of due.rows) {
+      // Cheap skip without a transaction; the unique key below stays the real guard.
+      const seen = parseJadwal(row.jadwal);
+      const expected = seen ? duePeriod(seen, row.lahir_h_minus, today) : null;
+      if (expected === null || (row.periode_terakhir !== null && expected <= row.periode_terakhir)) continue;
       try {
         kartu += await withTransaction(this.pool, async (client) => {
           const current = (await client.query<{ jadwal: unknown; lahir_h_minus: number; aktif: boolean }>(
@@ -489,11 +513,21 @@ export class KerjaTemplates {
           await client.query("UPDATE kerja_cetakan SET terakhir_jalan_pada = now() WHERE id = $1", [row.id]);
           return created;
         });
-      } catch {
-        gagal += 1;
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        galat.push({ cetakanId: row.id, kode: error instanceof KerjaError ? error.code : typeof code === "string" ? `pg:${code}` : "tidak_dikenal" });
       }
     }
-    return { kartu, gagal };
+    return { kartu, gagal: galat.length, galat };
+  }
+
+  /** After a save: the cetakan is already committed, so a failure here is left to the next round. */
+  private async bearNow(now: Date, cetakanId: string): Promise<void> {
+    try {
+      await this.runScheduled(now, cetakanId);
+    } catch {
+      // Nothing to undo and nothing to tell the author: the next round bears the period.
+    }
   }
 
   // ---- internals ----
@@ -557,30 +591,38 @@ export class KerjaTemplates {
   /**
    * Bears every baku card of one cetakan for one tanggal jalan and returns how many were created.
    * A default assignee who is no longer pj or anggota is skipped, never a failure (§6.2); a column
-   * that is gone or now closes cards is replaced by the board's first open column.
+   * that is gone or now closes cards is replaced by the board's first open column. A board with no
+   * open column at all fails the whole run (409): nothing is born and no period is consumed, so a
+   * tugas berulang is born on a later round once the board has an open column again.
    */
   private async bear(client: PoolClient, cetakanId: string, ruangId: string, tanggalJalan: string, actor: string, actorPerson: string | null): Promise<number> {
     const members = await roomMembers(client, ruangId);
     const cards = (await client.query<{
-      id: string; papan_id: string; kolom_id: string; kolom_dihapus: boolean; kategori: string; judul: string; uraian: string;
-      tenggat_offset_hari: number | null; mulai_offset_hari: number | null;
+      id: string; papan_id: string; kolom_id: string; judul: string; uraian: string; tenggat_offset_hari: number | null; mulai_offset_hari: number | null;
     }>(
-      `SELECT k.id, k.papan_id, k.kolom_id, c.dihapus AS kolom_dihapus, c.kategori, k.judul, k.uraian, k.tenggat_offset_hari, k.mulai_offset_hari
-       FROM kerja_cetakan_kartu k JOIN kerja_kolom c ON c.id = k.kolom_id WHERE k.cetakan_id = $1 ORDER BY k.urutan, k.id`,
+      "SELECT id, papan_id, kolom_id, judul, uraian, tenggat_offset_hari, mulai_offset_hari FROM kerja_cetakan_kartu WHERE cetakan_id = $1 ORDER BY urutan, id",
       [cetakanId],
     )).rows;
-    const targets = new Map<string, string | null>();
+    // Lock first, read after: every column of the target boards, in one fixed order, so two runs
+    // never wait on each other and a column cannot be removed or turned into a closing one between
+    // choosing it and bearing the card into it.
+    const columns = (await client.query<{ id: string; papan_id: string; dihapus: boolean; kategori: string; urutan: number }>(
+      "SELECT id, papan_id, dihapus, kategori, urutan FROM kerja_kolom WHERE papan_id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+      [[...new Set(cards.map((card) => card.papan_id))]],
+    )).rows;
+    const open = columns.filter((column) => !column.dihapus && !kategoriMenutup(column.kategori));
+    const targets = new Map<string, string>();
     for (const card of cards) {
-      targets.set(card.id, !card.kolom_dihapus && !kategoriMenutup(card.kategori) ? card.kolom_id : await firstOpenColumn(client, card.papan_id));
+      const own = open.find((column) => column.id === card.kolom_id);
+      const fallback = open.filter((column) => column.papan_id === card.papan_id).sort((a, b) => a.urutan - b.urutan || a.id.localeCompare(b.id))[0];
+      const target = own ?? fallback;
+      if (!target) throw new KerjaError(409, "kolom_selesai", "Salah satu papan tujuan cetakan ini tidak punya kolom terbuka.");
+      targets.set(card.id, target.id);
     }
-    // Columns are locked in one fixed order, so two runs can never wait on each other.
-    const locked = [...new Set([...targets.values()].filter((id): id is string => id !== null))].sort();
-    for (const kolomId of locked) await client.query("SELECT id FROM kerja_kolom WHERE id = $1 FOR UPDATE", [kolomId]);
 
     let created = 0;
     for (const card of cards) {
-      const kolomId = targets.get(card.id);
-      if (!kolomId) continue;
+      const kolomId = targets.get(card.id)!;
       const id = randomUUID();
       const uraian = sanitizeHtml(card.uraian, (person) => members.has(person));
       const position = await client.query<{ posisi: string }>("SELECT COALESCE(max(posisi), 0) + $2 AS posisi FROM kerja_kartu WHERE kolom_id = $1 AND NOT arsip", [kolomId, STEP]);
@@ -630,6 +672,13 @@ export class KerjaTemplates {
     }
     return created;
   }
+}
+
+function assertLahirHMinus(input: CetakanInput): void {
+  if (!input.jadwal) return;
+  const max = maxLahirHMinus(input.jadwal);
+  if (input.lahir_h_minus <= max) return;
+  invalid(max === 0 ? "Tugas harian lahir pada harinya, tidak lebih awal." : `Untuk jadwal ini kartu paling awal lahir ${max} hari sebelumnya.`, "lahir_terlalu_awal");
 }
 
 function head(row: CetakanRow, today: string, lastPeriod: string | null, roomStatus: "aktif" | "arsip") {

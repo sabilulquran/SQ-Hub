@@ -112,7 +112,8 @@ export function createKerjaModule(input: {
     const ruangBerakhir = await rooms.expireCommittees();
     // KERJA-IMPL-002 §6.3: after the committees expire, so a room that ended yesterday bears nothing today.
     const cetakan = await templates.runScheduled(now);
-    if (cetakan.gagal > 0) log({ event: "kerja.cetakan.failed", gagal: cetakan.gagal }, "kerja scheduled cetakan failed");
+    // Ids and error codes only, never card content (§10 nomor 7).
+    for (const failure of cetakan.galat) log({ event: "kerja.cetakan.failed", ...failure }, "kerja scheduled cetakan failed");
     const berkasDibuang = await attachments.purgeDeleted();
     await removeStaleTemporaryFiles(config.mediaRoot, now);
     await pool.query(
@@ -159,7 +160,13 @@ export function createKerjaModule(input: {
         const now = input.now?.() ?? new Date();
         if (jakartaHour(now) < config.directorySyncHour) return;
         const last = (await pool.query<{ tanggal: string }>("SELECT nilai->>'tanggal' AS tanggal FROM kerja_status WHERE kunci = 'harian'")).rows[0]?.tanggal;
-        if (last === jakartaDate(now)) return;
+        if (last === jakartaDate(now)) {
+          // KERJA-IMPL-002 §6.3: a period that could not be born in the daily round (a failed
+          // transaction, a board without an open column) is tried again on every later tick.
+          const retry = await templates.runScheduled(now);
+          if (retry.kartu > 0) startLog({ event: "kerja.cetakan.retried", kartu: retry.kartu }, "kerja scheduled cetakan born on a later round");
+          return;
+        }
         const result = await runDaily(now);
         startLog({ event: "kerja.daily", ...result }, "kerja daily jobs ran");
       };

@@ -175,6 +175,14 @@ export class KerjaRooms {
         if ((error as { code?: string }).code === "23505") throw new KerjaError(409, "unit_sudah_punya_ruang", "Unit ini sudah punya ruang tetap yang aktif.");
         throw error;
       }
+      if (reopen) {
+        // KERJA-IMPL-002 §6.3: a schedule starts counting again on the day the room reopens, so
+        // periods that passed while it was archived are not born late.
+        await client.query(
+          "UPDATE kerja_cetakan SET jadwal = jsonb_set(jadwal, '{sejak}', to_jsonb($2::text)) WHERE ruang_id = $1 AND jadwal IS NOT NULL",
+          [room.id, today],
+        );
+      }
       if (needsReason || admin) {
         await writeAudit(client, {
           aktor: actor,
