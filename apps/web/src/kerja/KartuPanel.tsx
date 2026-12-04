@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { DetailDialog } from "@/components/DetailDialog";
 import { useDismiss } from "@/components/useDismiss";
 
+import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type Lampiran, type Orang, type Papan, type Pembaca } from "@/kerja/api";
 import { Composer, RichText } from "@/kerja/Composer";
 import { formatTanggal, fromWibInput, JENIS_SELESAI, RIWAYAT, toWibInput, ukuranBerkas } from "@/kerja/format";
@@ -54,6 +55,8 @@ export function KartuPanel({ kartuId, papan: boardFromParent, onClose, onChanged
   };
 
   const canRestore = card.ruang.peranSaya !== "peninjau" && card.ruang.status === "aktif";
+  // §20.2: a card's apresiasi goes to whoever holds it, or to whoever made a card nobody holds.
+  const penerima = (card.orang.length > 0 ? card.orang : [card.dibuatOleh]).map((orang) => orang.nama).join(", ");
 
   return (
     <article className="flex flex-col gap-6" aria-labelledby="kartu-judul">
@@ -137,6 +140,13 @@ export function KartuPanel({ kartuId, papan: boardFromParent, onClose, onChanged
               {(papan?.label ?? card.label).length === 0 ? <p className="text-xs leading-5 text-muted-foreground">Belum ada label. Penanggung jawab ruang menambahkannya di Pengaturan</p> : null}
             </div>
           </Section>
+
+          {card.apresiasi && (card.apresiasi.bisaSaya || card.apresiasi.jumlah > 0) ? (
+            <Section title="Apresiasi">
+              <TombolApresiasi jenis="kartu" id={card.id} nilai={card.apresiasi} untuk={penerima} />
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">Untuk {penerima}</p>
+            </Section>
+          ) : null}
 
           <DibacaOleh kartuId={card.id} {...(preview ? { preview: preview.dibaca ?? [] } : {})} />
         </aside>
@@ -521,6 +531,7 @@ export function Attachments({ items, canWork, canDeleteAll, uploadPath, act, set
               <span className="block text-xs text-muted-foreground">{ukuranBerkas(file.ukuran)} · {file.diunggahOleh.nama} · {formatTanggal(file.diunggahPada)}{file.diArsip ? " · di arsip" : ""}</span>
             </div>
             {!file.diArsip ? <a href={lampiranUrl(file.id, true)} className="text-xs font-bold text-brand-primary-deep hover:underline">Unduh</a> : null}
+            <TombolApresiasi jenis="lampiran" id={file.id} nilai={file.apresiasi} untuk={file.diunggahOleh.nama} ringkas />
             {canWork && (canDeleteAll || file.diunggahOleh.id === viewerId) ? <button type="button" aria-label={`Hapus ${file.nama}`} className="text-muted-foreground hover:text-destructive" onClick={() => void act(() => kerjaFetch(`/lampiran/${file.id}`, { method: "DELETE" }))}><Trash2 className="h-4 w-4" aria-hidden="true" /></button> : null}
           </li>
         ))}
@@ -614,10 +625,11 @@ function CommentItem({ comment, card, members, canWork, act }: { comment: KartuD
             </div>
           </div>
         ) : <div className="mt-0.5"><RichText html={comment.isi} /></div>}
-        {canWork && !editing ? (
-          <div className="mt-1 flex gap-3 text-xs font-bold">
-            {comment.milikSaya ? <button type="button" className="text-brand-primary-deep hover:underline" onClick={() => setEditing(true)}>Sunting</button> : null}
-            {comment.milikSaya || card.ruang.peranSaya === "pj" ? <button type="button" className="text-destructive hover:underline" onClick={() => void act(() => kerjaFetch(`/komentar/${comment.id}`, { method: "DELETE" }))}>Hapus</button> : null}
+        {!editing ? (
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold">
+            <TombolApresiasi jenis="komentar" id={comment.id} nilai={comment.apresiasi} untuk={comment.penulis.nama} />
+            {canWork && comment.milikSaya ? <button type="button" className="text-brand-primary-deep hover:underline" onClick={() => setEditing(true)}>Sunting</button> : null}
+            {canWork && (comment.milikSaya || card.ruang.peranSaya === "pj") ? <button type="button" className="text-destructive hover:underline" onClick={() => void act(() => kerjaFetch(`/komentar/${comment.id}`, { method: "DELETE" }))}>Hapus</button> : null}
           </div>
         ) : null}
       </div>

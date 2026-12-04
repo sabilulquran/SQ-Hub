@@ -1,4 +1,4 @@
-import type { Jadwal, JenisSelesai, Kategori, Notifikasi, Peran, Warna } from "@/kerja/api";
+import type { Apresiasi, Jadwal, JenisSelesai, Kategori, Notifikasi, Peran, Warna } from "@/kerja/api";
 
 /**
  * KERJA-001 §13: stored in UTC, shown in Asia/Jakarta, 24-hour clock. Jakarta has no daylight
@@ -140,4 +140,14 @@ export function teksOffset(offset: number | null): string {
 /** A plain `YYYY-MM-DD` (already a WIB calendar date) as "25 Des 2026". */
 export function formatHari(ymd: string): string {
   return formatTanggal(`${ymd}T00:00:00+07:00`, false);
+}
+
+/** KERJA-IMPL-002 §20: who gave an apresiasi, as a sentence. "Anda dan Wakasek Kurikulum", "Kepala SMPIT dan 2 lainnya". */
+export function teksPemberi(nilai: Apresiasi, sayaId: string | null): string {
+  const saya = nilai.olehSaya && sayaId !== null;
+  const nama = saya
+    ? ["Anda", ...nilai.pemberi.filter((orang) => orang.id !== sayaId).map((orang) => orang.nama)]
+    : nilai.pemberi.map((orang) => orang.nama);
+  if (nama.length <= 1) return nama[0] ?? "";
+  return nama.length === 2 ? `${nama[0]} dan ${nama[1]}` : `${nama[0]} dan ${nama.length - 1} lainnya`;
 }

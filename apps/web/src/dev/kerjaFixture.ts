@@ -1,4 +1,4 @@
-import type { CetakanBody, CetakanDetail, CetakanKartu, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
+import type { Apresiasi, CetakanBody, CetakanDetail, CetakanKartu, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -60,14 +60,18 @@ function detail(id: string): KartuDetail {
     mulaiPada: summary.mulaiPada, tenggatPada: summary.tenggatPada,
     selesai: summary.selesaiJenis ? { jenis: summary.selesaiJenis, pada: day(-1), oleh: WAKA } : null, arsip: false,
     dibuatOleh: KEPALA, dibuatPada: day(-5), label: summary.label, orang: summary.orang,
+    apresiasi: apresiasi("kartu", summary.id, summary.orang.length > 0 ? summary.orang.map((orang) => orang.id) : [KEPALA.id]),
     ceklis: [{ id: "66666666-6666-4666-8666-000000000001", nama: "Persiapan", kemajuan: { selesai: 1, total: 3 }, butir: [
       { id: "77777777-7777-4777-8777-000000000001", nama: "Kumpulkan kalender akademik", tenggatPada: day(1), selesai: true, orang: [WAKA], lampiran: [] },
       { id: "77777777-7777-4777-8777-000000000002", nama: "Daftar ruang ujian", tenggatPada: day(2), selesai: false, orang: [TU], lampiran: [] },
       { id: "77777777-7777-4777-8777-000000000003", nama: "Kirim ke kepala sekolah", tenggatPada: null, selesai: false, orang: [], lampiran: [] },
     ] }],
     komentar: [{ id: "88888888-8888-4888-8888-000000000001", penulis: KEPALA, isi: "<p>Usahakan selesai sebelum rapat Senin.</p>", dihapus: false, dibuatPada: day(-1, 10), disuntingPada: null, milikSaya: true,
-      balasan: [{ id: "88888888-8888-4888-8888-000000000002", penulis: WAKA, isi: "<p>Siap, draf pertama Jumat.</p>", dihapus: false, dibuatPada: day(-1, 11), disuntingPada: null, milikSaya: false }] }],
-    lampiran: [{ id: "99999999-9999-4999-8999-000000000001", nama: "Kalender akademik 2026-2027.pdf", mime: "application/pdf", ukuran: 482_000, diunggahOleh: WAKA, diunggahPada: day(-2), diArsip: false }],
+      apresiasi: apresiasi("komentar", "88888888-8888-4888-8888-000000000001", [KEPALA.id]),
+      balasan: [{ id: "88888888-8888-4888-8888-000000000002", penulis: WAKA, isi: "<p>Siap, draf pertama Jumat.</p>", dihapus: false, dibuatPada: day(-1, 11), disuntingPada: null, milikSaya: false,
+        apresiasi: apresiasi("komentar", "88888888-8888-4888-8888-000000000002", [WAKA.id]) }] }],
+    lampiran: [{ id: "99999999-9999-4999-8999-000000000001", nama: "Kalender akademik 2026-2027.pdf", mime: "application/pdf", ukuran: 482_000, diunggahOleh: WAKA, diunggahPada: day(-2), diArsip: false,
+      apresiasi: apresiasi("lampiran", "99999999-9999-4999-8999-000000000001", [WAKA.id]) }],
     riwayat: [
       { aksi: "pindah_kolom", aktor: WAKA, pada: day(-1, 12), lama: { kolom: "Akan dikerjakan" }, baru: { kolom: summary.kolomNama } },
       { aksi: "tambah_orang", aktor: KEPALA, pada: day(-5), lama: null, baru: { orang: WAKA.nama } },
@@ -225,6 +229,26 @@ let pengumuman: Array<{ id: string; penulis: typeof KEPALA; isi: string; dibuatP
 const pengumumanBaru = () => pengumuman.filter((item) => !item.pembaca[KEPALA.id]).length;
 const cardReaders: Record<string, Array<typeof KEPALA & { pada: string }>> = {};
 
+// ── apresiasi (KERJA-IMPL-002 §20) ──────────────────────────────
+/** Givers per object, and the people behind each object once it has been shown. */
+const pemberiApresiasi: Record<string, string[]> = {
+  "komentar:88888888-8888-4888-8888-000000000002": [TU.id],
+  "lampiran:99999999-9999-4999-8999-000000000001": [TU.id, KABID.id],
+  [`pengumuman:${UMUM(3)}`]: [TU.id],
+  [`pengumuman:${UMUM(2)}`]: [WAKA.id, TU.id, KABID.id],
+};
+const pemilikApresiasi: Record<string, string[]> = {};
+function apresiasi(jenis: string, id: string, pemilik: string[]): Apresiasi {
+  const key = `${jenis}:${id}`;
+  pemilikApresiasi[key] = pemilik;
+  const ids = pemberiApresiasi[key] ?? [];
+  const olehSaya = ids.includes(KEPALA.id);
+  return {
+    jumlah: ids.length, olehSaya, bisaSaya: olehSaya || pemilik.some((person) => person !== KEPALA.id),
+    pemberi: ids.map((person) => [KEPALA, WAKA, TU, KABID].find((orang) => orang.id === person)!),
+  };
+}
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -242,7 +266,7 @@ export function installKerjaPreview(): void {
       const members = board().anggota;
       return json({
         peranSaya: "pj", anggota: members.length, berikutnya: null,
-        items: pengumuman.map((item) => ({ id: item.id, penulis: item.penulis, isi: item.isi, dibuatPada: item.dibuatPada, dibaca: Object.keys(item.pembaca).length, dibacaSaya: Boolean(item.pembaca[KEPALA.id]) })),
+        items: pengumuman.map((item) => ({ id: item.id, penulis: item.penulis, isi: item.isi, dibuatPada: item.dibuatPada, dibaca: Object.keys(item.pembaca).length, dibacaSaya: Boolean(item.pembaca[KEPALA.id]), apresiasi: apresiasi("pengumuman", item.id, [item.penulis.id]) })),
       });
     }
     if (path === `/ruang/${RUANG}/pengumuman` && method === "POST") {
@@ -269,6 +293,13 @@ export function installKerjaPreview(): void {
         sudah: members.filter((member) => found.pembaca[member.id]).map((member) => ({ ...member, pada: found.pembaca[member.id]! })).sort((a, b) => a.pada.localeCompare(b.pada)),
         belum: members.filter((member) => !found.pembaca[member.id]),
       });
+    }
+    const beri = /^\/apresiasi\/(kartu|komentar|lampiran|pengumuman)\/([0-9a-f-]{36})$/.exec(path);
+    if (beri && (method === "PUT" || method === "DELETE")) {
+      const key = `${beri[1]}:${beri[2]}`;
+      const tanpaSaya = (pemberiApresiasi[key] ?? []).filter((person) => person !== KEPALA.id);
+      pemberiApresiasi[key] = method === "PUT" ? [...tanpaSaya, KEPALA.id] : tanpaSaya;
+      return json(apresiasi(beri[1]!, beri[2]!, pemilikApresiasi[key] ?? [WAKA.id]));
     }
     const terbaca = /^\/kartu\/([0-9a-f-]{36})\/terbaca$/.exec(path);
     if (terbaca && method === "POST") {
