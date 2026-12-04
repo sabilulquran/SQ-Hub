@@ -2,12 +2,12 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Kerja SQ adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia berjalan di dalam proses Hub (ADR-0014 D6, alasan 3, kompromi) dan tetap memiliki tabel, aturan, dan flag rilisnya sendiri. Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Kerja SQ sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1 dan R3 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima.
+**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1, R3, dan R4 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima. Kepemilikan kalender diputuskan di [ADR-0015](../architecture/adr/0015-calendar-moves-from-hcis-to-kerja-sq.md) (2026-12-04); implementasinya menunggu KERJA-IMPL-004.
 **Spesifikasi:** KERJA-001. Implementasi R1: KERJA-IMPL-001. Implementasi R2: KERJA-IMPL-002.
-**Tanggal:** 2026-12-03 (revisi 8 — R2 dipecah, cetakan menyatu, kategori kolom, usulan ruang dari struktur organisasi)
+**Tanggal:** 2026-12-04 (revisi 9 — kalender dan pengagendaan kegiatan pindah dari HCIS ke Kerja SQ sebagai R4)
 
-**Riwayat revisi:** r0 rancangan awal · r1 menambah §4.4 bangun-atau-adopsi, §6.6–6.9, §7, §8, Lampiran B · r2 keputusan peluncuran dan `kerja_admin` · r3 struktur nyata dan penyimpanan lampiran pindah ke pola Karir SQ, mengoreksi r2 yang menolaknya atas dasar skala yang keliru · r4 angka akhir · r5 permintaan ke ruang lain dan tampilan kalender (R2), dari kebutuhan ruang Marketing, Komunikasi & Media · r6 keputusan R1 dikunci (§2 nomor 14–16, §14), kuota ruang 1 GB, nama tampilan "Kerja", koreksi baris risiko lampiran di §13 · r7 bedah Timwok 1.0.0 (Lampiran C): kategori kolom menggantikan penanda selesai (§6.7), cetakan menyatukan kartu berulang dan paket tugas (§6.8), R2 dipecah menjadi R2 dan R2.1 (§9), `status_pengaju` dibatalkan (§7.2), §14 nomor 13–15 · r8 ruang tetap diusulkan dari struktur organisasi, bukan dibuat sendiri (§5.1, §9 R3, §14 nomor 16)
-**Terkait:** ADR-0001 (batas platform), ADR-0006 (stack), ADR-0007 (Organization Directory), ADR-0011 + `kirim-sq-module-design.md` (pola modul di dalam Hub), `rapat-sq-module-design.md` (batas dengan register keputusan)
+**Riwayat revisi:** r0 rancangan awal · r1 menambah §4.4 bangun-atau-adopsi, §6.6–6.9, §7, §8, Lampiran B · r2 keputusan peluncuran dan `kerja_admin` · r3 struktur nyata dan penyimpanan lampiran pindah ke pola Karir SQ, mengoreksi r2 yang menolaknya atas dasar skala yang keliru · r4 angka akhir · r5 permintaan ke ruang lain dan tampilan kalender (R2), dari kebutuhan ruang Marketing, Komunikasi & Media · r6 keputusan R1 dikunci (§2 nomor 14–16, §14), kuota ruang 1 GB, nama tampilan "Kerja", koreksi baris risiko lampiran di §13 · r7 bedah Timwok 1.0.0 (Lampiran C): kategori kolom menggantikan penanda selesai (§6.7), cetakan menyatukan kartu berulang dan paket tugas (§6.8), R2 dipecah menjadi R2 dan R2.1 (§9), `status_pengaju` dibatalkan (§7.2), §14 nomor 13–15 · r8 ruang tetap diusulkan dari struktur organisasi, bukan dibuat sendiri (§5.1, §9 R3, §14 nomor 16) · r9 kalender dan pengagendaan kegiatan pindah penuh dari HCIS ke Kerja SQ, tahap R4 (ADR-0015, §9, §10.1, §10.3, §14 nomor 17)
+**Terkait:** ADR-0001 (batas platform), ADR-0006 (stack), ADR-0007 (Organization Directory), ADR-0015 (kalender pindah dari HCIS), ADR-0011 + `kirim-sq-module-design.md` (pola modul di dalam Hub), `rapat-sq-module-design.md` (batas dengan register keputusan)
 **Referensi luar:** bedah aplikasi Cicle 3.22.5 (Lampiran A); penelusuran enam alat kanban sumber terbuka (Lampiran B); bedah aplikasi Timwok 1.0.0 (Lampiran C)
 
 ## 1. Dasar
@@ -661,6 +661,18 @@ Prasyarat: Rapat SQ R1 sudah ada; pemilik untuk tiap tautan sudah ditunjuk.
 
 > Register keputusan SQ Hub menetapkan: *scope one real consumer at a time; do not build generic integrations without an identified application and owner.* Karena itu tautan di R3 dibangun satu per satu, bukan sebagai kerangka integrasi umum.
 
+### R4 — Kalender dan pengagendaan kegiatan
+
+**Keputusan: [ADR-0015](../architecture/adr/0015-calendar-moves-from-hcis-to-kerja-sq.md) (ACCEPTED 2026-12-04). Spesifikasi: KERJA-IMPL-004 (belum ditulis).**
+
+Kalender dan pengagendaan kegiatan pindah **penuh** dari HCIS ke Kerja SQ: undangan rapat dan kegiatan, peserta, konfirmasi hadir, pengingat, dan kalender bulanan. Yang sekarang berjalan di HCIS sebagai CAL-001 (terpasang 2026-11-02) menjadi milik Kerja SQ.
+
+Yang **tidak** ikut pindah: cuti, perjalanan dinas, tugas luar, pelatihan, kalender kerja, dan kepanitiaan (ORG-012). Semuanya tetap milik HCIS, dan Kerja SQ tidak pernah menulis ke sana.
+
+Pekerjaan terberatnya bukan memindahkan tabel. CAL-001 menolak undangan yang bentrok dengan komitmen peserta, dan hari ini jaminan itu ditegakkan di dalam satu database: baris `employees` dikunci, lalu sebuah exclusion constraint PostgreSQL menolak pemesanan kedua. Lintas aplikasi, keduanya tidak berlaku. ADR-0015 D3 menggantinya dengan contract pemesanan ber-identitas layanan: HCIS mengunci, memeriksa, dan menahan selama dua menit; Kerja SQ mengukuhkan atau melepas.
+
+Prasyarat: R3 selesai; KERJA-IMPL-004 ditulis dan lulus satu putaran review independen, karena contract itu memberi satu aplikasi kunci di dalam transaksi aplikasi lain.
+
 ## 10. Integrasi dengan modul lain
 
 ### 10.1 Peta
@@ -671,7 +683,8 @@ Prasyarat: Rapat SQ R1 sudah ada; pemilik untuk tiap tautan sudah ditunjuk.
 | **SQ Hub — Application Access** | masuk | Izin masuk aplikasi, eksplisit per orang, fail-closed | R1 |
 | **SQ Hub — Organization Directory** | masuk | Orang, unit, jabatan, hierarki. Hanya baca. Usulan keanggotaan (§5.3) | R1 |
 | **SQ Hub — registry organ** | masuk | Daftar organ/unit sebagai asal ruang tetap | R1 |
-| **HCIS** | **tidak langsung** | Semua fakta organisasi lewat Directory. Modul ini tidak boleh menyentuh tabel HCIS (ADR-0007) | — |
+| **HCIS** | **tidak langsung** | Semua fakta organisasi lewat Directory. Modul ini tidak boleh menyentuh tabel HCIS (ADR-0007) | R1–R3 |
+| **HCIS — ketersediaan pegawai** | dua arah | Mulai R4: Kerja SQ memesan ketersediaan lewat contract HCIS (cuti, perjalanan dinas, tugas luar, pelatihan, kalender kerja); HCIS membaca kesibukan agenda dari Kerja SQ saat menjadwalkan pelatihan. Contract, bukan tabel (ADR-0015 D3) | R4 |
 | **Kirim SQ** | keluar | Pengingat tenggat dan pemberitahuan penugasan via WA. Port `WhatsAppSender` dengan adapter `log` + `kirim`, consumer `kerja` | R2 |
 | **Rapat SQ** | dua arah | Keputusan rapat → kartu; status kartu → terlihat di rapat berikutnya (§10.3) | R3 |
 | **Aset SQ** | dua arah | Kartu menautkan nomor aset untuk perbaikan/peminjaman; Aset SQ menampilkan kartu terbuka pada asetnya | R3 |
@@ -710,6 +723,8 @@ Ini pasangan yang paling erat, dan batasnya harus tegas:
 | Berlaku tanpa yang lain | Ya | Ya |
 
 Keduanya harus tetap berguna sendiri-sendiri. Rapat SQ R1 sudah dirancang tanpa Kerja SQ, dan Kerja SQ R1 dirancang tanpa Rapat SQ. Tautan baru muncul di R3.
+
+Sejak r9 ada satu tambahan: **penjadwalannya** milik Kerja SQ, bukan Rapat SQ (ADR-0015 D6). Kalau Rapat SQ dibangun nanti, ia membaca agenda dari Kerja SQ; ia tidak mengambil kembali kepemilikannya tanpa ADR yang menggantikan.
 
 ## 11. Peran dan akses
 
@@ -816,6 +831,7 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 | 14 | Apakah sasaran/objektif lintas ruang masuk Kerja SQ | **Terjawab 2026-12-03: ya, tetapi R3** (KERJA-IMPL-002 §16 nomor 2). Padanannya di sini adalah program kerja tahunan per unit. Nilainya baru terasa setelah papan terisi setahun, dan R2 sudah penuh. Bentuknya mengikat kartu lintas ruang jadi satu objektif dengan rollup kemajuan (Lampiran C) |
 | 15 | Apakah asisten AI masuk Kerja SQ | **DRAFT: ditunda, bukan ditolak.** Mengurai notulen panjang menjadi beberapa kartu adalah kebutuhan nyata dan bertetangga dengan Rapat SQ, tetapi biayanya per pesan dan permukaan privasinya lebar. Keputusan tersendiri setelah R3 (Lampiran C) |
 | 16 | Apakah ruang tetap dibuat otomatis dari struktur organisasi | **Terjawab 2026-12-03: diusulkan, bukan dibuat sendiri** (r8, §5.1; masuk R3). Unit aktif yang belum punya ruang muncul sebagai usulan pada pekerjaan harian yang sudah berjalan, lengkap dengan calon penanggung jawab yang diturunkan dari jabatan di Organization Directory; `kerja_admin` menyetujui dengan satu langkah. Pembuatan penuh otomatis ditolak karena dua hal yang terukur. Pertama kuota: D-6 memberi 1 GB per ruang, dan Directory memuat seluruh node organisasi — termasuk lapisan yang tidak mengerjakan tugas harian — sehingga satu ruang per node menjadi janji disk yang belum dihitung terhadap ±28 GB bebas Mi8 (§7.4). Kedua arah sebaliknya: unit yang dinonaktifkan akan mengarsipkan ruang beserta kartunya tanpa ada orang yang memutuskan. Angka yang masih perlu dilihat sebelum tinjauan berikutnya: berapa node aktif yang sebenarnya ada di Directory production |
+| 17 | Siapa memiliki kalender dan pengagendaan kegiatan | **Terjawab 2026-12-04: Kerja SQ, pindah penuh dari HCIS** (ADR-0015, §9 R4). Pilihan yang lebih murah — Kerja SQ menampilkan, HCIS tetap memiliki — diajukan beserta temuannya dan tidak dipilih. Yang diterima bersamanya: membuat rapat jadi bergantung pada HCIS hidup, dan jaminan "dua undangan bersamaan, tepat satu berhasil" berpindah dari constraint database ke contract jaringan, jadi harus dibuktikan ulang lintas layanan. Keduanya tercatat di ADR-0015 Consequences |
 
 ## 15. Langkah berikutnya
 
