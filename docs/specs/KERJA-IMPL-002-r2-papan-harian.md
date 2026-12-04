@@ -91,7 +91,7 @@ wa.ts           port WhatsAppSender + adapter log/kirim
 
 ## 4. Data
 
-Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`, `0033_kerja_pengumuman.sql`). Daftar di bawah tetap acuan skema R2 utuh.
+Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`, `0033_kerja_pengumuman.sql`, `0034_kerja_apresiasi.sql`). Daftar di bawah tetap acuan skema R2 utuh.
 
 ### 4.1 Perubahan tabel yang sudah ada
 
@@ -114,7 +114,7 @@ Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` rak
 | `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan` |
 | `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, selalu `false` sampai §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
 | `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1. Satu baris per pembaca dan objek (kunci utama ketiganya); rincian di §19.2 |
-| `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur`, `pada` |
+| `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur` (`papan`/`berkas`/`pengumuman`), `pada`. Satu baris per pemberi, objek, dan penerima; rincian di §20 |
 | `kerja_preferensi` | `person_id`, `wa_pengingat` (boolean, default true), `wa_penugasan` (boolean, default true), `diperbarui_pada` |
 
 Aturan lintas tabel KERJA-001 §7.3 tetap berlaku seluruhnya: tidak ada tabel pengguna, setiap tabel membawa rujukan ruang langsung atau lewat induknya, tidak ada hapus keras untuk kartu dan komentar.
@@ -413,6 +413,42 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 - **Pengumuman** menampilkan "Dibaca n dari m" (m = seluruh anggota ruang saat ini, semua peran) dan daftar *Sudah membaca* (dengan waktunya) serta *Belum membaca*.
 - **Ruang terarsip beku:** penanda yang ada tetap tampil, tidak ada yang ditambahkan, dan `pengumumanBaru` bernilai nol. Kartu yang diarsipkan di ruang yang masih aktif tetap dicatat pembacanya.
 
+## 20. Apresiasi
+
+Bagian ini merinci butir 9 dari §1 (D-20, KERJA-001 §12.1). Yang bertanda `DRAFT` adalah bawaan yang diambil saat implementasi dan belum diputuskan Product Owner.
+
+### 20.1 Memberi dan menarik
+
+- **Empat jenis objek:** kartu, komentar (termasuk balasan), lampiran, dan pengumuman.
+- **Siapa:** penanggung jawab ruang dan anggota memberi; peninjau hanya melihat (§9). Semua peran ruang melihat siapa yang memberi.
+- **Satu orang memberi satu kali per objek.** Memberi lagi tidak mengubah apa pun. Pemberi boleh menariknya kembali, supaya salah tekan bisa dibatalkan. `DRAFT`
+- **Klien hanya menyebut objeknya** (`PUT` dan `DELETE /apresiasi/:jenis/:id`); penerima ditentukan server (§20.2). Jawabannya adalah keadaan apresiasi objek itu: `jumlah` pemberi, `olehSaya`, `bisaSaya`, dan daftar `pemberi`.
+- **Tampil di mana:** rincian kartu membawa `apresiasi` untuk kartu, tiap komentar, dan tiap lampiran; daftar pengumuman membawanya per pengumuman.
+- **Tidak ada pemberitahuan** untuk penerima di R2: `kerja_notifikasi` terikat pada kartu dan belum punya jenis ini. Penerima melihatnya saat membuka objeknya. `DRAFT`
+
+### 20.2 Penerima
+
+Apresiasi adalah pengakuan antar orang, jadi setiap baris menyebut penerimanya.
+
+| Objek | Penerima |
+| --- | --- |
+| Kartu | Penanggung jawab kartu saat apresiasi diberikan. Kartu tanpa penanggung jawab: pembuat kartu |
+| Komentar | Penulis komentar |
+| Lampiran | Pengunggah |
+| Pengumuman | Penulis |
+
+- **Pemberi tidak pernah menjadi penerima.** Kartu dengan dua penanggung jawab menghasilkan dua baris bila diberi orang ketiga, dan satu baris bila diberi salah satu dari keduanya.
+- **Pekerjaan sendiri** ditolak (`apresiasi_diri_sendiri`). Objek yang dibuat bukan oleh orang, misalnya oleh sistem, ditolak (`apresiasi_tanpa_penerima`). Dalam kedua keadaan itu `bisaSaya` bernilai `false`, sehingga layar tidak menawarkan tombolnya.
+- **Penerima tidak ditulis ulang.** Bila kartu berpindah tangan sesudahnya, apresiasi yang sudah diberikan tetap milik penerima semula. `DRAFT`
+- **`jenis_fitur`** mencatat fitur tempat objek itu berada: `papan` (kartu, komentar, lampiran kartu dan butir ceklis), `berkas` (lampiran ruang), `pengumuman`. Fitur berikutnya menambah nilai, bukan tabel. `DRAFT`
+
+### 20.3 Batas
+
+- **Tidak membuka objek** (§10 nomor 6): objek diselesaikan ke ruangnya lebih dulu. Bukan anggota ruang, id yang tidak ada, dan jenis yang tidak dikenal sama-sama menjawab 404. Komentar dan lampiran yang sudah dihapus juga 404.
+- **Ruang terarsip beku:** apresiasi yang ada tetap tampil, tidak ada yang ditambah atau ditarik (`ruang_diarsipkan`).
+- **Kartu yang diarsipkan** di ruang aktif tetap bisa diberi apresiasi, sama seperti penanda terbacanya.
+- **Pemberi yang sudah keluar dari ruang** tetap tampil sebagai pemberi, seperti namanya tetap tampil pada komentar yang ia tulis. `DRAFT`
+
 ## Riwayat
 
 | Tanggal | Perubahan |
@@ -425,3 +461,4 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 | 2026-12-04 | Pengumuman dan penanda terbaca (API): §19 baru (siapa menulis, tanpa sunting/hapus `DRAFT`, `kirim_wa` ditunda ke §7, `pengumumanBaru`, penanda dicatat lewat `POST` dan beku di ruang terarsip); §4.2 dan §8 merujuk ke sana |
 | 2026-12-04 | Pengumuman, hasil review independen: §19.1 menyebut `pengumuman_terlalu_panjang` dan karakter tak terlihat; §19.2 kartu terarsip di ruang aktif tetap dicatat. Pembersih HTML membuang karakter NUL |
 | 2026-12-04 | Pengumuman dan penanda terbaca (web): §8 menyebut alamat layar Pengumuman, pop-up tulis dan pembaca, tempat jumlah belum dibaca tampil, dan bentuk baris "Dibaca oleh" di kartu |
+| 2026-12-04 | Apresiasi (API): §20 baru (satu kali per pemberi dan objek, boleh ditarik `DRAFT`; penerima ditentukan server dan tidak ditulis ulang; tanpa pemberitahuan `DRAFT`; ruang terarsip beku); §4.2 merujuk ke sana |

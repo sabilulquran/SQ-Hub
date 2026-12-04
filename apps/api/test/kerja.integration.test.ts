@@ -149,7 +149,7 @@ beforeEach(async () => {
   await pool.query(`TRUNCATE kerja_ruang, kerja_ruang_anggota, kerja_ruang_usulan, kerja_papan, kerja_kolom, kerja_kartu, kerja_kartu_orang,
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
     kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
-    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca CASCADE`);
+    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -1277,6 +1277,140 @@ describe("KERJA-IMPL-002 pengumuman dan penanda terbaca (§19, §9, §10, §14)"
     expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
     expect((await call(TU_SMP, "POST", `/kartu/${kartu}/terbaca`)).body.dibaca).toHaveLength(3);
     expect(await count("kerja_terbaca")).toBe(3);
+  });
+});
+
+describe("KERJA-IMPL-002 apresiasi (§20, §9, §10 nomor 6, §14 nomor 15)", () => {
+  type Apresiasi = { jumlah: number; olehSaya: boolean; bisaSaya: boolean; pemberi: Array<{ id: string; nama: string }> };
+  const rows = async () => (await pool.query<{ jenis_objek: string; objek_id: string; pemberi: string; penerima: string; jenis_fitur: string }>(
+    "SELECT jenis_objek, objek_id, pemberi, penerima, jenis_fitur FROM kerja_apresiasi ORDER BY jenis_objek, pemberi, penerima",
+  )).rows;
+  const give = (who: string, jenis: string, id: string) => call(who, "PUT", `/apresiasi/${jenis}/${id}`);
+  const take = (who: string, jenis: string, id: string) => call(who, "DELETE", `/apresiasi/${jenis}/${id}`);
+  /** One card held by the Wakasek, with a comment and an attachment of the TU, and a pengumuman of the Kepala. */
+  const objects = async () => {
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Susun jadwal ujian", orang: [WAKASEK] });
+    const komentar = (await call(TU_SMP, "POST", `/kartu/${kartu}/komentar`, { isi: "Jadwal sudah saya cetak" })).body.id as string;
+    const lampiran = (await upload(TU_SMP, `/kartu/${kartu}/lampiran`, "jadwal.pdf", Buffer.from("%PDF-1.7\njadwal"))).body.id as string;
+    const pengumuman = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Ujian mulai Senin" })).body.id as string;
+    return { seed, kartu, komentar, lampiran, pengumuman };
+  };
+
+  it("§14 nomor 15: gives on a card, a comment, an attachment and a pengumuman, and records who receives it", async () => {
+    const { seed, kartu, komentar, lampiran, pengumuman } = await objects();
+    const first = await give(KEPALA_SMP, "kartu", kartu);
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ jumlah: 1, olehSaya: true, bisaSaya: true });
+    expect(first.body.pemberi).toEqual([{ id: KEPALA_SMP, nama: "Kepala SMPIT", aktif: true }]);
+    expect((await give(WAKASEK, "komentar", komentar)).body.jumlah).toBe(1);
+    expect((await give(WAKASEK, "lampiran", lampiran)).body.jumlah).toBe(1);
+    expect((await give(WAKASEK, "pengumuman", pengumuman)).body.jumlah).toBe(1);
+    expect((await give(TU_SMP, "pengumuman", pengumuman)).body).toMatchObject({ jumlah: 2, olehSaya: true });
+
+    expect(await rows()).toEqual([
+      { jenis_objek: "kartu", objek_id: kartu, pemberi: KEPALA_SMP, penerima: WAKASEK, jenis_fitur: "papan" },
+      { jenis_objek: "komentar", objek_id: komentar, pemberi: WAKASEK, penerima: TU_SMP, jenis_fitur: "papan" },
+      { jenis_objek: "lampiran", objek_id: lampiran, pemberi: WAKASEK, penerima: TU_SMP, jenis_fitur: "papan" },
+      { jenis_objek: "pengumuman", objek_id: pengumuman, pemberi: TU_SMP, penerima: KEPALA_SMP, jenis_fitur: "pengumuman" },
+      { jenis_objek: "pengumuman", objek_id: pengumuman, pemberi: WAKASEK, penerima: KEPALA_SMP, jenis_fitur: "pengumuman" },
+    ].sort((a, b) => `${a.jenis_objek}${a.pemberi}`.localeCompare(`${b.jenis_objek}${b.pemberi}`)));
+
+    // Giving again changes nothing; the card and the list carry what was given, for every role.
+    expect((await give(KEPALA_SMP, "kartu", kartu)).body.jumlah).toBe(1);
+    expect(await rows()).toHaveLength(5);
+    const detail = (await call(KABID, "GET", `/kartu/${kartu}`)).body;
+    expect(detail.apresiasi).toMatchObject({ jumlah: 1, olehSaya: false, bisaSaya: false });
+    expect(detail.apresiasi.pemberi.map((orang: { nama: string }) => orang.nama)).toEqual(["Kepala SMPIT"]);
+    expect(detail.komentar[0].apresiasi).toMatchObject({ jumlah: 1, olehSaya: false, bisaSaya: false });
+    expect(detail.lampiran[0].apresiasi.jumlah).toBe(1);
+    const list = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items[0];
+    expect(list.apresiasi).toMatchObject({ jumlah: 2, olehSaya: true, bisaSaya: true });
+    expect(list.apresiasi.pemberi.map((orang: { id: string }) => orang.id)).toEqual([WAKASEK, TU_SMP]);
+
+    // Taking it back removes only the giver's own, and doing so twice is not an error.
+    expect((await take(WAKASEK, "pengumuman", pengumuman)).body).toMatchObject({ jumlah: 1, olehSaya: false, bisaSaya: true });
+    expect((await take(WAKASEK, "pengumuman", pengumuman)).status).toBe(200);
+    expect(await rows()).toHaveLength(4);
+  });
+
+  it("§9, §10 nomor 6: a peninjau cannot give, and an object of another room is a 404 that writes nothing", async () => {
+    const { seed, kartu, komentar, lampiran, pengumuman } = await objects();
+    const all: Array<[string, string]> = [["kartu", kartu], ["komentar", komentar], ["lampiran", lampiran], ["pengumuman", pengumuman]];
+    for (const [jenis, id] of all) {
+      // Not a member of the room: the same answer as for an id that does not exist.
+      expect((await give(KEUANGAN, jenis, id)).status).toBe(404);
+      expect((await take(KEUANGAN, jenis, id)).status).toBe(404);
+      expect((await give(KEPALA_SMP, jenis, randomUUID())).status).toBe(404);
+      // A member who only reads.
+      expect((await give(KABID, jenis, id)).status).toBe(403);
+    }
+    expect((await give(KEPALA_SMP, "ruang", seed.smp)).status).toBe(404);
+    expect((await give(KEPALA_SMP, "kartu", "bukan-uuid")).status).toBe(404);
+    expect((await call(KEPALA_SMP, "PUT", `/apresiasi/kartu/${kartu}`, undefined, { origin: null })).status).toBe(403);
+    expect((await call(KEPALA_SMP, "PUT", `/apresiasi/kartu/${kartu}`, undefined, { origin: "https://lain.example" })).status).toBe(403);
+    expect(await rows()).toEqual([]);
+
+    // A comment that was deleted is gone for apresiasi too.
+    expect((await call(TU_SMP, "DELETE", `/komentar/${komentar}`)).status).toBe(200);
+    expect((await give(WAKASEK, "komentar", komentar)).status).toBe(404);
+    expect((await call(WAKASEK, "GET", `/kartu/${kartu}`)).body.komentar[0].apresiasi).toEqual({ jumlah: 0, olehSaya: false, bisaSaya: false, pemberi: [] });
+  });
+
+  it("§20.2: the receivers are the people behind the object, never the giver, and stay as they were", async () => {
+    const { seed, kartu, komentar, pengumuman } = await objects();
+    // Your own work: nothing to give, and the card says so before the button is pressed.
+    expect((await give(WAKASEK, "kartu", kartu)).body.error).toBe("apresiasi_diri_sendiri");
+    expect((await give(TU_SMP, "komentar", komentar)).body.error).toBe("apresiasi_diri_sendiri");
+    expect((await give(KEPALA_SMP, "pengumuman", pengumuman)).status).toBe(409);
+    const own = (await call(WAKASEK, "GET", `/kartu/${kartu}`)).body;
+    expect(own.apresiasi.bisaSaya).toBe(false);
+    expect(own.komentar[0].apresiasi.bisaSaya).toBe(true);
+    expect((await call(TU_SMP, "GET", `/kartu/${kartu}`)).body.komentar[0].apresiasi.bisaSaya).toBe(false);
+
+    // Two penanggung jawab: one of them thanks the other; someone else thanks both.
+    expect((await call(KEPALA_SMP, "PUT", `/kartu/${kartu}/orang`, { orang: [WAKASEK, TU_SMP] })).status).toBe(200);
+    expect((await give(WAKASEK, "kartu", kartu)).body.jumlah).toBe(1);
+    expect((await give(KEPALA_SMP, "kartu", kartu)).body.jumlah).toBe(2);
+    const receivers = async (pemberi: string) => (await rows()).filter((row) => row.pemberi === pemberi).map((row) => row.penerima).sort();
+    expect(await receivers(WAKASEK)).toEqual([TU_SMP]);
+    expect(await receivers(KEPALA_SMP)).toEqual([WAKASEK, TU_SMP].sort());
+
+    // The card changes hands: what was given stays with those it was given to, and giving again adds nothing.
+    expect((await call(KEPALA_SMP, "PUT", `/kartu/${kartu}/orang`, { orang: [KEPALA_SMP] })).status).toBe(200);
+    expect((await give(KEPALA_SMP, "kartu", kartu)).body).toMatchObject({ jumlah: 2, olehSaya: true, bisaSaya: true });
+    expect(await receivers(KEPALA_SMP)).toEqual([WAKASEK, TU_SMP].sort());
+    expect(await rows()).toHaveLength(3);
+
+    // A card nobody holds goes to whoever made it; a pengumuman written by no person has no receiver.
+    const bebas = await card(TU_SMP, seed.smpBoard.kolom[0].id, { judul: "Rapikan arsip" });
+    expect((await give(TU_SMP, "kartu", bebas)).body.error).toBe("apresiasi_diri_sendiri");
+    expect((await give(WAKASEK, "kartu", bebas)).status).toBe(200);
+    expect((await rows()).find((row) => row.objek_id === bebas)).toMatchObject({ pemberi: WAKASEK, penerima: TU_SMP });
+    const sistem = randomUUID();
+    await pool.query("INSERT INTO kerja_pengumuman (id, ruang_id, penulis, isi, isi_teks) VALUES ($1, $2, 'cetakan:jadwal', 'Otomatis', 'Otomatis')", [sistem, seed.smp]);
+    expect((await give(WAKASEK, "pengumuman", sistem)).body.error).toBe("apresiasi_tanpa_penerima");
+    const otomatis = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items.find((item: { id: string }) => item.id === sistem);
+    expect(otomatis.apresiasi.bisaSaya).toBe(false);
+  });
+
+  it("§20.3: an archived room is frozen, and a member who left keeps what they gave", async () => {
+    const { seed, kartu, pengumuman } = await objects();
+    expect((await give(TU_SMP, "kartu", kartu)).status).toBe(200);
+    expect((await give(WAKASEK, "pengumuman", pengumuman)).status).toBe(200);
+
+    // The TU leaves the room: the apresiasi stays, with the name, as a comment of theirs would.
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { alasan: "Pindah tugas" })).status).toBe(200);
+    expect((await take(TU_SMP, "kartu", kartu)).status).toBe(404);
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${kartu}`)).body.apresiasi.pemberi.map((orang: { id: string }) => orang.id)).toEqual([TU_SMP]);
+
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await give(KEPALA_SMP, "kartu", kartu)).body.error).toBe("ruang_diarsipkan");
+    expect((await take(WAKASEK, "pengumuman", pengumuman)).body.error).toBe("ruang_diarsipkan");
+    expect(await rows()).toHaveLength(2);
+    const frozen = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items[0].apresiasi as Apresiasi;
+    expect(frozen).toMatchObject({ jumlah: 1, olehSaya: true, bisaSaya: false });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${kartu}`)).body.apresiasi).toMatchObject({ jumlah: 1, bisaSaya: false });
   });
 });
 

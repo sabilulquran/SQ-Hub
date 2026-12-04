@@ -10,6 +10,7 @@ import type { ApplicationAccessService } from "../application-access/service.js"
 import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
 import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { Viewer } from "./access.js";
+import type { KerjaAppreciations } from "./apresiasi.js";
 import { searchQuerySchema, type KerjaSearch } from "./cari.js";
 import { cetakanAktifSchema, cetakanDariKartuSchema, cetakanSchema, type KerjaTemplates } from "./cetakan.js";
 import { KerjaError } from "./db.js";
@@ -44,6 +45,7 @@ export interface KerjaRouteDeps {
   bulk: KerjaBulk;
   templates: KerjaTemplates;
   announcements: KerjaAnnouncements;
+  appreciations: KerjaAppreciations;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   publicOrigin: string;
@@ -272,6 +274,11 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("POST", "/pengumuman/terbaca", (request, v) => deps.announcements.markRead(v, readSchema.parse(body(request))));
   get("/pengumuman/:id/terbaca", (request, v) => deps.announcements.readers(v, params(request).id!));
   write("POST", "/kartu/:id/terbaca", (request, v) => deps.announcements.openCard(v, params(request).id!));
+
+  // ---- apresiasi (KERJA-IMPL-002 §20): the client names the object, the server decides the receivers ----
+
+  write("PUT", "/apresiasi/:jenis/:id", (request, v) => deps.appreciations.give(v, params(request).jenis!, params(request).id!));
+  write("DELETE", "/apresiasi/:jenis/:id", (request, v) => deps.appreciations.withdraw(v, params(request).jenis!, params(request).id!));
 
   // ---- attachments (§9) ----
 
