@@ -2,6 +2,7 @@ import { ArrowLeft, Eye, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DetailDialog } from "@/components/DetailDialog";
+import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { errorMessage, kerjaFetch, type DaftarPengumuman, type PembacaPengumuman, type Pengumuman, type RuangDetail } from "@/kerja/api";
 import { Composer, RichText } from "@/kerja/Composer";
 import { formatTanggal, PERAN } from "@/kerja/format";
@@ -149,14 +150,17 @@ function Butir({ item, anggota, baru }: { item: Pengumuman; anggota: number; bar
           {baru ? <span className="shrink-0 rounded-md bg-brand-primary-pale px-1.5 py-0.5 text-xs font-bold text-brand-primary-deep">Baru</span> : null}
         </header>
         <div className="mt-3 break-words"><RichText html={item.isi} /></div>
-        <button
-          type="button"
-          onClick={() => pembaca.open(item.id)}
-          className="-ml-2 mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-brand-primary-deep hover:bg-muted"
-        >
-          <Eye className="h-4 w-4" aria-hidden="true" />
-          Dibaca {Math.min(item.dibaca, anggota)} dari {anggota}
-        </button>
+        <div className="-ml-2 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <button
+            type="button"
+            onClick={() => pembaca.open(item.id)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-brand-primary-deep hover:bg-muted"
+          >
+            <Eye className="h-4 w-4" aria-hidden="true" />
+            Dibaca {Math.min(item.dibaca, anggota)} dari {anggota}
+          </button>
+          <TombolApresiasi jenis="pengumuman" id={item.id} nilai={item.apresiasi} untuk={item.penulis.nama} />
+        </div>
       </article>
     </li>
   );

@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { CetakanDetail, DaftarCetakan, DaftarPengumuman, KartuDetail, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, CetakanDetail, DaftarCetakan, DaftarPengumuman, KartuDetail, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
+import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
-import { formatTanggal, fromWibInput, teksJadwal, teksOffset, toWibInput } from "@/kerja/format";
+import { formatTanggal, fromWibInput, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { KartuPanel } from "@/kerja/KartuPanel";
 import { KerjaAppView } from "@/kerja/KerjaApp";
 import { BilahMassal } from "@/kerja/massal";
@@ -374,5 +375,77 @@ describe("Pengumuman dan penanda terbaca (KERJA-IMPL-002 §19, §8, §9)", () =>
       expect(html).toContain("Lihat nama dan waktu");
     }
     expect(panel("pj")).toContain("Belum ada yang membuka kartu ini");
+  });
+});
+
+describe("Apresiasi (KERJA-IMPL-002 §20, §8, §9)", () => {
+  const WAKA = person(2, "Wakasek");
+  const TU = person(3, "Operator TU");
+  const nilai = (pemberi: Array<typeof KEPALA>, extra: Partial<Apresiasi> = {}): Apresiasi => ({ jumlah: pemberi.length, olehSaya: false, bisaSaya: true, pemberi, ...extra });
+  const tombol = (value: Apresiasi | undefined, ringkas = false) => renderToStaticMarkup(<TombolApresiasi jenis="komentar" id="k1" nilai={value} untuk="Wakasek" ringkas={ringkas} />);
+
+  it("says who gave in a sentence, with the viewer first", () => {
+    expect(teksPemberi(nilai([]), KEPALA.id)).toBe("");
+    expect(teksPemberi(nilai([WAKA]), KEPALA.id)).toBe("Wakasek");
+    expect(teksPemberi(nilai([WAKA, TU]), KEPALA.id)).toBe("Wakasek dan Operator TU");
+    expect(teksPemberi(nilai([WAKA, TU, KABID]), KEPALA.id)).toBe("Wakasek dan 2 lainnya");
+    expect(teksPemberi(nilai([WAKA, KEPALA], { olehSaya: true }), KEPALA.id)).toBe("Anda dan Wakasek");
+    expect(teksPemberi(nilai([KEPALA], { olehSaya: true }), KEPALA.id)).toBe("Anda");
+    // Without knowing who the viewer is, the names stand as they are.
+    expect(teksPemberi(nilai([WAKA, KEPALA], { olehSaya: true }), null)).toBe("Wakasek dan Kepala SMPIT");
+  });
+
+  it("§20.1: offers the button to who may give, names the receiver, and shows it pressed once given", () => {
+    const belum = tombol(nilai([]));
+    expect(belum).toContain('aria-pressed="false"');
+    expect(belum).toContain('aria-label="Beri apresiasi untuk Wakasek"');
+    expect(belum).not.toContain("dari ");
+    const sudah = tombol(nilai([TU, KEPALA], { olehSaya: true }));
+    expect(sudah).toContain('aria-pressed="true"');
+    expect(sudah).toContain('aria-label="Tarik apresiasi Anda"');
+    expect(sudah).toContain('<span class="tabular-nums">2</span>');
+    expect(sudah).toContain("dari Operator TU dan Kepala SMPIT");
+  });
+
+  it("§9, §20.2: shows a count without a button to who may not give, and nothing when there is nothing", () => {
+    const baca = tombol(nilai([WAKA], { bisaSaya: false }));
+    expect(baca).not.toContain("<button");
+    expect(baca).toContain('<span class="tabular-nums">1</span>');
+    expect(baca).toContain("dari Wakasek");
+    expect(tombol(nilai([], { bisaSaya: false }))).toBe("");
+    expect(tombol(undefined)).toBe("");
+    // The row form keeps the count and the names for a screen reader, without the word.
+    const ringkas = tombol(nilai([WAKA]), true);
+    expect(ringkas).not.toContain("<span>Apresiasi</span>");
+    expect(ringkas).toContain('<span class="sr-only">dari Wakasek</span>');
+    expect(ringkas).toContain('title="Beri apresiasi untuk Wakasek"');
+  });
+
+  it("§8: the card names who its apresiasi is for, and carries it on comments, attachments and pengumuman", () => {
+    const kartu = (peran: "pj" | "peninjau", bisaSaya: boolean, pemberi: Array<typeof KEPALA> = []) => renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ papan: board(peran), detail: {
+      ...detail(peran), apresiasi: nilai(pemberi, { bisaSaya }),
+      komentar: [{ id: "m1", penulis: WAKA, isi: "<p>Siap</p>", dihapus: false, dibuatPada: "2026-12-01T02:00:00Z", disuntingPada: null, milikSaya: false, apresiasi: nilai([TU], { bisaSaya }), balasan: [] }],
+      lampiran: [{ id: "f1", nama: "jadwal.pdf", mime: "application/pdf", ukuran: 1000, diunggahOleh: TU, diunggahPada: "2026-12-01T02:00:00Z", diArsip: false, apresiasi: nilai([], { bisaSaya }) }],
+    } }} />);
+    const pj = kartu("pj", true);
+    expect(pj).toContain("Untuk Kepala SMPIT");
+    expect(pj).toContain('aria-label="Beri apresiasi untuk Kepala SMPIT"');
+    expect(pj).toContain('aria-label="Beri apresiasi untuk Wakasek"');
+    expect(pj).toContain('title="Beri apresiasi untuk Operator TU"');
+    // A peninjau sees what was given, and no section for a card nobody has appreciated.
+    const peninjau = kartu("peninjau", false);
+    expect(peninjau).not.toContain("Untuk Kepala SMPIT");
+    expect(peninjau).not.toContain("Beri apresiasi");
+    expect(peninjau).toContain("dari Operator TU");
+    expect(kartu("peninjau", false, [WAKA])).toContain("Untuk Kepala SMPIT");
+    // A card from an API that does not send apresiasi yet draws none.
+    expect(renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: detail("pj"), papan: board("pj") }} />)).not.toContain("apresiasi");
+
+    const ruang: RuangDetail = { id: ID, jenis: "tetap", nama: "SMPIT", unit: null, status: "aktif", berakhirPada: null, peranSaya: "anggota", papan: [{ id: ID, nama: "Papan kerja" }], anggota: [{ ...KEPALA, peran: "pj" }], kuota: { terpakai: 0, batas: 1 } };
+    const halaman = renderToStaticMarkup(<PengumumanPage ruangId={ID} preview={{ ruang, daftar: { peranSaya: "anggota", anggota: 4, berikutnya: null, items: [
+      { id: "u1", penulis: KEPALA, isi: "<p>Rapat Senin</p>", dibuatPada: "2026-12-01T02:00:00Z", dibaca: 3, dibacaSaya: true, apresiasi: nilai([WAKA]) },
+    ] } }} />);
+    expect(halaman).toContain('aria-label="Beri apresiasi untuk Kepala SMPIT"');
+    expect(halaman).toContain("dari Wakasek");
   });
 });

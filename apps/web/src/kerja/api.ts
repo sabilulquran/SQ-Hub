@@ -93,6 +93,19 @@ export interface Papan {
   kolom: Array<{ id: string; nama: string; kategori: Kategori; menandaiSelesai: boolean; ditinjau: boolean; kartu: KartuRingkas[] }>;
 }
 
+/** KERJA-IMPL-002 §20: what can carry an apresiasi. */
+export type JenisApresiasi = "kartu" | "komentar" | "lampiran" | "pengumuman";
+
+/** KERJA-IMPL-002 §20: the apresiasi of one object, as this viewer sees it. */
+export interface Apresiasi {
+  /** How many people have given one. */
+  jumlah: number;
+  olehSaya: boolean;
+  /** Whether this viewer may give one, or take back their own. */
+  bisaSaya: boolean;
+  pemberi: Orang[];
+}
+
 export interface Lampiran {
   id: string;
   nama: string;
@@ -101,6 +114,8 @@ export interface Lampiran {
   diunggahOleh: Orang;
   diunggahPada: string;
   diArsip: boolean;
+  /** KERJA-IMPL-002 §20; absent from an older API. */
+  apresiasi?: Apresiasi;
 }
 
 export interface Komentar {
@@ -111,6 +126,7 @@ export interface Komentar {
   dibuatPada: string;
   disuntingPada: string | null;
   milikSaya: boolean;
+  apresiasi?: Apresiasi;
 }
 
 export interface KartuDetail {
@@ -128,6 +144,7 @@ export interface KartuDetail {
   dibuatPada: string;
   label: Label[];
   orang: Orang[];
+  apresiasi?: Apresiasi;
   ceklis: Array<{
     id: string;
     nama: string;
@@ -317,6 +334,7 @@ export interface Pengumuman {
   /** How many of the room's current members have read it. */
   dibaca: number;
   dibacaSaya: boolean;
+  apresiasi?: Apresiasi;
 }
 
 export interface DaftarPengumuman {
