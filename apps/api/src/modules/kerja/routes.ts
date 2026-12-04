@@ -17,6 +17,7 @@ import type { KerjaDirectory } from "./directory.js";
 import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, itemUpdateSchema, type KerjaCards } from "./kartu.js";
 import type { KerjaAttachments, OwnerKind } from "./lampiran.js";
 import { bulkSchema, type KerjaBulk } from "./massal.js";
+import { announcementQuerySchema, announcementSchema, readSchema, type KerjaAnnouncements } from "./pengumuman.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
   labelsSchema, labelUpdateSchema, moveSchema, peopleSchema, tasksQuerySchema, type KerjaBoards,
@@ -42,6 +43,7 @@ export interface KerjaRouteDeps {
   cards: KerjaCards;
   bulk: KerjaBulk;
   templates: KerjaTemplates;
+  announcements: KerjaAnnouncements;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   publicOrigin: string;
@@ -262,6 +264,14 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("PUT", "/cetakan/:id", (request, v) => deps.templates.update(v, params(request).id!, cetakanSchema.parse(body(request))));
   write("POST", "/cetakan/:id/aktif", (request, v) => deps.templates.setActive(v, params(request).id!, cetakanAktifSchema.parse(body(request)).aktif));
   write("POST", "/cetakan/:id/jalankan", (request, v) => deps.templates.run(v, params(request).id!));
+
+  // ---- pengumuman ruang and penanda terbaca (KERJA-IMPL-002 §19) ----
+
+  get("/ruang/:id/pengumuman", (request, v) => deps.announcements.list(v, params(request).id!, announcementQuerySchema.parse(request.query)));
+  write("POST", "/ruang/:id/pengumuman", (request, v) => deps.announcements.create(v, params(request).id!, announcementSchema.parse(body(request))), 201);
+  write("POST", "/pengumuman/terbaca", (request, v) => deps.announcements.markRead(v, readSchema.parse(body(request))));
+  get("/pengumuman/:id/terbaca", (request, v) => deps.announcements.readers(v, params(request).id!));
+  write("POST", "/kartu/:id/terbaca", (request, v) => deps.announcements.openCard(v, params(request).id!));
 
   // ---- attachments (§9) ----
 

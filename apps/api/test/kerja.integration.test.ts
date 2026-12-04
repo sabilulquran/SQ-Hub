@@ -149,7 +149,7 @@ beforeEach(async () => {
   await pool.query(`TRUNCATE kerja_ruang, kerja_ruang_anggota, kerja_ruang_usulan, kerja_papan, kerja_kolom, kerja_kartu, kerja_kartu_orang,
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
     kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
-    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan CASCADE`);
+    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -1063,6 +1063,154 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
     expect(await count("kerja_cetakan_jalan")).toBe(2);
     // Nothing left to do: the next round stops at the cheap check.
     expect(await kerja.templates.runScheduled(tomorrow)).toEqual({ kartu: 0, gagal: 0, galat: [] });
+  });
+});
+
+describe("KERJA-IMPL-002 pengumuman dan penanda terbaca (§19, §9, §10, §14)", () => {
+  type Item = { id: string; isi: string; dibaca: number; dibacaSaya: boolean; penulis: { id: string; nama: string } };
+  const count = async (table: string) => Number((await pool.query<{ c: string }>(`SELECT count(*) AS c FROM ${table}`)).rows[0]!.c);
+  const post = async (who: string, ruang: string, isi: string) => (await call(who, "POST", `/ruang/${ruang}/pengumuman`, { isi })).body.id as string;
+
+  it("§14 nomor 13: only the pj writes, every role reads, a non-member gets 404, and pasted HTML is cleaned", async () => {
+    const seed = await seedRooms();
+    const dirty = `<p onclick="x()" style="color:red">Rapat <strong>Senin</strong><script>alert(1)</script></p><img src=x onerror=alert(1)><a href="javascript:alert(1)">tautan</a>`;
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: dirty })).status).toBe(403);
+    expect((await call(KABID, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: dirty })).status).toBe(403);
+    expect((await call(KEUANGAN, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: dirty })).status).toBe(404);
+    const created = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: dirty });
+    expect(created.status).toBe(201);
+
+    for (const reader of [KEPALA_SMP, WAKASEK, KABID]) {
+      const list = (await call(reader, "GET", `/ruang/${seed.smp}/pengumuman`)).body;
+      expect(list.items).toHaveLength(1);
+      expect(list.items[0].isi).toBe("<p>Rapat <strong>Senin</strong></p>tautan");
+      expect(list.items[0].penulis).toMatchObject({ id: KEPALA_SMP, nama: "Kepala SMPIT" });
+      expect(list.anggota).toBe(4);
+    }
+    const stored = (await pool.query<{ isi: string; isi_teks: string; kirim_wa: boolean }>("SELECT isi, isi_teks, kirim_wa FROM kerja_pengumuman")).rows[0]!;
+    expect(stored.isi).not.toMatch(/script|onclick|onerror|javascript/i);
+    expect(stored.isi_teks).toContain("Rapat Senin");
+    expect(stored.kirim_wa).toBe(false);
+
+    expect((await call(KEUANGAN, "GET", `/ruang/${seed.smp}/pengumuman`)).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/pengumuman/${created.body.id}/terbaca`)).status).toBe(404);
+    expect((await call(KEPALA_SMP, "GET", `/pengumuman/${randomUUID()}/terbaca`)).status).toBe(404);
+    expect((await call(KEPALA_SMP, "GET", "/pengumuman/bukan-uuid/terbaca")).status).toBe(404);
+
+    // Nothing but markup is not a pengumuman; kirim_wa is not accepted until §7 is built.
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p> <br></p><script>x</script>" })).body.error).toBe("pengumuman_kosong");
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", kirim_wa: true })).status).toBe(400);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo" }, { origin: "https://lain.example" })).status).toBe(403);
+    expect(await count("kerja_pengumuman")).toBe(1);
+  });
+
+  it("§14 nomor 14: marks a pengumuman read once per reader, counts what is new, and lists who has and has not read", async () => {
+    const seed = await seedRooms();
+    const id = await post(KEPALA_SMP, seed.smp, "<p>Libur semester mulai 20 Desember</p>");
+    const mine = async (who: string) => ((await call(who, "GET", "/ruang")).body.items as Array<{ id: string; pengumumanBaru: number }>).find((room) => room.id === seed.smp)!.pengumumanBaru;
+
+    // The writer has read it; everyone else sees it as new, in the room list, the room and the board.
+    expect(await mine(KEPALA_SMP)).toBe(0);
+    expect(await mine(WAKASEK)).toBe(1);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}`)).body.pengumumanBaru).toBe(1);
+    expect((await call(WAKASEK, "GET", `/papan/${seed.smpBoard.id}`)).body.ruang.pengumumanBaru).toBe(1);
+    const before = ((await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items as Item[])[0]!;
+    expect(before).toMatchObject({ dibaca: 1, dibacaSaya: false });
+    // Reading the list is a GET and marks nothing.
+    expect(await mine(WAKASEK)).toBe(1);
+
+    expect((await call(WAKASEK, "POST", "/pengumuman/terbaca", { ids: [id] })).body).toEqual({ ditandai: 1 });
+    const first = (await pool.query<{ pada: Date }>("SELECT pada FROM kerja_terbaca WHERE jenis_objek = 'pengumuman' AND person_id = $1", [WAKASEK])).rows[0]!.pada;
+    expect((await call(WAKASEK, "POST", "/pengumuman/terbaca", { ids: [id, id] })).body).toEqual({ ditandai: 0 });
+    expect((await pool.query<{ pada: Date }>("SELECT pada FROM kerja_terbaca WHERE jenis_objek = 'pengumuman' AND person_id = $1", [WAKASEK])).rows[0]!.pada).toEqual(first);
+    expect(await mine(WAKASEK)).toBe(0);
+    expect((await call(KABID, "POST", "/pengumuman/terbaca", { ids: [id] })).body).toEqual({ ditandai: 1 });
+
+    const after = ((await call(TU_SMP, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items as Item[])[0]!;
+    expect(after).toMatchObject({ dibaca: 3, dibacaSaya: false });
+    const readers = (await call(TU_SMP, "GET", `/pengumuman/${id}/terbaca`)).body;
+    expect(readers.sudah.map((row: { id: string }) => row.id)).toEqual([KEPALA_SMP, WAKASEK, KABID]);
+    expect(readers.sudah[2]).toMatchObject({ nama: "Kepala Bidang", peran: "peninjau" });
+    expect(readers.belum.map((row: { id: string }) => row.id)).toEqual([TU_SMP]);
+
+    // A reader who leaves the room is no longer listed or counted.
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${WAKASEK}`, { alasan: "Pindah tugas" })).status).toBe(200);
+    const left = (await call(TU_SMP, "GET", `/ruang/${seed.smp}/pengumuman`)).body;
+    expect(left.anggota).toBe(3);
+    expect(left.items[0].dibaca).toBe(2);
+    expect((await call(TU_SMP, "GET", `/pengumuman/${id}/terbaca`)).body.sudah.map((row: { id: string }) => row.id)).toEqual([KEPALA_SMP, KABID]);
+
+    expect((await call(TU_SMP, "POST", "/pengumuman/terbaca", { ids: [] })).status).toBe(400);
+    expect((await call(TU_SMP, "POST", "/pengumuman/terbaca", { ids: Array.from({ length: 51 }, () => randomUUID()) })).status).toBe(400);
+  });
+
+  it("§10: marking read never reaches another room, and an archived room is frozen", async () => {
+    const seed = await seedRooms();
+    const smp = await post(KEPALA_SMP, seed.smp, "Untuk SMPIT");
+    const keu = await post(KEUANGAN, seed.keu, "Untuk Keuangan");
+    // One of the ids is another room's and one is nothing: both are skipped without a word.
+    expect((await call(WAKASEK, "POST", "/pengumuman/terbaca", { ids: [smp, keu, randomUUID()] })).body).toEqual({ ditandai: 1 });
+    expect((await pool.query("SELECT 1 FROM kerja_terbaca WHERE objek_id = $1 AND person_id = $2", [keu, WAKASEK])).rowCount).toBe(0);
+    expect((await call(KEUANGAN, "GET", `/pengumuman/${keu}/terbaca`)).body.sudah).toHaveLength(1);
+
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Terlambat" })).body.error).toBe("ruang_diarsipkan");
+    expect((await call(TU_SMP, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items).toHaveLength(1);
+    expect((await call(TU_SMP, "POST", "/pengumuman/terbaca", { ids: [smp] })).body).toEqual({ ditandai: 0 });
+    const rooms = (await call(TU_SMP, "GET", "/ruang")).body.items as Array<{ id: string; pengumumanBaru: number }>;
+    expect(rooms.find((room) => room.id === seed.smp)!.pengumumanBaru).toBe(0);
+    expect((await call(TU_SMP, "GET", `/ruang/${seed.smp}`)).body.pengumumanBaru).toBe(0);
+  });
+
+  it("§19.1: pages newest first by twenty, and counts as new only what the first page shows", async () => {
+    const seed = await seedRooms();
+    const start = Date.parse("2026-11-01T00:00:00Z");
+    for (let n = 1; n <= 23; n += 1) {
+      await pool.query(
+        "INSERT INTO kerja_pengumuman (id, ruang_id, penulis, isi, isi_teks, dibuat_pada) VALUES ($1, $2, $3, $4, $4, $5)",
+        [randomUUID(), seed.smp, KEPALA_SMP, `Pengumuman ${n}`, new Date(start + n * 60_000)],
+      );
+    }
+    const other = await post(KEUANGAN, seed.keu, "Bukan ruang ini");
+    const first = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).body;
+    expect(first.items.map((item: Item) => item.isi)).toEqual(Array.from({ length: 20 }, (_, index) => `Pengumuman ${23 - index}`));
+    expect(first.berikutnya).toBe(first.items[19].id);
+    const second = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman?sebelum=${first.berikutnya}`)).body;
+    expect(second.items.map((item: Item) => item.isi)).toEqual(["Pengumuman 3", "Pengumuman 2", "Pengumuman 1"]);
+    expect(second.berikutnya).toBeNull();
+    // A cursor from another room returns nothing instead of that room's rows.
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman?sebelum=${other}`)).body.items).toEqual([]);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman?sebelum=bukan-uuid`)).status).toBe(400);
+
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}`)).body.pengumumanBaru).toBe(20);
+    expect((await call(WAKASEK, "POST", "/pengumuman/terbaca", { ids: first.items.map((item: Item) => item.id) })).body).toEqual({ ditandai: 20 });
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}`)).body.pengumumanBaru).toBe(0);
+  });
+
+  it("§14 nomor 14: opening a card records the reader once and answers with who has opened it", async () => {
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Susun jadwal ujian" });
+    // Reading the card detail is a GET and records nothing.
+    expect((await call(WAKASEK, "GET", `/kartu/${kartu}`)).status).toBe(200);
+    expect(await count("kerja_terbaca")).toBe(0);
+
+    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/terbaca`)).body.dibaca.map((row: { id: string }) => row.id)).toEqual([WAKASEK]);
+    const again = (await call(WAKASEK, "POST", `/kartu/${kartu}/terbaca`)).body;
+    expect(again.dibaca).toHaveLength(1);
+    // A reviewer reads, so a reviewer is recorded too.
+    const reviewer = (await call(KABID, "POST", `/kartu/${kartu}/terbaca`)).body;
+    expect(reviewer.dibaca.map((row: { id: string; nama: string }) => row.nama)).toEqual(["Wakasek Bersama", "Kepala Bidang"]);
+    expect(reviewer.dibaca[0].pada).toBe(again.dibaca[0].pada);
+    expect(await count("kerja_terbaca")).toBe(2);
+
+    expect((await call(KEUANGAN, "POST", `/kartu/${kartu}/terbaca`)).status).toBe(404);
+    expect((await call(WAKASEK, "POST", `/kartu/${randomUUID()}/terbaca`)).status).toBe(404);
+    expect((await call(WAKASEK, "POST", `/kartu/${kartu}/terbaca`, undefined, { origin: null })).status).toBe(403);
+
+    // Archived room: the readers are still shown, no one is added.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await call(TU_SMP, "POST", `/kartu/${kartu}/terbaca`)).body.dibaca).toHaveLength(2);
+    expect(await count("kerja_terbaca")).toBe(2);
   });
 });
 

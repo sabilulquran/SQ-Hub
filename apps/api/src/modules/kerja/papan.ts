@@ -7,7 +7,7 @@ import { requireCardWritable, requireRoom, requireVia, roomMembers, type Viewer 
 import { invalid, KerjaError, notFound, withTransaction, writeHistory, type Db } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { sanitizeHtml } from "./html.js";
-import { createDefaultBoard, personRef } from "./ruang.js";
+import { countPengumumanBaru, createDefaultBoard, personRef } from "./ruang.js";
 
 const uuid = z.string().uuid();
 const personId = z.string().regex(/^hcis:employee:[0-9a-f-]{36}$/);
@@ -208,7 +208,11 @@ export class KerjaBoards {
     return {
       id: papan.id,
       nama: papan.nama,
-      ruang: { id: papan.ruang_id, nama: papan.ruang_nama, status: papan.ruang_status, peranSaya: akses.peran },
+      ruang: {
+        id: papan.ruang_id, nama: papan.ruang_nama, status: papan.ruang_status, peranSaya: akses.peran,
+        // §19.1: the board header shows how many pengumuman are waiting.
+        pengumumanBaru: await countPengumumanBaru(this.pool, papan.ruang_id, viewer.personId, papan.ruang_status),
+      },
       papanRuang: otherBoards.rows,
       label: labels.rows,
       anggota: members.rows.map((member) => ({ ...personRef(view, member.person_id), peran: member.peran })),

@@ -12,6 +12,7 @@ import { HubTokenVault } from "../hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import { KerjaSearch } from "./cari.js";
 import { KerjaTemplates } from "./cetakan.js";
+import { KerjaAnnouncements } from "./pengumuman.js";
 import type { KerjaConfig } from "./config.js";
 import { KerjaDirectory, type KerjaDirectorySource } from "./directory.js";
 import { KerjaCards } from "./kartu.js";
@@ -35,6 +36,7 @@ export interface KerjaModule {
   cards: KerjaCards;
   bulk: KerjaBulk;
   templates: KerjaTemplates;
+  announcements: KerjaAnnouncements;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
@@ -74,6 +76,7 @@ export function createKerjaModule(input: {
   const cards = new KerjaCards(pool, directory);
   const bulk = new KerjaBulk(pool, config.massalMaxKartu);
   const templates = new KerjaTemplates(pool, directory, { maxKartu: config.cetakanMaxKartu, ...(input.now ? { now: input.now } : {}) });
+  const announcements = new KerjaAnnouncements(pool, directory);
   let searchConfig: string | null = null;
   const search = new KerjaSearch(pool, directory, async () => {
     if (!searchConfig) {
@@ -129,6 +132,7 @@ export function createKerjaModule(input: {
     cards,
     bulk,
     templates,
+    announcements,
     attachments,
     search,
     reminders,
@@ -146,6 +150,7 @@ export function createKerjaModule(input: {
         cards,
         bulk,
         templates,
+        announcements,
         attachments,
         search,
         publicOrigin: config.publicOrigin,
