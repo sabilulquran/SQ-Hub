@@ -1,5 +1,5 @@
-import { CheckSquare, CopyPlus, FolderOpen, Megaphone, Plus, Search, Settings2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { CalendarDays, CheckSquare, Columns3, CopyPlus, FolderOpen, Megaphone, Plus, Search, Settings2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type DaftarTampilan, type KartuRingkas, type Papan } from "@/kerja/api";
 import { JENIS_SELESAI, KATEGORI, namaMenyebutKategori, relatifTenggat } from "@/kerja/format";
@@ -210,40 +210,15 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
   }
   const data = state.data;
   const totalCards = data.kolom.reduce((sum, column) => sum + column.kartu.length, 0);
-  const pengumumanBaru = data.ruang.pengumumanBaru ?? 0;
 
   return (
     <div>
       <div className="min-w-0">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <Link href={`/ruang/${data.ruang.id}`} className="text-xs text-muted-foreground hover:underline">{data.ruang.nama}{data.ruang.status === "arsip" ? " · diarsipkan" : ""}</Link>
-            <h1 className="font-display text-2xl font-semibold tracking-[-0.01em] text-brand-heading">{data.nama}</h1>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
-            <Link href={`/ruang/${data.ruang.id}/pengumuman`} className={secondaryButton}>
-              <Megaphone className="h-4 w-4" aria-hidden="true" />Pengumuman
-              {pengumumanBaru > 0 ? (
-                <>
-                  <span aria-hidden="true" className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-primary px-1 text-[11px] font-bold tabular-nums text-brand-foreground">{pengumumanBaru}</span>
-                  <span className="sr-only">, {pengumumanBaru} belum dibaca</span>
-                </>
-              ) : null}
-            </Link>
-            <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
-            <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
-            <Link href={`/ruang/${data.ruang.id}/cetakan`} className={secondaryButton}><CopyPlus className="h-4 w-4" aria-hidden="true" />Cetakan</Link>
-            {data.ruang.peranSaya === "pj" ? <Link href={`/ruang/${data.ruang.id}/pengaturan`} className={secondaryButton}><Settings2 className="h-4 w-4" aria-hidden="true" />Pengaturan</Link> : null}
-          </div>
-        </div>
-        {data.papanRuang.length > 1 ? (
-          <nav aria-label="Papan di ruang ini" className="mb-3 flex gap-1 overflow-x-auto">
-            {data.papanRuang.map((item) => (
-              <Link key={item.id} href={`/papan/${item.id}`} ariaCurrent={item.id === data.id} className={`shrink-0 rounded-xl px-3 py-1.5 text-sm ${item.id === data.id ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted"}`}>{item.nama}</Link>
-            ))}
-          </nav>
-        ) : null}
+        <KepalaPapan
+          data={data}
+          tampilan="papan"
+          actions={canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
+        />
         <BilahTampilan
           basis={data.ruang.id}
           penyaring={{ papan: data.id, ...(labelFilter ? { label: labelFilter } : {}), ...(personFilter ? { orang: personFilter } : {}) }}
@@ -354,6 +329,56 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
       <CardDialog papan={data} onChanged={() => void reload()} />
     </div>
   );
+}
+
+/**
+ * The head both views of a board share: where it sits, what it is called, the room's other pages,
+ * the room's other boards, and the Papan / Kalender switch (KERJA-IMPL-002 §8, §22.4).
+ */
+export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan: "papan" | "kalender"; actions?: ReactNode }) {
+  const pengumumanBaru = data.ruang.pengumumanBaru ?? 0;
+  return (
+    <>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <Link href={`/ruang/${data.ruang.id}`} className="text-xs text-muted-foreground hover:underline">{data.ruang.nama}{data.ruang.status === "arsip" ? " · diarsipkan" : ""}</Link>
+          <h1 className="font-display text-2xl font-semibold tracking-[-0.01em] text-brand-heading">{data.nama}</h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {actions}
+          <Link href={`/ruang/${data.ruang.id}/pengumuman`} className={secondaryButton}>
+            <Megaphone className="h-4 w-4" aria-hidden="true" />Pengumuman
+            {pengumumanBaru > 0 ? (
+              <>
+                <span aria-hidden="true" className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-primary px-1 text-[11px] font-bold tabular-nums text-brand-foreground">{pengumumanBaru}</span>
+                <span className="sr-only">, {pengumumanBaru} belum dibaca</span>
+              </>
+            ) : null}
+          </Link>
+          <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
+          <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
+          <Link href={`/ruang/${data.ruang.id}/cetakan`} className={secondaryButton}><CopyPlus className="h-4 w-4" aria-hidden="true" />Cetakan</Link>
+          {data.ruang.peranSaya === "pj" ? <Link href={`/ruang/${data.ruang.id}/pengaturan`} className={secondaryButton}><Settings2 className="h-4 w-4" aria-hidden="true" />Pengaturan</Link> : null}
+        </div>
+      </div>
+      {data.papanRuang.length > 1 ? (
+        <nav aria-label="Papan di ruang ini" className="mb-3 flex gap-1 overflow-x-auto">
+          {data.papanRuang.map((item) => (
+            <Link key={item.id} href={`/papan/${item.id}`} ariaCurrent={item.id === data.id} className={`shrink-0 rounded-xl px-3 py-1.5 text-sm ${item.id === data.id ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-muted-foreground hover:bg-muted"}`}>{item.nama}</Link>
+          ))}
+        </nav>
+      ) : null}
+      {/* §22.1: the calendar is a page of its own, so the link is a real link and Back works. */}
+      <nav aria-label="Tampilan papan" className="mb-3 inline-flex rounded-xl bg-muted p-0.5">
+        <Link href={`/papan/${data.id}`} ariaCurrent={tampilan === "papan"} className={tampilanTab(tampilan === "papan")}><Columns3 className="h-4 w-4" aria-hidden="true" />Papan</Link>
+        <Link href={`/papan/${data.id}/kalender`} ariaCurrent={tampilan === "kalender"} className={tampilanTab(tampilan === "kalender")}><CalendarDays className="h-4 w-4" aria-hidden="true" />Kalender</Link>
+      </nav>
+    </>
+  );
+}
+
+function tampilanTab(active: boolean): string {
+  return `inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-sm font-semibold ${active ? "bg-surface-raised text-brand-primary-deep shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-muted-foreground hover:text-foreground"}`;
 }
 
 function CardTile({

@@ -4,6 +4,7 @@ import { AdminPage } from "@/kerja/AdminPage";
 import { kerjaFetch, KerjaRequestError, loadKerjaLauncher, type KerjaContext } from "@/kerja/api";
 import { CetakanPage } from "@/kerja/CetakanPage";
 import { PengumumanPage } from "@/kerja/PengumumanPage";
+import { KalenderPage } from "@/kerja/KalenderPage";
 import { KartuRedirect } from "@/kerja/KartuRedirect";
 import { KerjaShell } from "@/kerja/KerjaShell";
 import { PapanPage, RuangRedirect } from "@/kerja/PapanPage";
@@ -125,6 +126,7 @@ function Page({ route }: { route: KerjaRoute }) {
     case "ruang-daftar": return <RuangListPage />;
     case "ruang": return <RuangRedirect key={route.ruangId} ruangId={route.ruangId} />;
     case "papan": return <PapanPage key={route.papanId} papanId={route.papanId} />;
+    case "kalender": return <KalenderPage key={route.papanId} papanId={route.papanId} />;
     case "kartu": return <KartuRedirect key={route.kartuId} kartuId={route.kartuId} />;
     case "cari": return <CariPage key={route.ruangId} ruangId={route.ruangId} />;
     case "berkas": return <BerkasPage key={route.ruangId} ruangId={route.ruangId} />;
