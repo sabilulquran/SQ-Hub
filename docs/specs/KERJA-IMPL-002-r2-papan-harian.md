@@ -514,7 +514,8 @@ Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya t
 - Menggeser kartu ke tanggal lain **mengubah tenggatnya** lewat `PATCH /kartu/:id`. Riwayat kartu mencatatnya sebagai `ubah_tenggat` dengan aktor dan waktu (§6.9) — jalur yang sama persis dengan mengubah tenggat dari panel kartu, jadi tidak ada aksi riwayat baru.
 - **Jam tenggat tidak berubah**, hanya tanggalnya: kartu bertenggat 23.30 yang digeser dua hari tetap bertenggat 23.30.
 - **Kartu dari Belum bertanggal** yang digeser ke sebuah tanggal mendapat tenggat pukul **17.00 WIB**, jam yang sama dengan akhir hari kerja. `DRAFT`
-- **Batang mulai–tenggat digeser utuh**: mulai ikut bergerak selisih hari yang sama sehingga rentangnya tetap. Tanpa itu tenggat bisa jatuh sebelum mulai dan server menolaknya. Riwayat mencatat dua baris, `ubah_mulai` dan `ubah_tenggat`. `DRAFT`
+- **Kartu yang punya mulai tetapi belum punya tenggat** juga berada di Belum bertanggal. Menggesernya menaruh **seluruh kartu** pada hari itu: mulai pindah ke hari itu pada jamnya sendiri, tenggat pukul 17.00 — atau pada jam mulai bila mulai lewat dari 17.00, agar tenggat tidak pernah mendahului mulai. `DRAFT`
+- **Batang mulai–tenggat digeser utuh**: mulai ikut bergerak selisih hari yang sama sehingga rentangnya tetap. Ini berlaku juga ketika mulai dan tenggat jatuh pada hari yang sama; memindahkan tenggat saja akan memanjangkan kartu sehari itu atau mendorong mulai melewati tenggat, dan server menolaknya. Riwayat mencatat dua baris, `ubah_mulai` dan `ubah_tenggat`. `DRAFT`
 - **Peninjau dan ruang terarsip tidak menggeser**: kartunya tidak bisa diangkat dan hari tidak menjadi sasaran jatuh.
 - **Gagal menggeser mengembalikan kartu ke tanggal semula** dan menampilkan pesannya. Kalender memperlihatkan hasilnya lebih dulu lalu memuat ulang bila server menolak, cara yang sama dengan geser di papan.
 
@@ -522,9 +523,9 @@ Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya t
 
 - **Layar lebar:** kisi **Bulan** (pekan sebagai baris, Senin sampai Minggu) atau **Minggu** (tujuh kolom tinggi), dipilih dengan satu tombol segmen.
 - **Ponsel:** **agenda per hari** — hanya hari yang berisi kartu, berurutan — karena kisi bulan tidak terbaca pada lebar ponsel (§6.11). Agenda memakai periode yang sama dengan kisi, jadi berpindah bulan berpindah di kedua bentuk.
-- **Belum bertanggal** adalah daftar samping di layar lebar dan bagian di bawah agenda di ponsel.
+- **Belum bertanggal** adalah daftar samping mulai 1024 px, dan bagian di bawah kisi atau agenda di bawah lebar itu.
 - Hari ini ditandai, dan tombol **Hari ini** mengembalikan ke bulan berjalan.
-- **Papan ketik menjangkau semuanya tanpa menggeser**: tiap kartu di kalender adalah tombol yang membuka pop-up kartu, dan tenggat diubah di sana dengan isian tanggal yang sudah ada.
+- **Papan ketik menjangkau semuanya tanpa menggeser**: tiap kartu di kalender adalah tombol yang membuka pop-up kartu, dan tenggat diubah di sana dengan isian tanggal yang sudah ada. Kartu terbuka dengan klik, ketuk, Enter, atau Spasi, **juga bagi peninjau dan di ruang terarsip** — yang dibatasi peran hanyalah menggeser.
 - Tombol pindah tampilan **Papan / Kalender** ada di kepala papan, pada kedua layar.
 
 ## Riwayat

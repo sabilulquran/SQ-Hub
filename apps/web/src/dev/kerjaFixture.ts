@@ -381,6 +381,13 @@ export function installKerjaPreview(): void {
     if (kartu && method === "PATCH") {
       // §22.3: the calendar moves a card by writing its dates here, like the card panel does.
       const body = JSON.parse(String(init?.body ?? "{}")) as { judul?: string; mulai_pada?: string | null; tenggat_pada?: string | null };
+      const lama = cards.find((item) => item.id === kartu[1]);
+      // Mirror the server's `checkDates`, so the preview refuses exactly what production refuses.
+      const mulaiBaru = body.mulai_pada !== undefined ? body.mulai_pada : lama?.mulaiPada ?? null;
+      const tenggatBaru = body.tenggat_pada !== undefined ? body.tenggat_pada : lama?.tenggatPada ?? null;
+      if (mulaiBaru && tenggatBaru && Date.parse(mulaiBaru) > Date.parse(tenggatBaru)) {
+        return json({ error: "tanggal_tidak_sah", message: "Tanggal mulai tidak boleh sesudah tenggat." }, 400);
+      }
       cards = cards.map((item) => (item.id === kartu[1]
         ? {
           ...item,

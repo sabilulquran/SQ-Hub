@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
-import { kerjaFetch, KerjaRequestError, type KartuRingkas, type Papan } from "@/kerja/api";
+import { errorMessage, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
 import { formatHari, JENIS_SELESAI, WARNA } from "@/kerja/format";
 import {
@@ -28,6 +28,7 @@ interface KartuHandlers {
   onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerCancel: () => void;
+  onClick: () => void;
   onKeyDown: (event: ReactKeyboardEvent) => void;
 }
 
@@ -54,6 +55,7 @@ export function KalenderPage({ papanId, preview, hariIni, jangkarAwal, modeAwal 
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const pressTimer = useRef<number | null>(null);
+  const tadiSeret = useRef(false);
   const openCardId = useOpenCard();
 
   const board = state.status === "ready" ? state.data : null;
@@ -73,6 +75,7 @@ export function KalenderPage({ papanId, preview, hariIni, jangkarAwal, modeAwal 
   const bertanggal = useMemo(() => kartu.filter((card) => card.tenggatPada !== null), [kartu]);
   const belum = useMemo(() => kartu.filter((card) => card.tenggatPada === null), [kartu]);
   const jangkauan = useMemo(() => periode(jangkar, mode), [jangkar, mode]);
+  const pekanJangkauan = useMemo(() => pekanDari(jangkauan.hari), [jangkauan]);
 
   /** §22.3: the drop writes the new deadline; the calendar shows it first and reloads on refusal. */
   const pindah = useCallback(async (kartuId: string, hari: Hari) => {
@@ -94,7 +97,7 @@ export function KalenderPage({ papanId, preview, hariIni, jangkarAwal, modeAwal 
     try {
       await kerjaFetch(`/kartu/${kartuId}`, { method: "PATCH", body });
     } catch (failure) {
-      setError(failure instanceof KerjaRequestError ? failure.message : "Tenggat belum bisa diubah.");
+      setError(errorMessage(failure, "Tenggat belum bisa diubah."));
       await reload();
     }
   }, [board, reload, setData]);
@@ -113,12 +116,21 @@ export function KalenderPage({ papanId, preview, hariIni, jangkarAwal, modeAwal 
     setDrag(null);
   }, [preventTouchScroll]);
 
+  // Unmounting in the middle of a press must not leave the document listener behind: it would keep
+  // swallowing touchmove and stop the whole app from scrolling until a reload.
+  useEffect(() => () => {
+    if (pressTimer.current) window.clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+    document.removeEventListener("touchmove", preventTouchScroll);
+  }, [preventTouchScroll]);
+
   const hariAt = (x: number, y: number): Hari | null => {
     const cell = document.elementsFromPoint(x, y).find((element) => element instanceof HTMLElement && element.dataset.hari) as HTMLElement | undefined;
     return cell?.dataset.hari ?? null;
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>, card: KartuRingkas) => {
+    tadiSeret.current = false;
     if (!canWork || event.button !== 0) return;
     const element = event.currentTarget;
     const state: DragState = {
@@ -159,25 +171,30 @@ export function KalenderPage({ papanId, preview, hariIni, jangkarAwal, modeAwal 
     setDrag({ ...current });
   };
 
-  const onPointerUp = (event: ReactPointerEvent<HTMLElement>, card: KartuRingkas) => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
     const current = dragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     const wasActive = current.active;
     const hari = current.hari;
     endDrag();
-    // A press that never became a drag is a click: the card opens as a pop-up (§22.4).
-    if (!wasActive) {
-      openCard(card.id);
-      return;
-    }
+    // A press that never became a drag stays a click, and the click handler opens the card (§22.4);
+    // one that did become a drag must not also open it.
+    if (!wasActive) return;
+    tadiSeret.current = true;
     if (hari) void pindah(current.kartuId, hari);
   };
 
   const kartuProps = (card: KartuRingkas): KartuHandlers => ({
     onPointerDown: (event) => onPointerDown(event, card),
     onPointerMove,
-    onPointerUp: (event) => onPointerUp(event, card),
+    onPointerUp,
     onPointerCancel: endDrag,
+    // §22.4: every card opens as a pop-up, for a peninjau and in an archived room too. Click is its
+    // own handler because assistive technology activates a button with a click, not with pointers.
+    onClick: () => {
+      if (tadiSeret.current) { tadiSeret.current = false; return; }
+      openCard(card.id);
+    },
     onKeyDown: (event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openCard(card.id); }
     },
@@ -235,7 +252,7 @@ export function KalenderPage({ papanId, preview, hariIni, jangkarAwal, modeAwal 
             <div className="mb-1 grid grid-cols-7 gap-1 text-xs font-semibold text-muted-foreground">
               {HARI_PENDEK.map((nama) => <div key={nama} className="px-2">{nama}</div>)}
             </div>
-            {pekanDari(jangkauan.hari).map((pekan) => (
+            {pekanJangkauan.map((pekan) => (
               <Pekan
                 key={pekan[0]}
                 hari={pekan}

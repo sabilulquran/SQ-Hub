@@ -15,6 +15,7 @@ export const HARI_PENDEK = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"] as 
 
 /** The jam a card gets when it is dragged out of "Belum bertanggal" (§22.3). `DRAFT` */
 export const JAM_BAKU = 17;
+const JAM_BAKU_TEKS = `${String(JAM_BAKU).padStart(2, "0")}:00:00`;
 
 function parts(hari: Hari): [number, number, number] {
   return [Number(hari.slice(0, 4)), Number(hari.slice(5, 7)), Number(hari.slice(8, 10))];
@@ -90,9 +91,12 @@ export function namaBulan(hari: Hari): string {
 
 function judulPekan(mulai: Hari): string {
   const akhir = tambahHari(mulai, 6);
-  const [, bulanMulai, tanggalMulai] = parts(mulai);
-  const [, bulanAkhir, tanggalAkhir] = parts(akhir);
-  const kiri = bulanMulai === bulanAkhir ? `${tanggalMulai}` : `${tanggalMulai} ${BULAN_PANJANG[bulanMulai - 1]}`;
+  const [tahunMulai, bulanMulai, tanggalMulai] = parts(mulai);
+  const [tahunAkhir, bulanAkhir, tanggalAkhir] = parts(akhir);
+  // A week across New Year names both years, so "29 Desember" is not read as the year on the right.
+  const kiri = bulanMulai === bulanAkhir
+    ? `${tanggalMulai}`
+    : `${tanggalMulai} ${BULAN_PANJANG[bulanMulai - 1]}${tahunMulai === tahunAkhir ? "" : ` ${tahunMulai}`}`;
   return `${kiri} – ${tanggalAkhir} ${namaBulan(akhir)}`;
 }
 
@@ -122,10 +126,19 @@ export function geserKeHari(
   hari: Hari,
 ): { tenggat_pada: string; mulai_pada?: string } | null {
   const rentang = rentangKartu(kartu);
-  if (rentang === null) return { tenggat_pada: `${hari}T${String(JAM_BAKU).padStart(2, "0")}:00:00+07:00` };
+  if (rentang === null) {
+    // No deadline yet, so the card lands wholly on this day. One that already has a start brings
+    // the start along at its own hour, and the deadline never lands before it.
+    if (!kartu.mulaiPada) return { tenggat_pada: `${hari}T${JAM_BAKU_TEKS}+07:00` };
+    const jamMulai = jamWib(kartu.mulaiPada);
+    const jamTenggat = jamMulai > JAM_BAKU_TEKS ? jamMulai : JAM_BAKU_TEKS;
+    return { tenggat_pada: `${hari}T${jamTenggat}+07:00`, mulai_pada: `${hari}T${jamMulai}+07:00` };
+  }
   if (rentang.tenggat === hari) return null;
   const tenggat = `${hari}T${jamWib(kartu.tenggatPada!)}+07:00`;
-  if (!kartu.mulaiPada || rentang.mulai === rentang.tenggat) return { tenggat_pada: tenggat };
+  if (!kartu.mulaiPada) return { tenggat_pada: tenggat };
+  // The span moves whole, by the same number of days, even when start and deadline share a day:
+  // moving only the deadline would stretch a one-day card or push the start past it.
   const mulai = tambahHari(rentang.mulai, selisihHari(rentang.tenggat, hari));
   return { tenggat_pada: tenggat, mulai_pada: `${mulai}T${jamWib(kartu.mulaiPada)}+07:00` };
 }

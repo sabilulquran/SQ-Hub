@@ -9,7 +9,7 @@ import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, teksBerikutn
 import { CetakanPage } from "@/kerja/CetakanPage";
 import { formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { KalenderPage } from "@/kerja/KalenderPage";
-import { geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
+import { gantiBulan, geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
 import { KartuPanel } from "@/kerja/KartuPanel";
 import { KerjaAppView } from "@/kerja/KerjaApp";
 import { BilahMassal } from "@/kerja/massal";
@@ -593,6 +593,43 @@ describe("Kalender (KERJA-IMPL-002 §22)", () => {
     const mundur = geserKeHari(PEKAN, "2026-12-09");
     expect(mundur?.mulai_pada).toBe("2026-12-05T08:00:00+07:00");
     expect(rentangKartu({ mulaiPada: mundur!.mulai_pada!, tenggatPada: mundur!.tenggat_pada })).toEqual({ mulai: "2026-12-05", tenggat: "2026-12-09" });
+  });
+
+  it("§22.3: a card whose start and deadline share a day still moves whole", () => {
+    // 08.00 to 17.00 WIB on the same day: a one-day bar, not a card with only a deadline.
+    const sehari = kartu("c-sehari", "Rapat pagi", { mulaiPada: "2026-12-10T01:00:00Z", tenggatPada: "2026-12-10T10:00:00Z" });
+    expect(rentangKartu(sehari)).toEqual({ mulai: "2026-12-10", tenggat: "2026-12-10" });
+    // Backwards: leaving mulai on the 10th would put the start after the deadline and the API refuses.
+    expect(geserKeHari(sehari, "2026-12-09")).toEqual({ tenggat_pada: "2026-12-09T17:00:00+07:00", mulai_pada: "2026-12-09T08:00:00+07:00" });
+    // Forwards: the card stays one day long instead of silently stretching to six.
+    expect(geserKeHari(sehari, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T17:00:00+07:00", mulai_pada: "2026-12-15T08:00:00+07:00" });
+  });
+
+  it("§22.3: a card with a start but no deadline lands wholly on the day it is dropped on", () => {
+    const mulaiSaja = kartu("c-mulai", "Siapkan rapor", { mulaiPada: "2026-12-20T02:00:00Z" });
+    // The calendar places cards by deadline, so this one waits in Belum bertanggal.
+    expect(rentangKartu(mulaiSaja)).toBeNull();
+    expect(geserKeHari(mulaiSaja, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T17:00:00+07:00", mulai_pada: "2026-12-15T09:00:00+07:00" });
+    // A start past 17.00 pulls the deadline up to its own hour, so it is never before the start.
+    const malam = kartu("c-jaga", "Jaga malam", { mulaiPada: "2026-12-20T11:00:00Z" });
+    expect(geserKeHari(malam, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T18:00:00+07:00", mulai_pada: "2026-12-15T18:00:00+07:00" });
+  });
+
+  it("§22.4: months and weeks survive the turn of the year and a 31st", () => {
+    expect(gantiBulan("2026-12-04", 1)).toBe("2027-01-01");
+    expect(gantiBulan("2027-01-04", -1)).toBe("2026-12-01");
+    expect(gantiBulan("2026-01-31", 1)).toBe("2026-02-01");
+    expect(gantiBulan("2026-03-31", -1)).toBe("2026-02-01");
+    // A week across New Year names both years, so the left date is not read as the year on the right.
+    expect(periode("2025-12-31", "pekan").judul).toBe("29 Desember 2025 – 4 Januari 2026");
+    expect(periode("2026-12-31", "pekan").judul).toBe("28 Desember 2026 – 3 Januari 2027");
+  });
+
+  it("§22.4: a peninjau can still open a card; only dragging is withheld", () => {
+    const html = render(papanKalender("peninjau"));
+    expect(html).toContain('role="button"');
+    expect(html).toContain("Laporan akhir tahun");
+    expect(html).not.toContain("Geser kartu ke sebuah tanggal");
   });
 
   it("§22.4: the grid runs in whole weeks from Monday, and names its period", () => {
