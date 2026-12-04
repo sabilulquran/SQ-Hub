@@ -1,6 +1,6 @@
 # KERJA-DESIGN-001 — Kerja SQ: wajah sendiri
 
-**Status:** `DRAFT`. Arah dan langkahnya disiapkan agen; urutan dan cakupannya baru mengikat setelah owner menjawab §7.
+**Status:** `DRAFT`, kecuali D-1. Owner memutuskan pada 4 Desember 2026 bahwa **aksen kategori tugas dipakai** untuk Kerja SQ (§7 D-1). D-2 dan D-3 diambil sebagai asumsi `DRAFT` dan dilaporkan; urutan serta cakupan langkahnya baru mengikat bila owner mengubahnya.
 
 **Diminta owner** pada 4 Desember 2026: "masukkan ke rencana redesign agar tidak mirip Timwok."
 
@@ -45,7 +45,7 @@ Yang **tidak** ada di Kerja SQ dan jangan sampai masuk: label mungil HURUF BESAR
 
 Kerja SQ berbeda bukan dengan menjauhi pesaing, melainkan dengan konsisten menjadi bagian SQ Suite. Tiga pegangan, semuanya sudah ada di Desain C — tidak ada yang baru:
 
-1. **Aksen tugas dipakai.** Desain C sudah memberi kategori *tasks* warna `#C2531F` di mode terang dan `#E5763F` di mode gelap, untuk ikon, label, dan penanda saja. Hari ini Kerja SQ tidak memakainya sama sekali: seluruh layar hanya teal dan abu. Memakai aksen ini adalah langkah yang paling cepat membuat Kerja SQ terbaca sebagai Kerja SQ. Tombol aksi tetap teal (Desain C aturan 1).
+1. **Aksen tugas dipakai.** Diputuskan owner, 4 Desember 2026. Desain C sudah memberi kategori *tasks* warna `#C2531F` di mode terang dan `#E5763F` di mode gelap, untuk ikon, label, dan penanda saja. Sampai keputusan ini Kerja SQ tidak memakainya sama sekali: seluruh layar hanya teal dan abu. Ini langkah yang paling cepat membuat Kerja SQ terbaca sebagai Kerja SQ. Tombol aksi tetap teal (Desain C aturan 1).
 2. **Waktu adalah bahasa utamanya.** Kerja SQ mengurus pekerjaan harian, jadi tanggal yang dibaca orang setiap hari — tenggat, hari ini, terlambat — berhak atas bentuk paling khas di aplikasi ini, yaitu ubin tanggal, bukan sekadar teks kecil.
 3. **Ruang, bukan langganan.** Bahasa Kerja SQ adalah ruang kerja yayasan: ruang, papan, pengumuman, apresiasi. Tidak ada rel produk, tidak ada tombol apung, tidak ada ajakan berlangganan.
 
@@ -73,14 +73,15 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 
 | # | Pertanyaan | Saran |
 |---|---|---|
-| D-1 | Aksen *tasks* `#C2531F` dipakai untuk Kerja SQ, atau Kerja SQ tetap teal polos? | **Dipakai.** Sudah diputuskan Desain C; tinggal diterapkan. |
-| D-2 | L2 menaikkan ubin tanggal ke kartu papan — perubahan rupa paling besar dalam daftar. Lanjut? | **Lanjut**, karena ia pegangan §4.2 sekaligus jawaban untuk K1. |
-| D-3 | Kapan L1–L6 dikerjakan? | **Setelah R2 rilis**, sebagai rangkaian PR kecil tersendiri, bukan disisipkan ke butir R2 yang tersisa. |
+| D-1 | Aksen *tasks* `#C2531F` dipakai untuk Kerja SQ, atau Kerja SQ tetap teal polos? | **Terjawab: dipakai** (owner, 4 Desember 2026). Diterapkan pada langkah L1. |
+| D-2 | L2 menaikkan ubin tanggal ke kartu papan — perubahan rupa paling besar dalam daftar. Lanjut? | Asumsi `DRAFT`: **lanjut**, karena ia pegangan §4.2 sekaligus jawaban untuk K1. |
+| D-3 | Kapan L1–L6 dikerjakan? | Asumsi `DRAFT`: **setelah R2 rilis**, sebagai rangkaian PR kecil tersendiri, bukan disisipkan ke butir R2 yang tersisa. |
 
-Sampai D-1 hingga D-3 dijawab, dokumen ini tetap `DRAFT` dan tidak ada langkah yang dimulai.
+D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya; sesuai D-3, belum ada langkah yang dimulai — L1 menunggu R2 rilis.
 
 ## Riwayat
 
 | Tanggal | Perubahan |
 |---|---|
 | 2026-12-04 | Dokumen dibuat atas permintaan owner, setelah tampilan kalender (KERJA-IMPL-002 §22) masuk. |
+| 2026-12-04 | Owner menjawab D-1: aksen kategori tugas dipakai. D-2 dan D-3 dicatat sebagai asumsi `DRAFT`. |
