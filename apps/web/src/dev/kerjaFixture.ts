@@ -1,4 +1,4 @@
-import type { Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
+import type { CetakanBody, CetakanDetail, CetakanKartu, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -132,6 +132,87 @@ function massal(body: TindakanMassal): { diubah: number; dilewati: number } {
   return { diubah, dilewati };
 }
 
+
+// ── cetakan (KERJA-IMPL-002 §6) ─────────────────────────────────
+const CET = (n: number) => `bbbbbbbb-bbbb-4bbb-8bbb-00000000000${n}`;
+const bakuCard = (n: number, judul: string, extra: Partial<CetakanKartu> = {}): CetakanKartu => ({
+  id: `cccccccc-cccc-4ccc-8ccc-00000000000${n}`, papan: { id: PAPAN, nama: "Papan kerja" }, kolom: { id: KOL[0]!, nama: KOLOM[0]!.nama, tersedia: true },
+  judul, uraian: "", mulaiOffsetHari: null, tenggatOffsetHari: null, orang: [], label: [], ceklis: [], ...extra,
+});
+let nextCetakan = 4;
+let cetakan: CetakanDetail[] = [
+  {
+    id: CET(1), nama: "Persiapan ujian semester", jadwal: null, lahirHMinus: 0, aktif: true, terakhirJalanPada: day(-20), berikutnya: null,
+    ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" }, dibuatOleh: KEPALA, dibuatPada: day(-40), batas: { kartu: 20, butir: 20 },
+    kartu: [
+      bakuCard(1, "Susun jadwal ujian", { tenggatOffsetHari: 0, orang: [{ ...WAKA, anggota: true }], label: [LABEL_AKADEMIK], uraian: "<p>Jadwal per jenjang, lalu kirim ke wali kelas.</p>",
+        ceklis: [{ nama: "Persiapan", butir: [{ nama: "Kumpulkan kalender akademik", offsetHari: -2 }, { nama: "Daftar ruang ujian", offsetHari: null }] }] }),
+      bakuCard(2, "Cetak naskah soal", { mulaiOffsetHari: 2, tenggatOffsetHari: 5, orang: [{ ...TU, anggota: true }] }),
+      bakuCard(3, "Rapat pengawas", { tenggatOffsetHari: 7, kolom: { id: KOL[2]!, nama: KOLOM[2]!.nama, tersedia: true } }),
+    ],
+    jalan: [{ pada: day(-20), oleh: WAKA, periode: null, kartuDibuat: 3 }],
+  },
+  {
+    id: CET(2), nama: "Laporan bulanan unit", jadwal: { jenis: "bulanan", tanggal: 25, sejak: "2026-09-01" }, lahirHMinus: 5, aktif: true, terakhirJalanPada: day(10),
+    berikutnya: { periode: "2026-12-25", lahirPada: "2026-12-20" },
+    ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" }, dibuatOleh: KEPALA, dibuatPada: day(-70), batas: { kartu: 20, butir: 20 },
+    kartu: [bakuCard(4, "Laporan bulanan unit", { tenggatOffsetHari: 0, orang: [{ ...TU, anggota: true }, { ...KABID, anggota: false }], label: [LABEL_PENTING] })],
+    jalan: [{ pada: day(10), oleh: { id: "system:cetakan", nama: "Sistem", aktif: true }, periode: "2026-11-25", kartuDibuat: 1 }, { pada: day(-21), oleh: { id: "system:cetakan", nama: "Sistem", aktif: true }, periode: "2026-10-25", kartuDibuat: 1 }],
+  },
+  {
+    id: CET(3), nama: "Serah terima jabatan wali kelas", jadwal: null, lahirHMinus: 0, aktif: false, terakhirJalanPada: null, berikutnya: null,
+    ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" }, dibuatOleh: KEPALA, dibuatPada: day(-90), batas: { kartu: 20, butir: 20 },
+    kartu: [bakuCard(5, "Berita acara serah terima"), bakuCard(6, "Serah kunci dan inventaris kelas", { tenggatOffsetHari: 3 })],
+    jalan: [],
+  },
+];
+
+function cetakanList() {
+  return {
+    peranSaya: "pj" as const, batas: { kartu: 20, butir: 20 },
+    items: [...cetakan].sort((a, b) => Number(b.aktif) - Number(a.aktif) || a.nama.localeCompare(b.nama)).map((item) => ({
+      id: item.id, nama: item.nama, jadwal: item.jadwal, lahirHMinus: item.lahirHMinus, aktif: item.aktif, terakhirJalanPada: item.terakhirJalanPada, berikutnya: item.aktif ? item.berikutnya : null, jumlahKartu: item.kartu.length,
+    })),
+  };
+}
+
+/** The preview's stand-in for the cetakan writes: enough to walk every screen, not the server's rules. */
+function cetakanFromBody(id: string, body: CetakanBody, before?: CetakanDetail): CetakanDetail {
+  const people = [KEPALA, WAKA, TU];
+  return {
+    id, nama: body.nama, jadwal: body.jadwal ? { ...body.jadwal, sejak: "2026-12-04" } : null, lahirHMinus: body.lahir_h_minus, aktif: before?.aktif ?? true,
+    terakhirJalanPada: before?.terakhirJalanPada ?? null, berikutnya: body.jadwal ? { periode: "2026-12-25", lahirPada: "2026-12-25" } : null,
+    ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" }, dibuatOleh: before?.dibuatOleh ?? KEPALA, dibuatPada: before?.dibuatPada ?? new Date().toISOString(), batas: { kartu: 20, butir: 20 },
+    kartu: body.kartu.map((item, index) => {
+      const at = KOL.indexOf(item.kolom_id);
+      return {
+        id: `cccccccc-cccc-4ccc-8ccc-${String(Date.now() % 1_000_000).padStart(6, "0")}${String(index).padStart(6, "0")}`, papan: { id: PAPAN, nama: "Papan kerja" },
+        kolom: { id: item.kolom_id, nama: KOLOM[at]?.nama ?? "Kolom", tersedia: true }, judul: item.judul, uraian: item.uraian, mulaiOffsetHari: item.mulai_offset_hari, tenggatOffsetHari: item.tenggat_offset_hari,
+        orang: people.filter((person) => item.orang.includes(person.id)).map((person) => ({ ...person, anggota: true })),
+        label: [LABEL_AKADEMIK, LABEL_PENTING].filter((label) => item.label.includes(label.id)),
+        ceklis: item.ceklis.map((list) => ({ nama: list.nama, butir: list.butir.map((butir) => ({ nama: butir.nama, offsetHari: butir.offset_hari })) })),
+      };
+    }),
+    jalan: before?.jalan ?? [],
+  };
+}
+
+function runCetakan(item: CetakanDetail): number {
+  const today = new Date();
+  const at = (offset: number | null, hour: number) => (offset === null ? null : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + offset, hour - 7)).toISOString());
+  for (const baku of item.kartu) {
+    const n = cards.length + 1;
+    const kolom = Math.max(0, KOL.indexOf(baku.kolom.id));
+    cards = [...cards, {
+      ...card(n, baku.judul, kolom, { mulaiPada: at(baku.mulaiOffsetHari, 8), tenggatPada: at(baku.tenggatOffsetHari, 16), label: baku.label, orang: baku.orang.filter((person) => person.anggota), ceklis: { selesai: 0, total: baku.ceklis.reduce((sum, list) => sum + list.butir.length, 0) } }),
+      id: `33333333-3333-4333-8333-${String(100000000000 + cards.length + Math.floor(Math.random() * 1e9)).slice(-12)}`,
+    }];
+  }
+  item.terakhirJalanPada = today.toISOString();
+  item.jalan = [{ pada: today.toISOString(), oleh: KEPALA, periode: null, kartuDibuat: item.kartu.length }, ...item.jalan];
+  return item.kartu.length;
+}
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -145,6 +226,37 @@ export function installKerjaPreview(): void {
     if (path === "/tugas-saya") return json(tasks());
     if (path.startsWith("/notifikasi")) return json({ belumDibaca: notifications.filter((item) => !item.dibaca).length, items: notifications });
     if (path === "/ruang" && method === "GET") return json(url.pathname.includes("/admin/") ? { items: [] } : { items: rooms });
+    if (path === `/ruang/${RUANG}/cetakan` && method === "GET") return json(cetakanList());
+    if (path === `/ruang/${RUANG}/cetakan` && method === "POST") {
+      const made = cetakanFromBody(CET(nextCetakan++), JSON.parse(String(init?.body ?? "{}")) as CetakanBody);
+      cetakan = [...cetakan, made];
+      return json({ id: made.id }, 201);
+    }
+    if (path === `/ruang/${RUANG}/cetakan/dari-kartu` && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { nama: string; kartu: string[] };
+      const chosen = cards.filter((item) => body.kartu.includes(item.id));
+      const made = cetakanFromBody(CET(nextCetakan++), { nama: body.nama, jadwal: null, lahir_h_minus: 0, kartu: chosen.map((item) => ({
+        kolom_id: KOLOM[KOL.indexOf(item.kolomId)]?.kategori === "selesai" ? KOL[0]! : item.kolomId, judul: item.judul, uraian: "", mulai_offset_hari: null, tenggat_offset_hari: item.tenggatPada ? 0 : null,
+        orang: item.orang.map((person) => person.id), label: item.label.map((label) => label.id), ceklis: [],
+      })) });
+      cetakan = [...cetakan, made];
+      return json({ id: made.id, kartu: chosen.length, dilewati: body.kartu.length - chosen.length }, 201);
+    }
+    const cetak = /^\/cetakan\/([0-9a-f-]{36})(\/aktif|\/jalankan)?$/.exec(path);
+    if (cetak) {
+      const found = cetakan.find((item) => item.id === cetak[1]);
+      if (!found) return json({ error: "tidak_ditemukan", message: "Tidak ditemukan." }, 404);
+      if (!cetak[2] && method === "GET") return json(found);
+      if (!cetak[2] && method === "PUT") {
+        cetakan = cetakan.map((item) => (item.id === found.id ? cetakanFromBody(found.id, JSON.parse(String(init?.body ?? "{}")) as CetakanBody, found) : item));
+        return json({ id: found.id });
+      }
+      if (cetak[2] === "/aktif" && method === "POST") {
+        found.aktif = (JSON.parse(String(init?.body ?? "{}")) as { aktif: boolean }).aktif;
+        return json({ id: found.id });
+      }
+      if (cetak[2] === "/jalankan" && method === "POST") return json({ kartuDibuat: runCetakan(found) });
+    }
     if (path === `/ruang/${RUANG}`) return json(roomDetail());
     if (path === `/papan/${PAPAN}`) return json(board());
     const pindah = /^\/kartu\/([0-9a-f-]{36})\/pindah$/.exec(path);

@@ -1,9 +1,9 @@
-import { Archive, ArrowRight, Check, CircleCheck, ListChecks, Tag, Users, X } from "lucide-react";
+import { Archive, ArrowRight, Check, CircleCheck, CopyPlus, ListChecks, Tag, Users, X } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
 
-import { errorMessage, kerjaMassal, type JenisSelesai, type Papan, type TindakanMassal } from "@/kerja/api";
+import { errorMessage, kerjaFetch, kerjaMassal, type JenisSelesai, type Papan, type TindakanMassal } from "@/kerja/api";
 import { JENIS_SELESAI } from "@/kerja/format";
-import { Avatar, LabelChip, primaryButton, secondaryButton } from "@/kerja/ui";
+import { Avatar, Field, LabelChip, Link, primaryButton, secondaryButton } from "@/kerja/ui";
 
 /**
  * KERJA-IMPL-002 §8, D-15 — pilih-banyak (multi-select) and the bulk action bar. Modelled on the
@@ -15,6 +15,10 @@ import { Avatar, LabelChip, primaryButton, secondaryButton } from "@/kerja/ui";
  * On a board the bar offers the full set (tugaskan, pindahkan, beri label, tutup, arsipkan). On
  * Tugas Saya the cards span rooms and boards, so only the board-independent actions (tutup,
  * arsipkan) show — the others need one board's columns, labels or members. (DRAFT, D-15 scope.)
+ *
+ * §6.4: on a board the penanggung jawab also gets "Jadikan paket", which copies the chosen cards
+ * into a paket tugas of the room. It sits next to the count, not among the five actions, because
+ * it makes something new instead of changing the cards.
  */
 
 // ── selection state ─────────────────────────────────────────────
@@ -86,7 +90,12 @@ export function PilihKotak({ checked }: { checked: boolean }) {
 
 // ── the bar ─────────────────────────────────────────────────────
 
-type Lembar = null | "tugaskan" | "pindahkan" | "label" | "tutup";
+type LembarAktif = null | "tugaskan" | "pindahkan" | "label" | "tutup" | "paket";
+
+export interface Tautan {
+  href: string;
+  teks: string;
+}
 
 export function BilahMassal({
   kartu,
@@ -97,12 +106,12 @@ export function BilahMassal({
   kartu: string[];
   /** Present on a board → full action set; absent (Tugas Saya) → tutup + arsipkan only. */
   papan?: Papan | null;
-  /** After an action changed ≥1 card: reload the list. */
-  onSelesai: (hasil: string) => void;
+  /** After an action changed ≥1 card: reload the list. `tautan` leads to what the action made. */
+  onSelesai: (hasil: string, tautan?: Tautan) => void;
   /** Clear the selection without changing anything. */
   onBatal: () => void;
 }) {
-  const [lembar, setLembar] = useState<Lembar>(null);
+  const [lembar, setLembar] = useState<LembarAktif>(null);
   const [sibuk, setSibuk] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
   const count = kartu.length;
@@ -124,7 +133,27 @@ export function BilahMassal({
     }
   }, [onSelesai]);
 
+  const jadikanPaket = useCallback(async (nama: string) => {
+    if (!papan) return;
+    setSibuk(true);
+    setGalat(null);
+    try {
+      const hasil = await kerjaFetch<{ id: string; kartu: number; dilewati: number }>(`/ruang/${papan.ruang.id}/cetakan/dari-kartu`, { method: "POST", body: { nama, kartu } });
+      setLembar(null);
+      onSelesai(
+        `Paket tugas "${nama}" dibuat dari ${hasil.kartu} kartu${hasil.dilewati > 0 ? ` · ${hasil.dilewati} dilewati` : ""}.`,
+        { href: `/ruang/${papan.ruang.id}/cetakan?cetakan=${hasil.id}`, teks: "Buka paket" },
+      );
+    } catch (failure) {
+      setGalat(errorMessage(failure, "Paket tugas belum bisa dibuat."));
+    } finally {
+      setSibuk(false);
+    }
+  }, [kartu, onSelesai, papan]);
+
   if (count === 0) return null;
+  // §9: making a cetakan is the penanggung jawab's, also through this door.
+  const bolehPaket = papan?.ruang.peranSaya === "pj" && papan.ruang.status === "aktif";
 
   return (
     <>
@@ -133,7 +162,7 @@ export function BilahMassal({
         {galat && lembar === null ? <p role="alert" className="mx-auto mb-2 max-w-3xl rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{galat}</p> : null}
         {/* Phones: with the full board set the count takes its own row and the five actions share the
             next one, so nothing scrolls out of reach; the two-action set (Tugas Saya) stays on one row. */}
-        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1 rounded-2xl bg-brand-primary px-2 py-2 text-brand-foreground shadow-[var(--shadow-raised)] sm:flex-nowrap">
+        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1 rounded-2xl bg-brand-primary px-2 py-2 text-brand-foreground shadow-[var(--shadow-raised)]">
           <button
             type="button"
             onClick={onBatal}
@@ -143,6 +172,18 @@ export function BilahMassal({
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
           <span className="shrink-0 px-1 text-sm font-bold tabular-nums">{count} dipilih</span>
+          {bolehPaket ? (
+            <button
+              type="button"
+              onClick={() => { setGalat(null); setLembar("paket"); }}
+              disabled={sibuk}
+              aria-label="Jadikan paket tugas"
+              className="ml-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/40 px-2.5 text-xs font-bold hover:bg-black/10 disabled:opacity-50 sm:ml-1 sm:min-h-9"
+            >
+              <CopyPlus className="h-4 w-4" aria-hidden="true" />
+              Jadikan paket
+            </button>
+          ) : null}
           <div className={`flex items-stretch gap-0.5 sm:ml-auto sm:w-auto sm:items-center ${papan ? "w-full" : "ml-auto"}`}>
             {papan ? (
               <>
@@ -190,6 +231,10 @@ export function BilahMassal({
         />
       ) : null}
 
+      {lembar === "paket" && papan ? (
+        <PaketLembar count={count} sibuk={sibuk} galat={galat} onBatal={() => setLembar(null)} onJalankan={(nama) => void jadikanPaket(nama)} />
+      ) : null}
+
       {lembar === "tutup" ? (
         <TutupLembar
           count={count}
@@ -220,7 +265,7 @@ function AksiBtn({ icon, label, onClick, disabled }: { icon: ReactNode; label: s
 // ── sheets ──────────────────────────────────────────────────────
 
 /** Bottom-sheet on phones, centred card from sm — the SQ pattern used by ReasonDialog. */
-function Lembar({ judul, galat, onBatal, children }: { judul: string; galat: string | null; onBatal: () => void; children: ReactNode }) {
+export function Lembar({ judul, galat, onBatal, children }: { judul: string; galat: string | null; onBatal: () => void; children: ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={judul}>
       <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-raised p-5 shadow-[var(--shadow-raised)] sm:rounded-2xl">
@@ -380,10 +425,40 @@ function LabelLembar({ label, count, sibuk, galat, onBatal, onJalankan }: {
   );
 }
 
-/** A short, dismissable success line the pages show after a bulk action. */
-export function FlashNote({ message }: { message: string | null }) {
+/** §6.4: the chosen cards become a paket tugas; only its name is asked. */
+function PaketLembar({ count, sibuk, galat, onBatal, onJalankan }: {
+  count: number;
+  sibuk: boolean;
+  galat: string | null;
+  onBatal: () => void;
+  onJalankan: (nama: string) => void;
+}) {
+  const [nama, setNama] = useState("");
+  return (
+    <Lembar judul="Jadikan paket tugas" galat={galat} onBatal={onBatal}>
+      <p className="mb-3 text-sm leading-6 text-muted-foreground">
+        {count} kartu terpilih disalin menjadi paket tugas ruang ini. Judul, uraian, label, penanggung jawab, dan ceklis ikut; tenggat dihitung ulang dari kartu yang tenggatnya paling awal. Lampiran dan komentar tidak ikut, dan kartu aslinya tidak berubah.
+      </p>
+      <form onSubmit={(event) => { event.preventDefault(); if (nama.trim() !== "" && !sibuk) onJalankan(nama.trim()); }}>
+        <Field label="Nama paket">
+          <input className="sq-admin-input" maxLength={120} value={nama} onChange={(event) => setNama(event.target.value)} placeholder="Misalnya: Persiapan ujian semester" />
+        </Field>
+        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" className={secondaryButton} onClick={onBatal} disabled={sibuk}>Batal</button>
+          <button type="submit" className={primaryButton} disabled={sibuk || nama.trim() === ""}>Buat paket</button>
+        </div>
+      </form>
+    </Lembar>
+  );
+}
+
+/** A short success line the pages show after an action, with an optional link to what it made. */
+export function FlashNote({ message, tautan }: { message: string | null; tautan?: Tautan }) {
   if (!message) return null;
   return (
-    <p role="status" className="mb-3 rounded-xl bg-success-soft px-3 py-2 text-sm font-medium text-success-ink">{message}</p>
+    <p role="status" className="mb-3 rounded-xl bg-success-soft px-3 py-2 text-sm font-medium text-success-ink">
+      {message}
+      {tautan ? <> <Link href={tautan.href} className="font-bold underline">{tautan.teks}</Link></> : null}
+    </p>
   );
 }

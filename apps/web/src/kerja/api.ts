@@ -239,3 +239,67 @@ export async function loadKerjaLauncher(): Promise<WorkspaceApplication[] | null
 export function errorMessage(error: unknown, fallback = "Permintaan gagal. Coba lagi."): string {
   return error instanceof KerjaRequestError ? error.message : fallback;
 }
+
+/** KERJA-IMPL-002 §6: cetakan. `jadwal` set = "Tugas berulang", null = "Paket tugas". */
+export type Jadwal =
+  | { jenis: "harian" }
+  | { jenis: "mingguan"; hari: number }
+  | { jenis: "bulanan"; tanggal: number }
+  | { jenis: "tahunan"; tanggal: number; bulan: number };
+
+export interface CetakanRingkas {
+  id: string;
+  nama: string;
+  /** The server adds `sejak`, the day the schedule started counting (§6.3); it is never sent back. */
+  jadwal: (Jadwal & { sejak?: string }) | null;
+  lahirHMinus: number;
+  aktif: boolean;
+  terakhirJalanPada: string | null;
+  berikutnya: { periode: string; lahirPada: string } | null;
+}
+
+export interface DaftarCetakan {
+  peranSaya: Peran;
+  batas: { kartu: number; butir: number };
+  items: Array<CetakanRingkas & { jumlahKartu: number }>;
+}
+
+export interface CetakanKartu {
+  id: string;
+  papan: { id: string; nama: string };
+  /** `tersedia` false: the column was removed or now closes cards; the card is born in the board's first open column. */
+  kolom: { id: string; nama: string; tersedia: boolean };
+  judul: string;
+  uraian: string;
+  mulaiOffsetHari: number | null;
+  tenggatOffsetHari: number | null;
+  /** `anggota` false: this person left the room and is skipped when the cetakan runs. */
+  orang: Array<Orang & { anggota: boolean }>;
+  label: Label[];
+  ceklis: Array<{ nama: string; butir: Array<{ nama: string; offsetHari: number | null }> }>;
+}
+
+export interface CetakanDetail extends CetakanRingkas {
+  ruang: { id: string; nama: string; status: "aktif" | "arsip"; peranSaya: Peran };
+  dibuatOleh: Orang;
+  dibuatPada: string;
+  batas: { kartu: number; butir: number };
+  kartu: CetakanKartu[];
+  jalan: Array<{ pada: string; oleh: Orang; periode: string | null; kartuDibuat: number }>;
+}
+
+export interface CetakanBody {
+  nama: string;
+  jadwal: Jadwal | null;
+  lahir_h_minus: number;
+  kartu: Array<{
+    kolom_id: string;
+    judul: string;
+    uraian: string;
+    mulai_offset_hari: number | null;
+    tenggat_offset_hari: number | null;
+    orang: string[];
+    label: string[];
+    ceklis: Array<{ nama: string; butir: Array<{ nama: string; offset_hari: number | null }> }>;
+  }>;
+}

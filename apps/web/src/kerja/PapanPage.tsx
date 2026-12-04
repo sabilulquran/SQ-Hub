@@ -1,10 +1,10 @@
-import { CheckSquare, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
+import { CheckSquare, CopyPlus, FolderOpen, Plus, Search, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
 import { JENIS_SELESAI, KATEGORI, namaMenyebutKategori, relatifTenggat } from "@/kerja/format";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
-import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan } from "@/kerja/massal";
+import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan, type Tautan } from "@/kerja/massal";
 import { navigate } from "@/kerja/routes";
 import { CardCounters } from "@/kerja/TugasPage";
 import { AvatarStack, DueText, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
@@ -31,7 +31,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
   const { state, reload, setData } = useLoad<Papan>(() => (preview ? Promise.resolve(preview) : kerjaFetch<Papan>(`/papan/${papanId}`)), papanId, preview);
   const openCardId = useOpenCard();
   const pilih = usePilihan();
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, setFlash] = useState<{ pesan: string; tautan?: Tautan } | null>(null);
   const [labelFilter, setLabelFilter] = useState("");
   const [personFilter, setPersonFilter] = useState("");
   const [mobileColumn, setMobileColumn] = useState(0);
@@ -193,10 +193,11 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
 
   useEffect(() => () => document.removeEventListener("touchmove", preventTouchScroll), [preventTouchScroll]);
 
-  // The bulk-action result line clears itself so it does not linger over the board.
+  // The bulk-action result line clears itself so it does not linger over the board; a line that
+  // carries a link (a paket tugas was made) stays long enough to be followed.
   useEffect(() => {
     if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 5000);
+    const timer = window.setTimeout(() => setFlash(null), flash.tautan ? 12000 : 5000);
     return () => window.clearTimeout(timer);
   }, [flash]);
 
@@ -221,6 +222,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
             {canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
             <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
             <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
+            <Link href={`/ruang/${data.ruang.id}/cetakan`} className={secondaryButton}><CopyPlus className="h-4 w-4" aria-hidden="true" />Cetakan</Link>
             {data.ruang.peranSaya === "pj" ? <Link href={`/ruang/${data.ruang.id}/pengaturan`} className={secondaryButton}><Settings2 className="h-4 w-4" aria-hidden="true" />Pengaturan</Link> : null}
           </div>
         </div>
@@ -241,7 +243,7 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
             {data.anggota.filter((member) => member.peran !== "peninjau").map((member) => <option key={member.id} value={member.id}>{member.nama}</option>)}
           </select></div>
         </div>
-        <FlashNote message={flash} />
+        <FlashNote message={flash?.pesan ?? null} {...(flash?.tautan ? { tautan: flash.tautan } : {})} />
         <ErrorNote message={error} />
         {totalCards === 0 && canWork ? <p className="mb-3 rounded-xl bg-info-soft px-3 py-2 text-sm text-info-ink">Papan ini masih kosong. Buat kartu pertama di kolom paling kiri, lalu tugaskan kepada anggota ruang.</p> : null}
 
@@ -319,12 +321,12 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
         </div>
       ) : null}
 
-      {pilih.ids.length > 0 ? <div aria-hidden="true" className="h-28 sm:h-20" /> : null}
+      {pilih.ids.length > 0 ? <div aria-hidden="true" className="h-28 md:h-20" /> : null}
       <BilahMassal
         papan={data}
         kartu={pilih.ids}
         onBatal={pilih.kosongkan}
-        onSelesai={(ringkas) => { setFlash(ringkas); pilih.kosongkan(); void reload(); }}
+        onSelesai={(ringkas, tautan) => { setFlash({ pesan: ringkas, ...(tautan ? { tautan } : {}) }); pilih.kosongkan(); void reload(); }}
       />
 
       <CardDialog papan={data} onChanged={() => void reload()} />

@@ -86,6 +86,11 @@ export function PengaturanPage({ ruangId }: { ruangId: string }) {
           <InlineAdd label="Nama papan" placeholder="Misalnya Kalender kegiatan" maxLength={80} onAdd={(nama) => act(() => kerjaFetch(`/ruang/${ruangId}/papan`, { method: "POST", body: { nama } }))} />
           <p className="mt-1 text-xs text-muted-foreground">Papan baru dibuat dengan tiga kolom: Akan dikerjakan, Sedang dikerjakan, Selesai.</p>
         </Panel>
+        <Panel>
+          <SectionTitle>Cetakan</SectionTitle>
+          <p className="text-sm text-muted-foreground">Paket tugas dan tugas berulang ruang ini: susunan kartu yang dipakai lagi tanpa disusun ulang.</p>
+          <Link href={`/ruang/${ruangId}/cetakan`} className={`${secondaryButton} mt-3`}>Buka cetakan</Link>
+        </Panel>
       </div>
 
       <CardDialog />
