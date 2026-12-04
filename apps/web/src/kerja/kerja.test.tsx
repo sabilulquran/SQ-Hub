@@ -1,12 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Apresiasi, CetakanDetail, DaftarCetakan, DaftarPengumuman, KartuDetail, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, CetakanDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
 import { TombolApresiasi } from "@/kerja/Apresiasi";
+import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
-import { formatTanggal, fromWibInput, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
+import { formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { KartuPanel } from "@/kerja/KartuPanel";
 import { KerjaAppView } from "@/kerja/KerjaApp";
 import { BilahMassal } from "@/kerja/massal";
@@ -375,6 +376,71 @@ describe("Pengumuman dan penanda terbaca (KERJA-IMPL-002 §19, §8, §9)", () =>
       expect(html).toContain("Lihat nama dan waktu");
     }
     expect(panel("pj")).toContain("Belum ada yang membuka kartu ini");
+  });
+});
+
+describe("Tampilan tersimpan (KERJA-IMPL-002 §21, §8)", () => {
+  const daftar = (items: DaftarTampilan["items"], batas = 20): DaftarTampilan => ({ items, batas });
+  const TUGAS = daftar([
+    { id: "t1", nama: "Lewat tenggat saja", penyaring: { status: "terbuka" }, tersedia: true },
+    { id: "t2", nama: "Semua di SMPIT", penyaring: { ruang: ID, status: "semua" }, tersedia: true },
+    { id: "t3", nama: "Ruang lama", penyaring: { ruang: "hilang", status: "terbuka" }, tersedia: false },
+  ]);
+  const bilah = (data: DaftarTampilan, penyaring: Record<string, string>) =>
+    renderToStaticMarkup(<BilahTampilan basis="" penyaring={penyaring as never} onPakai={() => undefined} preview={data} />);
+
+  it("§21.1: draws the saved filters and marks the one on screen now", () => {
+    const html = bilah(TUGAS, { status: "terbuka" });
+    expect(html).toContain("Lewat tenggat saja");
+    expect(html).toContain("Semua di SMPIT");
+    expect(html).toContain("Simpan tampilan");
+    expect(html).toContain("Atur");
+    // Exactly one chip is pressed: the one whose filter is the filter on screen.
+    expect(html.split('aria-pressed="true"').length - 1).toBe(1);
+    expect(bilah(TUGAS, { ruang: ID, status: "semua" }).split('aria-pressed="true"').length - 1).toBe(1);
+    // A filter nobody saved marks none, and never the stale one.
+    expect(bilah(TUGAS, { status: "selesai" })).not.toContain('aria-pressed="true"');
+    expect(bilah(daftar([TUGAS.items[2]!]), { ruang: "hilang", status: "terbuka" })).not.toContain('aria-pressed="true"');
+  });
+
+  it("§21.2: says which tampilan needs its filter saved again", () => {
+    expect(bilah(TUGAS, { status: "terbuka" })).toContain("(perlu diperbarui)");
+    expect(bilah(daftar(TUGAS.items.slice(0, 2)), { status: "terbuka" })).not.toContain("(perlu diperbarui)");
+  });
+
+  it("§21.3: stops at the cap and says how to make room", () => {
+    const penuh = daftar(Array.from({ length: 3 }, (_, n) => ({ id: `p${n}`, nama: `Tampilan ${n}`, penyaring: { status: "semua" as const }, tersedia: true })), 3);
+    const html = bilah(penuh, { status: "terbuka" });
+    expect(html).toContain("Sudah ada 3 tampilan di sini");
+    expect(html).toMatch(/Simpan tampilan[\s\S]{0,40}?<\/button>/);
+    expect(html.split("disabled").length - 1).toBeGreaterThan(0);
+    expect(bilah(TUGAS, { status: "terbuka" })).not.toContain("Sudah ada");
+  });
+
+  it("§8: an empty bar still offers to save, and nothing else", () => {
+    const html = bilah(daftar([]), { status: "terbuka" });
+    expect(html).toContain("Simpan tampilan");
+    expect(html).not.toContain("Atur");
+    expect(html).not.toContain("aria-pressed");
+  });
+
+  it("§21: two filters are the same when every key matches", () => {
+    expect(samaPenyaring({ status: "terbuka" }, { status: "terbuka" })).toBe(true);
+    expect(samaPenyaring({ status: "terbuka" }, { status: "terbuka", ruang: ID })).toBe(false);
+    expect(samaPenyaring({ papan: ID, label: "l1" }, { papan: ID, label: "l1" })).toBe(true);
+    expect(samaPenyaring({ papan: ID, label: "l1" }, { papan: ID, label: "l2" })).toBe(false);
+    expect(samaPenyaring({ papan: ID }, { papan: ID })).toBe(true);
+  });
+
+  it("§8: Tugas Saya and the board carry the bar above their list", () => {
+    const tugas = renderToStaticMarkup(<TugasPage preview={{ items: [], ruang: [{ id: ID, nama: "SMPIT" }] }} tampilan={TUGAS} />);
+    expect(tugas).toContain("Lewat tenggat saja");
+    expect(tugas.indexOf("Lewat tenggat saja")).toBeLessThan(tugas.indexOf("Tidak ada tugas yang menunggu Anda"));
+    const papan = renderToStaticMarkup(<PapanPage papanId={ID} preview={board("anggota")} tampilan={daftar([
+      { id: "r1", nama: "Yang penting", penyaring: { papan: ID, label: "l1" }, tersedia: true },
+    ])} />);
+    expect(papan).toContain("Yang penting");
+    expect(papan.indexOf("Yang penting")).toBeLessThan(papan.indexOf("Saring label"));
   });
 });
 

@@ -2,15 +2,16 @@ import { CheckSquare, Megaphone, MessageSquare, Paperclip, Users } from "lucide-
 import { useEffect, useState } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
-import { kerjaFetch, type RuangRingkas, type TugasSaya } from "@/kerja/api";
+import { kerjaFetch, type DaftarTampilan, type RuangRingkas, type TugasSaya } from "@/kerja/api";
 import { formatTanggal, JENIS_SELESAI, PERAN, relatifTenggat } from "@/kerja/format";
 import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan, type Pilihan } from "@/kerja/massal";
+import { BilahTampilan } from "@/kerja/Tampilan";
 import { AvatarStack, DateTile, LabelChip, Link, PageHeader, StateCard, useLoad } from "@/kerja/ui";
 
 export type TugasData = { items: TugasSaya[]; ruang: Array<{ id: string; nama: string }> };
 
 /** §8 Tugas Saya: the first page after sign-in — everything assigned to me, overdue first. */
-export function TugasPage({ preview }: { preview?: TugasData }) {
+export function TugasPage({ preview, tampilan }: { preview?: TugasData; tampilan?: DaftarTampilan }) {
   const [ruang, setRuang] = useState("");
   const [status, setStatus] = useState<"terbuka" | "selesai" | "semua">("terbuka");
   const query = new URLSearchParams({ status, ...(ruang ? { ruang } : {}) }).toString();
@@ -65,6 +66,16 @@ export function TugasPage({ preview }: { preview?: TugasData }) {
       >
         <p className="mt-1 text-sm text-muted-foreground">Kartu dan butir ceklis yang ditugaskan kepada Anda, dari semua ruang</p>
       </PageHeader>
+      <BilahTampilan
+        basis=""
+        penyaring={{ ...(ruang ? { ruang } : {}), status }}
+        onPakai={(penyaring) => {
+          const dipakai = penyaring as { ruang?: string; status?: "terbuka" | "selesai" | "semua" };
+          setRuang(dipakai.ruang ?? "");
+          setStatus(dipakai.status ?? "terbuka");
+        }}
+        {...(tampilan ? { preview: tampilan } : {})}
+      />
       <FlashNote message={flash} />
       {data && items.length > 0 && status === "terbuka" ? (
         <dl className="mb-8 grid grid-cols-3 gap-3 sm:max-w-xl">

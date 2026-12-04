@@ -1,4 +1,4 @@
-import type { Apresiasi, CetakanBody, CetakanDetail, CetakanKartu, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
+import type { Apresiasi, DaftarTampilan, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -229,6 +229,22 @@ let pengumuman: Array<{ id: string; penulis: typeof KEPALA; isi: string; dibuatP
 const pengumumanBaru = () => pengumuman.filter((item) => !item.pembaca[KEPALA.id]).length;
 const cardReaders: Record<string, Array<typeof KEPALA & { pada: string }>> = {};
 
+// ── tampilan tersimpan (KERJA-IMPL-002 §21) ───────────────
+let nextTampilan = 3;
+const tampilan: Record<string, Tampilan[]> = {
+  "": [
+    { id: "cccccccc-cccc-4ccc-8ccc-000000000001", nama: "Lewat tenggat saja", penyaring: { status: "terbuka" }, tersedia: true },
+    { id: "cccccccc-cccc-4ccc-8ccc-000000000002", nama: "Semua di SMPIT", penyaring: { ruang: RUANG, status: "semua" }, tersedia: true },
+  ],
+  [RUANG]: [
+    { id: "cccccccc-cccc-4ccc-8ccc-000000000003", nama: "Yang penting", penyaring: { papan: PAPAN, label: LABEL_PENTING.id }, tersedia: true },
+    { id: "cccccccc-cccc-4ccc-8ccc-000000000004", nama: "Milik wakasek", penyaring: { papan: PAPAN, orang: WAKA.id }, tersedia: true },
+    { id: "cccccccc-cccc-4ccc-8ccc-000000000005", nama: "Label lama", penyaring: { papan: PAPAN, label: "55555555-5555-4555-8555-000000000009" }, tersedia: false },
+  ],
+};
+const daftarTampilan = (basis: string): DaftarTampilan => ({ items: tampilan[basis] ?? [], batas: 20 });
+
+
 // ── apresiasi (KERJA-IMPL-002 §20) ──────────────────────────────
 /** Givers per object, and the people behind each object once it has been shown. */
 const pemberiApresiasi: Record<string, string[]> = {
@@ -355,6 +371,43 @@ export function installKerjaPreview(): void {
     if (path === "/massal" && method === "POST") return json(massal(JSON.parse(String(init?.body ?? "{}")) as TindakanMassal));
     const kartu = /^\/kartu\/([0-9a-f-]{36})$/.exec(path);
     if (kartu) return json(detail(kartu[1]!));
+    // tampilan tersimpan (§21): the viewer's own named filters.
+    const daftar = /^(?:\/ruang\/([0-9a-f-]{36}))?\/tampilan$/.exec(path);
+    if (daftar) {
+      const basis = daftar[1] ?? "";
+      if (method === "GET") return json(daftarTampilan(basis));
+      if (method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { nama: string; penyaring: Record<string, string> };
+        if ((tampilan[basis] ?? []).some((item) => item.nama.toLowerCase() === body.nama.trim().toLowerCase())) {
+          return json({ error: "tampilan_nama_dipakai", message: "Nama itu sudah dipakai tampilan lain di sini." }, 409);
+        }
+        nextTampilan += 1;
+        const baru = { id: `cccccccc-cccc-4ccc-8ccc-0000000000${String(nextTampilan).padStart(2, "0")}`, nama: body.nama.trim(), penyaring: body.penyaring as Tampilan["penyaring"], tersedia: true };
+        tampilan[basis] = [...(tampilan[basis] ?? []), baru];
+        return json(baru, 201);
+      }
+    }
+    const urutan = /^(?:\/ruang\/([0-9a-f-]{36}))?\/tampilan\/urutan$/.exec(path);
+    if (urutan && method === "PUT") {
+      const basis = urutan[1] ?? "";
+      const body = JSON.parse(String(init?.body ?? "{}")) as { ids: string[] };
+      const before = tampilan[basis] ?? [];
+      tampilan[basis] = body.ids.map((id) => before.find((item) => item.id === id)!).filter(Boolean);
+      return json(daftarTampilan(basis));
+    }
+    const satu = /^\/tampilan\/([0-9a-f-]{36})$/.exec(path);
+    if (satu && (method === "PATCH" || method === "DELETE")) {
+      const basis = Object.keys(tampilan).find((key) => tampilan[key]!.some((item) => item.id === satu[1]))!;
+      const found = tampilan[basis]!.find((item) => item.id === satu[1])!;
+      if (method === "DELETE") {
+        tampilan[basis] = tampilan[basis]!.filter((item) => item !== found);
+        return json({ dihapus: true });
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as { nama?: string; penyaring?: Record<string, string> };
+      const diubah = { ...found, ...(body.nama ? { nama: body.nama.trim() } : {}), ...(body.penyaring ? { penyaring: body.penyaring as Tampilan["penyaring"], tersedia: true } : {}) };
+      tampilan[basis] = tampilan[basis]!.map((item) => (item === found ? diubah : item));
+      return json(diubah);
+    }
     if (path === "/unit") return json({ items: [], directory: { stale: false } });
     return json({ error: "tidak_ditemukan", message: "Pratinjau tidak punya data ini." }, 404);
   };
