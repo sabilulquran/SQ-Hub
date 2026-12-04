@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { CetakanDetail, DaftarCetakan, KartuDetail, Papan, RuangDetail } from "@/kerja/api";
+import type { CetakanDetail, DaftarCetakan, DaftarPengumuman, KartuDetail, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
@@ -10,6 +10,7 @@ import { KartuPanel } from "@/kerja/KartuPanel";
 import { KerjaAppView } from "@/kerja/KerjaApp";
 import { BilahMassal } from "@/kerja/massal";
 import { PapanPage } from "@/kerja/PapanPage";
+import { PembacaDialog, PengumumanPage } from "@/kerja/PengumumanPage";
 import { isKerjaHost, resolveKerjaRoute } from "@/kerja/routes";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 
@@ -48,6 +49,7 @@ describe("Kerja host routing (KERJA-IMPL-001 §2, §8)", () => {
     expect(resolveKerjaRoute(`/papan/${ID}`)).toEqual({ name: "papan", papanId: ID });
     expect(resolveKerjaRoute(`/ruang/${ID}/pengaturan`)).toEqual({ name: "pengaturan", ruangId: ID });
     expect(resolveKerjaRoute(`/ruang/${ID}/cetakan`)).toEqual({ name: "cetakan", ruangId: ID });
+    expect(resolveKerjaRoute(`/ruang/${ID}/pengumuman`)).toEqual({ name: "pengumuman", ruangId: ID });
     expect(resolveKerjaRoute("/papan/../../etc")).toEqual({ name: "not-found" });
   });
 });
@@ -272,5 +274,105 @@ describe("Cetakan (KERJA-IMPL-002 §6, §8, §9)", () => {
     expect(bar(board("anggota"))).not.toContain("Jadikan paket");
     // Tugas Saya spans rooms: no board, so no paket either.
     expect(bar()).not.toContain("Jadikan paket");
+  });
+});
+
+describe("Pengumuman dan penanda terbaca (KERJA-IMPL-002 §19, §8, §9)", () => {
+  type Peran = "pj" | "anggota" | "peninjau";
+  const ruang = (peranSaya: Peran, status: "aktif" | "arsip" = "aktif"): RuangDetail => ({
+    id: ID, jenis: "tetap", nama: "SMPIT", unit: null, status, berakhirPada: null, peranSaya, papan: [{ id: ID, nama: "Papan kerja" }],
+    anggota: [{ ...KEPALA, peran: "pj" }, { ...KABID, peran: "peninjau" }], kuota: { terpakai: 0, batas: 1 },
+  });
+  const daftar = (peranSaya: Peran, berikutnya: string | null = null): DaftarPengumuman => ({
+    peranSaya, anggota: 4, berikutnya,
+    items: [
+      { id: "u2", penulis: KEPALA, isi: "<p>Ralat: rapat <strong>Selasa</strong></p>", dibuatPada: "2026-12-02T02:00:00Z", dibaca: 1, dibacaSaya: false },
+      { id: "u1", penulis: KEPALA, isi: "<p>Rapat Senin</p>", dibuatPada: "2026-12-01T02:00:00Z", dibaca: 3, dibacaSaya: true },
+    ],
+  });
+  const page = (peran: Peran, status: "aktif" | "arsip" = "aktif", data = daftar(peran)) => renderToStaticMarkup(<PengumumanPage ruangId={ID} preview={{ ruang: ruang(peran, status), daftar: data }} />);
+  const count = (html: string, needle: string) => html.split(needle).length - 1;
+
+  it("§9: every role reads, only the pj of an active room gets Tulis pengumuman", () => {
+    const pj = page("pj");
+    expect(pj).toContain("Tulis pengumuman");
+    expect(pj).toContain("<strong>Selasa</strong>");
+    expect(pj).toContain(`href="/papan/${ID}"`);
+    for (const peran of ["anggota", "peninjau"] as const) {
+      const html = page(peran);
+      expect(html).toContain("Rapat Senin");
+      expect(html).not.toContain("Tulis pengumuman");
+    }
+    const arsip = page("pj", "arsip");
+    expect(arsip).toContain("Ruang ini diarsipkan");
+    expect(arsip).toContain("Rapat Senin");
+    expect(arsip).not.toContain("Tulis pengumuman");
+  });
+
+  it("§19.2: marks what the reader has not read as Baru and says how many of the room have read each", () => {
+    const html = page("anggota");
+    expect(count(html, ">Baru</span>")).toBe(1);
+    expect(html).toContain("Dibaca 1 dari 4");
+    expect(html).toContain("Dibaca 3 dari 4");
+    // A reader who has left the room since is never shown as more than the room holds.
+    const lebih = page("anggota", "aktif", { ...daftar("anggota"), anggota: 2 });
+    expect(lebih).toContain("Dibaca 2 dari 2");
+    expect(lebih).not.toContain("Dibaca 3 dari 2");
+    expect(html).not.toContain("Muat yang lebih lama");
+    expect(page("anggota", "aktif", daftar("anggota", "u1"))).toContain("Muat yang lebih lama");
+  });
+
+  it("§8: an empty list tells the pj what to write and tells the others who writes", () => {
+    const kosong = (peran: Peran, status: "aktif" | "arsip" = "aktif") => page(peran, status, { ...daftar(peran), items: [] });
+    expect(kosong("pj")).toContain("Tulis kabar yang perlu diketahui seluruh anggota ruang");
+    expect(count(kosong("pj"), "Tulis pengumuman</button>")).toBe(2);
+    expect(kosong("anggota")).toContain("Penanggung jawab ruang menulis pengumuman di sini.");
+    expect(kosong("anggota")).not.toContain("Tulis pengumuman");
+    expect(kosong("pj", "arsip")).not.toContain("Tulis pengumuman");
+  });
+
+  it("§19.2: the readers pop-up lists who has read, with role and time, and who has not", () => {
+    const pembaca: PembacaPengumuman = {
+      sudah: [{ ...KEPALA, peran: "pj", pada: "2026-12-01T02:00:00Z" }],
+      belum: [{ ...KABID, peran: "peninjau" }, { ...person(2, "Wakasek"), peran: "anggota" }],
+    };
+    const html = renderToStaticMarkup(<PembacaDialog pengumumanId="u1" preview={pembaca} />);
+    expect(html).toContain("Dibaca 1 dari 3");
+    expect(html.indexOf("Sudah membaca")).toBeLessThan(html.indexOf("Kepala SMPIT"));
+    expect(html.indexOf("Kepala SMPIT")).toBeLessThan(html.indexOf("Belum membaca"));
+    expect(html.indexOf("Belum membaca")).toBeLessThan(html.indexOf("Kepala Bidang"));
+    expect(html).toContain("1 Des 2026");
+    const semua = renderToStaticMarkup(<PembacaDialog pengumumanId="u1" preview={{ sudah: pembaca.sudah, belum: [] }} />);
+    expect(semua).toContain("Semua anggota ruang sudah membaca.");
+    const belum = renderToStaticMarkup(<PembacaDialog pengumumanId="u1" preview={{ sudah: [], belum: pembaca.belum }} />);
+    expect(belum).toContain("Belum ada yang membaca.");
+  });
+
+  it("§8: the board and the room list say how many pengumuman are unread, and say nothing at zero", () => {
+    const papan = (baru?: number) => renderToStaticMarkup(<PapanPage papanId={ID} preview={{ ...board("peninjau"), ruang: { ...board("peninjau").ruang, ...(baru === undefined ? {} : { pengumumanBaru: baru }) } }} />);
+    expect(papan(2)).toContain(`href="/ruang/${ID}/pengumuman"`);
+    expect(papan(2)).toContain(", 2 belum dibaca");
+    expect(papan(0)).toContain(`href="/ruang/${ID}/pengumuman"`);
+    expect(papan(0)).not.toContain("belum dibaca");
+    // An API that does not send the count yet is read as none.
+    expect(papan()).not.toContain("belum dibaca");
+
+    const tile = (baru: number) => renderToStaticMarkup(<RuangListPage preview={{ items: [{ id: ID, jenis: "tetap", nama: "SMPIT", status: "aktif", berakhirPada: null, akanBerakhir: false, peran: "anggota", kartuTerbuka: 3, kartuLewatTenggat: 0, pengumumanBaru: baru }] }} />);
+    expect(tile(1)).toContain("1 pengumuman baru");
+    expect(tile(0)).not.toContain("pengumuman baru");
+  });
+
+  it("§8 Kartu: Dibaca oleh names who opened the card, to every role", () => {
+    const panel = (peran: "pj" | "peninjau", dibaca?: Array<typeof KEPALA & { pada: string }>) => renderToStaticMarkup(
+      <KartuPanel kartuId="c1" preview={{ detail: detail(peran), papan: board(peran), ...(dibaca ? { dibaca } : {}) }} />,
+    );
+    const dibaca = [{ ...KEPALA, pada: "2026-12-01T02:00:00Z" }, { ...KABID, pada: "2026-12-02T02:00:00Z" }];
+    for (const peran of ["pj", "peninjau"] as const) {
+      const html = panel(peran, dibaca);
+      expect(html).toContain("Dibaca oleh");
+      expect(html).toContain("Kepala SMPIT, Kepala Bidang");
+      expect(html).toContain("Lihat nama dan waktu");
+    }
+    expect(panel("pj")).toContain("Belum ada yang membuka kartu ini");
   });
 });

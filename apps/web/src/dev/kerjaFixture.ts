@@ -43,7 +43,7 @@ let cards: KartuRingkas[] = [
 
 function board(): Papan {
   return {
-    id: PAPAN, nama: "Papan kerja", ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj" },
+    id: PAPAN, nama: "Papan kerja", ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj", pengumumanBaru: pengumumanBaru() },
     papanRuang: [{ id: PAPAN, nama: "Papan kerja" }], label: [LABEL_AKADEMIK, LABEL_PENTING],
     anggota: [{ ...KEPALA, peran: "pj" }, { ...WAKA, peran: "anggota" }, { ...TU, peran: "anggota" }, { ...KABID, peran: "peninjau" }],
     kategoriPerluTinjau: false,
@@ -213,6 +213,18 @@ function runCetakan(item: CetakanDetail): number {
   return item.kartu.length;
 }
 
+// ── pengumuman and penanda terbaca (KERJA-IMPL-002 §19) ──────────
+const UMUM = (n: number) => `cccccccc-cccc-4ccc-8ccc-0000000000${String(n).padStart(2, "0")}`;
+let nextPengumuman = 4;
+/** `pembaca` maps a reader to the first time they opened it. */
+let pengumuman: Array<{ id: string; penulis: typeof KEPALA; isi: string; dibuatPada: string; pembaca: Record<string, string> }> = [
+  { id: UMUM(3), penulis: WAKA, isi: "<p>Rapat koordinasi ujian akhir semester <strong>Senin pukul 13.00</strong> di ruang guru. Mohon wali kelas membawa daftar nilai harian.</p>", dibuatPada: day(0, 8), pembaca: { [WAKA.id]: day(0, 8), [TU.id]: day(0, 9) } },
+  { id: UMUM(2), penulis: KEPALA, isi: "<p>Libur semester dimulai 20 Desember. Rapor dibagikan 19 Desember.</p><ul><li>Kelas 7: pukul 08.00</li><li>Kelas 8 dan 9: pukul 10.00</li></ul>", dibuatPada: day(-3, 14), pembaca: { [KEPALA.id]: day(-3, 14), [WAKA.id]: day(-3, 15), [TU.id]: day(-2, 8), [KABID.id]: day(-2, 10) } },
+  { id: UMUM(1), penulis: KEPALA, isi: "<p>Selamat datang di ruang kerja SMPIT. Semua pekerjaan unit dicatat di papan ini.</p>", dibuatPada: day(-9, 9), pembaca: { [KEPALA.id]: day(-9, 9), [WAKA.id]: day(-9, 10) } },
+];
+const pengumumanBaru = () => pengumuman.filter((item) => !item.pembaca[KEPALA.id]).length;
+const cardReaders: Record<string, Array<typeof KEPALA & { pada: string }>> = {};
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -225,7 +237,45 @@ export function installKerjaPreview(): void {
     if (path === "/launcher") return json({ applications: [{ key: "kerja-sq", name: "Kerja", canonicalUrl: "/" }, { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id" }] });
     if (path === "/tugas-saya") return json(tasks());
     if (path.startsWith("/notifikasi")) return json({ belumDibaca: notifications.filter((item) => !item.dibaca).length, items: notifications });
-    if (path === "/ruang" && method === "GET") return json(url.pathname.includes("/admin/") ? { items: [] } : { items: rooms });
+    if (path === "/ruang" && method === "GET") return json(url.pathname.includes("/admin/") ? { items: [] } : { items: rooms.map((room) => (room.id === RUANG ? { ...room, pengumumanBaru: pengumumanBaru() } : room)) });
+    if (path === `/ruang/${RUANG}/pengumuman` && method === "GET") {
+      const members = board().anggota;
+      return json({
+        peranSaya: "pj", anggota: members.length, berikutnya: null,
+        items: pengumuman.map((item) => ({ id: item.id, penulis: item.penulis, isi: item.isi, dibuatPada: item.dibuatPada, dibaca: Object.keys(item.pembaca).length, dibacaSaya: Boolean(item.pembaca[KEPALA.id]) })),
+      });
+    }
+    if (path === `/ruang/${RUANG}/pengumuman` && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { isi: string };
+      const now = new Date().toISOString();
+      const made = { id: UMUM(nextPengumuman++), penulis: KEPALA, isi: body.isi, dibuatPada: now, pembaca: { [KEPALA.id]: now } };
+      pengumuman = [made, ...pengumuman];
+      return json({ id: made.id }, 201);
+    }
+    if (path === "/pengumuman/terbaca" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { ids: string[] };
+      let ditandai = 0;
+      for (const item of pengumuman) {
+        if (body.ids.includes(item.id) && !item.pembaca[KEPALA.id]) { item.pembaca[KEPALA.id] = new Date().toISOString(); ditandai += 1; }
+      }
+      return json({ ditandai });
+    }
+    const pembaca = /^\/pengumuman\/([0-9a-f-]{36})\/terbaca$/.exec(path);
+    if (pembaca && method === "GET") {
+      const found = pengumuman.find((item) => item.id === pembaca[1]);
+      if (!found) return json({ error: "tidak_ditemukan", message: "Tidak ditemukan." }, 404);
+      const members = board().anggota;
+      return json({
+        sudah: members.filter((member) => found.pembaca[member.id]).map((member) => ({ ...member, pada: found.pembaca[member.id]! })).sort((a, b) => a.pada.localeCompare(b.pada)),
+        belum: members.filter((member) => !found.pembaca[member.id]),
+      });
+    }
+    const terbaca = /^\/kartu\/([0-9a-f-]{36})\/terbaca$/.exec(path);
+    if (terbaca && method === "POST") {
+      const list = (cardReaders[terbaca[1]!] ??= [{ ...WAKA, pada: day(-1, 11) }, { ...TU, pada: day(-1, 13) }]);
+      if (!list.some((person) => person.id === KEPALA.id)) list.push({ ...KEPALA, pada: new Date().toISOString() });
+      return json({ dibaca: list });
+    }
     if (path === `/ruang/${RUANG}/cetakan` && method === "GET") return json(cetakanList());
     if (path === `/ruang/${RUANG}/cetakan` && method === "POST") {
       const made = cetakanFromBody(CET(nextCetakan++), JSON.parse(String(init?.body ?? "{}")) as CetakanBody);
