@@ -394,7 +394,7 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 ### 19.1 Pengumuman ruang
 
 - **Siapa:** hanya penanggung jawab ruang yang menulis, dan hanya di ruang yang tidak diarsipkan; semua peran ruang membaca (§9). Bukan anggota menerima 404.
-- **Isi:** lewat komposer dan pembersih HTML yang sama dengan uraian kartu dan komentar (D-19), paling banyak 20.000 karakter. Pengumuman yang setelah dibersihkan tidak menyisakan teks ditolak (`pengumuman_kosong`).
+- **Isi:** lewat komposer dan pembersih HTML yang sama dengan uraian kartu dan komentar (D-19), paling banyak 20.000 karakter. Pengumuman yang setelah dibersihkan tidak menyisakan teks yang terlihat ditolak (`pengumuman_kosong`); karakter tak terlihat tidak dihitung sebagai teks. Pembersihan bisa memanjangkan HTML (escape, atribut tautan); bila hasilnya melebihi 20.000 karakter, pengumuman ditolak (`pengumuman_terlalu_panjang`).
 - **`@sebut`** ditampilkan untuk anggota ruang, tetapi tidak membuat pemberitahuan tersendiri: pengumuman memang untuk seluruh anggota. `DRAFT`
 - **Tidak ada sunting dan tidak ada hapus** di R2. Koreksi ditulis sebagai pengumuman baru. Pengumuman adalah siaran yang sudah dibaca orang dan, nanti, sudah terkirim ke WhatsApp; mengubahnya diam-diam membuat penanda terbaca tidak lagi berarti. `DRAFT`
 - **`kirim_wa`** disimpan selalu `false` dan API belum menerimanya. Sakelarnya muncul bersama butir Kirim SQ (§7), supaya layar tidak menjanjikan pengiriman yang belum ada.
@@ -411,7 +411,7 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 - **Semua peran dicatat dan semua peran ruang melihat daftar pembaca**, termasuk peninjau. Pengaju di R2.1 tidak menerimanya (KERJA-001 §6.10).
 - **Hanya anggota ruang saat ini yang ditampilkan dan dihitung.** Pembaca yang sudah keluar dari ruang tidak muncul; barisnya tetap ada dan muncul lagi bila ia kembali menjadi anggota. `DRAFT`
 - **Pengumuman** menampilkan "Dibaca n dari m" (m = seluruh anggota ruang saat ini, semua peran) dan daftar *Sudah membaca* (dengan waktunya) serta *Belum membaca*.
-- **Ruang terarsip beku:** penanda yang ada tetap tampil, tidak ada yang ditambahkan, dan `pengumumanBaru` bernilai nol.
+- **Ruang terarsip beku:** penanda yang ada tetap tampil, tidak ada yang ditambahkan, dan `pengumumanBaru` bernilai nol. Kartu yang diarsipkan di ruang yang masih aktif tetap dicatat pembacanya.
 
 ## Riwayat
 
@@ -423,3 +423,4 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 | 2026-12-04 | Cetakan, hasil review independen: §6.2 papan tanpa kolom terbuka menggagalkan seluruh jalan; §6.3 batas `n` per jenis jadwal, `sejak` diatur ulang saat ruang dibuka kembali, jalan yang gagal dicoba lagi tiap sepuluh menit |
 | 2026-12-04 | Cetakan (web): §8 layar Cetakan menjadi halaman ruang `/ruang/:id/cetakan` dengan pop-up per cetakan, bukan bagian Pengaturan ruang, supaya anggota bisa menjalankan paket tugas |
 | 2026-12-04 | Pengumuman dan penanda terbaca (API): §19 baru (siapa menulis, tanpa sunting/hapus `DRAFT`, `kirim_wa` ditunda ke §7, `pengumumanBaru`, penanda dicatat lewat `POST` dan beku di ruang terarsip); §4.2 dan §8 merujuk ke sana |
+| 2026-12-04 | Pengumuman, hasil review independen: §19.1 menyebut `pengumuman_terlalu_panjang` dan karakter tak terlihat; §19.2 kartu terarsip di ruang aktif tetap dicatat. Pembersih HTML membuang karakter NUL |

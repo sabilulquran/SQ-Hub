@@ -101,7 +101,7 @@ export class KerjaRooms {
       `SELECT r.id, r.jenis, r.nama, r.status, to_char(r.berakhir_pada, 'YYYY-MM-DD') AS berakhir_pada, a.peran,
               (SELECT count(*) FROM kerja_kartu k WHERE k.ruang_id = r.id AND NOT k.arsip AND k.selesai_jenis IS NULL) AS terbuka,
               (SELECT count(*) FROM kerja_kartu k WHERE k.ruang_id = r.id AND NOT k.arsip AND k.selesai_jenis IS NULL AND k.tenggat_pada < now()) AS lewat,
-              ${pengumumanBaruSql("r.id", "$1")} AS pengumuman_baru
+              CASE WHEN r.status = 'aktif' THEN ${pengumumanBaruSql("r.id", "$1")} ELSE 0 END AS pengumuman_baru
        FROM kerja_ruang r JOIN kerja_ruang_anggota a ON a.ruang_id = r.id
        WHERE a.person_id = $1
        ORDER BY r.status, r.jenis DESC, r.nama`,
@@ -118,7 +118,7 @@ export class KerjaRooms {
         peran: row.peran,
         kartuTerbuka: Number(row.terbuka),
         kartuLewatTenggat: Number(row.lewat),
-        pengumumanBaru: row.status === "aktif" ? Number(row.pengumuman_baru) : 0,
+        pengumumanBaru: Number(row.pengumuman_baru),
       })),
     };
   }

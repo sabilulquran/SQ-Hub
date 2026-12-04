@@ -27,6 +27,9 @@ export const announcementSchema = z.object({ isi: z.string().min(1).max(20000) }
 export const announcementQuerySchema = z.object({ sebelum: z.string().uuid().optional() }).strict();
 export const readSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(50) }).strict();
 
+/** Whitespace, control characters and format characters (zero-width, soft hyphen, direction marks). */
+const INVISIBLE = /[\s\p{Cc}\p{Cf}]/gu;
+
 export class KerjaAnnouncements {
   constructor(
     private readonly pool: Pool,
@@ -79,10 +82,16 @@ export class KerjaAnnouncements {
     const members = await roomMembers(this.pool, akses.ruangId);
     // §19.1: a mention is shown, but raises no notification of its own; a pengumuman is for everyone.
     const body = sanitizeHtml(input.isi, (id) => members.has(id));
-    if (body.text.trim().length === 0) invalid("Pengumuman tidak boleh kosong.", "pengumuman_kosong");
+    // Zero-width and control characters are not text: a pengumuman of only those shows nothing.
+    if (body.text.replace(INVISIBLE, "").length === 0) invalid("Pengumuman tidak boleh kosong.", "pengumuman_kosong");
+    // Cleaning escapes and adds link attributes, so the stored HTML can outgrow what was sent.
     if (body.html.length > 20000) invalid("Pengumuman terlalu panjang.", "pengumuman_terlalu_panjang");
     const id = randomUUID();
     await withTransaction(this.pool, async (client) => {
+      // The room cannot be archived, nor the writer demoted or removed, between the check and the insert.
+      await client.query("SELECT 1 FROM kerja_ruang WHERE id = $1 FOR SHARE", [ruangId]);
+      await client.query("SELECT 1 FROM kerja_ruang_anggota WHERE ruang_id = $1 AND person_id = $2 FOR SHARE", [ruangId, viewer.personId]);
+      await requireRoom(client, ruangId, viewer, "kelola");
       await client.query(
         "INSERT INTO kerja_pengumuman (id, ruang_id, penulis, isi, isi_teks) VALUES ($1, $2, $3, $4, $5)",
         [id, ruangId, viewer.actor, body.html, body.text.slice(0, 10000)],
@@ -142,12 +151,17 @@ export class KerjaAnnouncements {
    */
   async openCard(viewer: Viewer, kartuId: string) {
     const akses = await requireVia(this.pool, "kartu", kartuId, viewer, "baca");
-    if (akses.status === "aktif") {
-      await this.pool.query(
-        "INSERT INTO kerja_terbaca (jenis_objek, objek_id, person_id) VALUES ('kartu', $1, $2) ON CONFLICT DO NOTHING",
-        [kartuId, viewer.personId],
-      );
-    }
+    // One statement, so a room archived or a member removed a moment ago gets no new marker.
+    await this.pool.query(
+      `INSERT INTO kerja_terbaca (jenis_objek, objek_id, person_id)
+       SELECT 'kartu', k.id, $2
+       FROM kerja_kartu k
+       JOIN kerja_ruang r ON r.id = k.ruang_id AND r.status = 'aktif'
+       JOIN kerja_ruang_anggota a ON a.ruang_id = k.ruang_id AND a.person_id = $2
+       WHERE k.id = $1
+       ON CONFLICT DO NOTHING`,
+      [kartuId, viewer.personId],
+    );
     return { dibaca: await cardReaders(this.pool, this.directory, akses.ruangId, kartuId) };
   }
 }
@@ -166,5 +180,5 @@ async function cardReaders(db: Db, directory: KerjaDirectory, ruangId: string, k
 }
 
 function authorRef(view: Parameters<typeof personRef>[0], actor: string) {
-  return actor.startsWith("hcis:employee:") ? personRef(view, actor) : { id: actor, nama: "Sistem", aktif: true };
+  return actor.startsWith("hcis:employee:") ? personRef(view, actor) : { id: "sistem", nama: "Sistem", aktif: true };
 }

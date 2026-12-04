@@ -81,7 +81,8 @@ function dropBlocks(input: string): string {
 }
 
 export function sanitizeHtml(input: string, canMention: (personId: string) => boolean = () => false): SanitizedHtml {
-  const cleaned = dropBlocks(input.replace(COMMENTS, ""));
+  // NUL first: PostgreSQL refuses it in text, so it would turn a save into a server error.
+  const cleaned = dropBlocks(input.replaceAll("\u0000", "").replace(COMMENTS, ""));
   const out: string[] = [];
   const text: string[] = [];
   const mentions = new Set<string>();

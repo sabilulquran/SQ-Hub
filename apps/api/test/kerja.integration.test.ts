@@ -1187,6 +1187,67 @@ describe("KERJA-IMPL-002 pengumuman dan penanda terbaca (§19, §9, §10, §14)"
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}`)).body.pengumumanBaru).toBe(0);
   });
 
+  it("review: a removed member loses the pengumuman, and gets the old marker back on return", async () => {
+    const seed = await seedRooms();
+    const id = await post(KEPALA_SMP, seed.smp, "Rapat Senin");
+    expect((await call(WAKASEK, "POST", "/pengumuman/terbaca", { ids: [id] })).body).toEqual({ ditandai: 1 });
+    const first = (await call(KABID, "GET", `/pengumuman/${id}/terbaca`)).body.sudah.find((row: { id: string }) => row.id === WAKASEK).pada as string;
+    const newer = await post(KEPALA_SMP, seed.smp, "Ralat: rapat Selasa");
+
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${WAKASEK}`, { alasan: "Pindah tugas" })).status).toBe(200);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).status).toBe(404);
+    expect((await call(WAKASEK, "GET", `/pengumuman/${id}/terbaca`)).status).toBe(404);
+    expect((await call(WAKASEK, "POST", "/pengumuman/terbaca", { ids: [newer] })).body).toEqual({ ditandai: 0 });
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "x" })).status).toBe(404);
+
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/anggota`, { person_id: WAKASEK, peran: "peninjau", alasan: "Kembali" })).status).toBe(201);
+    const back = (await call(WAKASEK, "GET", `/pengumuman/${id}/terbaca`)).body;
+    expect(back.sudah.find((row: { id: string }) => row.id === WAKASEK)).toMatchObject({ peran: "peninjau", pada: first });
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}`)).body.pengumumanBaru).toBe(1);
+  });
+
+  it("review: refuses invisible, oversize and malformed input with a 4xx, never a server error", async () => {
+    const seed = await seedRooms();
+    const write = (isi: string) => call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi });
+    expect((await write("<p>\u200b\u00a0\ufeff</p>")).body.error).toBe("pengumuman_kosong");
+    expect((await write("\u0000")).body.error).toBe("pengumuman_kosong");
+    // 4,000 quotes are 24,000 characters once escaped.
+    expect((await write('"'.repeat(4000))).body.error).toBe("pengumuman_terlalu_panjang");
+    expect((await write("x".repeat(20001))).status).toBe(400);
+    expect(await count("kerja_pengumuman")).toBe(0);
+
+    // NUL is dropped, not stored and not a 503; a mention of a member is kept, of an outsider is not.
+    const kept = await write(`<p>Halo\u0000 <span data-sebut="${WAKASEK}">@Wakasek</span> dan <span data-sebut="${KEUANGAN}">@Keuangan</span></p>`);
+    expect(kept.status).toBe(201);
+    const isi = (await call(KABID, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items[0].isi as string;
+    expect(isi).toContain(`data-sebut="${WAKASEK}"`);
+    expect(isi).not.toContain(KEUANGAN);
+    expect(isi).not.toContain("\u0000");
+    expect(await count("kerja_notifikasi")).toBe(0);
+
+    expect((await call(KABID, "GET", `/pengumuman/${kept.body.id}/terbaca`)).status).toBe(200);
+    expect((await call(KABID, "POST", "/pengumuman/terbaca", { ids: ["bukan-uuid"] })).status).toBe(400);
+    expect((await call(KABID, "POST", "/pengumuman/terbaca", { ids: [kept.body.id] }, { origin: null })).status).toBe(403);
+    expect(await count("kerja_terbaca")).toBe(1);
+  });
+
+  it("review: two pengumuman of the same instant page on the id, and an archived room shows no count on its board", async () => {
+    const seed = await seedRooms();
+    const at = new Date("2026-11-05T02:00:00Z");
+    const ids = Array.from({ length: 21 }, () => randomUUID()).sort();
+    for (const id of ids) {
+      await pool.query("INSERT INTO kerja_pengumuman (id, ruang_id, penulis, isi, isi_teks, dibuat_pada) VALUES ($1, $2, $3, 'Serentak', 'Serentak', $4)", [id, seed.smp, KEPALA_SMP, at]);
+    }
+    const first = (await call(TU_SMP, "GET", `/ruang/${seed.smp}/pengumuman`)).body;
+    const second = (await call(TU_SMP, "GET", `/ruang/${seed.smp}/pengumuman?sebelum=${first.berikutnya}`)).body;
+    expect([...first.items, ...second.items].map((item: Item) => item.id)).toEqual([...ids].reverse());
+    expect(second.berikutnya).toBeNull();
+
+    expect((await call(TU_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body.ruang.pengumumanBaru).toBe(20);
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await call(TU_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body.ruang.pengumumanBaru).toBe(0);
+  });
+
   it("§14 nomor 14: opening a card records the reader once and answers with who has opened it", async () => {
     const seed = await seedRooms();
     const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Susun jadwal ujian" });
@@ -1207,10 +1268,15 @@ describe("KERJA-IMPL-002 pengumuman dan penanda terbaca (§19, §9, §10, §14)"
     expect((await call(WAKASEK, "POST", `/kartu/${randomUUID()}/terbaca`)).status).toBe(404);
     expect((await call(WAKASEK, "POST", `/kartu/${kartu}/terbaca`, undefined, { origin: null })).status).toBe(403);
 
+    // An archived card of an active room is still a card someone opened.
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${kartu}/arsip`)).status).toBe(200);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${kartu}/terbaca`)).body.dibaca).toHaveLength(3);
+    expect(await count("kerja_terbaca")).toBe(3);
+
     // Archived room: the readers are still shown, no one is added.
     expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
-    expect((await call(TU_SMP, "POST", `/kartu/${kartu}/terbaca`)).body.dibaca).toHaveLength(2);
-    expect(await count("kerja_terbaca")).toBe(2);
+    expect((await call(TU_SMP, "POST", `/kartu/${kartu}/terbaca`)).body.dibaca).toHaveLength(3);
+    expect(await count("kerja_terbaca")).toBe(3);
   });
 });
 
