@@ -526,7 +526,17 @@ Tersambung 05:47:59,332 → ditutup 06:37:58,189 = **2998,857 detik**, lagi-lagi
 
 Jadi jalurnya `CB:stream:error` dengan tag `ack`, **bukan** `CB:failure`. Artinya: **WhatsApp tidak pernah mengatakan sesinya rusak.** Baileys menamainya 500/`badSession` semata-mata karena `CODE_MAP` tidak punya entri untuk `ack`. Sesinya selalu baik — kunci yang sama tersambung kembali tiap kali, tanpa pindai QR.
 
-Biayanya: tiap penutupan memakan **31,9 detik** untuk pulih, karena lantai `AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS` (30 detik, §19.5) yang dipasang untuk melindungi sesi yang benar-benar ditolak. Pada 28,8 kejadian/hari itu **±15 menit sehari** nomor HCIS tidak tersambung. Tidak ada pesan yang hilang — pesan keluar mengantre, pesan masuk diambil saat tersambung lagi — tapi tertunda.
+Biayanya diukur dari log, bukan diperkirakan. Delapan belas penutupan `ack` antara 06:37 dan 22:11 UTC pada 3 Desember, semuanya pada `hcis-3` (`luar-2-3` tidak pernah sekali pun kena), masing-masing dipasangkan dengan `kirim_wa.connected` sesudahnya:
+
+| | detik |
+|---|---|
+| rata-rata | 33,2 |
+| terkecil | 31,9 |
+| terbesar | 37,3 |
+
+Semuanya duduk di atas lantai `AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS` (30 detik, §19.5) yang dipasang untuk melindungi sesi yang benar-benar ditolak. Pada jarak 50,5 menit itu 28,5 kejadian sehari — **15,8 menit sehari** nomor HCIS tidak tersambung. Tidak ada pesan yang hilang (pesan keluar mengantre, pesan masuk diambil saat tersambung lagi), tapi tertunda.
+
+Pembandingnya ada di log yang sama: penutupan 428 (`Connection Terminated`), yang sering terjadi pada kedua nomor dan tidak kena lantai itu, pulih dalam **±4 detik**.
 
 Aturannya sekarang dipisahkan menurut **siapa yang mengatakan 500**, bukan menurut angkanya:
 
@@ -544,4 +554,4 @@ Dua akibatnya:
 
 Kalau sebuah penutupan tebakan ternyata memang fatal, akibatnya nomor itu mencoba terus di tangga (maksimum 30 menit sekali) dan tidak pernah ditandai `requiresReset`. Itu kegagalan yang **lebih aman** daripada sebaliknya: pelajaran §19.5 adalah `requiresReset` yang salah menurunkan nomor dari udara sampai ada orang yang menolong, sedangkan mencoba terus tidak.
 
-Kode `reason` dan `code` yang dilaporkan tidak dilunakkan: log tetap menyebut `bad_session` dan 500 apa adanya, karena itu memang yang dikatakan soketnya. Yang berubah hanya lama menunggunya. Perkiraan biaya sesudahnya: ±1 menit sehari, dari ±15 menit.
+Kode `reason` dan `code` yang dilaporkan tidak dilunakkan: log tetap menyebut `bad_session` dan 500 apa adanya, karena itu memang yang dikatakan soketnya. Yang berubah hanya lama menunggunya — perkiraan biaya sesudahnya **±2 menit sehari**, dari 15,8, sepadan dengan penutupan 428 tadi.

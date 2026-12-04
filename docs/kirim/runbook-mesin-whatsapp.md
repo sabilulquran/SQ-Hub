@@ -134,7 +134,7 @@ Pada baris `disconnected`, yang menjawab "kenapa" adalah `detail`, bukan `code`:
 
 Selama `requiresReset` tetap `false` dan nomornya kembali tersambung sendiri, **tidak perlu tindakan apa pun**: §19.5 sudah menahannya. Jangan pernah `/device/reset` karena ini — itu menghapus kunci dan membuat pindai QR jadi satu-satunya jalan kembali.
 
-Berapa lama pulihnya? Bandingkan jam `disconnected` dengan `connected` sesudahnya. Untuk `Stream Errored (...)` wajarnya **2–3 detik**; kalau sampai ±32 detik, mesinnya masih versi sebelum 2026-12-04 (rilis `hub-1a00a267-20261203` atau lebih lama). Untuk `Connection Failure` 500, ±32 detik memang disengaja.
+Berapa lama pulihnya? Bandingkan jam `disconnected` dengan `connected` sesudahnya. Untuk `Stream Errored (...)` dan 428 wajarnya **±4 detik**; kalau sebuah `Stream Errored` sampai ±32 detik, mesinnya masih versi sebelum 2026-12-04 (rilis `hub-1a00a267-20261203` atau lebih lama). Untuk `Connection Failure` 500, ±32 detik memang disengaja.
 
 ---
 
