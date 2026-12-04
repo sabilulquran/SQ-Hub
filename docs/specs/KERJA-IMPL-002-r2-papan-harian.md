@@ -380,6 +380,8 @@ Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menye
 | Batas WIP per kolom | **Ditunda** | §5.2 |
 | Istilah entitas yang bisa diganti (`Yayasan`/`Perusahaan`/`Sekolah`) | **Tidak relevan** | Timwok menjual ke banyak organisasi. Kita punya satu |
 
+Tabel ini menolak **fitur**. Rupa layar diatur tersendiri di [KERJA-DESIGN-001](../design/kerja-sq-wajah-sendiri.md), yang mencatat di mana tampilan Kerja SQ masih bertemu dengan Timwok dan langkah menjauhinya.
+
 ## 18. Dampak pada dokumen lain
 
 - **KERJA-001:** revisi 7 — §6.7 (kategori kolom dan catatan "tidak ada field prioritas" tetap berlaku), §6.8 (cetakan berjadwal dan tanpa jadwal), §7.2 (tabel tahap berikutnya disesuaikan: `status_pengaju` dibatalkan, tabel R2 baru ditambahkan), §9 (tahapan R2 dipecah, R2.1 muncul), §14 (keputusan terbuka baru nomor 13–15).
