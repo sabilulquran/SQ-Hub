@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS kerja_apresiasi (
   CHECK (pemberi <> penerima)
 );
 
--- "What has this person been thanked for", newest first.
-CREATE INDEX IF NOT EXISTS kerja_apresiasi_penerima_idx ON kerja_apresiasi (penerima, pada DESC);
+-- No index by receiver yet: nothing reads "what has this person been thanked for" in R2. The
+-- screen that does adds it.
 
 REVOKE ALL ON kerja_apresiasi FROM PUBLIC;

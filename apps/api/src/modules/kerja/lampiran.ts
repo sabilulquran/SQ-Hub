@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import type { Pool, PoolClient } from "pg";
 
 import { requireCardWritable, requireRoom, requireVia, type Viewer } from "./access.js";
+import { apresiasiOf, mayGive } from "./apresiasi.js";
 import { forbidden, KerjaError, withTransaction, type Db } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import type { CopyAttachments } from "./papan.js";
@@ -200,17 +201,19 @@ export class KerjaAttachments implements CopyAttachments {
 
   /** §8 Berkas ruang: room-level files and the room's remaining quota. */
   async roomFiles(viewer: Viewer, ruangId: string) {
-    await requireRoom(this.pool, ruangId, viewer, "baca");
+    const akses = await requireRoom(this.pool, ruangId, viewer, "baca");
     const view = await this.directory.view();
     const rows = await this.pool.query<{ id: string; nama: string; mime: string; ukuran: string; diunggah_oleh: string; diunggah_pada: Date; di_arsip: boolean }>(
       `SELECT id, nama, mime, ukuran, diunggah_oleh, diunggah_pada, di_arsip FROM kerja_lampiran
        WHERE ruang_id = $1 AND pemilik_jenis = 'ruang' AND NOT dihapus ORDER BY diunggah_pada DESC`,
       [ruangId],
     );
+    // KERJA-IMPL-002 §20: a room file can be appreciated like a card's attachment.
+    const apresiasi = await apresiasiOf(this.pool, view, viewer, rows.rows.map((row) => ({ jenis: "lampiran" as const, id: row.id, pemilik: [row.diunggah_oleh] })), mayGive(akses.peran, akses.status));
     return {
       items: rows.rows.map((row) => ({
         id: row.id, nama: row.nama, mime: row.mime, ukuran: Number(row.ukuran), diunggahOleh: personRef(view, row.diunggah_oleh),
-        diunggahPada: row.diunggah_pada.toISOString(), diArsip: row.di_arsip,
+        diunggahPada: row.diunggah_pada.toISOString(), diArsip: row.di_arsip, apresiasi: apresiasi("lampiran", row.id),
       })),
       kuota: { terpakai: await usedBytes(this.pool, ruangId), batas: await this.quota(this.pool, ruangId) },
     };

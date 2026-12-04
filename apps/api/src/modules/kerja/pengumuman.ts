@@ -61,7 +61,7 @@ export class KerjaAnnouncements {
     )).rows;
     const page = rows.slice(0, PENGUMUMAN_HALAMAN);
     const members = await roomMembers(this.pool, ruangId);
-    const cheers = await apresiasiOf(this.pool, view, viewer, "pengumuman", page.map((row) => ({ id: row.id, pemilik: [row.penulis] })), mayGive(akses.peran, akses.status));
+    const apresiasi = await apresiasiOf(this.pool, view, viewer, page.map((row) => ({ jenis: "pengumuman" as const, id: row.id, pemilik: [row.penulis] })), mayGive(akses.peran, akses.status));
     return {
       peranSaya: akses.peran,
       /** Everyone a pengumuman of this room is for: every role, as of now. */
@@ -73,7 +73,7 @@ export class KerjaAnnouncements {
         dibuatPada: row.dibuat_pada.toISOString(),
         dibaca: Number(row.dibaca),
         dibacaSaya: row.dibaca_saya,
-        apresiasi: cheers.get(row.id)!,
+        apresiasi: apresiasi("pengumuman", row.id),
       })),
       berikutnya: rows.length > PENGUMUMAN_HALAMAN ? page[page.length - 1]!.id : null,
     };

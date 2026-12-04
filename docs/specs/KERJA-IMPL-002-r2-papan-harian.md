@@ -421,9 +421,9 @@ Bagian ini merinci butir 9 dari §1 (D-20, KERJA-001 §12.1). Yang bertanda `DRA
 
 - **Empat jenis objek:** kartu, komentar (termasuk balasan), lampiran, dan pengumuman.
 - **Siapa:** penanggung jawab ruang dan anggota memberi; peninjau hanya melihat (§9). Semua peran ruang melihat siapa yang memberi.
-- **Satu orang memberi satu kali per objek.** Memberi lagi tidak mengubah apa pun. Pemberi boleh menariknya kembali, supaya salah tekan bisa dibatalkan. `DRAFT`
+- **Satu orang memberi satu kali per objek.** Memberi lagi tidak mengubah apa pun. Pemberi boleh menariknya kembali, supaya salah tekan bisa dibatalkan. Menarik membutuhkan peran yang sama dengan memberi: pemberi yang kemudian menjadi peninjau atau keluar dari ruang tidak bisa menariknya. `DRAFT`
 - **Klien hanya menyebut objeknya** (`PUT` dan `DELETE /apresiasi/:jenis/:id`); penerima ditentukan server (§20.2). Jawabannya adalah keadaan apresiasi objek itu: `jumlah` pemberi, `olehSaya`, `bisaSaya`, dan daftar `pemberi`.
-- **Tampil di mana:** rincian kartu membawa `apresiasi` untuk kartu, tiap komentar, dan tiap lampiran; daftar pengumuman membawanya per pengumuman.
+- **Tampil di mana:** rincian kartu membawa `apresiasi` untuk kartu, tiap komentar dan balasan, dan tiap lampiran (kartu maupun butir ceklis); daftar pengumuman membawanya per pengumuman; daftar Berkas ruang per berkas.
 - **Tidak ada pemberitahuan** untuk penerima di R2: `kerja_notifikasi` terikat pada kartu dan belum punya jenis ini. Penerima melihatnya saat membuka objeknya. `DRAFT`
 
 ### 20.2 Penerima
@@ -444,7 +444,8 @@ Apresiasi adalah pengakuan antar orang, jadi setiap baris menyebut penerimanya.
 
 ### 20.3 Batas
 
-- **Tidak membuka objek** (§10 nomor 6): objek diselesaikan ke ruangnya lebih dulu. Bukan anggota ruang, id yang tidak ada, dan jenis yang tidak dikenal sama-sama menjawab 404. Komentar dan lampiran yang sudah dihapus juga 404.
+- **Tidak membuka objek** (§10 nomor 6): objek diselesaikan ke ruangnya lebih dulu. Bukan anggota ruang, id yang tidak ada, dan jenis yang tidak dikenal sama-sama menjawab 404. Komentar dan lampiran yang sudah dihapus juga 404; apresiasi yang sudah diberikan padanya tetap tersimpan tetapi tidak tampil lagi. `DRAFT`
+- **Tulis yang tidak mengubah apa pun tidak menjawab seolah berhasil.** Bila ruang diarsipkan, peran pemberi turun, atau objeknya dihapus tepat sebelum penulisan, jawabannya adalah galat yang sebenarnya (409, 403, atau 404).
 - **Ruang terarsip beku:** apresiasi yang ada tetap tampil, tidak ada yang ditambah atau ditarik (`ruang_diarsipkan`).
 - **Kartu yang diarsipkan** di ruang aktif tetap bisa diberi apresiasi, sama seperti penanda terbacanya.
 - **Pemberi yang sudah keluar dari ruang** tetap tampil sebagai pemberi, seperti namanya tetap tampil pada komentar yang ia tulis. `DRAFT`
@@ -462,3 +463,4 @@ Apresiasi adalah pengakuan antar orang, jadi setiap baris menyebut penerimanya.
 | 2026-12-04 | Pengumuman, hasil review independen: §19.1 menyebut `pengumuman_terlalu_panjang` dan karakter tak terlihat; §19.2 kartu terarsip di ruang aktif tetap dicatat. Pembersih HTML membuang karakter NUL |
 | 2026-12-04 | Pengumuman dan penanda terbaca (web): §8 menyebut alamat layar Pengumuman, pop-up tulis dan pembaca, tempat jumlah belum dibaca tampil, dan bentuk baris "Dibaca oleh" di kartu |
 | 2026-12-04 | Apresiasi (API): §20 baru (satu kali per pemberi dan objek, boleh ditarik `DRAFT`; penerima ditentukan server dan tidak ditulis ulang; tanpa pemberitahuan `DRAFT`; ruang terarsip beku); §4.2 merujuk ke sana |
+| 2026-12-04 | Apresiasi, hasil review independen: §20.1 menarik butuh peran yang sama dengan memberi, apresiasi juga tampil di Berkas ruang; §20.3 objek yang dihapus dan tulis yang tidak mengubah apa pun. Indeks per penerima ditunda sampai ada layar yang membacanya |

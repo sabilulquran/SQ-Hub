@@ -1394,6 +1394,69 @@ describe("KERJA-IMPL-002 apresiasi (§20, §9, §10 nomor 6, §14 nomor 15)", ()
     expect(otomatis.apresiasi.bisaSaya).toBe(false);
   });
 
+  it("review: replies, checklist and room files carry apresiasi; an archived card still takes one; a deleted file does not", async () => {
+    const { seed, kartu, komentar, lampiran } = await objects();
+    const balasan = (await call(WAKASEK, "POST", `/kartu/${kartu}/komentar`, { isi: "Terima kasih", induk_id: komentar })).body.id as string;
+    const ceklis = (await call(KEPALA_SMP, "POST", `/kartu/${kartu}/ceklis`, { nama: "Persiapan" })).body.id as string;
+    const butir = (await call(KEPALA_SMP, "POST", `/ceklis/${ceklis}/butir`, { nama: "Cetak" })).body.id as string;
+    const berkasButir = (await upload(TU_SMP, `/butir/${butir}/lampiran`, "cetak.txt", Buffer.from("cetak"))).body.id as string;
+    const berkasRuang = (await upload(TU_SMP, `/ruang/${seed.smp}/lampiran`, "sk.txt", Buffer.from("sk"))).body.id as string;
+
+    expect((await give(TU_SMP, "komentar", balasan)).body.jumlah).toBe(1);
+    expect((await give(KEPALA_SMP, "lampiran", berkasButir)).body.jumlah).toBe(1);
+    expect((await give(KEPALA_SMP, "lampiran", berkasRuang)).body.jumlah).toBe(1);
+    // An upper-case id is the same object, and the answer still counts it.
+    expect((await give(WAKASEK, "lampiran", berkasRuang.toUpperCase())).body).toMatchObject({ jumlah: 2, olehSaya: true });
+    expect((await take(WAKASEK, "lampiran", berkasRuang.toUpperCase())).body).toMatchObject({ jumlah: 1, olehSaya: false });
+    expect((await rows()).map((row) => `${row.jenis_objek}:${row.pemberi === TU_SMP ? "TU" : "Kepala"}>${row.penerima === WAKASEK ? "Wakasek" : "TU"}:${row.jenis_fitur}`).sort()).toEqual([
+      "komentar:TU>Wakasek:papan", "lampiran:Kepala>TU:berkas", "lampiran:Kepala>TU:papan",
+    ]);
+
+    const detail = (await call(WAKASEK, "GET", `/kartu/${kartu}`)).body;
+    expect(detail.komentar[0].balasan[0].apresiasi).toMatchObject({ jumlah: 1, olehSaya: false, bisaSaya: false });
+    expect(detail.ceklis[0].butir[0].lampiran[0].apresiasi).toMatchObject({ jumlah: 1, bisaSaya: true });
+    const berkas = (await call(KABID, "GET", `/ruang/${seed.smp}/berkas`)).body.items[0];
+    expect(berkas.apresiasi).toMatchObject({ jumlah: 1, olehSaya: false, bisaSaya: false });
+    expect(berkas.apresiasi.pemberi.map((orang: { id: string }) => orang.id)).toEqual([KEPALA_SMP]);
+
+    // §20.3: an archived card of an active room is still a card someone finished.
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${kartu}/arsip`)).status).toBe(200);
+    expect((await give(KEPALA_SMP, "kartu", kartu)).body).toMatchObject({ jumlah: 1, olehSaya: true });
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${kartu}/pulihkan`)).status).toBe(200);
+
+    // A deleted attachment is gone for apresiasi, with the very answer an unknown id gets.
+    expect((await give(KEPALA_SMP, "lampiran", lampiran)).status).toBe(200);
+    expect((await call(TU_SMP, "DELETE", `/lampiran/${lampiran}`)).status).toBe(200);
+    const gone = await give(WAKASEK, "lampiran", lampiran);
+    const unknown = await give(WAKASEK, "lampiran", randomUUID());
+    const foreign = await give(KEUANGAN, "kartu", kartu);
+    expect(gone.status).toBe(404);
+    expect(gone.body).toEqual(unknown.body);
+    expect(foreign.body).toEqual(unknown.body);
+    expect((await take(KEPALA_SMP, "lampiran", lampiran)).status).toBe(404);
+  });
+
+  it("review: taking back needs the role giving needs, and a write that changes nothing says why", async () => {
+    const { seed, kartu, komentar } = await objects();
+    expect((await give(TU_SMP, "kartu", kartu)).status).toBe(200);
+    // A giver who became a peninjau reads; a peninjau has nothing to take back either.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { peran: "peninjau", alasan: "Pindah tugas" })).status).toBe(200);
+    expect((await take(TU_SMP, "kartu", kartu)).status).toBe(403);
+    expect((await take(KABID, "kartu", kartu)).status).toBe(403);
+    expect(await rows()).toHaveLength(1);
+
+    // The same giver twice at once: one row per receiver, not two.
+    const both = await Promise.all([give(WAKASEK, "komentar", komentar), give(WAKASEK, "komentar", komentar)]);
+    expect(both.map((answer) => answer.status)).toEqual([200, 200]);
+    expect((await rows()).filter((row) => row.pemberi === WAKASEK)).toHaveLength(1);
+
+    // An archived room answers with its own error, for giving and for taking back.
+    const pengumuman = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Tutup buku" })).body.id as string;
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await take(WAKASEK, "komentar", komentar)).body.error).toBe("ruang_diarsipkan");
+    expect((await give(WAKASEK, "pengumuman", pengumuman)).body.error).toBe("ruang_diarsipkan");
+  });
+
   it("§20.3: an archived room is frozen, and a member who left keeps what they gave", async () => {
     const { seed, kartu, pengumuman } = await objects();
     expect((await give(TU_SMP, "kartu", kartu)).status).toBe(200);
