@@ -53,6 +53,30 @@ export interface PersonRef {
   aktif: boolean;
 }
 
+/** KERJA-IMPL-002 §19.1: one page of a room's pengumuman. */
+export const PENGUMUMAN_HALAMAN = 20;
+
+/**
+ * §19.1: how many of a room's newest pengumuman (one page, the ones the Pengumuman screen shows
+ * and marks when it opens) this person has not read. Counting only that page means opening the
+ * screen always clears the number. `ruang` and `person` are SQL expressions, never user input.
+ */
+export function pengumumanBaruSql(ruang: string, person: string): string {
+  return `(SELECT count(*) FROM (
+            SELECT p.id FROM kerja_pengumuman p WHERE p.ruang_id = ${ruang} ORDER BY p.dibuat_pada DESC, p.id DESC LIMIT ${PENGUMUMAN_HALAMAN}
+          ) baru
+          WHERE NOT EXISTS (
+            SELECT 1 FROM kerja_terbaca t WHERE t.jenis_objek = 'pengumuman' AND t.objek_id = baru.id AND t.person_id = ${person}
+          ))`;
+}
+
+/** An archived room is frozen (§19.2): nothing in it can be marked read, so nothing counts as new. */
+export async function countPengumumanBaru(db: Db, ruangId: string, personId: string, status: string): Promise<number> {
+  if (status !== "aktif") return 0;
+  const result = await db.query<{ baru: string }>(`SELECT ${pengumumanBaruSql("$1", "$2")} AS baru`, [ruangId, personId]);
+  return Number(result.rows[0]?.baru ?? 0);
+}
+
 export function personRef(view: DirectoryView | null, id: string): PersonRef {
   const person = view?.people.get(id);
   return { id, nama: person?.nama ?? "Tidak dikenal", aktif: person?.aktif ?? false };
@@ -72,11 +96,12 @@ export class KerjaRooms {
   async listMine(viewer: Viewer) {
     const today = jakartaDate(this.now());
     const result = await this.pool.query<{
-      id: string; jenis: "tetap" | "panitia"; nama: string; status: string; berakhir_pada: string | null; peran: Peran; terbuka: string; lewat: string;
+      id: string; jenis: "tetap" | "panitia"; nama: string; status: string; berakhir_pada: string | null; peran: Peran; terbuka: string; lewat: string; pengumuman_baru: string;
     }>(
       `SELECT r.id, r.jenis, r.nama, r.status, to_char(r.berakhir_pada, 'YYYY-MM-DD') AS berakhir_pada, a.peran,
               (SELECT count(*) FROM kerja_kartu k WHERE k.ruang_id = r.id AND NOT k.arsip AND k.selesai_jenis IS NULL) AS terbuka,
-              (SELECT count(*) FROM kerja_kartu k WHERE k.ruang_id = r.id AND NOT k.arsip AND k.selesai_jenis IS NULL AND k.tenggat_pada < now()) AS lewat
+              (SELECT count(*) FROM kerja_kartu k WHERE k.ruang_id = r.id AND NOT k.arsip AND k.selesai_jenis IS NULL AND k.tenggat_pada < now()) AS lewat,
+              CASE WHEN r.status = 'aktif' THEN ${pengumumanBaruSql("r.id", "$1")} ELSE 0 END AS pengumuman_baru
        FROM kerja_ruang r JOIN kerja_ruang_anggota a ON a.ruang_id = r.id
        WHERE a.person_id = $1
        ORDER BY r.status, r.jenis DESC, r.nama`,
@@ -93,6 +118,7 @@ export class KerjaRooms {
         peran: row.peran,
         kartuTerbuka: Number(row.terbuka),
         kartuLewatTenggat: Number(row.lewat),
+        pengumumanBaru: Number(row.pengumuman_baru),
       })),
     };
   }
@@ -122,6 +148,7 @@ export class KerjaRooms {
       papan: boards.rows,
       anggota: members.rows.map((member) => ({ ...personRef(view, member.person_id), peran: member.peran })),
       kuota: { terpakai: used, batas: row.kuota_bytes ? Number(row.kuota_bytes) : this.options.roomQuotaBytes },
+      pengumumanBaru: await countPengumumanBaru(this.pool, ruangId, viewer.personId, row.status),
     };
   }
 

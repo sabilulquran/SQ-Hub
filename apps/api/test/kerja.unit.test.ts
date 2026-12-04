@@ -21,6 +21,8 @@ describe("KERJA-IMPL-001 §10 nomor 2: pasted HTML is cleaned", () => {
 
   it("keeps only http(s) and mailto links", () => {
     expect(sanitizeHtml(`<a href="javascript:alert(1)">x</a>`).html).toBe("x");
+    // PostgreSQL refuses NUL in text: it is dropped before anything else, also inside a tag name.
+    expect(sanitizeHtml("<p>a\u0000b</p><scr\u0000ipt>alert(1)</script>")).toMatchObject({ html: "<p>ab</p>", text: "ab" });
     expect(sanitizeHtml(`<a href="java&#x09;script:alert(1)">x</a>`).html).toBe("x");
     expect(sanitizeHtml(`<a href=" JaVaScRiPt:alert(1)">x</a>`).html).toBe("x");
     expect(sanitizeHtml(`<a href="data:text/html,hi">x</a>`).html).toBe("x");

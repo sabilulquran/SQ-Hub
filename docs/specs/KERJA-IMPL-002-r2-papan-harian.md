@@ -91,7 +91,7 @@ wa.ts           port WhatsAppSender + adapter log/kirim
 
 ## 4. Data
 
-Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`). Daftar di bawah tetap acuan skema R2 utuh.
+Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`, `0033_kerja_pengumuman.sql`). Daftar di bawah tetap acuan skema R2 utuh.
 
 ### 4.1 Perubahan tabel yang sudah ada
 
@@ -112,8 +112,8 @@ Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` rak
 | `kerja_cetakan_ceklis` | `cetakan_kartu_id`, `urutan`, `nama`, `butir` (jsonb: daftar `{nama, offset_hari}`) |
 | `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi: tanggal periode `YYYY-MM-DD` untuk tugas berulang, `manual:<uuid>` untuk paket tugas), `kartu_dibuat` (integer) |
 | `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan` |
-| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean), `dibuat_pada` |
-| `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1 |
+| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, selalu `false` sampai §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
+| `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1. Satu baris per pembaca dan objek (kunci utama ketiganya); rincian di §19.2 |
 | `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur`, `pada` |
 | `kerja_preferensi` | `person_id`, `wa_pengingat` (boolean, default true), `wa_penugasan` (boolean, default true), `diperbarui_pada` |
 
@@ -245,7 +245,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | **Papan** | Tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan penanda kategori: titik berwarna pada setiap kolom, ditambah lencana teks hanya bila nama kolom belum menyebut kategorinya (kolom "Selesai" tidak diberi lencana "Selesai"); judul kartu yang tuntas atau batal dicoret |
 | **Kalender** | Baru. Bulan dan minggu di layar lebar, agenda per hari di ponsel; daftar samping "Belum bertanggal"; geser kartu ke tanggal lain mengubah tenggat (KERJA-001 §6.11) |
 | **Kartu** | Baris "Dibaca oleh" dan tombol apresiasi; tetap pop-up, tidak menggeser halaman di belakangnya |
-| **Pengumuman ruang** | Baru. Daftar pengumuman, komposer untuk penanggung jawab ruang, penanda terbaca |
+| **Pengumuman ruang** | Baru. Daftar pengumuman, komposer untuk penanggung jawab ruang, penanda terbaca. Aturannya di §19 |
 | **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
 | **Cetakan** (`/ruang/:id/cetakan`) | Baru. Halaman ruang, bukan bagian Pengaturan, karena anggota menjalankan paket tugas sedangkan Pengaturan hanya untuk penanggung jawab; dibuka dari kepala Papan (semua peran) dan dari Pengaturan ruang. Daftar paket tugas dan tugas berulang, tombol *Jalankan sekarang*. Satu cetakan terbuka sebagai pop-up (`?cetakan=<id>` atau `baru`): rincian, riwayat jalan, dan penyunting isi. Penyunting mengikuti UX-FLOW-001: daftar kartu baku dan formulir satu kartu tidak pernah tampil bersamaan, dan tidak ada yang tersimpan sebelum *Simpan cetakan* |
 | **Pencarian** | Pilihan lingkup: ruang ini / semua ruang saya |
@@ -387,6 +387,32 @@ Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menye
 - **KERJA-IMPL-003:** belum ditulis; berisi permintaan ke ruang lain (§6.10) dan isian khusus bertipe, wajib melewati review keamanan independen (KERJA-001 §11 nomor 4).
 - **`docs/product/struktur-sq-suite.md`:** baris Kerja SQ diperbarui saat R2 benar-benar dirilis, bukan saat spesifikasi ini diterima.
 
+## 19. Pengumuman dan penanda terbaca
+
+Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan yang diambil saat implementasi dan belum diputuskan Product Owner.
+
+### 19.1 Pengumuman ruang
+
+- **Siapa:** hanya penanggung jawab ruang yang menulis, dan hanya di ruang yang tidak diarsipkan; semua peran ruang membaca (§9). Bukan anggota menerima 404.
+- **Isi:** lewat komposer dan pembersih HTML yang sama dengan uraian kartu dan komentar (D-19), paling banyak 20.000 karakter. Pengumuman yang setelah dibersihkan tidak menyisakan teks yang terlihat ditolak (`pengumuman_kosong`); karakter tak terlihat tidak dihitung sebagai teks. Pembersihan bisa memanjangkan HTML (escape, atribut tautan); bila hasilnya melebihi 20.000 karakter, pengumuman ditolak (`pengumuman_terlalu_panjang`).
+- **`@sebut`** ditampilkan untuk anggota ruang, tetapi tidak membuat pemberitahuan tersendiri: pengumuman memang untuk seluruh anggota. `DRAFT`
+- **Tidak ada sunting dan tidak ada hapus** di R2. Koreksi ditulis sebagai pengumuman baru. Pengumuman adalah siaran yang sudah dibaca orang dan, nanti, sudah terkirim ke WhatsApp; mengubahnya diam-diam membuat penanda terbaca tidak lagi berarti. `DRAFT`
+- **`kirim_wa`** disimpan selalu `false` dan API belum menerimanya. Sakelarnya muncul bersama butir Kirim SQ (§7), supaya layar tidak menjanjikan pengiriman yang belum ada.
+- **Daftar** terbaru di atas, dua puluh per halaman, halaman berikutnya memakai id pengumuman terakhir sebagai kursor.
+- **Tahu ada yang baru:** pengumuman tidak membuat baris `kerja_notifikasi` (tabel itu terikat pada kartu). Daftar ruang, rincian ruang, dan kepala papan membawa `pengumumanBaru`: berapa dari dua puluh pengumuman terbaru ruang itu yang belum dibaca orang tersebut. Hanya halaman pertama yang dihitung, supaya membuka layar Pengumuman selalu mengosongkan angkanya.
+
+### 19.2 Penanda terbaca
+
+- **Satu baris per pembaca dan objek.** `pada` adalah saat pertama kali dibuka dan tidak pernah diperbarui.
+- **Dicatat lewat permintaan tulis yang eksplisit, bukan saat membaca.** `GET` daftar pengumuman dan `GET` rincian kartu tidak mengubah apa pun.
+  - **Kartu:** panel kartu memanggil `POST /kartu/:id/terbaca` saat dibuka. Jawabannya adalah daftar pembaca, yang ditampilkan sebagai baris "Dibaca oleh".
+  - **Pengumuman:** layar Pengumuman mengirim id pengumuman yang sedang ditampilkannya (`POST /pengumuman/terbaca`, paling banyak 50 id). Id di ruang yang bukan haknya, di ruang terarsip, atau yang tidak ada dilewati tanpa pesan (§10).
+- **Penulis pengumuman** langsung tercatat sudah membaca.
+- **Semua peran dicatat dan semua peran ruang melihat daftar pembaca**, termasuk peninjau. Pengaju di R2.1 tidak menerimanya (KERJA-001 §6.10).
+- **Hanya anggota ruang saat ini yang ditampilkan dan dihitung.** Pembaca yang sudah keluar dari ruang tidak muncul; barisnya tetap ada dan muncul lagi bila ia kembali menjadi anggota. `DRAFT`
+- **Pengumuman** menampilkan "Dibaca n dari m" (m = seluruh anggota ruang saat ini, semua peran) dan daftar *Sudah membaca* (dengan waktunya) serta *Belum membaca*.
+- **Ruang terarsip beku:** penanda yang ada tetap tampil, tidak ada yang ditambahkan, dan `pengumumanBaru` bernilai nol. Kartu yang diarsipkan di ruang yang masih aktif tetap dicatat pembacanya.
+
 ## Riwayat
 
 | Tanggal | Perubahan |
@@ -396,3 +422,5 @@ Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menye
 | 2026-12-04 | Cetakan (API): §4.2 mencatat `sejak` dan bentuk `periode`; §6.2 jam bawaan `DRAFT`, kolom tujuan pengganti, nonaktif tanpa hapus; §6.3 `sejak`, lahir saat disimpan, periode terlewat `DRAFT`; §6.4 rincian *Jadikan paket tugas* |
 | 2026-12-04 | Cetakan, hasil review independen: §6.2 papan tanpa kolom terbuka menggagalkan seluruh jalan; §6.3 batas `n` per jenis jadwal, `sejak` diatur ulang saat ruang dibuka kembali, jalan yang gagal dicoba lagi tiap sepuluh menit |
 | 2026-12-04 | Cetakan (web): §8 layar Cetakan menjadi halaman ruang `/ruang/:id/cetakan` dengan pop-up per cetakan, bukan bagian Pengaturan ruang, supaya anggota bisa menjalankan paket tugas |
+| 2026-12-04 | Pengumuman dan penanda terbaca (API): §19 baru (siapa menulis, tanpa sunting/hapus `DRAFT`, `kirim_wa` ditunda ke §7, `pengumumanBaru`, penanda dicatat lewat `POST` dan beku di ruang terarsip); §4.2 dan §8 merujuk ke sana |
+| 2026-12-04 | Pengumuman, hasil review independen: §19.1 menyebut `pengumuman_terlalu_panjang` dan karakter tak terlihat; §19.2 kartu terarsip di ruang aktif tetap dicatat. Pembersih HTML membuang karakter NUL |
