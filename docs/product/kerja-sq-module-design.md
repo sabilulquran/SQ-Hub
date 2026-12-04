@@ -887,7 +887,7 @@ Catatan per alat:
 
 Timwok 1.0.0 (`com.hafalanku.timwok`, Expo/React Native, back-end `timwok.id`) dibedah pada 2026-12-03 dari APK dan dari source map yang disajikan terbuka oleh situsnya. Ia dipilih sebagai pembanding kedua setelah Cicle karena sasarannya sama persis — "manajemen tim untuk yayasan pendidikan" — dan karena ia sudah menjalani apa yang baru akan kita jalani: dijual Rp50–90 ribu per orang per bulan, dengan papan, chat, AI, dan pencatatan pelanggaran dalam satu aplikasi.
 
-Bahan bedahnya ada di luar repository ini (`lain/timwok-artefak/`) dan bukan sumber kebenaran. Tidak ada kode yang dipakai ulang.
+Bahan bedahnya ada di luar repository ini (`non-sq/timwok-artefak/`) dan bukan sumber kebenaran. Tidak ada kode yang dipakai ulang.
 
 **Yang diambil** — tiga, semuanya murah dan menopang butir R2 yang sudah ada:
 
@@ -914,7 +914,7 @@ Bahan bedahnya ada di luar repository ini (`lain/timwok-artefak/`) dan bukan sum
 ## Lampiran D — Sumber
 
 - Bedah artefak dan rancangan fitur Cicle: `Projects/cicle-re/` (BEDAH-CICLE-APK.md, RANCANGAN-FITUR-CICLE.md)
-- Bedah artefak Timwok 1.0.0: `lain/timwok-artefak/` (di luar repository)
+- Bedah artefak Timwok 1.0.0: `non-sq/timwok-artefak/` (di luar repository)
 - Dokumentasi API Cicle: `api-docs.cicle.app`
 - Planka lisensi dan matriks fitur Community/Pro: `github.com/plankanban/planka`, `planka.app/pricing`
 - Focalboard status pemeliharaan: `hub.docker.com/r/mattermost/focalboard`, `focalboard.com/docs/personal-edition`

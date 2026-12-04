@@ -42,7 +42,7 @@ Daftar di atas bukan hasil menebak apa yang kurang. Delapan butirnya sudah tertu
 
 Timwok relevan karena sasarannya sama persis: "manajemen tim untuk yayasan pendidikan", dibangun oleh pengembang aplikasi Hafalanku, dijual Rp50–90 ribu per orang per bulan. Ia sudah menjalani apa yang baru akan kita jalani. Yang diambil hanya tiga hal yang **murah dan menopang butir R2 lain**; yang ditolak dan alasannya ada di §17.
 
-Bahan bedahnya disimpan di luar repository ini (`lain/timwok-artefak/`) dan **tidak** menjadi sumber kebenaran. Yang mengikat tetap KERJA-001.
+Bahan bedahnya disimpan di luar repository ini (`non-sq/timwok-artefak/`) dan **tidak** menjadi sumber kebenaran. Yang mengikat tetap KERJA-001.
 
 ## 2. Keputusan
 
