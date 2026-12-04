@@ -11,6 +11,7 @@ import { HubAuthService, type HubAuthRuntime } from "../hub-auth/service.js";
 import { HubTokenVault } from "../hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import { KerjaSearch } from "./cari.js";
+import { KerjaTemplates } from "./cetakan.js";
 import type { KerjaConfig } from "./config.js";
 import { KerjaDirectory, type KerjaDirectorySource } from "./directory.js";
 import { KerjaCards } from "./kartu.js";
@@ -33,12 +34,13 @@ export interface KerjaModule {
   boards: KerjaBoards;
   cards: KerjaCards;
   bulk: KerjaBulk;
+  templates: KerjaTemplates;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
   directory: KerjaDirectory;
   register(app: FastifyInstance): void;
-  runDaily(now?: Date): Promise<{ usulan: number | null; ruangBerakhir: number; berkasDibuang: number }>;
+  runDaily(now?: Date): Promise<{ usulan: number | null; ruangBerakhir: number; berkasDibuang: number; kartuCetakan: number }>;
   start(log: KerjaLog): Promise<() => Promise<void>>;
 }
 
@@ -71,6 +73,7 @@ export function createKerjaModule(input: {
   const boards = new KerjaBoards(pool, directory, attachments);
   const cards = new KerjaCards(pool, directory);
   const bulk = new KerjaBulk(pool, config.massalMaxKartu);
+  const templates = new KerjaTemplates(pool, directory, { maxKartu: config.cetakanMaxKartu, ...(input.now ? { now: input.now } : {}) });
   let searchConfig: string | null = null;
   const search = new KerjaSearch(pool, directory, async () => {
     if (!searchConfig) {
@@ -107,13 +110,16 @@ export function createKerjaModule(input: {
     const comparison = await rooms.compareWithDirectory();
     if (comparison.skipped) log({ event: "kerja.directory_compare.skipped", reason: comparison.skipped }, "kerja directory comparison skipped");
     const ruangBerakhir = await rooms.expireCommittees();
+    // KERJA-IMPL-002 §6.3: after the committees expire, so a room that ended yesterday bears nothing today.
+    const cetakan = await templates.runScheduled(now);
+    if (cetakan.gagal > 0) log({ event: "kerja.cetakan.failed", gagal: cetakan.gagal }, "kerja scheduled cetakan failed");
     const berkasDibuang = await attachments.purgeDeleted();
     await removeStaleTemporaryFiles(config.mediaRoot, now);
     await pool.query(
       `INSERT INTO kerja_status (kunci, nilai) VALUES ('harian', $1) ON CONFLICT (kunci) DO UPDATE SET nilai = EXCLUDED.nilai, diperbarui_pada = now()`,
       [JSON.stringify({ tanggal: jakartaDate(now) })],
     );
-    return { usulan: comparison.skipped ? null : comparison.created, ruangBerakhir, berkasDibuang };
+    return { usulan: comparison.skipped ? null : comparison.created, ruangBerakhir, berkasDibuang, kartuCetakan: cetakan.kartu };
   }
 
   return {
@@ -121,6 +127,7 @@ export function createKerjaModule(input: {
     boards,
     cards,
     bulk,
+    templates,
     attachments,
     search,
     reminders,
@@ -137,6 +144,7 @@ export function createKerjaModule(input: {
         boards,
         cards,
         bulk,
+        templates,
         attachments,
         search,
         publicOrigin: config.publicOrigin,

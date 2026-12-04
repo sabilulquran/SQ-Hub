@@ -91,7 +91,7 @@ wa.ts           port WhatsAppSender + adapter log/kirim
 
 ## 4. Data
 
-Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya. Daftar di bawah tetap acuan skema R2 utuh.
+Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` raksasa: runner (`migrate.ts`) mengunci berkas yang sudah jalan lewat checksum, jadi satu berkas per fitur mencegah tabrakan antar pekerjaan R2 yang berjalan paralel. Butir "kategori kolom" memakai **`0030_kerja_kolom_kategori.sql`** (nomor berikutnya setelah `0029_oidc_transaction_step_up.sql`); tabel baru §4.2 dan `kerja_kartu.diperbarui_oleh` menyusul di migration masing-masing bersama kodenya (`0031_kerja_kartu_diperbarui_oleh.sql`, `0032_kerja_cetakan.sql`). Daftar di bawah tetap acuan skema R2 utuh.
 
 ### 4.1 Perubahan tabel yang sudah ada
 
@@ -105,12 +105,12 @@ Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` rak
 
 | Tabel | Isi |
 | --- | --- |
-| `kerja_cetakan` | `ruang_id`, `nama`, `jadwal` (jsonb, nullable — `{jenis: harian/mingguan/bulanan/tahunan, …}`), `lahir_h_minus` (integer, default 0), `aktif`, `terakhir_jalan_pada`, `dibuat_oleh`, `dibuat_pada` |
+| `kerja_cetakan` | `ruang_id`, `nama`, `jadwal` (jsonb, nullable — `{jenis: harian/mingguan/bulanan/tahunan, hari?, tanggal?, bulan?, sejak}`; `sejak` diisi server, lihat §6.3), `lahir_h_minus` (integer, default 0), `aktif`, `terakhir_jalan_pada`, `dibuat_oleh`, `dibuat_pada`, `diperbarui_pada` |
 | `kerja_cetakan_kartu` | `cetakan_id`, `urutan`, `papan_id`, `kolom_id`, `judul`, `uraian`, `uraian_teks`, `tenggat_offset_hari` (nullable), `mulai_offset_hari` (nullable) |
 | `kerja_cetakan_kartu_orang` | `cetakan_kartu_id`, `person_id` |
 | `kerja_cetakan_kartu_label` | `cetakan_kartu_id`, `label_id` |
 | `kerja_cetakan_ceklis` | `cetakan_kartu_id`, `urutan`, `nama`, `butir` (jsonb: daftar `{nama, offset_hari}`) |
-| `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi), `kartu_dibuat` (integer) |
+| `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi: tanggal periode `YYYY-MM-DD` untuk tugas berulang, `manual:<uuid>` untuk paket tugas), `kartu_dibuat` (integer) |
 | `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan` |
 | `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean), `dibuat_pada` |
 | `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1 |
@@ -177,6 +177,12 @@ Offset dihitung dari **tanggal jalan**, bukan dari tanggal cetakan dibuat. Untuk
 
 Penanggung jawab baku yang sudah tidak menjadi anggota ruang pada saat cetakan berjalan **dilewati, bukan menggagalkan pembuatan kartu**, dan kartunya lahir tanpa penanggung jawab sehingga muncul di layar "yatim" penanggung jawab ruang — jalur yang sudah ada sejak R1.
 
+Tiga catatan implementasi:
+
+- **Jam bawaan** `DRAFT`: offset hanya menyimpan hari, jadi tenggat kartu dan butir ceklis yang lahir jatuh pada **16.00 WIB** dan mulai pada **08.00 WIB** hari itu. Jamnya bisa diubah di kartu setelah lahir.
+- **Kolom tujuan yang sudah dihapus atau kini berkategori `selesai`/`batal`** diganti kolom terbuka pertama papan itu, supaya kartu tetap lahir. Penyunting cetakan menandai kartu yang kolomnya berubah.
+- **Tidak ada hapus cetakan.** Cetakan yang tidak dipakai lagi dinonaktifkan (`aktif = false`): tugas berulang berhenti lahir, paket tugas tidak bisa dijalankan, dan riwayat jalannya tetap ada.
+
 ### 6.3 Penjadwalan
 
 - Jadwal: harian, mingguan (pilih hari), bulanan (pilih tanggal), atau tahunan (pilih tanggal dan bulan).
@@ -185,10 +191,21 @@ Penanggung jawab baku yang sudah tidak menjadi anggota ruang pada saat cetakan b
 - **Idempotensi:** `kerja_cetakan_jalan.periode` unik per cetakan. Pekerjaan harian yang berjalan dua kali pada tanggal yang sama tidak melahirkan kartu dua kali — pola yang sama dengan penanda pengingat di R1.
 - Tanggal 29–31 pada bulan yang lebih pendek jatuh pada **hari terakhir bulan itu**, tidak melompat ke bulan berikutnya.
 - Cetakan di ruang yang diarsipkan atau ruang panitia yang sudah berakhir **tidak** berjalan.
+- **Tugas berulang tidak dijalankan dengan tombol.** Tombol *Jalankan sekarang* hanya untuk paket tugas (§6.1).
+- **`sejak`**: server mencatat tanggal jadwal mulai berlaku — saat cetakan dibuat, saat jadwalnya diubah, dan saat diaktifkan kembali. Periode yang bertanggal sebelum `sejak` tidak pernah lahir, supaya cetakan baru tidak langsung melahirkan kartu yang sudah terlambat.
+- **Jatuh tempo saat disimpan**: tugas berulang yang periodenya sudah masuk H−n pada saat disimpan atau diaktifkan langsung melahirkan kartunya, tidak menunggu pekerjaan harian besok.
+- **Periode terlewat** `DRAFT`: tiap jalan hanya melahirkan **periode terbaru** yang sudah jatuh tempo. Bila server mati lebih lama dari satu periode (misalnya tugas harian saat server mati tiga hari), periode di antaranya tidak dilahirkan belakangan; yang lahir hanya periode terakhir.
 
 ### 6.4 Membuat cetakan dari kartu yang sudah ada
 
 Dari aksi massal: pilih beberapa kartu, lalu *Jadikan paket tugas*. Judul, uraian, label, penanggung jawab, dan ceklis ikut; tenggat diubah menjadi offset relatif terhadap kartu yang tenggatnya paling awal. Lampiran **tidak** ikut.
+
+Rinciannya:
+
+- Karena ini membuat cetakan, tombolnya hanya untuk **penanggung jawab ruang** (§9), dan paketnya milik ruang kartu-kartu itu. Kartu terpilih dari ruang lain dilewati dan dilaporkan jumlahnya (§10 nomor 2).
+- Tanggal mulai kartu dan tenggat butir ceklis ikut menjadi offset terhadap tanggal dasar yang sama. Kartu tanpa tenggat lahir tanpa tenggat dan tanpa tanggal mulai.
+- Kartu yang sudah selesai berada di kolom berkategori `selesai`/`batal`; salinannya di paket ditujukan ke kolom terbuka pertama papan itu.
+- Komentar, riwayat, status selesai kartu, dan centang butir ceklis tidak ikut. Penanggung jawab yang sudah bukan anggota ruang tidak ikut.
 
 Ini jalan masuk termurah ke fitur cetakan: orang tidak perlu menyusun paket dari nol, cukup menandai pekerjaan yang baru saja selesai.
 
@@ -375,3 +392,4 @@ Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menye
 | --- | --- |
 | 2026-12-03 | DRAFT pertama. Delapan butir R2 dari KERJA-001 §9 ditambah tiga butir dari bedah Timwok 1.0.0; permintaan ke ruang lain dan isian khusus dipindah ke KERJA-IMPL-003 |
 | 2026-12-03 | ACCEPTED. Kelima pertanyaan §16 dijawab Product Owner, seluruh saran diterima; D-14 dan D-22 dikunci, §5.2 dikunci. Implementasi R2 di repository diizinkan |
+| 2026-12-04 | Cetakan (API): §4.2 mencatat `sejak` dan bentuk `periode`; §6.2 jam bawaan `DRAFT`, kolom tujuan pengganti, nonaktif tanpa hapus; §6.3 `sejak`, lahir saat disimpan, periode terlewat `DRAFT`; §6.4 rincian *Jadikan paket tugas* |

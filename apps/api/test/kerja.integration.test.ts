@@ -80,7 +80,7 @@ function config(): KerjaConfig {
   return {
     oidc: { clientId: "kerja-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN, mediaRoot,
     maxUploadBytes: 64 * 1024, roomQuotaBytes: 100 * 1024, reminderIntervalMs: 60_000, directorySyncHour: 5, minFreeDiskBytes: 10 * 1024 * 1024 * 1024,
-    massalMaxKartu: 100,
+    massalMaxKartu: 100, cetakanMaxKartu: 20,
   };
 }
 
@@ -148,7 +148,8 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(`TRUNCATE kerja_ruang, kerja_ruang_anggota, kerja_ruang_usulan, kerja_papan, kerja_kolom, kerja_kartu, kerja_kartu_orang,
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
-    kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit CASCADE`);
+    kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
+    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -727,6 +728,276 @@ describe("KERJA-IMPL-002 aksi massal (§8, §9, §10, §14)", () => {
     const real = await card(KEPALA_SMP, todo, { judul: "Tetap di tempat" });
     expect((await call(KEPALA_SMP, "POST", "/massal", { tindakan: "pindahkan", kartu: [real], kolom_id: randomUUID() })).status).toBe(404);
     expect((await call(KEPALA_SMP, "GET", `/kartu/${real}`)).body.kolom.id).toBe(todo);
+  });
+});
+
+describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
+  type Named = { id: string; judul: string };
+  const paket = (kolom: string) => ({ nama: "Persiapan gelombang SPMB", jadwal: null, kartu: [{ kolom_id: kolom, judul: "Susun panitia" }] });
+  const count = async (table: string) => Number((await pool.query<{ c: string }>(`SELECT count(*) AS c FROM ${table}`)).rows[0]!.c);
+
+  it("§14 nomor 6: a paket tugas run by hand bears every card with its relative dates, people, labels and checklist", async () => {
+    const seed = await seedRooms();
+    const [todo, doing] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    const withLabel = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/label`, { nama: "SPMB", warna: "biru" })).body;
+    const labelId = withLabel.label[0].id as string;
+    const created = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Persiapan gelombang SPMB", jadwal: null,
+      kartu: [
+        {
+          kolom_id: todo, judul: "Susun panitia", uraian: "<p>Per jenjang<script>alert(1)</script></p>", tenggat_offset_hari: 0, orang: [WAKASEK], label: [labelId],
+          ceklis: [{ nama: "Berkas", butir: [{ nama: "SK panitia", offset_hari: -1 }, { nama: "Jadwal" }] }],
+        },
+        { kolom_id: doing, judul: "Cetak brosur", mulai_offset_hari: 2, tenggat_offset_hari: 7, orang: [TU_SMP] },
+      ],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+
+    // Every role of the room reads the list; a paket tugas has no "berikutnya".
+    const list = (await call(KABID, "GET", `/ruang/${seed.smp}/cetakan`)).body;
+    expect(list.items).toEqual([expect.objectContaining({ id, nama: "Persiapan gelombang SPMB", jadwal: null, jumlahKartu: 2, aktif: true, berikutnya: null })]);
+    expect(list.batas).toEqual({ kartu: 20, butir: 20 });
+    expect(await count("kerja_kartu")).toBe(0);
+
+    // §9: an anggota runs it. `now` is 10 Nov 10.00 WIB, so that is the tanggal jalan.
+    const run = await call(WAKASEK, "POST", `/cetakan/${id}/jalankan`);
+    expect(run.status).toBe(200);
+    expect(run.body).toEqual({ kartuDibuat: 2 });
+    const board = (await call(KEPALA_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body;
+    const first = board.kolom[0].kartu.find((k: Named) => k.judul === "Susun panitia");
+    const second = board.kolom[1].kartu.find((k: Named) => k.judul === "Cetak brosur");
+    // Due at 16.00 WIB of the offset day, starting at 08.00 WIB.
+    expect(first.tenggatPada).toBe("2026-11-10T09:00:00.000Z");
+    expect(first.label.map((l: { id: string }) => l.id)).toEqual([labelId]);
+    expect(first.orang.map((o: { id: string }) => o.id)).toEqual([WAKASEK]);
+    expect(first.ceklis).toEqual({ selesai: 0, total: 2 });
+    expect(second.mulaiPada).toBe("2026-11-12T01:00:00.000Z");
+    expect(second.tenggatPada).toBe("2026-11-17T09:00:00.000Z");
+
+    const detail = (await call(KEPALA_SMP, "GET", `/kartu/${first.id}`)).body;
+    expect(detail.uraian).toBe("<p>Per jenjang</p>");
+    expect(detail.ceklis[0].butir.map((b: { nama: string; tenggatPada: string | null }) => [b.nama, b.tenggatPada]))
+      .toEqual([["SK panitia", "2026-11-09T09:00:00.000Z"], ["Jadwal", null]]);
+    expect(detail.riwayat.map((r: { aksi: string }) => r.aksi).reverse()).toEqual(["dibuat", "tambah_orang"]);
+    expect(detail.dibuatOleh.id).toBe(WAKASEK);
+
+    // The assignee is told; the person who pressed the button is not told about their own card.
+    expect((await call(TU_SMP, "GET", "/notifikasi")).body.items).toEqual([expect.objectContaining({ jenis: "penugasan", kartuId: second.id })]);
+    expect((await call(WAKASEK, "GET", "/notifikasi")).body.items).toEqual([]);
+
+    const got = (await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body;
+    expect(got.kartu.map((k: Named) => k.judul)).toEqual(["Susun panitia", "Cetak brosur"]);
+    expect(got.jalan).toEqual([expect.objectContaining({ periode: null, kartuDibuat: 2, oleh: expect.objectContaining({ id: WAKASEK }) })]);
+    expect(got.terakhirJalanPada).not.toBeNull();
+
+    // A paket can be run again for the next wave.
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`)).body).toEqual({ kartuDibuat: 2 });
+    expect(await count("kerja_kartu")).toBe(4);
+  });
+
+  it("§9: only the pj authors a cetakan, a reviewer reads but cannot run, a non-member gets 404, and a switched-off paket does not run", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/cetakan`, paket(todo))).status).toBe(403);
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, paket(todo))).body.id as string;
+    expect((await call(WAKASEK, "PUT", `/cetakan/${id}`, paket(todo))).status).toBe(403);
+    expect((await call(WAKASEK, "POST", `/cetakan/${id}/aktif`, { aktif: false })).status).toBe(403);
+    expect((await call(KABID, "GET", `/cetakan/${id}`)).status).toBe(200);
+    expect((await call(KABID, "POST", `/cetakan/${id}/jalankan`)).status).toBe(403);
+
+    const outsider: Array<["GET" | "POST" | "PUT", string, unknown?]> = [
+      ["GET", `/ruang/${seed.smp}/cetakan`], ["GET", `/cetakan/${id}`], ["POST", `/cetakan/${id}/jalankan`], ["PUT", `/cetakan/${id}`, paket(todo)],
+      ["POST", `/cetakan/${id}/aktif`, { aktif: false }], ["POST", `/ruang/${seed.smp}/cetakan`, paket(todo)],
+      ["POST", `/ruang/${seed.smp}/cetakan/dari-kartu`, { nama: "x", kartu: [randomUUID()] }],
+    ];
+    for (const [method, url, payload] of outsider) expect((await call(KEUANGAN, method, url, payload)).status, `${method} ${url}`).toBe(404);
+    expect((await call(KEPALA_SMP, "GET", `/cetakan/${randomUUID()}`)).status).toBe(404);
+    expect((await call(KEPALA_SMP, "GET", "/cetakan/bukan-uuid")).status).toBe(404);
+
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/aktif`, { aktif: false })).status).toBe(200);
+    expect((await call(WAKASEK, "POST", `/cetakan/${id}/jalankan`)).body.error).toBe("cetakan_nonaktif");
+    expect(await count("kerja_kartu")).toBe(0);
+    expect(await count("kerja_cetakan_jalan")).toBe(0);
+  });
+
+  it("§6.2: checks the target column, labels, people and limits against the room", async () => {
+    const seed = await seedRooms();
+    const [todo, , done] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    const pkbmLabel = (await call(KEPALA_PKBM, "POST", `/papan/${seed.pkbmBoard.id}/label`, { nama: "PKBM", warna: "hijau" })).body.label[0].id as string;
+    const bad = async (kartu: unknown[]) => (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, { nama: "x", jadwal: null, kartu })).body.error;
+    expect(await bad([{ kolom_id: seed.pkbmBoard.kolom[0].id, judul: "x" }])).toBe("kolom_tidak_sah");
+    expect(await bad([{ kolom_id: done, judul: "x" }])).toBe("kolom_selesai");
+    expect(await bad([{ kolom_id: todo, judul: "x", orang: [KABID] }])).toBe("orang_bukan_anggota");
+    expect(await bad([{ kolom_id: todo, judul: "x", label: [pkbmLabel] }])).toBe("label_tidak_sah");
+    expect(await bad([{ kolom_id: todo, judul: "x", mulai_offset_hari: 3, tenggat_offset_hari: 1 }])).toBe("tanggal_tidak_sah");
+    expect(await bad(Array.from({ length: 21 }, (_, i) => ({ kolom_id: todo, judul: `Kartu ${i}` })))).toBe("terlalu_banyak");
+    const butir = (n: number) => Array.from({ length: n }, (_, i) => ({ nama: `Butir ${i}` }));
+    expect(await bad([{ kolom_id: todo, judul: "x", ceklis: [{ nama: "A", butir: butir(11) }, { nama: "B", butir: butir(10) }] }])).toBe("butir_terlalu_banyak");
+    expect(await bad([])).toBe("tidak_sah");
+    expect(await count("kerja_cetakan")).toBe(0);
+    // Exactly at the limits is accepted.
+    const full = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Penuh", jadwal: null, kartu: Array.from({ length: 20 }, (_, i) => ({ kolom_id: todo, judul: `Kartu ${i}`, ceklis: i === 0 ? [{ nama: "A", butir: butir(20) }] : [] })),
+    });
+    expect(full.status).toBe(201);
+  });
+
+  it("§14 nomor 5: a monthly tugas berulang is born H−n, exactly once per period, on the last day of a short month", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    // 10 Nov WIB. Tanggal 31, born five days ahead: October's period is dated before `sejak`, so saving bears nothing.
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Laporan bulanan", jadwal: { jenis: "bulanan", tanggal: 31 }, lahir_h_minus: 5,
+      kartu: [{ kolom_id: todo, judul: "Laporan bulanan unit", tenggat_offset_hari: 0, orang: [TU_SMP] }],
+    })).body.id as string;
+    const cards = async () => (await pool.query<{ id: string; tenggat_pada: Date; dibuat_oleh: string }>("SELECT id, tenggat_pada, dibuat_oleh FROM kerja_kartu ORDER BY tenggat_pada")).rows;
+    expect(await cards()).toEqual([]);
+    expect((await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body.berikutnya).toEqual({ periode: "2026-11-30", lahirPada: "2026-11-25" });
+
+    // 24 Nov WIB: one day too early.
+    expect(await kerja.templates.runScheduled(new Date("2026-11-24T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    // 25 Nov WIB is H−5 of 30 Nov (the 31st falls on the 30th). The daily job bears it.
+    expect(await kerja.runDaily(new Date("2026-11-24T23:00:00Z"))).toMatchObject({ kartuCetakan: 1 });
+    // The daily job again on the same date, and the days after, bear nothing more.
+    expect(await kerja.runDaily(new Date("2026-11-24T23:30:00Z"))).toMatchObject({ kartuCetakan: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-27T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    let rows = await cards();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.tenggat_pada.toISOString()).toBe("2026-11-30T09:00:00.000Z");
+    expect(rows[0]!.dibuat_oleh).toBe("system:cetakan");
+    const born = (await call(KEPALA_SMP, "GET", `/kartu/${rows[0]!.id}`)).body;
+    expect(born.dibuatOleh.nama).toBe("Sistem");
+    expect(born.orang.map((o: { id: string }) => o.id)).toEqual([TU_SMP]);
+    expect((await call(TU_SMP, "GET", "/notifikasi")).body.items).toHaveLength(1);
+
+    // December: November's card is still open, and the new period is born anyway (§6.3).
+    expect(await kerja.templates.runScheduled(new Date("2026-12-26T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    // February 2027: the 31st falls on the 28th, not in March.
+    expect(await kerja.templates.runScheduled(new Date("2027-02-23T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    rows = await cards();
+    expect(rows.map((row) => row.tenggat_pada.toISOString().slice(0, 10))).toEqual(["2026-11-30", "2026-12-31", "2027-02-28"]);
+
+    const got = (await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body;
+    expect(got.jalan.map((j: { periode: string }) => j.periode)).toEqual(["2027-02-28", "2026-12-31", "2026-11-30"]);
+    expect(got.jalan[0]).toMatchObject({ kartuDibuat: 1, oleh: { nama: "Sistem" } });
+    // A tugas berulang is never run with the button.
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`)).body.error).toBe("cetakan_berjadwal");
+  });
+
+  it("§6.3: skips an assignee who left without failing, restarts when switched back on, and never runs in an archived or ended room", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const harian = { nama: "Cek kebersihan", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: todo, judul: "Cek kebersihan kelas", tenggat_offset_hari: 0, orang: [TU_SMP] }] };
+    // A daily cetakan saved today is due today: born at once, not at tomorrow's round.
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, harian)).body.id as string;
+    const dates = async () => (await pool.query<{ d: string }>(
+      "SELECT to_char(tenggat_pada AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS d FROM kerja_kartu WHERE ruang_id = $1 ORDER BY tenggat_pada", [seed.smp],
+    )).rows.map((row) => row.d);
+    expect(await dates()).toEqual(["2026-11-10"]);
+    // Saving it again does not bear the same period twice.
+    expect((await call(KEPALA_SMP, "PUT", `/cetakan/${id}`, { ...harian, nama: "Cek kebersihan harian" })).status).toBe(200);
+    expect(await dates()).toEqual(["2026-11-10"]);
+
+    // The default assignee leaves the room: the next card is born without them, not refused (§6.2).
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { alasan: "Pindah" })).status).toBe(200);
+    expect(await kerja.templates.runScheduled(new Date("2026-11-11T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    const orphan = await pool.query(
+      "SELECT 1 FROM kerja_kartu_orang o JOIN kerja_kartu k ON k.id = o.kartu_id WHERE k.tenggat_pada = '2026-11-11T09:00:00Z'",
+    );
+    expect(orphan.rowCount).toBe(0);
+    expect((await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body.kartu[0].orang).toEqual([expect.objectContaining({ id: TU_SMP, anggota: false })]);
+
+    // Switched off: nothing on the 12th. Switched on again on the 14th: the 14th is born, the 12th and 13th are not.
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/aktif`, { aktif: false })).status).toBe(200);
+    expect(await kerja.templates.runScheduled(new Date("2026-11-12T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    now = new Date("2026-11-14T03:00:00Z");
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/aktif`, { aktif: true })).status).toBe(200);
+    expect(await dates()).toEqual(["2026-11-10", "2026-11-11", "2026-11-14"]);
+
+    // A committee room that ends on the 15th bears on the 14th and 15th, and nothing after its end date.
+    const panitia = await kerja.rooms.adminCreate("operator:test", { jenis: "panitia", nama: "Akreditasi", berakhir_pada: "2026-11-15", pj: KEPALA_SMP, alasan: "x" });
+    const panitiaBoard = (await call(KEPALA_SMP, "GET", `/papan/${(await call(KEPALA_SMP, "GET", `/ruang/${panitia.id}`)).body.papan[0].id}`)).body;
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${panitia.id}/cetakan`, {
+      nama: "Rekap harian", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: panitiaBoard.kolom[0].id, judul: "Rekap berkas" }],
+    })).status).toBe(201);
+    const inPanitia = async () => Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_kartu WHERE ruang_id = $1", [panitia.id])).rows[0]!.c);
+    expect(await inPanitia()).toBe(1);
+    expect(await kerja.templates.runScheduled(new Date("2026-11-15T03:00:00Z"))).toEqual({ kartu: 2, gagal: 0 });
+    expect(await kerja.templates.runScheduled(new Date("2026-11-16T03:00:00Z"))).toEqual({ kartu: 1, gagal: 0 });
+    expect(await inPanitia()).toBe(2);
+
+    // An archived room bears nothing at all.
+    await pool.query("UPDATE kerja_ruang SET status = 'arsip' WHERE id = $1", [seed.smp]);
+    expect(await kerja.templates.runScheduled(new Date("2026-11-17T03:00:00Z"))).toEqual({ kartu: 0, gagal: 0 });
+    expect((await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body.berikutnya).toBeNull();
+  });
+
+  it("§14 nomor 7: makes a paket tugas from chosen cards, with offsets from the earliest deadline", async () => {
+    const seed = await seedRooms();
+    const [todo, , done] = seed.smpBoard.kolom.map((k: { id: string }) => k.id);
+    const labelId = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/label`, { nama: "Ujian", warna: "merah" })).body.label[0].id as string;
+    const a = await card(KEPALA_SMP, todo, { judul: "Rapat panitia", tenggat_pada: "2026-11-20T09:00:00+07:00", orang: [WAKASEK, TU_SMP] });
+    // 23.30 WIB still belongs to the 23rd.
+    const b = await card(KEPALA_SMP, todo, { judul: "Sebar undangan", mulai_pada: "2026-11-21T08:00:00+07:00", tenggat_pada: "2026-11-23T23:30:00+07:00" });
+    const c = await card(KEPALA_SMP, todo, { judul: "Dokumentasi", mulai_pada: "2026-11-19T08:00:00+07:00" });
+    const other = await card(KEPALA_PKBM, seed.pkbmBoard.kolom[0].id, { judul: "Milik PKBM", tenggat_pada: "2026-11-01T09:00:00+07:00" });
+    expect((await call(KEPALA_SMP, "PUT", `/kartu/${a}/label`, { label: [labelId] })).status).toBe(200);
+    const list = (await call(KEPALA_SMP, "POST", `/kartu/${a}/ceklis`, { nama: "Berkas" })).body.id as string;
+    expect((await call(KEPALA_SMP, "POST", `/ceklis/${list}/butir`, { nama: "Undangan", tenggat_pada: "2026-11-19T10:00:00+07:00" })).status).toBe(201);
+    expect((await call(KEPALA_SMP, "POST", `/ceklis/${list}/butir`, { nama: "Notulen" })).status).toBe(201);
+    // The work is done and one assignee has left: the usual moment to turn it into a paket.
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${a}/pindah`, { kolom_id: done, indeks: 0 })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { alasan: "Pindah" })).status).toBe(200);
+
+    // §9: authoring a cetakan is the pj's, also through this door.
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/cetakan/dari-kartu`, { nama: "Rapat", kartu: [a] })).status).toBe(403);
+    const made = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan/dari-kartu`, { nama: "Rapat panitia ujian", kartu: [c, b, a, other, a] });
+    expect(made.status).toBe(201);
+    // §10 nomor 2: the card of another room is skipped and only counted.
+    expect(made.body).toMatchObject({ kartu: 3, dilewati: 1 });
+
+    const got = (await call(KEPALA_SMP, "GET", `/cetakan/${made.body.id}`)).body;
+    expect(got.jadwal).toBeNull();
+    // The other room's earlier deadline does not move the base: offsets count from 20 Nov.
+    expect(got.kartu.map((k: { judul: string; mulaiOffsetHari: number | null; tenggatOffsetHari: number | null }) => [k.judul, k.mulaiOffsetHari, k.tenggatOffsetHari]))
+      .toEqual([["Rapat panitia", null, 0], ["Sebar undangan", 1, 3], ["Dokumentasi", null, null]]);
+    // The finished card sat in "Selesai"; its copy is born in the first open column.
+    expect(got.kartu[0].kolom).toMatchObject({ id: todo, tersedia: true });
+    expect(got.kartu[0].orang.map((o: { id: string }) => o.id)).toEqual([WAKASEK]);
+    expect(got.kartu[0].label.map((l: { id: string }) => l.id)).toEqual([labelId]);
+    expect(got.kartu[0].ceklis).toEqual([{ nama: "Berkas", butir: [{ nama: "Undangan", offsetHari: -1 }, { nama: "Notulen", offsetHari: null }] }]);
+
+    // The source cards are untouched, and running the paket bears three new open cards.
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${a}`)).body.selesai.jenis).toBe("tuntas");
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${made.body.id}/jalankan`)).body).toEqual({ kartuDibuat: 3 });
+    const board = (await call(KEPALA_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body;
+    expect(board.kolom[0].kartu.filter((k: Named & { selesaiJenis: string | null }) => k.judul === "Rapat panitia" && k.selesaiJenis === null)).toHaveLength(1);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan/dari-kartu`, { nama: "x", kartu: [other] })).body.error).toBe("tidak_ada_kartu");
+  });
+
+  it("replaces the content on edit, and bears into the first open column when the target column is gone", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const withColumn = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/kolom`, { nama: "Menunggu tanda tangan", kategori: "dikerjakan" })).body;
+    const extra = withColumn.kolom.find((k: { nama: string }) => k.nama === "Menunggu tanda tangan").id as string;
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, paket(todo))).body.id as string;
+    expect((await call(KEPALA_SMP, "PUT", `/cetakan/${id}`, {
+      nama: "Serah terima jabatan", jadwal: null,
+      kartu: [{ kolom_id: extra, judul: "Berita acara", ceklis: [{ nama: "Lampiran", butir: [{ nama: "Daftar aset" }] }] }, { kolom_id: todo, judul: "Serah kunci" }],
+    })).status).toBe(200);
+    let got = (await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body;
+    expect(got.nama).toBe("Serah terima jabatan");
+    expect(got.kartu.map((k: Named) => k.judul)).toEqual(["Berita acara", "Serah kunci"]);
+    expect(await count("kerja_cetakan_kartu")).toBe(2);
+    expect(await count("kerja_cetakan_ceklis")).toBe(1);
+
+    expect((await call(KEPALA_SMP, "DELETE", `/kolom/${extra}`)).status).toBe(200);
+    got = (await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body;
+    expect(got.kartu[0].kolom).toMatchObject({ id: extra, tersedia: false });
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`)).body).toEqual({ kartuDibuat: 2 });
+    const board = (await call(KEPALA_SMP, "GET", `/papan/${seed.smpBoard.id}`)).body;
+    expect(board.kolom[0].kartu.map((k: Named) => k.judul)).toEqual(["Berita acara", "Serah kunci"]);
   });
 });
 
