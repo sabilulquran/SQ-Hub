@@ -462,12 +462,44 @@ export const AUTO_RECONNECT_VISIBLE_ATTEMPTS = 3;
  */
 export const BAD_SESSION_CLOSES_BEFORE_RESET = 4;
 
-export function autoReconnectDelayMs(attempt: number, lastDisconnectCode: number | null): number {
+/**
+ * KIRIM-IMPL-005 §19.8. The `<stream:error>` message Baileys builds in `Socket/socket.js`, which
+ * is the only thing separating a 500 it invented from a 500 WhatsApp gave. Pinned to Baileys
+ * 7.0.0: should a later version word it differently this stops matching, and every 500 goes back
+ * to being treated as a rejected session — slower than it needs to be, never less careful.
+ */
+const STREAM_ERROR_MESSAGE_PREFIX = "Stream Errored (";
+
+/**
+ * KIRIM-IMPL-005 §19.8. True when a 500 is Baileys' own fallback rather than WhatsApp's verdict.
+ *
+ * `getErrorCodeFromStreamError` ends in `|| DisconnectReason.badSession` and `CODE_MAP` holds a
+ * single entry, so every `<stream:error>` whose tag Baileys does not recognise arrives as 500
+ * with no session having been rejected at all. WhatsApp says a session is finished through
+ * `CB:failure`, which reads `Connection Failure` and carries its own `reason`. On 2026-12-03 the
+ * HCIS number was closing every fifty minutes with `Stream Errored (ack)` and reconnecting on the
+ * same keys each time: a close of that kind is ordinary, and waiting out the rejected-session
+ * floor for it costs a quarter of an hour of the number's day for nothing.
+ */
+export function isUnmappedStreamError(error: unknown): boolean {
+  const statusCode = (error as { output?: { statusCode?: unknown } } | undefined)?.output?.statusCode;
+  if (statusCode !== DisconnectReason.badSession) return false;
+  const message = (error as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" && message.startsWith(STREAM_ERROR_MESSAGE_PREFIX);
+}
+
+export function autoReconnectDelayMs(
+  attempt: number,
+  lastDisconnectCode: number | null,
+  unmappedStreamError = false,
+): number {
   const ladder = AUTO_RECONNECT_DELAYS_MS[attempt - 1] ?? AUTO_RECONNECT_MAX_DELAY_MS;
   if (lastDisconnectCode === WHATSAPP_THROTTLED_STATUS) {
     return Math.max(ladder, AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS);
   }
-  if (lastDisconnectCode === DisconnectReason.badSession) {
+  // §19.8: the floor is for a session WhatsApp rejected. A 500 Baileys fell back to is not one,
+  // and climbs the ordinary ladder, which is its own protection if the closes ever come in a run.
+  if (lastDisconnectCode === DisconnectReason.badSession && !unmappedStreamError) {
     return Math.max(ladder, AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS);
   }
   return ladder;
@@ -595,6 +627,8 @@ export class WhatsAppService {
   private handledCloseGeneration = -1;
   /** Consecutive `badSession` closes; see `BAD_SESSION_CLOSES_BEFORE_RESET`. */
   private badSessionCloses = 0;
+  /** Whether the close that started the current reconnect run was an `isUnmappedStreamError` 500. */
+  private lastCloseWasUnmappedStreamError = false;
   /** The cover photo this engine set last, for removing it when the profile read does not name one. */
   private coverPhotoId: string | null = null;
   private state: DeviceState = {
@@ -944,6 +978,7 @@ export class WhatsAppService {
     // is given the whole `BAD_SESSION_CLOSES_BEFORE_RESET` tolerance rather than whatever is left
     // of a run the ladder was part way through. The ladder itself calls `start`, not this.
     this.badSessionCloses = 0;
+    this.lastCloseWasUnmappedStreamError = false;
     this.starting = true;
     this.updateState({ loggedOut: false, status: "connecting", reconnectAttempts: 0 });
     try {
@@ -1018,6 +1053,7 @@ export class WhatsAppService {
       reconnectAttempts: 0,
     });
     this.badSessionCloses = 0;
+    this.lastCloseWasUnmappedStreamError = false;
     return this.getState();
   }
 
@@ -1258,6 +1294,7 @@ export class WhatsAppService {
           reconnectAttempts: 0,
         });
         this.badSessionCloses = 0;
+        this.lastCloseWasUnmappedStreamError = false;
         // A group cache is presentation metadata. A failed query must never
         // interfere with restoring the authenticated WhatsApp session.
         void Promise.resolve()
@@ -1273,7 +1310,9 @@ export class WhatsAppService {
         if (this.handledCloseGeneration === generation) return;
         this.handledCloseGeneration = generation;
         const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
-        const diagnostic = this.diagnoseClose(statusCode ?? null);
+        const unmappedStreamError = isUnmappedStreamError(lastDisconnect?.error);
+        const diagnostic = this.diagnoseClose(statusCode ?? null, unmappedStreamError);
+        this.lastCloseWasUnmappedStreamError = unmappedStreamError;
 
         this.socket = null;
         this.updateState({
@@ -1305,12 +1344,16 @@ export class WhatsAppService {
    * handshake cannot retire a working number (`BAD_SESSION_CLOSES_BEFORE_RESET`). The reason and
    * code reported are the real ones either way, so the logs still name what WhatsApp answered.
    */
-  private diagnoseClose(statusCode: number | null): DisconnectDiagnostic {
+  private diagnoseClose(statusCode: number | null, unmappedStreamError: boolean): DisconnectDiagnostic {
     const diagnostic = classifyDisconnect(statusCode);
     if (statusCode !== DisconnectReason.badSession) {
       this.badSessionCloses = 0;
+      this.lastCloseWasUnmappedStreamError = false;
       return diagnostic;
     }
+    // §19.8: a 500 Baileys fell back to is not WhatsApp saying anything about the session, so it
+    // is no evidence either way — it neither counts towards the reset nor clears what is counted.
+    if (unmappedStreamError) return { ...diagnostic, requiresReset: false, autoReconnect: true };
     this.badSessionCloses += 1;
     if (this.badSessionCloses >= BAD_SESSION_CLOSES_BEFORE_RESET) return diagnostic;
     return { ...diagnostic, requiresReset: false, autoReconnect: true };
@@ -1347,7 +1390,11 @@ export class WhatsAppService {
       !this.state.requiresReset
     ) {
       const attempt = this.state.reconnectAttempts + 1;
-      const delay = autoReconnectDelayMs(attempt, this.state.lastDisconnectCode);
+      const delay = autoReconnectDelayMs(
+        attempt,
+        this.state.lastDisconnectCode,
+        this.lastCloseWasUnmappedStreamError,
+      );
       this.updateState({
         status: attempt <= AUTO_RECONNECT_VISIBLE_ATTEMPTS ? "connecting" : "disconnected",
         reconnectAttempts: attempt,

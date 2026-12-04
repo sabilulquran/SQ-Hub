@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS,
+  AUTO_RECONNECT_DELAYS_MS,
   AUTO_RECONNECT_MAX_DELAY_MS,
   AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS,
   AUTO_RECONNECT_VISIBLE_ATTEMPTS,
@@ -17,6 +18,7 @@ import {
   WhatsAppSessionResetRequiredError,
   autoReconnectDelayMs,
   classifyDisconnect,
+  isUnmappedStreamError,
   type DeviceState,
   type WhatsAppServiceDependencies,
 } from "../src/wa/service.js";
@@ -50,6 +52,18 @@ class FakeSocket {
 
   emitClose(statusCode: number): void {
     this.connectionListener({ connection: "close", lastDisconnect: { error: new Boom("closed", { statusCode }) } });
+  }
+
+  /**
+   * A `<stream:error>` exactly as Baileys 7.0.0 hands it on: the tag in the sentence, the node as
+   * `data`, and 500 only because `CODE_MAP` has no number for that tag.
+   */
+  emitStreamError(tag: string): void {
+    const error = new Boom(`Stream Errored (${tag})`, {
+      statusCode: DisconnectReason.badSession,
+      data: { tag, attrs: {}, content: undefined },
+    });
+    this.connectionListener({ connection: "close", lastDisconnect: { error } });
   }
 
   end(): void {}
@@ -275,6 +289,101 @@ describe("reconnect", () => {
     expect(autoReconnectDelayMs(1, WHATSAPP_THROTTLED_STATUS)).toBe(AUTO_RECONNECT_THROTTLED_MIN_DELAY_MS);
     expect(autoReconnectDelayMs(1, DisconnectReason.connectionLost)).toBe(2_000);
     expect(autoReconnectDelayMs(99, null)).toBe(AUTO_RECONNECT_MAX_DELAY_MS);
+  });
+
+  /**
+   * KIRIM-IMPL-005 §19.8. The HCIS number on 2026-12-03: a `<stream:error>` tagged `ack` every
+   * fifty minutes, reported as 500 only because Baileys has no number for that tag, reconnecting
+   * on the very same keys each time. Waiting out the rejected-session floor for it spent about a
+   * quarter of an hour of the number's day off the air for nothing.
+   */
+  it("comes straight back from a stream error Baileys only guessed at", async () => {
+    const sockets: FakeSocket[] = [];
+    const delays: number[] = [];
+    const service = new WhatsAppService(
+      join(tmpdir(), "kirim-wa-reconnect-unmapped"),
+      undefined,
+      dependencies({ sockets, sleep: async (milliseconds) => void delays.push(milliseconds) }),
+    );
+
+    await service.connect();
+    sockets[0]!.emitOpen();
+    sockets[0]!.emitStreamError("ack");
+    await flushAsyncWork();
+
+    expect(delays).toEqual([AUTO_RECONNECT_DELAYS_MS[0]]);
+    expect(sockets).toHaveLength(2);
+    // Reported exactly as it arrived: the code is not softened, only the waiting is.
+    expect(service.getState().lastDisconnectCode).toBe(DisconnectReason.badSession);
+    expect(service.getState().lastDisconnectDetail).toBe("Stream Errored (ack)");
+    expect(service.getState().requiresReset).toBe(false);
+  });
+
+  it("still waits out a session WhatsApp itself rejected", async () => {
+    const sockets: FakeSocket[] = [];
+    const delays: number[] = [];
+    const service = new WhatsAppService(
+      join(tmpdir(), "kirim-wa-reconnect-real-rejection"),
+      undefined,
+      dependencies({ sockets, sleep: async (milliseconds) => void delays.push(milliseconds) }),
+    );
+
+    await service.connect();
+    sockets[0]!.emitOpen();
+    sockets[0]!.emitClose(DisconnectReason.badSession);
+    await flushAsyncWork();
+
+    expect(delays).toEqual([AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS]);
+  });
+
+  it("never retires a number over stream errors it was only guessing about", async () => {
+    const sockets: FakeSocket[] = [];
+    const service = new WhatsAppService(join(tmpdir(), "kirim-wa-reconnect-unmapped-run"), undefined, dependencies({ sockets }));
+
+    await service.connect();
+    for (let close = 0; close <= BAD_SESSION_CLOSES_BEFORE_RESET; close += 1) {
+      sockets[close]!.emitStreamError("ack");
+      await flushAsyncWork();
+      expect(service.getState().requiresReset).toBe(false);
+    }
+    // Still trying, with one more socket than closes: a guess never spends the tolerance.
+    expect(sockets).toHaveLength(BAD_SESSION_CLOSES_BEFORE_RESET + 2);
+  });
+
+  it("leaves a run of real rejections exactly where it was when a guessed one lands in it", async () => {
+    const sockets: FakeSocket[] = [];
+    const service = new WhatsAppService(join(tmpdir(), "kirim-wa-reconnect-interleaved"), undefined, dependencies({ sockets }));
+
+    await service.connect();
+    let socket = 0;
+    for (; socket < BAD_SESSION_CLOSES_BEFORE_RESET - 1; socket += 1) {
+      sockets[socket]!.emitClose(DisconnectReason.badSession);
+      await flushAsyncWork();
+    }
+    expect(service.getState().requiresReset).toBe(false);
+
+    sockets[socket]!.emitStreamError("ack");
+    await flushAsyncWork();
+    socket += 1;
+    expect(service.getState().requiresReset).toBe(false);
+
+    // Neither counted nor forgiven: the next real rejection is still the one that is believed.
+    sockets[socket]!.emitClose(DisconnectReason.badSession);
+    await flushAsyncWork();
+    expect(service.getState().requiresReset).toBe(true);
+  });
+
+  it("tells a 500 Baileys fell back to from a 500 WhatsApp gave", () => {
+    const unmapped = new Boom("Stream Errored (ack)", { statusCode: DisconnectReason.badSession, data: { tag: "ack", attrs: {} } });
+    expect(isUnmappedStreamError(unmapped)).toBe(true);
+    expect(autoReconnectDelayMs(1, DisconnectReason.badSession, true)).toBe(AUTO_RECONNECT_DELAYS_MS[0]);
+
+    // WhatsApp's own refusal, which keeps the floor.
+    expect(isUnmappedStreamError(new Boom("Connection Failure", { statusCode: DisconnectReason.badSession, data: { reason: "500" } }))).toBe(false);
+    // A stream error Baileys did map is not a fallback, whatever it says.
+    expect(isUnmappedStreamError(new Boom("Stream Errored (conflict)", { statusCode: DisconnectReason.connectionReplaced }))).toBe(false);
+    expect(isUnmappedStreamError(new Error("Stream Errored (ack)"))).toBe(false);
+    expect(isUnmappedStreamError(undefined)).toBe(false);
   });
 
   it("tells a session that must be re-paired from one that may simply be retried", () => {

@@ -127,12 +127,14 @@ Sejak 2026-12-03 ada baris `kirim_wa.connected` tiap kali sebuah nomor tersambun
 
 Pada baris `disconnected`, yang menjawab "kenapa" adalah `detail`, bukan `code`:
 
-- `detail: "Stream Errored (<tag>)"` — WhatsApp menutup aliran dengan alasan yang tidak dikenali Baileys. `code: 500` di sini **tidak** berarti sesinya rusak; 500 cuma nilai jatuhan. Bawa `<tag>`-nya ke KIRIM-IMPL-005 §19.7.
+- `detail: "Stream Errored (<tag>)"` — WhatsApp menutup aliran dengan alasan yang tidak dikenali Baileys. `code: 500` di sini **tidak** berarti sesinya rusak; 500 cuma nilai jatuhan. Sejak 2026-12-04 penutupan seperti ini disambung ulang lewat tangga biasa (2 detik, bukan 30) dan tidak dihitung menuju reset — KIRIM-IMPL-005 §19.8. Bawa `<tag>`-nya ke §19.7 kalau tag-nya baru.
 - `detail: "Connection Failure (<n>)"` — WhatsApp menolak sesinya dan menyebut alasannya sendiri. Ini yang benar-benar soal sesi.
 - `detail: "Connection Failure"` tanpa angka — ditolak tanpa alasan yang disebutkan.
 - Tidak ada `detail` sama sekali — soketnya putus tanpa pesan dari WhatsApp (jaringan, ponsel tidur).
 
 Selama `requiresReset` tetap `false` dan nomornya kembali tersambung sendiri, **tidak perlu tindakan apa pun**: §19.5 sudah menahannya. Jangan pernah `/device/reset` karena ini — itu menghapus kunci dan membuat pindai QR jadi satu-satunya jalan kembali.
+
+Berapa lama pulihnya? Bandingkan jam `disconnected` dengan `connected` sesudahnya. Untuk `Stream Errored (...)` dan 428 wajarnya **±4 detik**; kalau sebuah `Stream Errored` sampai ±32 detik, mesinnya masih versi sebelum 2026-12-04 (rilis `hub-1a00a267-20261203` atau lebih lama). Untuk `Connection Failure` 500, ±32 detik memang disengaja.
 
 ---
 

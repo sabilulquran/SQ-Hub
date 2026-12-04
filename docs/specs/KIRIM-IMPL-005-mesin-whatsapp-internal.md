@@ -511,4 +511,47 @@ Karena itu:
 - Hanya dua skalar itu yang diambil dari `data`, **tidak pernah node-nya**: `content` sebuah binary node bisa memuat isi pesan. Semuanya lewat pembersihan §12 yang sama dengan §19.6 (`safeReason`/`safeText`, kini di `src/safe-reason.ts` karena dua tempat memakainya), sebab atribut stream error bisa membawa JID.
 - Ada event baru `kirim_wa.connected`, satu baris tiap sambungan, berkunci pada `connectedAt` sambungan itu — bukan tiap perubahan state, karena nomor yang sedang tersambung terus menghasilkan perubahan. Tanpa ini lama sebuah nomor bertahan hanya bisa **ditebak dari jarak antar-kegagalan**, dan itulah sebabnya pola 50 menit ini lama tidak terlihat.
 
-Yang belum terjawab: apa sebenarnya yang ditutup WhatsApp tiap ±50 menit. Pertanyaan itu sengaja dibiarkan terbuka sampai kejadian berikutnya menyebut dirinya sendiri lewat `detail`. Perilaku sambung ulangnya tidak diubah — §19.5 sudah menahannya, dan nomornya tetap tersambung.
+Perilaku sambung ulangnya tidak diubah di sini — §19.5 sudah menahannya, dan nomornya tetap tersambung. Jawaban atas "apa yang ditutup WhatsApp tiap ±50 menit" datang pada penutupan berikutnya, di §19.8.
+
+### 19.8 Pulih cepat dari 500 yang cuma tebakan Baileys (2026-12-04)
+
+Penutupan pertama sesudah §19.7 dirilis menyebut dirinya sendiri, 3 Desember pukul 06:37:58,189 UTC:
+
+```json
+{"event":"kirim_wa.disconnected","device":"hcis-3","reason":"bad_session","code":500,
+ "detail":"Stream Errored (ack)","attempt":0,"status":"connecting","requiresReset":false}
+```
+
+Tersambung 05:47:59,332 → ditutup 06:37:58,189 = **2998,857 detik**, lagi-lagi di bawah 1,2 detik dari 3000 persis.
+
+Jadi jalurnya `CB:stream:error` dengan tag `ack`, **bukan** `CB:failure`. Artinya: **WhatsApp tidak pernah mengatakan sesinya rusak.** Baileys menamainya 500/`badSession` semata-mata karena `CODE_MAP` tidak punya entri untuk `ack`. Sesinya selalu baik — kunci yang sama tersambung kembali tiap kali, tanpa pindai QR.
+
+Biayanya diukur dari log, bukan diperkirakan. Delapan belas penutupan `ack` antara 06:37 dan 22:11 UTC pada 3 Desember, semuanya pada `hcis-3` (`luar-2-3` tidak pernah sekali pun kena), masing-masing dipasangkan dengan `kirim_wa.connected` sesudahnya:
+
+| | detik |
+|---|---|
+| rata-rata | 33,2 |
+| terkecil | 31,9 |
+| terbesar | 37,3 |
+
+Semuanya duduk di atas lantai `AUTO_RECONNECT_BAD_SESSION_MIN_DELAY_MS` (30 detik, §19.5) yang dipasang untuk melindungi sesi yang benar-benar ditolak. Pada jarak 50,5 menit itu 28,5 kejadian sehari — **15,8 menit sehari** nomor HCIS tidak tersambung. Tidak ada pesan yang hilang (pesan keluar mengantre, pesan masuk diambil saat tersambung lagi), tapi tertunda.
+
+Pembandingnya ada di log yang sama: penutupan 428 (`Connection Terminated`), yang sering terjadi pada kedua nomor dan tidak kena lantai itu, pulih dalam **±4 detik**.
+
+Aturannya sekarang dipisahkan menurut **siapa yang mengatakan 500**, bukan menurut angkanya:
+
+| Penutupan | Yang mengatakannya | Lantai 30 detik | Dihitung ke `BAD_SESSION_CLOSES_BEFORE_RESET` |
+|---|---|---|---|
+| `Connection Failure (<n>)` / `Connection Failure` | WhatsApp (`CB:failure`) | ya | ya |
+| `Stream Errored (<tag>)` dengan code 500 | Baileys (nilai jatuhan) | **tidak** | **tidak** |
+
+`isUnmappedStreamError()` yang memutuskannya: statusnya 500 **dan** kalimat Boom-nya diawali `Stream Errored (`. Kalimat itu dipatok ke Baileys 7.0.0; kalau versi berikutnya mengubah kata-katanya, pencocokannya berhenti cocok dan semua 500 kembali diperlakukan seperti sesi yang ditolak — lebih lambat dari perlunya, **tidak pernah kurang hati-hati**. Arah kerapuhannya memang dipilih begitu.
+
+Dua akibatnya:
+
+- **Jeda sambung ulang.** Penutupan tebakan memakai tangga biasa (`AUTO_RECONNECT_DELAYS_MS`), jadi rung pertamanya 2 detik, bukan 30. Tangganya sendiri yang jadi pengaman kalau penutupannya ternyata beruntun: 2 → 5 → 15 → 60 → 300 → 900 → 1800 detik, dan `reconnectAttempts` baru nol lagi setelah sebuah sambungan terbuka. Risiko 405 (§19.4, kejadian 1 Des) karena itu tidak bertambah: satu sambungan tiap 50 menit jauh di bawah ambang penolakan.
+- **Hitungan menuju reset.** Penutupan tebakan **tidak dihitung dan tidak menghapus hitungan** — ia bukan bukti apa-apa soal sesi. Jadi satu `ack` yang jatuh di tengah rentetan penolakan sungguhan tidak menunda vonisnya, dan rentetan `ack` tidak akan pernah mempensiunkan nomor yang sehat.
+
+Kalau sebuah penutupan tebakan ternyata memang fatal, akibatnya nomor itu mencoba terus di tangga (maksimum 30 menit sekali) dan tidak pernah ditandai `requiresReset`. Itu kegagalan yang **lebih aman** daripada sebaliknya: pelajaran §19.5 adalah `requiresReset` yang salah menurunkan nomor dari udara sampai ada orang yang menolong, sedangkan mencoba terus tidak.
+
+Kode `reason` dan `code` yang dilaporkan tidak dilunakkan: log tetap menyebut `bad_session` dan 500 apa adanya, karena itu memang yang dikatakan soketnya. Yang berubah hanya lama menunggunya — perkiraan biaya sesudahnya **±2 menit sehari**, dari 15,8, sepadan dengan penutupan 428 tadi.
