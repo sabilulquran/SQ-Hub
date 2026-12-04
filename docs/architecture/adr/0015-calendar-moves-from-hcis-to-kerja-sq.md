@@ -1,6 +1,6 @@
 # ADR-0015: Kalender dan Pengagendaan Kegiatan Pindah dari HCIS ke Kerja SQ
 
-**Status:** ACCEPTED by the Product Owner on 2026-12-04. The owner was shown the coupling found in CAL-001 and the cheaper alternative (Kerja SQ displays, HCIS keeps ownership) and chose the full move. Items marked `DRAFT` are agent defaults awaiting confirmation, not owner decisions.
+**Status:** ACCEPTED by the Product Owner on 2026-12-04, **amended the same day** with D9 (connector audit and HCIS cleanup), at the owner's request. The owner was shown the coupling found in CAL-001 and the cheaper alternative (Kerja SQ displays, HCIS keeps ownership) and chose the full move. Items marked `DRAFT` are agent defaults awaiting confirmation, not owner decisions.
 **Date:** 2026-12-04
 **Specification:** KERJA-001 (`docs/product/kerja-sq-module-design.md`) §9 R4 and §14 nomor 17. The move needs its own `KERJA-IMPL-004`; this ADR does not authorize implementation.
 **Related:** ADR-0001 (platform boundary), ADR-0007 (Organization Directory), ADR-0011 (module inside the Hub process), ADR-0014 D6 (where an application runs); HCIS CAL-001 (`docs/domain/meeting-calendar.md`), TRAIN-001, TRIP-001, LEAVE-001/002, ATT-015, ORG-012
@@ -91,6 +91,32 @@ Rollback: HCIS tables are kept, not dropped, for 14 days after cutover, matching
 
 `KERJA-IMPL-004` must be written and accepted first. Because the contract in D3 grants one application a lock inside another's database transaction, that specification goes through one round of independent review before merge, like R2.1.
 
+### D9 HCIS is cleaned up afterwards, and only after every connector is checked
+
+Added 2026-12-04 at the owner's request: once the agenda runs in Kerja SQ, what is left behind in HCIS is removed rather than kept dormant. The order matters, because an audit of the HCIS tree on 2026-12-04 found that the meetings module is **not** self-contained.
+
+**Step 1 — the connector audit, before anything is removed.** The audit below is the state on 2026-12-04 and is re-run at cutover, because HCIS keeps changing.
+
+| Connector | What it touches | What it needs |
+| --- | --- | --- |
+| `auth/activation-invitation.ts`, `auth/admin-account-activation-routes.ts` | import `modules/meetings/whatsapp.js` | **Account activation sends WhatsApp through the meetings module.** Deleting that module breaks signing in, not the calendar |
+| `reminders/engine.ts` (NOTIF-003) | imports `meetings/whatsapp.js` and `retryDelayMs` from `meetings/domain.js`; runs behind the same `MEETING_RUNNER_ENABLED` switch | The whole reminder engine stops with the meetings module |
+| `committees/routes.ts` (ORG-012) | imports `normalizeWhatsAppNumber`; serves `/me/committees/meeting-groups` | Endpoint moves or is retired with its screen |
+| `training/routes.ts`, `training/domain.ts` (TRAIN-001) | reads `meeting_participants`; `BlockReason` includes `MEETING_OVERLAP` | Becomes a read of the Kerja SQ contract (D3). It already guards with `to_regclass`, so it degrades rather than crashes |
+| `attendance/work-arrangement-routes.ts` (ATT-015 D-08) | reads `meeting_participants` for warnings | Same contract |
+| `app.ts` | `registerMeetingRoutes`, `registerMeetingRunner` | Removed last |
+| `apps/web/src/layouts/AppShell.tsx` | menu **Kalender** → `/app/calendar` | Redirects to Kerja SQ, then goes |
+
+**Step 2 — extract the shared pieces first.** `meetings/whatsapp.ts` is HCIS's WhatsApp adapter, not a calendar file; it only lives there for historical reasons. It moves to a module of its own, with `retryDelayMs`, and `MEETING_RUNNER_ENABLED` is renamed to something the reminder engine can own. This lands **before** cutover and is independently useful.
+
+**Step 3 — remove, in this order**: web screens and the menu; routes and runner in `app.ts`; the module's remaining files; the OpenAPI contract. `/app/calendar` redirects to Kerja SQ for one release before it answers 404.
+
+**Step 4 — drop the five tables**, not before 14 days after cutover and not before the owner accepts it (D7). Backup first, per the owner's release rules.
+
+**Step 5 — documents**: CAL-001 marked superseded, the HCIS capability map, TRAIN-001 §7.3, `feature-parity.yaml`, and STRUKTUR-001 §5 if the face list changes.
+
+A step that the audit shows is still referenced does not proceed. The cleanup is finished when no HCIS file imports `modules/meetings/` and no HCIS query names a `meeting_*` table.
+
 ## Consequences
 
 **What gets better.** One calendar instead of two. Agenda sits beside the cards and deadlines it produces, so an activity and its follow-up live in one place. Kerja SQ gains a scheduling face it was going to need for R3's check-ins anyway.
@@ -100,6 +126,8 @@ Rollback: HCIS tables are kept, not dropped, for 14 days after cutover, matching
 **New runtime coupling.** Creating a meeting in Kerja SQ now depends on HCIS being up. Today it does not. This is the cost the owner accepted.
 
 **Mi8.** No new process; Kerja SQ already runs inside the Hub (ADR-0011). The added memory is the agenda tables and the reservation bookkeeping, measured against the R2 baseline before the flag is turned on, like every other Kerja SQ gate.
+
+**The cleanup is part of the work, not a tidy-up afterwards.** D9 makes it a planned step with its own order. The audit already paid for itself: it found that account activation and the NOTIF-003 reminder engine both reach into the meetings module for WhatsApp, so a cleanup done by instinct would have broken signing in.
 
 **Documents to update at cutover.** CAL-001 marked superseded, STRUKTUR-001 §5 if the face list changes, TRAIN-001 §7.3 for the reversed read, and the HCIS capability map.
 
