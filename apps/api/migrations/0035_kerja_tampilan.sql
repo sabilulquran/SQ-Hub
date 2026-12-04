@@ -29,9 +29,11 @@ CREATE TABLE IF NOT EXISTS kerja_tampilan (
   CHECK ((lingkup = 'ruang') = (ruang_id IS NOT NULL))
 );
 
--- One name per person and place; also the index every list reads through.
-CREATE UNIQUE INDEX IF NOT EXISTS kerja_tampilan_nama_idx ON kerja_tampilan (
-  person_id, lingkup, COALESCE(ruang_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(nama)
-);
+-- One name per person and place, whatever its capitals or its surrounding spaces, enforced by the
+-- database itself and not only by the code. `NULLS NOT DISTINCT` (PostgreSQL 15+) makes the rule
+-- hold for Tugas Saya too, where `ruang_id` is null. Plain columns, so the list query
+-- (`person_id`, `lingkup`, `ruang_id`) reads through this index.
+CREATE UNIQUE INDEX IF NOT EXISTS kerja_tampilan_nama_idx
+  ON kerja_tampilan (person_id, lingkup, ruang_id, lower(btrim(nama))) NULLS NOT DISTINCT;
 
 REVOKE ALL ON kerja_tampilan FROM PUBLIC;

@@ -51,6 +51,12 @@ interface Row { id: string; nama: string; penyaring: Penyaring; tersedia: boolea
  * `tersedia` is false when the filter names something the person can no longer pick: a room they
  * left, a board or a label that is gone, a person who left the room. The tampilan stays theirs to
  * rename, save again or delete.
+ *
+ * The comparisons are text to text on purpose: `penyaring` is checked by the code, not by the
+ * database, so casting a stored value to uuid here would turn a malformed row into a 503. Two of
+ * them (`a.ruang_id::text`, `l.papan_id::text`) therefore cannot use an index; with at most
+ * TAMPILAN_BATAS rows per place that is a scan of a few rows, and it is not to be turned into
+ * `::uuid` unless the column itself gets a CHECK on the shape of its ids.
  */
 const SELECT = `SELECT t.id, t.nama, t.penyaring,
   CASE WHEN t.lingkup = 'tugas-saya' THEN
@@ -182,14 +188,15 @@ export class KerjaViews {
    */
   private async checked(db: Db, viewer: Viewer, ruangId: string | null, raw: unknown): Promise<Penyaring> {
     if (ruangId === null) {
-      const filter = tugasFilterSchema.parse(raw);
+      // Parsed through a wrapper so a bad key is reported as `penyaring.<key>`, the name the form uses.
+      const { penyaring: filter } = z.object({ penyaring: tugasFilterSchema }).parse({ penyaring: raw });
       if (filter.ruang) {
         const member = await db.query("SELECT 1 FROM kerja_ruang_anggota WHERE ruang_id = $1 AND person_id = $2", [filter.ruang, viewer.personId]);
         if ((member.rowCount ?? 0) === 0) unavailable();
       }
       return filter;
     }
-    const filter = ruangFilterSchema.parse(raw);
+    const { penyaring: filter } = z.object({ penyaring: ruangFilterSchema }).parse({ penyaring: raw });
     const found = await db.query(
       `SELECT 1 FROM kerja_papan p WHERE p.id = $1 AND p.ruang_id = $2
          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM kerja_label l WHERE l.id = $3::uuid AND l.papan_id = p.id AND NOT l.dihapus))

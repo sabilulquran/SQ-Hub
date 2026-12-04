@@ -307,7 +307,7 @@ Semua sakelar baru **bawaannya mati**, sama seperti `KERJA_ENABLED` di R1.
 | WhatsApp | Adapter `log` dipakai saat mati; kegagalan Kirim SQ tidak menggagalkan in-app dan tidak menutup penanda; opt-out dihormati; isi pesan hanya yang di §7.2 |
 | Pengumuman | Pembersih HTML; penanda terbaca; peninjau bisa membaca, tidak bisa menulis |
 | Apresiasi | Empat jenis objek; objek di ruang lain 404; penerima tercatat |
-| Tampilan tersimpan | Hanya milik sendiri; penyaring tersimpan, bukan hasil |
+| Tampilan tersimpan | Hanya milik sendiri; penyaring tersimpan, bukan hasil; batas nama (`tampilan_nama_dipakai`), batas jumlah (`tampilan_penuh`), dan urutan seluruh daftar (`tampilan_berubah`) |
 
 ## 13. Gate Mi8
 
@@ -480,7 +480,7 @@ Penyaring hanya memuat apa yang ditawarkan layarnya. Kunci lain ditolak (`tidak_
 
 - **Nama** 1 sampai 60 huruf, dipakai satu kali per orang dan tempat tanpa membedakan huruf besar dan kecil (`tampilan_nama_dipakai`). Nama yang sama boleh dipakai di tempat lain. `DRAFT`
 - **Paling banyak 20 tampilan** per orang dan tempat (`tampilan_penuh`); daftar membawa angkanya sebagai `batas`. `DRAFT`
-- **Urutan** milik orangnya. Tampilan baru masuk paling akhir. `PUT /tampilan/urutan` dan `PUT /ruang/:id/tampilan/urutan` menerima seluruh daftar tempat itu dalam urutan barunya; daftar yang tidak lengkap, berlebih, atau memuat tampilan tempat lain ditolak dengan `tampilan_berubah`, supaya dua perangkat tidak saling menimpa diam-diam.
+- **Urutan** milik orangnya. Tampilan baru masuk paling akhir. `PUT /tampilan/urutan` dan `PUT /ruang/:id/tampilan/urutan` menerima seluruh daftar tempat itu dalam urutan barunya; daftar yang tidak lengkap, berlebih, atau memuat tampilan tempat lain ditolak dengan `tampilan_berubah`, supaya dua perangkat tidak saling menimpa diam-diam. Id milik orang lain juga `tampilan_berubah`, jawaban yang sama persis dengan id yang tidak ada, jadi urutan tidak menjadi cara menebak id. Daftar yang memuat id yang sama dua kali ditolak `tidak_sah`.
 - **Tidak bisa dibagikan** di R2 (D-16).
 
 ## Riwayat

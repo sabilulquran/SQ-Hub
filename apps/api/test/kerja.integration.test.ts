@@ -1556,9 +1556,13 @@ describe("KERJA-IMPL-002 tampilan tersimpan (§21, §9, §12, §14 nomor 17)", (
       await call(KEUANGAN, "PUT", `/ruang/${seed.smp}/tampilan/urutan`, { ids: [inRoom.id] }),
     ]) expect([response.status, response.body]).toEqual([404, noRoom.body]);
 
-    // Writes come from the Kerja page.
+    // Writes come from the Kerja page, on every path.
     expect((await call(WAKASEK, "POST", "/tampilan", { nama: "Tanpa origin", penyaring: {} }, { origin: null })).body.error).toBe("origin_forbidden");
     expect((await call(WAKASEK, "DELETE", `/tampilan/${own.id}`, undefined, { origin: "https://lain.example" })).body.error).toBe("origin_forbidden");
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${own.id}`, { nama: "Tanpa origin" }, { origin: null })).body.error).toBe("origin_forbidden");
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/tampilan`, { nama: "Tanpa origin", penyaring: { papan: seed.smpBoard.id } }, { origin: null })).body.error).toBe("origin_forbidden");
+    expect((await call(WAKASEK, "PUT", `/ruang/${seed.smp}/tampilan/urutan`, { ids: [inRoom.id] }, { origin: null })).body.error).toBe("origin_forbidden");
+    expect((await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [own.id] }, { origin: null })).body.error).toBe("origin_forbidden");
     expect(await rows()).toEqual(before);
   });
 
@@ -1610,6 +1614,16 @@ describe("KERJA-IMPL-002 tampilan tersimpan (§21, §9, §12, §14 nomor 17)", (
     expect((await save(TU_SMP, "Pekan ini", {})).status).toBe(201);
 
     for (let n = 2; n <= 19; n += 1) expect((await save(WAKASEK, `Tampilan ${n}`, {})).status).toBe(201);
+    // A save and a reorder at the same moment: the order stays whole, whichever wins.
+    const sekarang = (await mine(WAKASEK)).map((item) => item.id);
+    const bersama = await Promise.all([save(WAKASEK, "Bersamaan", {}), call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [...sekarang].reverse() })]);
+    expect(bersama[0]!.status).toBe(201);
+    expect([200, 409]).toContain(bersama[1]!.status);
+    const sesudah = (await rows()).filter((row) => row.person_id === WAKASEK && row.lingkup === "tugas-saya");
+    expect(sesudah).toHaveLength(sekarang.length + 1);
+    expect(new Set(sesudah.map((row) => row.urutan)).size).toBe(sesudah.length);
+    expect((await call(WAKASEK, "DELETE", `/tampilan/${(await mine(WAKASEK)).find((item) => item.nama === "Bersamaan")!.id}`)).status).toBe(200);
+
     const race = await Promise.all([save(WAKASEK, "Kedua puluh", {}), save(WAKASEK, "Kedua puluh satu", {})]);
     expect(race.map((response) => response.status).sort()).toEqual([201, 409]);
     expect(race.find((response) => response.status === 409)!.body.error).toBe("tampilan_penuh");
@@ -1683,6 +1697,11 @@ describe("KERJA-IMPL-002 tampilan tersimpan (§21, §9, §12, §14 nomor 17)", (
     expect((await call(WAKASEK, "DELETE", `/tampilan/${byPerson.id}`)).status).toBe(200);
     expect((await call(WAKASEK, "DELETE", `/tampilan/${byPerson.id}`)).status).toBe(404);
     expect((await rows()).map((row) => row.nama).sort()).toEqual(["PKBM lama", "Penting"]);
+
+    // §21.2: back in the room, what was kept there is back, in the order it had.
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/anggota`, { person_id: WAKASEK, peran: "anggota", alasan: "Kembali" })).status).toBe(201);
+    expect((await ofRoom(WAKASEK, seed.smp)).map((item) => item.nama)).toEqual(["Penting"]);
+    expect((await rows()).find((row) => row.nama === "Penting")!.urutan).toBe(0);
   });
 
   it("§9: an archived room still takes its members' tampilan", async () => {
