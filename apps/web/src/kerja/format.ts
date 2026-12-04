@@ -1,4 +1,4 @@
-import type { JenisSelesai, Kategori, Notifikasi, Peran, Warna } from "@/kerja/api";
+import type { Jadwal, JenisSelesai, Kategori, Notifikasi, Peran, Warna } from "@/kerja/api";
 
 /**
  * KERJA-001 §13: stored in UTC, shown in Asia/Jakarta, 24-hour clock. Jakarta has no daylight
@@ -116,4 +116,28 @@ export function ukuranBerkas(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2).replace(".", ",")} GB`;
+}
+
+// ── KERJA-IMPL-002 §6: cetakan ──────────────────────────────────
+
+export const HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"] as const;
+export const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"] as const;
+
+export function teksJadwal(jadwal: Jadwal): string {
+  if (jadwal.jenis === "harian") return "Setiap hari";
+  if (jadwal.jenis === "mingguan") return `Setiap ${HARI[jadwal.hari - 1] ?? "minggu"}`;
+  if (jadwal.jenis === "bulanan") return `Setiap bulan, tanggal ${jadwal.tanggal}`;
+  return `Setiap tahun, ${jadwal.tanggal} ${BULAN[jadwal.bulan - 1] ?? ""}`.trim();
+}
+
+/** A day offset from the "tanggal jalan" the way staff already say it: hari H, H+3, H−2. */
+export function teksOffset(offset: number | null): string {
+  if (offset === null) return "—";
+  if (offset === 0) return "hari H";
+  return offset > 0 ? `H+${offset}` : `H−${-offset}`;
+}
+
+/** A plain `YYYY-MM-DD` (already a WIB calendar date) as "25 Des 2026". */
+export function formatHari(ymd: string): string {
+  return formatTanggal(`${ymd}T00:00:00+07:00`, false);
 }

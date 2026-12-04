@@ -247,7 +247,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | **Kartu** | Baris "Dibaca oleh" dan tombol apresiasi; tetap pop-up, tidak menggeser halaman di belakangnya |
 | **Pengumuman ruang** | Baru. Daftar pengumuman, komposer untuk penanggung jawab ruang, penanda terbaca |
 | **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
-| **Pengaturan ruang → Cetakan** | Baru. Daftar tugas berulang dan paket tugas, penyunting isi cetakan, tombol *Jalankan sekarang*, riwayat jalan |
+| **Cetakan** (`/ruang/:id/cetakan`) | Baru. Halaman ruang, bukan bagian Pengaturan, karena anggota menjalankan paket tugas sedangkan Pengaturan hanya untuk penanggung jawab; dibuka dari kepala Papan (semua peran) dan dari Pengaturan ruang. Daftar paket tugas dan tugas berulang, tombol *Jalankan sekarang*. Satu cetakan terbuka sebagai pop-up (`?cetakan=<id>` atau `baru`): rincian, riwayat jalan, dan penyunting isi. Penyunting mengikuti UX-FLOW-001: daftar kartu baku dan formulir satu kartu tidak pernah tampil bersamaan, dan tidak ada yang tersimpan sebelum *Simpan cetakan* |
 | **Pencarian** | Pilihan lingkup: ruang ini / semua ruang saya |
 | **Preferensi saya** | Baru. Sakelar pengingat dan penugasan lewat WhatsApp |
 
@@ -395,3 +395,4 @@ Yang **tetap** `DRAFT` dan boleh diubah tanpa keputusan baru, karena tidak menye
 | 2026-12-03 | ACCEPTED. Kelima pertanyaan §16 dijawab Product Owner, seluruh saran diterima; D-14 dan D-22 dikunci, §5.2 dikunci. Implementasi R2 di repository diizinkan |
 | 2026-12-04 | Cetakan (API): §4.2 mencatat `sejak` dan bentuk `periode`; §6.2 jam bawaan `DRAFT`, kolom tujuan pengganti, nonaktif tanpa hapus; §6.3 `sejak`, lahir saat disimpan, periode terlewat `DRAFT`; §6.4 rincian *Jadikan paket tugas* |
 | 2026-12-04 | Cetakan, hasil review independen: §6.2 papan tanpa kolom terbuka menggagalkan seluruh jalan; §6.3 batas `n` per jenis jadwal, `sejak` diatur ulang saat ruang dibuka kembali, jalan yang gagal dicoba lagi tiap sepuluh menit |
+| 2026-12-04 | Cetakan (web): §8 layar Cetakan menjadi halaman ruang `/ruang/:id/cetakan` dengan pop-up per cetakan, bukan bagian Pengaturan ruang, supaya anggota bisa menjalankan paket tugas |
