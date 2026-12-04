@@ -524,6 +524,7 @@ Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya t
 - **Layar lebar:** kisi **Bulan** (pekan sebagai baris, Senin sampai Minggu) atau **Minggu** (tujuh kolom tinggi), dipilih dengan satu tombol segmen.
 - **Ponsel:** **agenda per hari** — hanya hari yang berisi kartu, berurutan — karena kisi bulan tidak terbaca pada lebar ponsel (§6.11). Agenda memakai periode yang sama dengan kisi, jadi berpindah bulan berpindah di kedua bentuk.
 - **Belum bertanggal** adalah daftar samping mulai 1024 px, dan bagian di bawah kisi atau agenda di bawah lebar itu.
+- **Sel hari memakai nada abu wadah, kartu memakai permukaan terangkat**, supaya kartu tidak terbaca sebagai bagian dari selnya. Hari di luar periode lebih pudar.
 - Hari ini ditandai, dan tombol **Hari ini** mengembalikan ke bulan berjalan.
 - **Papan ketik menjangkau semuanya tanpa menggeser**: tiap kartu di kalender adalah tombol yang membuka pop-up kartu, dan tenggat diubah di sana dengan isian tanggal yang sudah ada. Kartu terbuka dengan klik, ketuk, Enter, atau Spasi, **juga bagi peninjau dan di ruang terarsip** — yang dibatasi peran hanyalah menggeser.
 - Tombol pindah tampilan **Papan / Kalender** ada di kepala papan, pada kedua layar.

@@ -355,7 +355,7 @@ function Pekan({ hari, kartu, hariIni, dalamPeriode, tinggi, sasaran, sedangDise
           <div
             key={item}
             data-hari={item}
-            className={`rounded-xl border ${sasaran === item ? "border-brand-primary bg-brand-primary-pale/60 ring-2 ring-brand-primary" : item === hariIni ? "border-brand-primary/60 bg-surface-raised" : `border-border/60 ${dalamPeriode(item) ? "bg-surface-raised" : "bg-muted/40"}`}`}
+            className={`rounded-xl border ${sasaran === item ? "border-brand-primary bg-brand-primary-pale/60 ring-2 ring-brand-primary" : item === hariIni ? "border-brand-primary/60 bg-muted/50" : `border-border/60 ${dalamPeriode(item) ? "bg-muted/50" : "bg-muted/20"}`}`}
           />
         ))}
       </div>
@@ -402,7 +402,7 @@ function Agenda({ hari, kartu, hariIni, sasaran, sedangDiseret, openCardId, drag
   return (
     <ul className="flex flex-col gap-3">
       {isi.map((row) => (
-        <li key={row.hari} data-hari={row.hari} className={`rounded-xl border p-2 ${sasaran === row.hari ? "border-brand-primary bg-brand-primary-pale/60" : row.hari === hariIni ? "border-brand-primary/60 bg-surface-raised" : "border-border/60 bg-surface-raised"}`}>
+        <li key={row.hari} data-hari={row.hari} className={`rounded-xl border p-2 ${sasaran === row.hari ? "border-brand-primary bg-brand-primary-pale/60" : row.hari === hariIni ? "border-brand-primary/60 bg-muted/50" : "border-border/60 bg-muted/40"}`}>
           <h3 className="mb-2 flex flex-wrap items-center gap-2 px-1 text-sm font-semibold text-brand-heading">
             <span>{HARI_PENDEK[hariDalamPekan(row.hari)]}, {formatHari(row.hari)}</span>
             {row.hari === hariIni ? <span className="rounded-full bg-brand-primary-pale px-2 py-0.5 text-[11px] font-bold text-brand-primary-deep">Hari ini</span> : null}
@@ -439,7 +439,7 @@ function KartuKalender({ card, selected, dragging, draggable, rentang, orang = t
       data-kartu-id={card.id}
       aria-label={`${card.judul}${card.selesaiJenis ? `, ${JENIS_SELESAI[card.selesaiJenis]}` : ""}`}
       {...props}
-      className={`w-full cursor-pointer select-none overflow-hidden rounded-lg border px-2 py-1 text-left text-xs outline-none transition-colors hover:border-brand-primary/50 focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-brand-primary" : "border-border/70"} ${card.selesaiJenis ? "bg-muted/70 text-muted-foreground" : "bg-surface-raised"} ${dragging ? "opacity-40" : ""}`}
+      className={`w-full cursor-pointer select-none overflow-hidden rounded-lg border px-2 py-1 text-left text-xs shadow-[0_1px_2px_rgba(0,0,0,0.06)] outline-none transition-colors hover:border-brand-primary/50 focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-brand-primary" : "border-border/70"} ${card.selesaiJenis ? "bg-muted text-muted-foreground" : "bg-surface-raised"} ${dragging ? "opacity-40" : ""}`}
       style={{ touchAction: draggable ? "manipulation" : "auto" }}
     >
       <div className="flex items-center gap-1.5">
