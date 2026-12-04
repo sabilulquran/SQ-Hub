@@ -151,3 +151,9 @@ export function teksPemberi(nilai: Apresiasi, sayaId: string | null): string {
   if (nama.length <= 1) return nama[0] ?? "";
   return nama.length === 2 ? `${nama[0]} dan ${nama[1]}` : `${nama[0]} dan ${nama.length - 1} lainnya`;
 }
+
+/** §21: two saved filters are the same filter when every key they carry is the same. */
+export function samaPenyaring(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((key) => a[key] === b[key]);
+}

@@ -175,6 +175,25 @@ export interface Calon {
   saran: Peran;
 }
 
+/** KERJA-IMPL-002 §21: a saved filter, of Tugas Saya or of one room. */
+export type Penyaring =
+  | { ruang?: string; status: "terbuka" | "selesai" | "semua" }
+  | { papan: string; label?: string; orang?: string };
+
+export interface Tampilan {
+  id: string;
+  nama: string;
+  penyaring: Penyaring;
+  /** False when the filter names a room, board, label or person that is no longer there (§21.2). */
+  tersedia: boolean;
+}
+
+export interface DaftarTampilan {
+  items: Tampilan[];
+  /** How many tampilan one person keeps here (§21.3). */
+  batas: number;
+}
+
 export class KerjaRequestError extends Error {
   constructor(
     public readonly status: number,

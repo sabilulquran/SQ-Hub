@@ -241,8 +241,8 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 
 | Layar | Perubahan R2 |
 | --- | --- |
-| **Tugas Saya** | Bilah tampilan tersimpan di atas daftar; pilih-banyak dengan bilah aksi massal; penyaring status memakai kategori kolom |
-| **Papan** | Tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan penanda kategori: titik berwarna pada setiap kolom, ditambah lencana teks hanya bila nama kolom belum menyebut kategorinya (kolom "Selesai" tidak diberi lencana "Selesai"); judul kartu yang tuntas atau batal dicoret |
+| **Tugas Saya** | Bilah tampilan tersimpan di atas daftar (§21): satu ubin per tampilan dalam urutan pemiliknya, ubin yang penyaringnya sedang dipakai ditandai `aria-pressed`, ditambah **Simpan tampilan** dan **Atur**; pilih-banyak dengan bilah aksi massal; penyaring status memakai kategori kolom |
+| **Papan** | Bilah tampilan tersimpan ruang di atas penyaring papan (§21); tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan penanda kategori: titik berwarna pada setiap kolom, ditambah lencana teks hanya bila nama kolom belum menyebut kategorinya (kolom "Selesai" tidak diberi lencana "Selesai"); judul kartu yang tuntas atau batal dicoret |
 | **Kalender** | Baru. Bulan dan minggu di layar lebar, agenda per hari di ponsel; daftar samping "Belum bertanggal"; geser kartu ke tanggal lain mengubah tenggat (KERJA-001 §6.11) |
 | **Kartu** | Baris "Dibaca oleh" (avatar pembaca; nama dan waktu dibuka dengan satu tombol) dan tombol apresiasi: di bagian "Apresiasi" untuk kartunya (dengan nama penerimanya), di bawah tiap komentar, dan sebagai ikon dengan jumlah di baris tiap lampiran. Tombol yang sama tampil di tiap pengumuman dan di daftar Berkas ruang. Tombol tidak digambar bila tidak ada yang bisa dilakukan dan tidak ada yang bisa ditunjukkan (§20.2); orang yang tidak boleh memberi melihat jumlah dan nama pemberinya saja. Tetap pop-up, tidak menggeser halaman di belakangnya |
 | **Pengumuman ruang** (`/ruang/:id/pengumuman`) | Baru. Daftar pengumuman dengan tanda "Baru" dan "Dibaca n dari m"; komposer untuk penanggung jawab ruang dan daftar pembaca dibuka sebagai pop-up (`?tulis=1`, `?dibaca=<id>`). Kepala papan menautkan ke sini dengan jumlah yang belum dibaca, dan kartu ruang di daftar Ruang menyebut "n pengumuman baru". Aturannya di §19 |
@@ -482,6 +482,7 @@ Penyaring hanya memuat apa yang ditawarkan layarnya. Kunci lain ditolak (`tidak_
 - **Paling banyak 20 tampilan** per orang dan tempat (`tampilan_penuh`); daftar membawa angkanya sebagai `batas`. `DRAFT`
 - **Urutan** milik orangnya. Tampilan baru masuk paling akhir. `PUT /tampilan/urutan` dan `PUT /ruang/:id/tampilan/urutan` menerima seluruh daftar tempat itu dalam urutan barunya; daftar yang tidak lengkap, berlebih, atau memuat tampilan tempat lain ditolak dengan `tampilan_berubah`, supaya dua perangkat tidak saling menimpa diam-diam. Id milik orang lain juga `tampilan_berubah`, jawaban yang sama persis dengan id yang tidak ada, jadi urutan tidak menjadi cara menebak id. Daftar yang memuat id yang sama dua kali ditolak `tidak_sah`.
 - **Tidak bisa dibagikan** di R2 (D-16).
+- **Layar:** menyimpan dan mengatur dibuka sebagai pop-up (`?simpan-tampilan=1`, `?kelola-tampilan=1`), sehingga daftar di bawahnya tidak bergeser. Menyimpan boleh memakai nama baru atau menimpa penyaring tampilan yang sudah ada. Mengatur memuat ganti nama, naik-turun urutan, dan hapus, semuanya dengan tombol sehingga papan ketik menjangkau semuanya.
 
 ## Riwayat
 
@@ -499,3 +500,4 @@ Penyaring hanya memuat apa yang ditawarkan layarnya. Kunci lain ditolak (`tidak_
 | 2026-12-04 | Apresiasi, hasil review independen: §20.1 menarik butuh peran yang sama dengan memberi, apresiasi juga tampil di Berkas ruang; §20.3 objek yang dihapus dan tulis yang tidak mengubah apa pun. Indeks per penerima ditunda sampai ada layar yang membacanya |
 | 2026-12-04 | Apresiasi (web): §8 menyebut tempat tombol apresiasi tampil dan kapan ia tidak digambar |
 | 2026-12-04 | Tampilan tersimpan (API): §21 baru (milik orang, dua tempat, isi penyaring per tempat dan pemeriksaannya saat disimpan, `tersedia`, batas nama dan 20 per tempat `DRAFT`, urutan seluruh daftar); §4.2 merujuk ke sana |
+| 2026-12-04 | Tampilan tersimpan (web): §8 menyebut bentuk bilah di Tugas Saya dan papan; §21.3 menyebut pop-up simpan dan atur |

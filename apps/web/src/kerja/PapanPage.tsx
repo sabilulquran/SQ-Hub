@@ -1,11 +1,12 @@
 import { CheckSquare, CopyPlus, FolderOpen, Megaphone, Plus, Search, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
-import { errorMessage, KerjaRequestError, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
+import { errorMessage, KerjaRequestError, kerjaFetch, type DaftarTampilan, type KartuRingkas, type Papan } from "@/kerja/api";
 import { JENIS_SELESAI, KATEGORI, namaMenyebutKategori, relatifTenggat } from "@/kerja/format";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
 import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan, type Tautan } from "@/kerja/massal";
 import { navigate } from "@/kerja/routes";
+import { BilahTampilan } from "@/kerja/Tampilan";
 import { CardCounters } from "@/kerja/TugasPage";
 import { AvatarStack, DueText, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
 
@@ -27,7 +28,7 @@ interface DragState {
  * so the page still scrolls), or from the card panel's "Pindahkan". Positions are fractional on
  * the server (§6.1), so a move writes one row; the board updates first and reloads on failure.
  */
-export function PapanPage({ papanId, preview }: { papanId: string; preview?: Papan }) {
+export function PapanPage({ papanId, preview, tampilan }: { papanId: string; preview?: Papan; tampilan?: DaftarTampilan }) {
   const { state, reload, setData } = useLoad<Papan>(() => (preview ? Promise.resolve(preview) : kerjaFetch<Papan>(`/papan/${papanId}`)), papanId, preview);
   const openCardId = useOpenCard();
   const pilih = usePilihan();
@@ -243,6 +244,17 @@ export function PapanPage({ papanId, preview }: { papanId: string; preview?: Pap
             ))}
           </nav>
         ) : null}
+        <BilahTampilan
+          basis={data.ruang.id}
+          penyaring={{ papan: data.id, ...(labelFilter ? { label: labelFilter } : {}), ...(personFilter ? { orang: personFilter } : {}) }}
+          onPakai={(penyaring) => {
+            const dipakai = penyaring as { papan?: string; label?: string; orang?: string };
+            if (dipakai.papan && dipakai.papan !== data.id) { navigate(`/papan/${dipakai.papan}`); return; }
+            setLabelFilter(dipakai.label ?? "");
+            setPersonFilter(dipakai.orang ?? "");
+          }}
+          {...(tampilan ? { preview: tampilan } : {})}
+        />
         <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:justify-start">
           <div className="w-full sm:w-44"><select aria-label="Saring label" className="sq-admin-input" value={labelFilter} onChange={(event) => setLabelFilter(event.target.value)}>
             <option value="">Semua label</option>
