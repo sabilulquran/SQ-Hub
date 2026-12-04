@@ -19,6 +19,7 @@ import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, 
 import type { KerjaAttachments, OwnerKind } from "./lampiran.js";
 import { bulkSchema, type KerjaBulk } from "./massal.js";
 import { announcementQuerySchema, announcementSchema, readSchema, type KerjaAnnouncements } from "./pengumuman.js";
+import { viewCreateSchema, viewOrderSchema, viewUpdateSchema, type KerjaViews } from "./tampilan.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
   labelsSchema, labelUpdateSchema, moveSchema, peopleSchema, tasksQuerySchema, type KerjaBoards,
@@ -46,6 +47,7 @@ export interface KerjaRouteDeps {
   templates: KerjaTemplates;
   announcements: KerjaAnnouncements;
   appreciations: KerjaAppreciations;
+  views: KerjaViews;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   publicOrigin: string;
@@ -279,6 +281,17 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
 
   write("PUT", "/apresiasi/:jenis/:id", (request, v) => deps.appreciations.give(v, params(request).jenis!, params(request).id!));
   write("DELETE", "/apresiasi/:jenis/:id", (request, v) => deps.appreciations.withdraw(v, params(request).jenis!, params(request).id!));
+
+  // ---- tampilan tersimpan (KERJA-IMPL-002 §21): always the caller's own ----
+
+  get("/tampilan", (_request, v) => deps.views.list(v, null));
+  write("POST", "/tampilan", (request, v) => deps.views.create(v, null, viewCreateSchema.parse(body(request))), 201);
+  write("PUT", "/tampilan/urutan", (request, v) => deps.views.reorder(v, null, viewOrderSchema.parse(body(request))));
+  get("/ruang/:id/tampilan", (request, v) => deps.views.list(v, params(request).id!));
+  write("POST", "/ruang/:id/tampilan", (request, v) => deps.views.create(v, params(request).id!, viewCreateSchema.parse(body(request))), 201);
+  write("PUT", "/ruang/:id/tampilan/urutan", (request, v) => deps.views.reorder(v, params(request).id!, viewOrderSchema.parse(body(request))));
+  write("PATCH", "/tampilan/:id", (request, v) => deps.views.update(v, params(request).id!, viewUpdateSchema.parse(body(request))));
+  write("DELETE", "/tampilan/:id", (request, v) => deps.views.remove(v, params(request).id!));
 
   // ---- attachments (§9) ----
 

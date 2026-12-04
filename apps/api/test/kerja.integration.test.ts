@@ -149,7 +149,7 @@ beforeEach(async () => {
   await pool.query(`TRUNCATE kerja_ruang, kerja_ruang_anggota, kerja_ruang_usulan, kerja_papan, kerja_kolom, kerja_kartu, kerja_kartu_orang,
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
     kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
-    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi CASCADE`);
+    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi, kerja_tampilan CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -1474,6 +1474,226 @@ describe("KERJA-IMPL-002 apresiasi (§20, §9, §10 nomor 6, §14 nomor 15)", ()
     const frozen = (await call(WAKASEK, "GET", `/ruang/${seed.smp}/pengumuman`)).body.items[0].apresiasi as Apresiasi;
     expect(frozen).toMatchObject({ jumlah: 1, olehSaya: true, bisaSaya: false });
     expect((await call(KEPALA_SMP, "GET", `/kartu/${kartu}`)).body.apresiasi).toMatchObject({ jumlah: 1, bisaSaya: false });
+  });
+});
+
+describe("KERJA-IMPL-002 tampilan tersimpan (§21, §9, §12, §14 nomor 17)", () => {
+  type Tampilan = { id: string; nama: string; penyaring: Record<string, string>; tersedia: boolean };
+  const rows = async () => (await pool.query<{ person_id: string; lingkup: string; ruang_id: string | null; nama: string; penyaring: unknown; urutan: number }>(
+    "SELECT person_id, lingkup, ruang_id, nama, penyaring, urutan FROM kerja_tampilan ORDER BY person_id, lingkup, urutan",
+  )).rows;
+  const mine = async (who: string) => (await call(who, "GET", "/tampilan")).body.items as Tampilan[];
+  const ofRoom = async (who: string, ruang: string) => (await call(who, "GET", `/ruang/${ruang}/tampilan`)).body.items as Tampilan[];
+  const save = (who: string, nama: string, penyaring: unknown) => call(who, "POST", "/tampilan", { nama, penyaring });
+  const saveInRoom = (who: string, ruang: string, nama: string, penyaring: unknown) => call(who, "POST", `/ruang/${ruang}/tampilan`, { nama, penyaring });
+  const label = async (seed: Awaited<ReturnType<typeof seedRooms>>, nama = "Penting") => {
+    const board = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/label`, { nama, warna: "merah" })).body;
+    return (board.label as Array<{ id: string; nama: string }>).find((item) => item.nama === nama)!.id;
+  };
+
+  it("§14 nomor 17: keeps the filter, not the result, and gives the same filter back on another device", async () => {
+    const seed = await seedRooms();
+    const saved = await save(WAKASEK, "  SMPIT belum selesai  ", { ruang: seed.smp });
+    expect(saved.status).toBe(201);
+    expect(saved.body).toEqual({ id: expect.any(String), nama: "SMPIT belum selesai", penyaring: { ruang: seed.smp, status: "terbuka" }, tersedia: true });
+    // Another device is another request of the same person: the server holds the filter.
+    expect(await mine(WAKASEK)).toEqual([saved.body]);
+    expect((await call(WAKASEK, "GET", "/tampilan")).body.batas).toBe(20);
+
+    // Only the filter is stored: no card id, no card text.
+    expect(await rows()).toEqual([
+      { person_id: WAKASEK, lingkup: "tugas-saya", ruang_id: null, nama: "SMPIT belum selesai", penyaring: { ruang: seed.smp, status: "terbuka" }, urutan: 0 },
+    ]);
+    // A card assigned after saving shows when the stored filter is used again.
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Rapor tengah semester", orang: [WAKASEK] });
+    await card(KEPALA_PKBM, seed.pkbmBoard.kolom[0].id, { judul: "Modul paket C", orang: [WAKASEK] });
+    const stored = (await mine(WAKASEK))[0]!.penyaring;
+    const tugas = (await call(WAKASEK, "GET", `/tugas-saya?${new URLSearchParams(stored).toString()}`)).body.items as Array<{ id: string }>;
+    expect(tugas.map((item) => item.id)).toEqual([kartu]);
+
+    // In a room, every role keeps its own (§9), the peninjau too.
+    const penting = await label(seed);
+    const room = await saveInRoom(KABID, seed.smp, "Tugas Wakasek yang penting", { papan: seed.smpBoard.id, label: penting, orang: WAKASEK });
+    expect(room.status).toBe(201);
+    expect(room.body).toMatchObject({ penyaring: { papan: seed.smpBoard.id, label: penting, orang: WAKASEK }, tersedia: true });
+    expect(await ofRoom(KABID, seed.smp)).toEqual([room.body]);
+    expect((await rows()).find((row) => row.person_id === KABID)).toMatchObject({ lingkup: "ruang", ruang_id: seed.smp, urutan: 0 });
+    // Uppercase ids are stored lowercase, so the web can compare them with the ids it lists.
+    const upper = await saveInRoom(KABID, seed.smp, "Papan saja", { papan: seed.smpBoard.id.toUpperCase() });
+    expect(upper.body.penyaring).toEqual({ papan: seed.smpBoard.id });
+  });
+
+  it("§12: a tampilan is seen, changed, ordered and deleted only by its owner", async () => {
+    const seed = await seedRooms();
+    const own = (await save(WAKASEK, "Semua tugas", { status: "semua" })).body as Tampilan;
+    const inRoom = (await saveInRoom(WAKASEK, seed.smp, "Papan utama", { papan: seed.smpBoard.id })).body as Tampilan;
+    const before = await rows();
+
+    // A colleague of the same room sees none of it and cannot reach it by id.
+    expect(await mine(TU_SMP)).toEqual([]);
+    expect(await ofRoom(TU_SMP, seed.smp)).toEqual([]);
+    const unknown = await call(TU_SMP, "PATCH", `/tampilan/${randomUUID()}`, { nama: "x" });
+    expect(unknown.status).toBe(404);
+    for (const id of [own.id, inRoom.id]) {
+      const patched = await call(TU_SMP, "PATCH", `/tampilan/${id}`, { nama: "Punya saya" });
+      expect([patched.status, patched.body]).toEqual([404, unknown.body]);
+      const removed = await call(TU_SMP, "DELETE", `/tampilan/${id}`);
+      expect([removed.status, removed.body]).toEqual([404, unknown.body]);
+    }
+    expect((await call(TU_SMP, "DELETE", "/tampilan/bukan-uuid")).status).toBe(404);
+    // Ordering someone else's id answers exactly like ordering an id that does not exist.
+    const strangerOrder = await call(TU_SMP, "PUT", "/tampilan/urutan", { ids: [own.id] });
+    expect(strangerOrder.status).toBe(409);
+    expect(strangerOrder.body).toEqual((await call(TU_SMP, "PUT", "/tampilan/urutan", { ids: [randomUUID()] })).body);
+    expect((await call(TU_SMP, "PUT", `/ruang/${seed.smp}/tampilan/urutan`, { ids: [inRoom.id] })).body.error).toBe("tampilan_berubah");
+
+    // Someone outside the room learns nothing: the same 404 as a room that does not exist.
+    const noRoom = await call(KEUANGAN, "GET", `/ruang/${randomUUID()}/tampilan`);
+    expect(noRoom.status).toBe(404);
+    for (const response of [
+      await call(KEUANGAN, "GET", `/ruang/${seed.smp}/tampilan`),
+      await saveInRoom(KEUANGAN, seed.smp, "Intip", { papan: seed.smpBoard.id }),
+      await call(KEUANGAN, "PUT", `/ruang/${seed.smp}/tampilan/urutan`, { ids: [inRoom.id] }),
+    ]) expect([response.status, response.body]).toEqual([404, noRoom.body]);
+
+    // Writes come from the Kerja page.
+    expect((await call(WAKASEK, "POST", "/tampilan", { nama: "Tanpa origin", penyaring: {} }, { origin: null })).body.error).toBe("origin_forbidden");
+    expect((await call(WAKASEK, "DELETE", `/tampilan/${own.id}`, undefined, { origin: "https://lain.example" })).body.error).toBe("origin_forbidden");
+    expect(await rows()).toEqual(before);
+  });
+
+  it("§21.2: refuses a filter the screen could not have produced", async () => {
+    const seed = await seedRooms();
+    const penting = await label(seed);
+    const otherLabel = (await call(KEPALA_PKBM, "POST", `/papan/${seed.pkbmBoard.id}/label`, { nama: "Segera", warna: "biru" })).body.label[0].id as string;
+
+    // Tugas Saya: a room I am not in is refused like a room that does not exist.
+    const ghost = await save(WAKASEK, "Hantu", { ruang: randomUUID() });
+    expect([ghost.status, ghost.body.error]).toEqual([400, "penyaring_tidak_tersedia"]);
+    const foreign = await save(WAKASEK, "Keuangan", { ruang: seed.keu });
+    expect([foreign.status, foreign.body]).toEqual([400, ghost.body]);
+    for (const penyaring of [{ status: "lewat" }, { kartu: [randomUUID()] }, { label: penting }, { ruang: "bukan-uuid" }, "terbuka", null, ["terbuka"]]) {
+      const response = await save(WAKASEK, "Aneh", penyaring);
+      expect([response.status, response.body.error]).toEqual([400, "tidak_sah"]);
+    }
+    expect((await call(WAKASEK, "POST", "/tampilan", { nama: "Tanpa penyaring" })).status).toBe(400);
+    expect((await save(WAKASEK, "   ", {})).status).toBe(400);
+    expect((await save(WAKASEK, "n".repeat(61), {})).status).toBe(400);
+    expect((await call(WAKASEK, "POST", "/tampilan", { nama: "Lebih", penyaring: {}, urutan: 0 })).status).toBe(400);
+
+    // A room: the board is of this room, the label of that board, the person a member.
+    for (const penyaring of [
+      { papan: seed.pkbmBoard.id },
+      { papan: randomUUID() },
+      { papan: seed.smpBoard.id, label: otherLabel },
+      { papan: seed.smpBoard.id, label: randomUUID() },
+      { papan: seed.smpBoard.id, orang: KEUANGAN },
+    ]) {
+      const response = await saveInRoom(WAKASEK, seed.smp, "Lintas ruang", penyaring);
+      expect([response.status, response.body]).toEqual([400, ghost.body]);
+    }
+    for (const penyaring of [{}, { label: penting }, { papan: seed.smpBoard.id, status: "terbuka" }, { papan: seed.smpBoard.id, orang: "orang lain" }]) {
+      expect((await saveInRoom(WAKASEK, seed.smp, "Kurang", penyaring)).body.error).toBe("tidak_sah");
+    }
+    expect(await rows()).toEqual([]);
+    expect((await saveInRoom(WAKASEK, seed.smp, "Penting untuk TU", { papan: seed.smpBoard.id, label: penting, orang: TU_SMP })).status).toBe(201);
+  });
+
+  it("§21.3: one name per place, at most twenty per place, also with two tabs at once", async () => {
+    const seed = await seedRooms();
+    expect((await save(WAKASEK, "Pekan ini", {})).status).toBe(201);
+    const twice = await save(WAKASEK, "pekan INI", { status: "semua" });
+    expect([twice.status, twice.body.error]).toEqual([409, "tampilan_nama_dipakai"]);
+    // The same name is free in another place and for another person.
+    expect((await saveInRoom(WAKASEK, seed.smp, "Pekan ini", { papan: seed.smpBoard.id })).status).toBe(201);
+    expect((await saveInRoom(WAKASEK, seed.pkbm, "Pekan ini", { papan: seed.pkbmBoard.id })).status).toBe(201);
+    expect((await save(TU_SMP, "Pekan ini", {})).status).toBe(201);
+
+    for (let n = 2; n <= 19; n += 1) expect((await save(WAKASEK, `Tampilan ${n}`, {})).status).toBe(201);
+    const race = await Promise.all([save(WAKASEK, "Kedua puluh", {}), save(WAKASEK, "Kedua puluh satu", {})]);
+    expect(race.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(race.find((response) => response.status === 409)!.body.error).toBe("tampilan_penuh");
+    const list = await mine(WAKASEK);
+    expect(list).toHaveLength(20);
+    expect((await rows()).filter((row) => row.person_id === WAKASEK && row.lingkup === "tugas-saya").map((row) => row.urutan)).toEqual([...Array(20).keys()]);
+    // The cap is per place: the room still takes one, and deleting makes room again.
+    expect((await saveInRoom(WAKASEK, seed.smp, "Masih muat", { papan: seed.smpBoard.id })).status).toBe(201);
+    expect((await call(WAKASEK, "DELETE", `/tampilan/${list[0]!.id}`)).body).toEqual({ dihapus: true });
+    expect((await save(WAKASEK, "Pengganti", {})).status).toBe(201);
+    expect((await mine(WAKASEK)).at(-1)!.nama).toBe("Pengganti");
+  });
+
+  it("renames, replaces the filter and reorders", async () => {
+    const seed = await seedRooms();
+    const made: Tampilan[] = [];
+    for (const nama of ["A", "B", "C"]) made.push((await save(WAKASEK, nama, {})).body as Tampilan);
+    const [a, b, c] = made;
+    const inRoom = (await saveInRoom(WAKASEK, seed.smp, "Papan utama", { papan: seed.smpBoard.id })).body as Tampilan;
+    expect((await mine(WAKASEK)).map((item) => item.nama)).toEqual(["A", "B", "C"]);
+
+    const ordered = await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [c!.id, a!.id, b!.id] });
+    expect(ordered.status).toBe(200);
+    expect((ordered.body.items as Tampilan[]).map((item) => item.nama)).toEqual(["C", "A", "B"]);
+    expect((await mine(WAKASEK)).map((item) => item.nama)).toEqual(["C", "A", "B"]);
+    // The whole list of the place, each once, and nothing from another place.
+    expect((await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [a!.id, b!.id] })).body.error).toBe("tampilan_berubah");
+    expect((await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [a!.id, b!.id, inRoom.id] })).body.error).toBe("tampilan_berubah");
+    expect((await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [a!.id, b!.id, c!.id, inRoom.id] })).body.error).toBe("tampilan_berubah");
+    expect((await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [a!.id, a!.id, b!.id] })).status).toBe(400);
+    expect((await call(WAKASEK, "PUT", "/tampilan/urutan", { ids: [] })).status).toBe(400);
+    expect((await mine(WAKASEK)).map((item) => item.nama)).toEqual(["C", "A", "B"]);
+    expect((await call(WAKASEK, "PUT", `/ruang/${seed.smp}/tampilan/urutan`, { ids: [inRoom.id] })).status).toBe(200);
+
+    const renamed = await call(WAKASEK, "PATCH", `/tampilan/${a!.id}`, { nama: "Sudah selesai" });
+    expect(renamed.body).toMatchObject({ id: a!.id, nama: "Sudah selesai", penyaring: { status: "terbuka" } });
+    const refiltered = await call(WAKASEK, "PATCH", `/tampilan/${a!.id}`, { penyaring: { status: "selesai", ruang: seed.pkbm } });
+    expect(refiltered.body).toEqual({ id: a!.id, nama: "Sudah selesai", penyaring: { status: "selesai", ruang: seed.pkbm }, tersedia: true });
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${a!.id}`, {})).status).toBe(400);
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${a!.id}`, { nama: "b" })).body.error).toBe("tampilan_nama_dipakai");
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${a!.id}`, { penyaring: { ruang: seed.keu } })).body.error).toBe("penyaring_tidak_tersedia");
+    // A room tampilan takes a room filter, not a Tugas Saya one, and keeps its own name rules.
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${inRoom.id}`, { penyaring: { status: "semua" } })).body.error).toBe("tidak_sah");
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${inRoom.id}`, { nama: "sudah selesai" })).status).toBe(200);
+    expect((await mine(WAKASEK)).map((item) => item.nama)).toEqual(["C", "Sudah selesai", "B"]);
+  });
+
+  it("marks a tampilan whose filter no longer resolves, and lets its owner delete it after leaving the room", async () => {
+    const seed = await seedRooms();
+    const penting = await label(seed);
+    const viaPkbm = (await save(WAKASEK, "PKBM", { ruang: seed.pkbm })).body as Tampilan;
+    const byLabel = (await saveInRoom(WAKASEK, seed.smp, "Penting", { papan: seed.smpBoard.id, label: penting })).body as Tampilan;
+    const byPerson = (await saveInRoom(WAKASEK, seed.smp, "Milik TU", { papan: seed.smpBoard.id, orang: TU_SMP })).body as Tampilan;
+    const available = async () => Object.fromEntries([...(await mine(WAKASEK)), ...(await ofRoom(WAKASEK, seed.smp))].map((item) => [item.nama, item.tersedia]));
+    expect(await available()).toEqual({ PKBM: true, Penting: true, "Milik TU": true });
+
+    expect((await call(KEPALA_SMP, "DELETE", `/label/${penting}`)).status).toBe(200);
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { alasan: "Pindah" })).status).toBe(200);
+    expect((await call(KEPALA_PKBM, "DELETE", `/ruang/${seed.pkbm}/anggota/${WAKASEK}`, { alasan: "Selesai" })).status).toBe(200);
+    expect(await available()).toEqual({ PKBM: false, Penting: false, "Milik TU": false });
+    // Still mine: a stale filter is repaired by saving it again.
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${byLabel.id}`, { penyaring: { papan: seed.smpBoard.id } })).body.tersedia).toBe(true);
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${viaPkbm.id}`, { nama: "PKBM lama" })).body).toMatchObject({ nama: "PKBM lama", tersedia: false });
+
+    // Out of the room: its tampilan are out of reach like the room itself, but I can still delete mine.
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${WAKASEK}`, { alasan: "Mutasi" })).status).toBe(200);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/tampilan`)).status).toBe(404);
+    expect((await call(WAKASEK, "PATCH", `/tampilan/${byPerson.id}`, { nama: "Masih bisa?" })).status).toBe(404);
+    expect((await call(WAKASEK, "PUT", `/ruang/${seed.smp}/tampilan/urutan`, { ids: [byLabel.id, byPerson.id] })).status).toBe(404);
+    expect((await rows()).filter((row) => row.lingkup === "ruang")).toHaveLength(2);
+    expect((await call(WAKASEK, "DELETE", `/tampilan/${byPerson.id}`)).status).toBe(200);
+    expect((await call(WAKASEK, "DELETE", `/tampilan/${byPerson.id}`)).status).toBe(404);
+    expect((await rows()).map((row) => row.nama).sort()).toEqual(["PKBM lama", "Penting"]);
+  });
+
+  it("§9: an archived room still takes its members' tampilan", async () => {
+    const created = await kerja.rooms.adminCreate("operator:test", { jenis: "panitia", nama: "Akreditasi", berakhir_pada: "2026-11-10", pj: KEPALA_SMP, alasan: "x" });
+    const room = (await call(KEPALA_SMP, "GET", `/ruang/${created.id}`)).body;
+    now = new Date("2026-11-11T00:00:00Z");
+    expect(await kerja.rooms.expireCommittees()).toBe(1);
+    const saved = await saveInRoom(KEPALA_SMP, created.id, "Arsip akreditasi", { papan: room.papan[0].id });
+    expect(saved.status).toBe(201);
+    expect((await call(KEPALA_SMP, "PATCH", `/tampilan/${saved.body.id}`, { nama: "Akreditasi 2026" })).status).toBe(200);
+    expect((await ofRoom(KEPALA_SMP, created.id)).map((item) => item.nama)).toEqual(["Akreditasi 2026"]);
   });
 });
 
