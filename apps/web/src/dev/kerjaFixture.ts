@@ -23,7 +23,12 @@ const KOLOM: Array<{ nama: string; kategori: Kategori }> = [
 const LABEL_PENTING = { id: "55555555-5555-4555-8555-000000000001", nama: "Penting", warna: "merah" as const };
 const LABEL_AKADEMIK = { id: "55555555-5555-4555-8555-000000000002", nama: "Akademik", warna: "biru" as const };
 
-const day = (offset: number, hour = 9) => new Date(Date.UTC(2026, 10, 10 + offset, hour - 7)).toISOString();
+// Dates hang off today in WIB, so the preview always shows a board (and a calendar) worth reading.
+const HARI_INI = (() => {
+  const wib = new Date(Date.now() + 7 * 3_600_000);
+  return [wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate()] as const;
+})();
+const day = (offset: number, hour = 9) => new Date(Date.UTC(HARI_INI[0], HARI_INI[1], HARI_INI[2] + offset, hour - 7)).toISOString();
 
 function card(n: number, judul: string, kolom: number, extra: Partial<KartuRingkas> = {}): KartuRingkas {
   return {
@@ -39,6 +44,9 @@ let cards: KartuRingkas[] = [
   card(3, "Siapkan berkas akreditasi tahap dua", 1, { tenggatPada: day(0, 15), label: [LABEL_PENTING, LABEL_AKADEMIK], orang: [KEPALA, WAKA, TU], ceklis: { selesai: 4, total: 6 } }),
   card(4, "Rapat wali kelas", 3, { selesaiJenis: "tuntas", orang: [WAKA] }),
   card(5, "Surat keputusan panitia ujian", 2, { tenggatPada: day(6), orang: [KEPALA] }),
+  // A card with a start and a deadline, so the calendar has a bar that spans days (§22.2).
+  card(6, "Pekan penilaian tengah semester", 1, { mulaiPada: day(2, 7), tenggatPada: day(8, 16), label: [LABEL_AKADEMIK], orang: [KEPALA, WAKA] }),
+  card(7, "Tinjau rencana anggaran unit", 0, { orang: [TU] }),
 ];
 
 function board(): Papan {
@@ -370,6 +378,26 @@ export function installKerjaPreview(): void {
     }
     if (path === "/massal" && method === "POST") return json(massal(JSON.parse(String(init?.body ?? "{}")) as TindakanMassal));
     const kartu = /^\/kartu\/([0-9a-f-]{36})$/.exec(path);
+    if (kartu && method === "PATCH") {
+      // §22.3: the calendar moves a card by writing its dates here, like the card panel does.
+      const body = JSON.parse(String(init?.body ?? "{}")) as { judul?: string; mulai_pada?: string | null; tenggat_pada?: string | null };
+      const lama = cards.find((item) => item.id === kartu[1]);
+      // Mirror the server's `checkDates`, so the preview refuses exactly what production refuses.
+      const mulaiBaru = body.mulai_pada !== undefined ? body.mulai_pada : lama?.mulaiPada ?? null;
+      const tenggatBaru = body.tenggat_pada !== undefined ? body.tenggat_pada : lama?.tenggatPada ?? null;
+      if (mulaiBaru && tenggatBaru && Date.parse(mulaiBaru) > Date.parse(tenggatBaru)) {
+        return json({ error: "tanggal_tidak_sah", message: "Tanggal mulai tidak boleh sesudah tenggat." }, 400);
+      }
+      cards = cards.map((item) => (item.id === kartu[1]
+        ? {
+          ...item,
+          ...(body.judul !== undefined ? { judul: body.judul } : {}),
+          ...(body.mulai_pada !== undefined ? { mulaiPada: body.mulai_pada } : {}),
+          ...(body.tenggat_pada !== undefined ? { tenggatPada: body.tenggat_pada } : {}),
+        }
+        : item));
+      return json({ id: kartu[1] });
+    }
     if (kartu) return json(detail(kartu[1]!));
     // tampilan tersimpan (§21): the viewer's own named filters.
     const daftar = /^(?:\/ruang\/([0-9a-f-]{36}))?\/tampilan$/.exec(path);

@@ -243,7 +243,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | --- | --- |
 | **Tugas Saya** | Bilah tampilan tersimpan di atas daftar (§21): satu ubin per tampilan dalam urutan pemiliknya, ubin yang penyaringnya sedang dipakai ditandai `aria-pressed`, ditambah **Simpan tampilan** dan **Atur**; pilih-banyak dengan bilah aksi massal; penyaring status memakai kategori kolom |
 | **Papan** | Bilah tampilan tersimpan ruang di atas penyaring papan (§21); tombol pindah tampilan **Papan / Kalender**; pilih-banyak; kolom menampilkan penanda kategori: titik berwarna pada setiap kolom, ditambah lencana teks hanya bila nama kolom belum menyebut kategorinya (kolom "Selesai" tidak diberi lencana "Selesai"); judul kartu yang tuntas atau batal dicoret |
-| **Kalender** | Baru. Bulan dan minggu di layar lebar, agenda per hari di ponsel; daftar samping "Belum bertanggal"; geser kartu ke tanggal lain mengubah tenggat (KERJA-001 §6.11) |
+| **Kalender** (`/papan/:id/kalender`) | Baru. Tampilan kedua dari papan yang sama: bulan dan minggu di layar lebar, agenda per hari di ponsel; daftar samping "Belum bertanggal"; sakelar "Tampilkan yang selesai"; penyaring label dan penanggung jawab yang sama dengan papan; geser kartu ke tanggal lain mengubah tenggat (KERJA-001 §6.11). Aturannya di §22 |
 | **Kartu** | Baris "Dibaca oleh" (avatar pembaca; nama dan waktu dibuka dengan satu tombol) dan tombol apresiasi: di bagian "Apresiasi" untuk kartunya (dengan nama penerimanya), di bawah tiap komentar, dan sebagai ikon dengan jumlah di baris tiap lampiran. Tombol yang sama tampil di tiap pengumuman dan di daftar Berkas ruang. Tombol tidak digambar bila tidak ada yang bisa dilakukan dan tidak ada yang bisa ditunjukkan (§20.2); orang yang tidak boleh memberi melihat jumlah dan nama pemberinya saja. Tetap pop-up, tidak menggeser halaman di belakangnya |
 | **Pengumuman ruang** (`/ruang/:id/pengumuman`) | Baru. Daftar pengumuman dengan tanda "Baru" dan "Dibaca n dari m"; komposer untuk penanggung jawab ruang dan daftar pembaca dibuka sebagai pop-up (`?tulis=1`, `?dibaca=<id>`). Kepala papan menautkan ke sini dengan jumlah yang belum dibaca, dan kartu ruang di daftar Ruang menyebut "n pengumuman baru". Aturannya di §19 |
 | **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
@@ -302,7 +302,7 @@ Semua sakelar baru **bawaannya mati**, sama seperti `KERJA_ENABLED` di R1.
 | Cetakan berjadwal | Lahir H−n; periode pendek (29–31 Feb) jatuh di hari terakhir; jalan dua kali pada tanggal sama tidak menggandakan; ruang terarsip dilewati; PJ baku yang bukan anggota lagi dilewati tanpa menggagalkan |
 | Paket tugas | *Jalankan sekarang* membuat semua kartu dengan offset yang benar; *Jadikan paket tugas* dari kartu terpilih menurunkan offset relatif dengan benar |
 | Aksi massal | Batas 100 ditegakkan; kartu di luar hak dilewati dan dilaporkan; riwayat tertulis per kartu; satu transaksi |
-| Kalender | Kartu tenggat 23.30 WIB tampil pada tanggal WIB yang sama di kalender dan agenda ponsel; geser mengubah tenggat dan menulis riwayat; peninjau tidak bisa menggeser |
+| Kalender | Kartu tenggat 23.30 WIB tampil pada tanggal WIB yang sama di kalender dan agenda ponsel; geser mengubah tenggat dan menulis riwayat; jam tenggat tidak ikut berubah; batang mulai–tenggat bergeser utuh; kartu tertutup tersembunyi sampai sakelarnya dinyalakan; peninjau tidak bisa menggeser |
 | Pencarian lintas ruang | Tidak pernah menampilkan kartu dari ruang yang tidak diikuti; paginasi stabil |
 | WhatsApp | Adapter `log` dipakai saat mati; kegagalan Kirim SQ tidak menggagalkan in-app dan tidak menutup penanda; opt-out dihormati; isi pesan hanya yang di §7.2 |
 | Pengumuman | Pembersih HTML; penanda terbaca; peninjau bisa membaca, tidak bisa menulis |
@@ -484,6 +484,51 @@ Penyaring hanya memuat apa yang ditawarkan layarnya. Kunci lain ditolak (`tidak_
 - **Tidak bisa dibagikan** di R2 (D-16).
 - **Layar:** menyimpan dan mengatur dibuka sebagai pop-up (`?simpan-tampilan=1`, `?kelola-tampilan=1`), sehingga daftar di bawahnya tidak bergeser. Menyimpan boleh memakai nama baru atau menimpa penyaring tampilan yang sudah ada. Mengatur memuat ganti nama, naik-turun urutan, dan hapus, semuanya dengan tombol sehingga papan ketik menjangkau semuanya.
 
+## 22. Tampilan kalender
+
+Bagian ini merinci butir 4 dari §1 (KERJA-001 §6.11). Yang bertanda `DRAFT` adalah bawaan yang diambil saat implementasi dan belum diputuskan Product Owner.
+
+### 22.1 Tampilan, bukan entitas
+
+Kalender **tidak menambah tabel, rute API, atau migration**. Ia membaca `GET /papan/:id` yang sama dengan papan — kartu, kolom, label, anggota, peran — lalu menata kartunya menurut tenggat, dan menggesernya dengan `PATCH /kartu/:id` yang sudah ada.
+
+Akibatnya izin kalender adalah izin papan, tanpa jalan baca baru yang perlu diuji ulang: bukan anggota ruang tetap 404, peninjau membaca tetapi tidak bisa menggeser (`PATCH` menuntut peran `kerja`, §9), dan ruang terarsip menolak tulis dengan `ruang_diarsipkan`.
+
+Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya tautan ke kalender bisa dibagikan dan tombol Back mengembalikan ke papan.
+
+### 22.2 Penempatan kartu
+
+| Kartu | Tempatnya |
+| --- | --- |
+| tenggat saja | pada tanggal WIB tenggatnya |
+| mulai dan tenggat | batang yang membentang dari tanggal mulai sampai tanggal tenggat |
+| mulai saja, atau tidak keduanya | daftar **Belum bertanggal** |
+
+- **Tanggal yang dipakai adalah tanggal WIB**, bukan tanggal UTC. Kartu bertenggat 31 Desember 23.30 WIB tampil pada 31 Desember, bukan 1 Januari, baik di kisi maupun di agenda ponsel (KERJA-001 §13; §14 nomor 9).
+- **Kartu yang sudah tertutup disembunyikan** (D-11), dengan sakelar *Tampilkan yang selesai* untuk memunculkannya. Yang dibaca adalah `selesaiJenis` kartu, bukan kategori kolomnya, sehingga kartu yang ditutup `ditunda` lewat panel kartu ikut tersembunyi. `DRAFT`
+- **Penyaring label dan penanggung jawab sama dengan papan** (§6.11), dengan pilihan yang sama. Penyaring kalender tidak disimpan sebagai tampilan tersimpan di R2: §21.2 hanya mengenal penyaring papan. `DRAFT`
+- Kartu terarsip tidak tampil, sama seperti di papan.
+
+### 22.3 Menggeser
+
+- Menggeser kartu ke tanggal lain **mengubah tenggatnya** lewat `PATCH /kartu/:id`. Riwayat kartu mencatatnya sebagai `ubah_tenggat` dengan aktor dan waktu (§6.9) — jalur yang sama persis dengan mengubah tenggat dari panel kartu, jadi tidak ada aksi riwayat baru.
+- **Jam tenggat tidak berubah**, hanya tanggalnya: kartu bertenggat 23.30 yang digeser dua hari tetap bertenggat 23.30.
+- **Kartu dari Belum bertanggal** yang digeser ke sebuah tanggal mendapat tenggat pukul **17.00 WIB**, jam yang sama dengan akhir hari kerja. `DRAFT`
+- **Kartu yang punya mulai tetapi belum punya tenggat** juga berada di Belum bertanggal. Menggesernya menaruh **seluruh kartu** pada hari itu: mulai pindah ke hari itu pada jamnya sendiri, tenggat pukul 17.00 — atau pada jam mulai bila mulai lewat dari 17.00, agar tenggat tidak pernah mendahului mulai. `DRAFT`
+- **Batang mulai–tenggat digeser utuh**: mulai ikut bergerak selisih hari yang sama sehingga rentangnya tetap. Ini berlaku juga ketika mulai dan tenggat jatuh pada hari yang sama; memindahkan tenggat saja akan memanjangkan kartu sehari itu atau mendorong mulai melewati tenggat, dan server menolaknya. Riwayat mencatat dua baris, `ubah_mulai` dan `ubah_tenggat`. `DRAFT`
+- **Peninjau dan ruang terarsip tidak menggeser**: kartunya tidak bisa diangkat dan hari tidak menjadi sasaran jatuh.
+- **Gagal menggeser mengembalikan kartu ke tanggal semula** dan menampilkan pesannya. Kalender memperlihatkan hasilnya lebih dulu lalu memuat ulang bila server menolak, cara yang sama dengan geser di papan.
+
+### 22.4 Bentuk layar
+
+- **Layar lebar:** kisi **Bulan** (pekan sebagai baris, Senin sampai Minggu) atau **Minggu** (tujuh kolom tinggi), dipilih dengan satu tombol segmen.
+- **Ponsel:** **agenda per hari** — hanya hari yang berisi kartu, berurutan — karena kisi bulan tidak terbaca pada lebar ponsel (§6.11). Agenda memakai periode yang sama dengan kisi, jadi berpindah bulan berpindah di kedua bentuk.
+- **Belum bertanggal** adalah daftar samping mulai 1024 px, dan bagian di bawah kisi atau agenda di bawah lebar itu.
+- **Sel hari memakai nada abu wadah, kartu memakai permukaan terangkat**, supaya kartu tidak terbaca sebagai bagian dari selnya. Hari di luar periode lebih pudar.
+- Hari ini ditandai, dan tombol **Hari ini** mengembalikan ke bulan berjalan.
+- **Papan ketik menjangkau semuanya tanpa menggeser**: tiap kartu di kalender adalah tombol yang membuka pop-up kartu, dan tenggat diubah di sana dengan isian tanggal yang sudah ada. Kartu terbuka dengan klik, ketuk, Enter, atau Spasi, **juga bagi peninjau dan di ruang terarsip** — yang dibatasi peran hanyalah menggeser.
+- Tombol pindah tampilan **Papan / Kalender** ada di kepala papan, pada kedua layar.
+
 ## Riwayat
 
 | Tanggal | Perubahan |
@@ -501,3 +546,4 @@ Penyaring hanya memuat apa yang ditawarkan layarnya. Kunci lain ditolak (`tidak_
 | 2026-12-04 | Apresiasi (web): §8 menyebut tempat tombol apresiasi tampil dan kapan ia tidak digambar |
 | 2026-12-04 | Tampilan tersimpan (API): §21 baru (milik orang, dua tempat, isi penyaring per tempat dan pemeriksaannya saat disimpan, `tersedia`, batas nama dan 20 per tempat `DRAFT`, urutan seluruh daftar); §4.2 merujuk ke sana |
 | 2026-12-04 | Tampilan tersimpan (web): §8 menyebut bentuk bilah di Tugas Saya dan papan; §21.3 menyebut pop-up simpan dan atur |
+| 2026-12-04 | Tampilan kalender (web): §22 baru — kalender adalah tampilan kedua papan tanpa tabel, rute, atau migration baru; penempatan menurut tanggal WIB; jam tenggat tetap saat digeser; batang mulai–tenggat bergeser utuh; kartu tertutup tersembunyi. §8 dan §12 merujuk ke sana |

@@ -1,13 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Apresiasi, CetakanDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, CetakanDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
 import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
 import { formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
+import { KalenderPage } from "@/kerja/KalenderPage";
+import { gantiBulan, geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
 import { KartuPanel } from "@/kerja/KartuPanel";
 import { KerjaAppView } from "@/kerja/KerjaApp";
 import { BilahMassal } from "@/kerja/massal";
@@ -513,5 +515,142 @@ describe("Apresiasi (KERJA-IMPL-002 §20, §8, §9)", () => {
     ] } }} />);
     expect(halaman).toContain('aria-label="Beri apresiasi untuk Kepala SMPIT"');
     expect(halaman).toContain("dari Wakasek");
+  });
+});
+
+describe("Kalender (KERJA-IMPL-002 §22)", () => {
+  const kartu = (id: string, judul: string, extra: Partial<KartuRingkas> = {}) => ({
+    id, ruangId: ID, ruangNama: "SMPIT", papanId: ID, papanNama: "Papan kerja", kolomId: "k1", kolomNama: "Akan dikerjakan", judul,
+    mulaiPada: null, tenggatPada: null, selesaiJenis: null, arsip: false, posisi: "1024", label: [], orang: [],
+    ceklis: { selesai: 0, total: 0 }, komentar: 0, lampiran: 0, ...extra,
+  } as KartuRingkas);
+
+  // 31 December 23.30 WIB is 16.30 UTC: the card belongs to 31 December, not to 1 January.
+  const MALAM = kartu("c-malam", "Laporan akhir tahun", { tenggatPada: "2026-12-31T16:30:00Z" });
+  const PEKAN = kartu("c-pekan", "Pekan penilaian", { mulaiPada: "2026-12-07T01:00:00Z", tenggatPada: "2026-12-11T09:00:00Z" });
+  const TUTUP = kartu("c-tutup", "Rapat wali kelas", { tenggatPada: "2026-12-10T09:00:00Z", selesaiJenis: "tuntas" });
+  const TANPA = kartu("c-tanpa", "Tinjau anggaran unit");
+
+  const papanKalender = (peranSaya: "pj" | "anggota" | "peninjau" = "pj"): Papan => ({
+    ...board(peranSaya),
+    kolom: [
+      { id: "k1", nama: "Akan dikerjakan", kategori: "akan", menandaiSelesai: false, ditinjau: true, kartu: [MALAM, PEKAN, TANPA] },
+      { id: "k2", nama: "Selesai", kategori: "selesai", menandaiSelesai: true, ditinjau: true, kartu: [TUTUP] },
+    ],
+  });
+  const render = (papan: Papan, extra: { modeAwal?: "bulan" | "pekan" } = {}) =>
+    renderToStaticMarkup(<KalenderPage papanId={ID} preview={papan} hariIni="2026-12-04" jangkarAwal="2026-12-04" {...extra} />);
+
+  it("§22.1: the calendar is a page of the board, and both views carry the switch", () => {
+    expect(resolveKerjaRoute(`/papan/${ID}/kalender`)).toEqual({ name: "kalender", papanId: ID });
+    expect(resolveKerjaRoute(`/papan/${ID}/kalender/`)).toEqual({ name: "kalender", papanId: ID });
+    expect(resolveKerjaRoute(`/papan/${ID}/kalendar`)).toEqual({ name: "not-found" });
+    for (const html of [render(papanKalender()), renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />)]) {
+      expect(html).toContain(`href="/papan/${ID}/kalender"`);
+      expect(html).toContain(`href="/papan/${ID}"`);
+    }
+  });
+
+  it("§22.2: a deadline late at night stays on its own WIB day", () => {
+    expect(rentangKartu(MALAM)).toEqual({ mulai: "2026-12-31", tenggat: "2026-12-31" });
+    expect(kartuPadaHari([MALAM], "2026-12-31")).toHaveLength(1);
+    expect(kartuPadaHari([MALAM], "2027-01-01")).toHaveLength(0);
+    // The same day in the grid and in the phone agenda, which read the same helper.
+    expect(renderToStaticMarkup(<KalenderPage papanId={ID} preview={papanKalender()} hariIni="2026-12-31" jangkarAwal="2026-12-31" />)).toContain("Laporan akhir tahun");
+  });
+
+  it("§22.2: a card with a start and a deadline covers every day between them", () => {
+    expect(rentangKartu(PEKAN)).toEqual({ mulai: "2026-12-07", tenggat: "2026-12-11" });
+    expect(kartuPadaHari([PEKAN], "2026-12-06")).toHaveLength(0);
+    expect(kartuPadaHari([PEKAN], "2026-12-09")).toHaveLength(1);
+    expect(kartuPadaHari([PEKAN], "2026-12-12")).toHaveLength(0);
+    // One bar, five days wide, not the same card drawn five times.
+    const batang = susunBatang([PEKAN], periode("2026-12-07", "pekan").hari);
+    expect(batang).toHaveLength(1);
+    expect(batang[0]).toMatchObject({ kolom: 1, panjang: 5, baris: 0, lanjut: false });
+  });
+
+  it("§22.2: cards without a deadline wait in Belum bertanggal, closed ones are hidden", () => {
+    const html = render(papanKalender());
+    expect(html).toContain("Belum bertanggal");
+    expect(html).toContain("Tinjau anggaran unit");
+    expect(html).not.toContain("Rapat wali kelas");
+    expect(html).toContain("Tampilkan yang selesai");
+  });
+
+  it("§22.3: dropping a card keeps its hour, and an undated card lands at 17.00", () => {
+    // 16.00 WIB on the 10th dropped on the 15th is still 16.00; a 23.30 card stays 23.30.
+    expect(geserKeHari(TUTUP, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T16:00:00+07:00" });
+    expect(geserKeHari(MALAM, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T23:30:00+07:00" });
+    expect(geserKeHari(TANPA, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T17:00:00+07:00" });
+    // Dropping on the day it already has changes nothing, so no request goes out.
+    expect(geserKeHari(MALAM, "2026-12-31")).toBeNull();
+  });
+
+  it("§22.3: a bar moves whole, so its start never ends up after its deadline", () => {
+    const geser = geserKeHari(PEKAN, "2026-12-18");
+    expect(geser).toEqual({ tenggat_pada: "2026-12-18T16:00:00+07:00", mulai_pada: "2026-12-14T08:00:00+07:00" });
+    const mundur = geserKeHari(PEKAN, "2026-12-09");
+    expect(mundur?.mulai_pada).toBe("2026-12-05T08:00:00+07:00");
+    expect(rentangKartu({ mulaiPada: mundur!.mulai_pada!, tenggatPada: mundur!.tenggat_pada })).toEqual({ mulai: "2026-12-05", tenggat: "2026-12-09" });
+  });
+
+  it("§22.3: a card whose start and deadline share a day still moves whole", () => {
+    // 08.00 to 17.00 WIB on the same day: a one-day bar, not a card with only a deadline.
+    const sehari = kartu("c-sehari", "Rapat pagi", { mulaiPada: "2026-12-10T01:00:00Z", tenggatPada: "2026-12-10T10:00:00Z" });
+    expect(rentangKartu(sehari)).toEqual({ mulai: "2026-12-10", tenggat: "2026-12-10" });
+    // Backwards: leaving mulai on the 10th would put the start after the deadline and the API refuses.
+    expect(geserKeHari(sehari, "2026-12-09")).toEqual({ tenggat_pada: "2026-12-09T17:00:00+07:00", mulai_pada: "2026-12-09T08:00:00+07:00" });
+    // Forwards: the card stays one day long instead of silently stretching to six.
+    expect(geserKeHari(sehari, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T17:00:00+07:00", mulai_pada: "2026-12-15T08:00:00+07:00" });
+  });
+
+  it("§22.3: a card with a start but no deadline lands wholly on the day it is dropped on", () => {
+    const mulaiSaja = kartu("c-mulai", "Siapkan rapor", { mulaiPada: "2026-12-20T02:00:00Z" });
+    // The calendar places cards by deadline, so this one waits in Belum bertanggal.
+    expect(rentangKartu(mulaiSaja)).toBeNull();
+    expect(geserKeHari(mulaiSaja, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T17:00:00+07:00", mulai_pada: "2026-12-15T09:00:00+07:00" });
+    // A start past 17.00 pulls the deadline up to its own hour, so it is never before the start.
+    const malam = kartu("c-jaga", "Jaga malam", { mulaiPada: "2026-12-20T11:00:00Z" });
+    expect(geserKeHari(malam, "2026-12-15")).toEqual({ tenggat_pada: "2026-12-15T18:00:00+07:00", mulai_pada: "2026-12-15T18:00:00+07:00" });
+  });
+
+  it("§22.4: months and weeks survive the turn of the year and a 31st", () => {
+    expect(gantiBulan("2026-12-04", 1)).toBe("2027-01-01");
+    expect(gantiBulan("2027-01-04", -1)).toBe("2026-12-01");
+    expect(gantiBulan("2026-01-31", 1)).toBe("2026-02-01");
+    expect(gantiBulan("2026-03-31", -1)).toBe("2026-02-01");
+    // A week across New Year names both years, so the left date is not read as the year on the right.
+    expect(periode("2025-12-31", "pekan").judul).toBe("29 Desember 2025 – 4 Januari 2026");
+    expect(periode("2026-12-31", "pekan").judul).toBe("28 Desember 2026 – 3 Januari 2027");
+  });
+
+  it("§22.4: a peninjau can still open a card; only dragging is withheld", () => {
+    const html = render(papanKalender("peninjau"));
+    expect(html).toContain('role="button"');
+    expect(html).toContain("Laporan akhir tahun");
+    expect(html).not.toContain("Geser kartu ke sebuah tanggal");
+  });
+
+  it("§22.4: the grid runs in whole weeks from Monday, and names its period", () => {
+    const bulan = periode("2026-12-04", "bulan");
+    expect(bulan.judul).toBe("Desember 2026");
+    expect(bulan.hari[0]).toBe("2026-11-30");
+    expect(hariDalamPekan(bulan.hari[0]!)).toBe(0);
+    expect(bulan.hari.length % 7).toBe(0);
+    expect(bulan.hari.at(-1)).toBe("2027-01-03");
+    expect(bulan.dalamPeriode("2026-11-30")).toBe(false);
+    expect(bulan.dalamPeriode("2026-12-01")).toBe(true);
+    expect(pekanDari(bulan.hari).every((pekan: Hari[]) => pekan.length === 7)).toBe(true);
+    const pekan = periode("2026-12-04", "pekan");
+    expect(pekan.hari).toEqual(Array.from({ length: 7 }, (_, n) => tambahHari("2026-11-30", n)));
+    expect(pekan.judul).toBe("30 November – 6 Desember 2026");
+  });
+
+  it("§9: a peninjau reads the calendar but is never told to drag", () => {
+    expect(render(papanKalender("peninjau"))).not.toContain("Geser kartu ke sebuah tanggal");
+    expect(render(papanKalender("anggota"))).toContain("Geser kartu ke sebuah tanggal");
+    const arsip = papanKalender("pj");
+    expect(render({ ...arsip, ruang: { ...arsip.ruang, status: "arsip" } })).not.toContain("Geser kartu ke sebuah tanggal");
   });
 });

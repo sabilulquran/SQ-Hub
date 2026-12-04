@@ -4,6 +4,7 @@ export type KerjaRoute =
   | { name: "ruang-daftar" }
   | { name: "ruang"; ruangId: string }
   | { name: "papan"; papanId: string }
+  | { name: "kalender"; papanId: string }
   | { name: "kartu"; kartuId: string }
   | { name: "cari"; ruangId: string }
   | { name: "berkas"; ruangId: string }
@@ -22,6 +23,8 @@ export function resolveKerjaRoute(pathname: string): KerjaRoute {
   if (path === "/ruang") return { name: "ruang-daftar" };
   if (path === "/pengelola") return { name: "admin" };
   const match = (pattern: string) => new RegExp(`^${pattern}$`, "i").exec(path)?.[1];
+  const kalender = match(`/papan/${ID}/kalender`);
+  if (kalender) return { name: "kalender", papanId: kalender };
   const papan = match(`/papan/${ID}`);
   if (papan) return { name: "papan", papanId: papan };
   const kartu = match(`/kartu/${ID}`);
