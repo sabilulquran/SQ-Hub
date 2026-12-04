@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 
 import { requireCardWritable, requireVia, roomMembers, type Viewer } from "./access.js";
+import { apresiasiOf, cardOwners, mayGive } from "./apresiasi.js";
 import { forbidden, invalid, KerjaError, withTransaction } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { sanitizeForDisplay, sanitizeHtml } from "./html.js";
@@ -90,10 +91,17 @@ export class KerjaCards {
       ),
     ]);
     const columnName = new Map(columns.rows.map((row) => [row.id, row.nama]));
+    // §20: apresiasi on the card, on each comment that still stands, and on each attachment, in one query.
+    const apresiasi = await apresiasiOf(this.pool, view, viewer, [
+      { jenis: "kartu", id: card.id, pemilik: cardOwners(people.rows.map((row) => row.person_id), card.dibuat_oleh) },
+      ...comments.rows.filter((row) => !row.dihapus).map((row) => ({ jenis: "komentar" as const, id: row.id, pemilik: [row.penulis] })),
+      ...attachments.rows.map((row) => ({ jenis: "lampiran" as const, id: row.id, pemilik: [row.diunggah_oleh] })),
+    ], mayGive(akses.peran, akses.status));
     const actorRef = (actor: string) => actor.startsWith("hcis:employee:") ? personRef(view, actor) : { id: actor, nama: "Sistem", aktif: true };
     const attachment = (row: (typeof attachments.rows)[number]) => ({
       id: row.id, nama: row.nama, mime: row.mime, ukuran: Number(row.ukuran), diunggahOleh: actorRef(row.diunggah_oleh),
       diunggahPada: row.diunggah_pada.toISOString(), diArsip: row.di_arsip,
+      apresiasi: apresiasi("lampiran", row.id),
     });
     const topLevel = comments.rows.filter((row) => row.induk_id === null);
     const comment = (row: (typeof comments.rows)[number]) => ({
@@ -104,6 +112,7 @@ export class KerjaCards {
       dibuatPada: row.dibuat_pada.toISOString(),
       disuntingPada: row.disunting_pada?.toISOString() ?? null,
       milikSaya: row.penulis === viewer.personId,
+      apresiasi: apresiasi("komentar", row.id),
     });
     return {
       id: card.id,
@@ -120,6 +129,7 @@ export class KerjaCards {
       dibuatPada: card.dibuat_pada.toISOString(),
       label: labels.rows,
       orang: people.rows.map((row) => personRef(view, row.person_id)),
+      apresiasi: apresiasi("kartu", card.id),
       ceklis: lists.rows.map((list) => {
         const own = items.rows.filter((item) => item.ceklis_id === list.id);
         return {

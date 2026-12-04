@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 
 import { isUuid, requireRoom, requireVia, roomMembers, type Peran, type Viewer } from "./access.js";
+import { apresiasiOf, mayGive } from "./apresiasi.js";
 import { invalid, notFound, withTransaction, type Db } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { sanitizeForDisplay, sanitizeHtml } from "./html.js";
@@ -60,6 +61,7 @@ export class KerjaAnnouncements {
     )).rows;
     const page = rows.slice(0, PENGUMUMAN_HALAMAN);
     const members = await roomMembers(this.pool, ruangId);
+    const apresiasi = await apresiasiOf(this.pool, view, viewer, page.map((row) => ({ jenis: "pengumuman" as const, id: row.id, pemilik: [row.penulis] })), mayGive(akses.peran, akses.status));
     return {
       peranSaya: akses.peran,
       /** Everyone a pengumuman of this room is for: every role, as of now. */
@@ -71,6 +73,7 @@ export class KerjaAnnouncements {
         dibuatPada: row.dibuat_pada.toISOString(),
         dibaca: Number(row.dibaca),
         dibacaSaya: row.dibaca_saya,
+        apresiasi: apresiasi("pengumuman", row.id),
       })),
       berikutnya: rows.length > PENGUMUMAN_HALAMAN ? page[page.length - 1]!.id : null,
     };
