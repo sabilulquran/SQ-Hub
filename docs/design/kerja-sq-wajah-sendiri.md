@@ -1,0 +1,86 @@
+# KERJA-DESIGN-001 — Kerja SQ: wajah sendiri
+
+**Status:** `DRAFT`. Arah dan langkahnya disiapkan agen; urutan dan cakupannya baru mengikat setelah owner menjawab §7.
+
+**Diminta owner** pada 4 Desember 2026: "masukkan ke rencana redesign agar tidak mirip Timwok."
+
+**Berlaku untuk:** seluruh layar Kerja SQ di `apps/web/src/kerja`.
+
+**Sumber kebenaran visual:** [Desain C](sq-core-design-system-c.md) (ACCEPTED 16 Oktober 2026), [shell aplikasi](sq-core-app-shell.md), [satu langkah per layar](sq-step-flow.md). Dokumen ini tidak mengubah Desain C; ia menerapkannya pada Kerja SQ.
+
+**Tidak mengubah perilaku.** Fitur Kerja SQ tetap seperti [KERJA-001](../product/kerja-sq-module-design.md) dan [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md). Yang diatur di sini hanya rupa.
+
+## 1. Kenapa dokumen ini ada
+
+Tiga butir R2 — tampilan tersimpan, aksi massal, dan tampilan kalender — lahir dari pembacaan aplikasi pesaing Timwok pada 3 Desember 2026. KERJA-IMPL-002 §17 sudah mencatat **fitur** mana yang ditolak. Yang belum dicatat adalah **rupa**: sebuah layar bisa memakai fitur yang sah tetapi tanpa sengaja memakai tata letak, susunan, dan bahasa warna yang sama, sehingga Kerja SQ terbaca sebagai tiruan. Dokumen ini menutup celah itu.
+
+Aturan yang tetap berlaku: bahan telaah Timwok berada di luar repo ini, tidak pernah di-commit, dan tidak pernah dipakai sebagai kode. Nilainya hanya rancangan fitur dan model data (KERJA-IMPL-002 §1.1). Dokumen ini pun tidak menyalin nilai, token, atau potongan antarmuka mereka; ia hanya menyebut di mana kita kebetulan bertemu, lalu menjauh.
+
+## 2. Yang sudah berbeda, dan dipertahankan
+
+Empat hal ini sudah menjadi milik Kerja SQ. Jangan diseragamkan dengan kebiasaan umum aplikasi papan.
+
+| Yang khas | Di mana | Kenapa dipertahankan |
+|---|---|---|
+| **Ubin tanggal** seperti sobekan agenda: bulan di kepala, tanggal besar di badan, warna hanya saat lewat atau dekat | `ui.tsx` `DateTile` | Tidak ada padanannya di aplikasi papan lain. Ini tanda tangan Kerja SQ. |
+| **Label netral**: kotak bergaris tipis dengan titik warna kecil, bukan pil berwarna penuh | `ui.tsx` `LabelChip` | Warna disimpan untuk status dan aksen kategori, sesuai Desain C aturan warna kategori 2 dan 4. |
+| **Bilah aksi massal di bawah layar**, dekat ibu jari | `PapanPage.tsx` | Pesaing menaruhnya di atas sebagai pita berwarna penuh; posisi bawah juga lebih benar untuk HP. |
+| **Tanpa rel kiri tetap, tanpa tombol apung, tanpa nav bawah tetap** | seluruh Kerja SQ | Kerja SQ hidup di dalam shell SQ Hub, bukan aplikasi berdiri sendiri. |
+
+## 3. Di mana masih bertemu
+
+Pertemuan di bawah ini nyata dan bisa ditunjuk barisnya. Tidak satu pun melanggar hak cipta — semuanya pola umum — tetapi lima-limanya sekaligus membuat satu layar terbaca seperti layar yang sama.
+
+| # | Pertemuan | Di mana | Seberapa mirip |
+|---|---|---|---|
+| K1 | **Susunan isi kartu** berurut persis: judul → label → bilah kemajuan → penghitung → avatar di kanan | `PapanPage.tsx` `CardTile` | Urutannya sama. |
+| K2 | **Bilah kemajuan ceklis** sebagai garis tipis penuh lebar | `PapanPage.tsx` | Konstruksinya kebetulan identik: `h-1 rounded-full` dengan isi berwarna primer. Ini pertemuan paling harfiah dari seluruh daftar. |
+| K3 | **Baris keping tampilan tersimpan** di atas daftar, satu keping per tampilan | `PapanPage.tsx` | Tempat dan bentuknya sama. |
+| K4 | **Kisi bulan dengan batang melintang di atas sel hari** | `KalenderPage.tsx` | Tekniknya memang satu-satunya yang masuk akal, tetapi hasil rupanya sama. |
+| K5 | **Kolom papan generik**: kotak abu, judul kecil, kartu putih bertumpuk | `PapanPage.tsx` (`sm:w-72`) | Lebarnya sudah berbeda (288 px, bukan 320 px), sisanya belum. |
+
+Yang **tidak** ada di Kerja SQ dan jangan sampai masuk: label mungil HURUF BESAR berjarak renggang, pil label sepuluh rona, titik merah "belum dibaca" di sudut kartu, pita aksi massal berwarna penuh di atas layar, spanduk masa percobaan.
+
+## 4. Arah: tiga pegangan
+
+Kerja SQ berbeda bukan dengan menjauhi pesaing, melainkan dengan konsisten menjadi bagian SQ Suite. Tiga pegangan, semuanya sudah ada di Desain C — tidak ada yang baru:
+
+1. **Aksen tugas dipakai.** Desain C sudah memberi kategori *tasks* warna `#C2531F` di mode terang dan `#E5763F` di mode gelap, untuk ikon, label, dan penanda saja. Hari ini Kerja SQ tidak memakainya sama sekali: seluruh layar hanya teal dan abu. Memakai aksen ini adalah langkah yang paling cepat membuat Kerja SQ terbaca sebagai Kerja SQ. Tombol aksi tetap teal (Desain C aturan 1).
+2. **Waktu adalah bahasa utamanya.** Kerja SQ mengurus pekerjaan harian, jadi tanggal yang dibaca orang setiap hari — tenggat, hari ini, terlambat — berhak atas bentuk paling khas di aplikasi ini, yaitu ubin tanggal, bukan sekadar teks kecil.
+3. **Ruang, bukan langganan.** Bahasa Kerja SQ adalah ruang kerja yayasan: ruang, papan, pengumuman, apresiasi. Tidak ada rel produk, tidak ada tombol apung, tidak ada ajakan berlangganan.
+
+## 5. Langkah bertahap
+
+Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek antarmuka](sq-core-design-system-c.md#cek-antarmuka) pada 320, sekitar 390, dan 1440 px serta mode gelap. Tidak ada langkah yang mengubah perilaku, rute, atau izin.
+
+| Langkah | Isi | Menjawab | Cara memeriksa |
+|---|---|---|---|
+| L1 | Tambahkan token aksen *tasks* ke `styles.css` (terang dan gelap), lalu pakai pada ikon kepala layar, penanda hari ini di kalender, dan ikon kategori kolom | §4.1 | Kontras minimal 4.5:1 di kedua mode; tidak ada tombol yang berubah warna |
+| L2 | **Rombak kartu papan**: tenggat naik menjadi ubin tanggal kecil di kiri kartu, judul di kanannya; penghitung dan avatar turun menjadi satu baris kaki yang tenang | K1, §4.2 | Judul tetap terbaca penuh di kolom 288 px dan pada layar 320 px; nama aksesibel kartu tidak berubah |
+| L3 | **Ganti bilah kemajuan ceklis** dengan penghitung berbentuk `3/7` di baris kaki, atau cincin kecil pada ubin tanggal | K2 | Informasi yang sama tersampaikan; `aria-label` ceklis tetap ada |
+| L4 | **Pindahkan baris tampilan tersimpan** dari atas daftar menjadi satu tombol pemilih di kepala papan, sebaris dengan sakelar Papan/Kalender | K3 | Semua tampilan tersimpan tetap terjangkau papan ketik; HP tidak menggulir mendatar |
+| L5 | **Beri kolom papan wajah**: kepala kolom memakai aksen kategori dan jumlah kartu, latar kolom lebih tenang | K5 | Satu warna kategori per kartu (Desain C aturan 3) |
+| L6 | **Kalender**: hari ini ditandai ubin tanggal, bukan sekadar garis; batang memakai bentuk yang sama dengan kartu papan | K4 | Geser kartu tetap berfungsi di semua lebar; agenda HP ikut berubah |
+
+## 6. Yang sengaja tidak dilakukan
+
+- Tidak mengganti Tailwind, pustaka ikon, atau kerangka komponen. Pertemuan rupa tidak disebabkan olehnya, dan menggantinya mahal tanpa hasil.
+- Tidak membuat komponen bersama baru sebelum ada pemakai kedua (AGENTS.md §8).
+- Tidak mengubah kanban menjadi sesuatu yang bukan kanban. Kolom kiri-ke-kanan adalah pola umum yang sudah dipahami pengguna; yang dirombak isinya, bukan bentuknya.
+- Tidak menyentuh fitur: tidak ada layar baru, tidak ada tombol baru, tidak ada data baru.
+
+## 7. Keputusan terbuka untuk owner
+
+| # | Pertanyaan | Saran |
+|---|---|---|
+| D-1 | Aksen *tasks* `#C2531F` dipakai untuk Kerja SQ, atau Kerja SQ tetap teal polos? | **Dipakai.** Sudah diputuskan Desain C; tinggal diterapkan. |
+| D-2 | L2 menaikkan ubin tanggal ke kartu papan — perubahan rupa paling besar dalam daftar. Lanjut? | **Lanjut**, karena ia pegangan §4.2 sekaligus jawaban untuk K1. |
+| D-3 | Kapan L1–L6 dikerjakan? | **Setelah R2 rilis**, sebagai rangkaian PR kecil tersendiri, bukan disisipkan ke butir R2 yang tersisa. |
+
+Sampai D-1 hingga D-3 dijawab, dokumen ini tetap `DRAFT` dan tidak ada langkah yang dimulai.
+
+## Riwayat
+
+| Tanggal | Perubahan |
+|---|---|
+| 2026-12-04 | Dokumen dibuat atas permintaan owner, setelah tampilan kalender (KERJA-IMPL-002 §22) masuk. |
