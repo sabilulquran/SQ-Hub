@@ -149,7 +149,7 @@ Semua tabel uang **append-only**: baris yang sudah berlaku tidak diubah nominaln
 
 - Satu kesepakatan berlaku per tagihan. Jadwal angsuran: tanggal naik, angsuran pertama tidak sebelum hari ini, jumlah = sisa saat disetujui.
 - **Cicilan** disetujui Petugas Penagihan bila angsuran terakhir paling lambat hari pertama tahun ajaran dan jumlah angsuran paling banyak 6. Di luar itu, Kepala Keuangan `DRAFT`, `MENUNGGU WAWANCARA (W7)`.
-- **Potong gaji** hanya untuk pendaftaran yang serah terimanya menandai orang tua pegawai dengan pilihan potong gaji, atau yang ditandai staf dengan `employee_ref` dari HCIS. Wajib mengunggah **persetujuan tertulis pegawai** atas potongan upahnya (PP 36/2021 tentang Pengupahan; bentuknya dipastikan HC). Selalu disetujui Kepala Keuangan `DRAFT`. Angsuran per periode gaji `YYYY-MM`. Batas potongan terhadap upah diperiksa HCIS, bukan Keuangan.
+- **Potong gaji** hanya untuk pendaftaran yang serah terimanya menandai orang tua pegawai dengan pilihan potong gaji, atau yang ditandai staf dengan `employee_ref` dari HCIS. Wajib mengunggah **persetujuan tertulis pegawai** atas potongan upahnya (PP 36/2021 tentang Pengupahan; bentuknya dipastikan HC). Selalu disetujui Kepala Keuangan `DRAFT`, dan penyetujunya tidak boleh pegawai yang dipotong (bila Kepala Keuangan sendiri yang dipotong, perlu pemegang `keu_lead` lain; bila tidak ada, `TBD`). Angsuran per periode gaji `YYYY-MM`. Batas jumlah potongan terhadap upah belum ada aturannya di HCIS, yang hanya menolak netto negatif: `TBD`, diputuskan sebelum R5 (amandemen ADR-0003 HCIS A4). R1 tidak menegakkan batas apa pun.
 - Kesepakatan potong gaji yang disetujui membuat kursi Pasti di SPMB (keputusan PO 2026-10-26).
 - Kesepakatan bisa dibatalkan beralasan oleh penyetujunya atau Kepala Keuangan. Kesepakatan menjadi `selesai` saat tagihan lunas.
 
@@ -157,7 +157,7 @@ Semua tabel uang **append-only**: baris yang sudah berlaku tidak diubah nominaln
 
 - Kasir mencatat pembayaran: cara, nominal yang benar-benar diterima, tanggal terima, **tempat terima**, dan rujukan (berita transfer atau nomor bukti). Setiap pencatatan membawa `Idempotency-Key`; mengulang dengan kunci yang sama tidak menggandakan.
 - **Bukti transfer** dari keluarga (lewat Keluarga SQ, §7.3) masuk antrean. Kasir mencocokkannya dengan mutasi rekening, lalu mengonfirmasi (membuat pembayaran sebesar nominal yang terlihat di mutasi, bukan yang diklaim) atau menolak beralasan. Cara mencocokkan mutasi dan pemakaian kode unik `MENUNGGU WAWANCARA (W6)`; bawaan `DRAFT`: nomor tagihan di berita transfer, tanpa mengubah nominal.
-- **Potong gaji:** Kasir mencatatnya setelah periode payroll HCIS **PAYMENT_CONFIRMED**, dengan `payroll_period` dan rujukan kesepakatan. Tidak boleh untuk tagihan tanpa kesepakatan potong gaji.
+- **Potong gaji:** Kepala Keuangan mencatatnya setelah periode payroll HCIS **PAYMENT_CONFIRMED** dan HC menyerahkan daftar `CHILD_EDU` yang benar-benar dipotong. Nominalnya sama dengan angka di daftar itu, dengan `payroll_period` dan rujukan kesepakatan. Tidak boleh untuk tagihan tanpa kesepakatan potong gaji.
 - Kasir tidak bisa mengonfirmasi pembayaran keluarga yang ditautkan Keluarga SQ ke akun staf dirinya sendiri (pola SPMB-001 §6.5).
 
 ### 6.5 Alokasi
@@ -286,7 +286,7 @@ Adapter `log` mencatat pesan yang akan dikirim (tagihan terbit, pengingat H-3 da
 
 | Peran | Kode | Bisa | Tidak bisa |
 | --- | --- | --- | --- |
-| Kepala Keuangan | `keu_lead` | Semua aksi peran lain di semua unit, ditambah menyetujui dispensasi, pembebasan, cicilan di atas batas, potong gaji, perpanjangan di atas 30 hari, pembatalan pembayaran lewat hari; memberi peran | Menyetujui pengajuannya sendiri |
+| Kepala Keuangan | `keu_lead` | Semua aksi peran lain di semua unit, ditambah menyetujui dispensasi, pembebasan, cicilan di atas batas, potong gaji, perpanjangan di atas 30 hari, pembatalan pembayaran lewat hari; memberi peran | Menyetujui pengajuannya sendiri atau potong gaji atas upahnya sendiri |
 | Kasir | `keu_cashier` | Mencatat dan mengonfirmasi pembayaran, alokasi, membatalkan pembayaran hari yang sama, mengunduh CSV potong gaji | Mengubah tagihan, penyesuaian, kesepakatan, atau perpanjangan |
 | Petugas Penagihan | `keu_billing` | Koreksi, pengajuan dispensasi/pembebasan, kesepakatan cicilan sampai batas, perpanjangan sampai 30 hari, mengajukan potong gaji | Mengonfirmasi pembayaran |
 | Pengamat | `keu_observer` | Membaca daftar dan laporan | Mengubah apa pun |

@@ -2,7 +2,7 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Keuangan adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia dirancang sebagai program dan database sendiri (bawaan ADR-0014 D6). Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Keuangan sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi atau perubahan production. Prasyarat §14 nomor 1, 2, 4, dan 5 selesai 2026-12-10; nomor 3 (wawancara, §15) masih menahan kode.
+**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi atau perubahan production. Prasyarat §14 nomor 1, 2, dan 5 selesai 2026-12-10; nomor 4 selesai sebagai usulan amandemen HCIS berstatus `DRAFT`; nomor 3 (wawancara, §15) masih menahan kode.
 **Spesifikasi:** KEU-001 (usulan). Implementasi R1: [KEU-IMPL-001](../specs/KEU-IMPL-001-r1-penagihan.md) (DRAFT).
 **Tanggal:** 2026-10-26 (revisi 0) · 2026-12-10 (revisi 1: keputusan §13, §6.3 selaras ADR-0003 HCIS, kapasitas Mi8 §12.1, wawancara §15)
 **Terkait:** `docs/domain/ownership-and-integration.md` (Finance sebagai pemilik catatan keuangan), ADR-0001, ADR-0007 (Organization Directory), ADR-0009 (Ringkasan Yayasan), ADR-0010 (realm keluarga), ADR-0011 + `kirim-sq-module-design.md`, ADR-0017 + DIM-001 (dimensi bersama); SPMB `spmb-sq/docs/product/module-design.md` (SPMB-001 revisi 9, §5 Kursi, §6.4, §7); Keluarga SQ `keluarga-sq/docs/product/module-design.md` (K1); HCIS `docs/domain/payroll-calculation-v1.md`, `docs/domain/employee-loans.md` (LOAN-001), dan ADR-0003 HCIS (PAY-003, ACCEPTED 2026-10-27, amandemen 2026-12-10)
@@ -302,21 +302,21 @@ Diselaraskan 2026-12-10 dengan ADR-0003 HCIS (ACCEPTED 2026-10-27) beserta amand
 
 **Pembayaran gaji (R3).**
 
-1. Saat periode **APPROVED**, HCIS mengirim ringkasan: periode, total dibayar, jumlah penerima, dan rekap per Unit (ID Directory) dengan Pos `GAJI` (baris "Ringkasan gaji per unit" di ADR-0017 D4). Rincian rekening per pegawai **tidak** dikirim; kasir tetap membaca daftar transfer di HCIS (`payroll.transfers.read.organization`).
-2. Keuangan membuat **Voucher gaji** yang langsung berstatus disetujui, karena pengesahan Direktur di HCIS adalah persetujuannya. Kasir memilih Sumber Dana per Unit (ADR-0017 A-07).
-3. Kasir membayar, Keuangan mencatat pengeluaran di Buku Kas, lalu memanggil API HCIS untuk **PAYMENT_CONFIRMED** atas nama orang yang membayar.
-4. Buka ulang setelah bayar mengikuti aturan HCIS: pembayaran lama tetap fakta, dan selisihnya masuk periode berikutnya (payroll-calculation-v1 §6).
+1. Saat periode **APPROVED**, HCIS mengirim ringkasan: periode, versi ringkasan, total dibayar, jumlah penerima, dan rekap per Unit (ID Directory) dengan Pos `GAJI` (baris "Ringkasan gaji per unit" di ADR-0017 D4). Rincian rekening per pegawai **tidak** dikirim dan tidak disimpan Keuangan; daftar transfer tetap dibaca di HCIS oleh pemegang `payroll.transfers.read.organization` (hari ini Kepala Keuangan). Di dalam Keuangan, rekap `GAJI` per Unit hanya terbuka bagi Kepala Keuangan, karena unit kecil dapat membuka gaji satu orang.
+2. Keuangan membuat **Voucher gaji** yang langsung berstatus disetujui, karena pengesahan Direktur di HCIS adalah persetujuannya. Kepala Keuangan memilih Sumber Dana per Unit (ADR-0017 A-07).
+3. Voucher gaji hanya dapat dibayar oleh orang yang di HCIS memegang `payroll.payments.confirm` (hari ini hanya Kepala Keuangan; kasir unit tidak). Setelah transfer, Keuangan mencatat pengeluaran di Buku Kas, lalu memanggil API HCIS untuk **PAYMENT_CONFIRMED** atas nama orang itu dengan versi ringkasan dan totalnya. HCIS memeriksa permission akun orang itu sendiri (403 bila tidak memegangnya) dan menolak versi basi (409).
+4. Buka ulang sebelum bayar: HCIS mengirim pembatalan, dan voucher terkunci sampai ringkasan versi baru tiba. Buka ulang setelah bayar mengikuti aturan HCIS: pembayaran lama tetap fakta, ringkasan versi baru menandai periode sudah dibayar sehingga tidak ada voucher kedua, dan selisihnya masuk periode berikutnya (payroll-calculation-v1 §6).
 
 **Potong gaji biaya pendidikan anak (jembatan di R1, otomatis di R5).**
 
-1. **R1.** Keuangan mencatat kesepakatan potong gaji beserta persetujuan tertulis pegawai, lalu menyusun daftar potongan per pegawai per periode (CSV) untuk HC. HC masih mengetik `CHILD_EDU`. Setelah periode **PAYMENT_CONFIRMED**, Kasir mencatat pembayaran bermetode **Potong gaji** dengan rujukan periode, lalu kuitansi terbit.
+1. **R1.** Keuangan mencatat kesepakatan potong gaji beserta persetujuan tertulis pegawai, lalu menyusun daftar potongan per pegawai per periode (CSV) untuk HC. Penyetujunya tidak boleh pegawai yang dipotong. HC masih mengetik `CHILD_EDU`. Setelah periode **PAYMENT_CONFIRMED**, HC menyerahkan daftar `CHILD_EDU` yang benar-benar dipotong; Kepala Keuangan mencatat pembayaran bermetode **Potong gaji** sebesar angka di daftar itu dengan rujukan periode, lalu kuitansi terbit. Batas jumlah potongan terhadap upah belum ada aturannya di HCIS (`TBD`, sebelum R5).
 2. **R5.** HCIS membaca daftar itu lewat adapter (ADR-0003 D3) sebagai input `CHILD_EDU`. Rincian per tagihan tetap di Keuangan; HCIS hanya menerima total per pegawai beserta rujukan.
-3. **R5.** Saat **PAYMENT_CONFIRMED**, HCIS mengirim nilai yang benar-benar dipotong per pegawai, dan Keuangan mencatat pembayarannya otomatis. Buka ulang menghasilkan versi baru, lalu Keuangan membalik atau menambah pembayaran sesuai selisihnya.
+3. **R5.** Saat **PAYMENT_CONFIRMED**, HCIS mengirim nilai yang benar-benar dipotong per pegawai, dan Keuangan mencatat pembayarannya otomatis. Bila buka ulang disetujui, HCIS mengirim pembalikan dan Keuangan membatalkan pembayaran potong gaji periode itu; nilai baru dicatat pada **PAYMENT_CONFIRMED** berikutnya (pola pembayaran pinjaman, payroll-calculation-v1 §3.5).
 
 **Pinjaman pegawai (kasbon HCIS, R2–R3).** Saldo, jadwal, dan potongannya tetap milik HCIS.
 
-1. **Pencairan (R3).** HCIS mengirim pinjaman yang **APPROVED** (rantai LOAN-002 sudah lengkap) ke antrean Keuangan. Kasir membayar lewat voucher yang langsung berstatus disetujui, Keuangan mencatat pengeluaran, lalu memanggil API pencairan HCIS (`disbursedOn`, `method`, `reference` = nomor voucher, `firstDueMonth`). HCIS tetap menegakkan pemisahan tugas LOAN-001 D-14 terhadap orang yang membayar.
-2. **Pembayaran tunai/transfer (R2).** Keuangan mencatat penerimaan di Buku Kas, lalu memanggil API pembayaran HCIS. Potongan gaji pinjaman tetap otomatis di HCIS.
+1. **Pencairan (R3).** HCIS mengirim pinjaman yang **APPROVED** (rantai LOAN-002 sudah lengkap: peminjam, pokok, nomor pinjaman) ke antrean Keuangan, dan Keuangan membuat voucher yang langsung berstatus disetujui. **Sebelum** voucher dapat dibayar, Keuangan memanggil pemeriksaan HCIS tanpa menulis untuk orang yang akan membayar dan tanggal cair: pemisahan tugas LOAN-001 D-14 terhadap orang itu, D-09 terhadap tanggal, status, dan pegawai masih aktif. Voucher terkunci bila ditolak. Pembayarnya harus memegang `payroll.loans.manage` di HCIS (D-13). Setelah uang keluar, Keuangan mencatat pengeluaran lalu memanggil API pencairan HCIS (`disbursedOn`, `method`, `reference` = nomor voucher, `firstDueMonth`), dan HCIS memeriksa ulang. Bila kali ini ditolak, voucher masuk antrean selisih Kepala Keuangan. Rekening tujuan pencairan transfer `TBD` saat R3.
+2. **Pembayaran tunai/transfer (R2).** Keuangan memeriksa ke HCIS dulu, mencatat penerimaan di Buku Kas, lalu memanggil API pembayaran HCIS. Koreksi atas pembayaran itu hanya dimulai dari Keuangan. Potongan gaji pinjaman tetap otomatis di HCIS.
 
 Potong gaji, baik untuk tagihan maupun pinjaman, **tidak** menghasilkan penerimaan di Buku Kas, karena uangnya tidak pernah berpindah. Yang tercatat di Buku Kas adalah gaji bersih yang lebih kecil. Laporan penagihan menampilkan potong gaji sebagai jalur pelunasan tersendiri.
 
@@ -347,7 +347,7 @@ Perubahan yang dibutuhkan di repo HCIS sudah dicatat sebagai amandemen ADR-0003 
 
 - **Organization Directory:** unit pemilik tagihan, akun keuangan, pagu, dan permintaan pengeluaran.
 - **Application Access:** siapa boleh membuka keuangan.; peran di dalam aplikasi diatur Keuangan.
-- **Ringkasan Yayasan (ADR-0009):** Keuangan menerbitkan kontrak ringkasan untuk Organ Yayasan, misalnya total tagihan terbit, terbayar, dan tunggakan per unit; saldo kas dan bank; realisasi anggaran. Hanya angka agregat. Agregat Pos `GAJI` **tidak** ditampilkan selama batas HCIS ORG-003-F/ORG-010-F berlaku (amandemen ADR-0003 HCIS 2026-12-10 A3).
+- **Ringkasan Yayasan (ADR-0009):** Keuangan menerbitkan kontrak ringkasan untuk Organ Yayasan, misalnya total tagihan terbit, terbayar, dan tunggakan per unit; saldo kas dan bank; realisasi anggaran. Hanya angka agregat. Agregat Pos `GAJI` **tidak** ditampilkan selama batas HCIS ORG-003-F/ORG-010-F berlaku, baik langsung maupun tidak langsung: total pengeluaran dan realisasi per unit dikirim tanpa Pos `GAJI` (amandemen ADR-0003 HCIS 2026-12-10 A3).
 
 ### 6.8 Sekolah (kelak)
 
@@ -477,7 +477,7 @@ Status `DRAFT` berarti bawaan yang diambil agent di bawah instruksi berdiri owne
 | 1 | Product Owner memutuskan §13 nomor 1, 1a, 2, dan 8 | **Selesai.** Diputuskan PO 2026-10-26 (SPMB-001 §14); nomor terbuka lain diberi bawaan `DRAFT` (§13) |
 | 2 | Revisi SPMB-001 (§6.2.6), termasuk jalur manual nominal dibayar | **Selesai.** SPMB-001 revisi 8 (2026-10-26) dan revisi 9 (2026-12-10, `spmb-sq` PR #117) |
 | 3 | Wawancara singkat bagian keuangan | **Belum.** Butuh manusia; pertanyaannya di §15. Hasilnya mengganti catatan DISCOVERY §1.1 dan mengisi bagian `MENUNGGU WAWANCARA` di KEU-IMPL-001 |
-| 4 | Bahas §6.3 bersama ADR-0003 HCIS | **Selesai.** §6.3 revisi 1 dan amandemen ADR-0003 HCIS 2026-12-10 (`hcisysq` PR #457) |
+| 4 | Bahas §6.3 bersama ADR-0003 HCIS | **Selesai sebagai usulan `DRAFT`.** §6.3 revisi 1 dan amandemen ADR-0003 HCIS 2026-12-10 (`hcisysq` PR #457); pengesahannya ikut spesifikasi HCIS penerima di R3/R5 |
 | 5 | Ukur kapasitas Mi8 untuk satu aplikasi lagi | **Selesai.** §12.1 |
 | 6 | Spesifikasi implementasi `KEU-IMPL-001` untuk R1 | **DRAFT** ditulis 2026-12-10. Menjadi ACCEPTED setelah langkah 3 selesai dan bagian `MENUNGGU WAWANCARA` terisi |
 
