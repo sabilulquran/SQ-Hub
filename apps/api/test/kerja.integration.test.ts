@@ -91,12 +91,16 @@ function config(): KerjaConfig {
   return {
     oidc: { clientId: "kerja-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN, mediaRoot,
     maxUploadBytes: 64 * 1024, roomQuotaBytes: 100 * 1024, reminderIntervalMs: 60_000, directorySyncHour: 5, minFreeDiskBytes: 10 * 1024 * 1024 * 1024,
-    massalMaxKartu: 100, cetakanMaxKartu: 20, cariLintasAktif: true,
+    massalMaxKartu: 100, cetakanMaxKartu: 20, cariLintasAktif: true, waAktif: true, waConsumer: "kerja",
   };
 }
 
 /** The config object the module holds, so a test can flip a switch without rebuilding it. */
 let activeConfig: KerjaConfig;
+let waDikirim: Array<{ key: string; to: string; text: string }> = [];
+/** §7.1: no number exists in production; a test turns one on to exercise the path. */
+let waNomorAda = false;
+let waGagal: string | null = null;
 
 async function call(who: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown, options: { origin?: string | null } = {}) {
   const response = await app.inject({
@@ -163,7 +167,8 @@ beforeEach(async () => {
   await pool.query(`TRUNCATE kerja_ruang, kerja_ruang_anggota, kerja_ruang_usulan, kerja_papan, kerja_kolom, kerja_kartu, kerja_kartu_orang,
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
     kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
-    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi, kerja_tampilan CASCADE`);
+    kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi, kerja_tampilan,
+    kerja_preferensi CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -173,6 +178,9 @@ beforeEach(async () => {
   freeBytes = 50 * 1024 * 1024 * 1024;
   now = new Date("2026-11-10T03:00:00Z");
   activeConfig = config();
+  waDikirim = [];
+  waNomorAda = false;
+  waGagal = null;
   await app?.close();
   kerja = createKerjaModule({
     pool, config: activeConfig, keycloakIssuer: ISSUER, auth,
@@ -184,6 +192,18 @@ beforeEach(async () => {
     workspaceApplications: { listApplications: async () => [] } as never,
     now: () => now,
     freeBytes: async () => freeBytes,
+    // §7.1: a stand-in for Kirim SQ, so a test can see whether anything was handed to it.
+    kirim: {
+      requireConsumer: (async () => ({ id: "c1" })) as never,
+      acceptMessage: (async (_consumer: unknown, key: string, body: { to: string; text?: string }) => {
+        if (waGagal) throw new Error(waGagal);
+        // Like Kirim SQ: the same key twice is a conflict, not a second message.
+        if (waDikirim.some((item) => item.key === key)) throw new Error("idempotency_key_conflict");
+        waDikirim.push({ key, to: body.to, text: body.text ?? "" });
+        return { id: key, status: "antre" };
+      }) as never,
+    },
+    nomor: { nomor: (personId: string) => (waNomorAda ? `62811${personId.slice(-4)}` : null), tersedia: () => waNomorAda },
   });
   app = Fastify();
   kerja.register(app);
@@ -1376,9 +1396,12 @@ describe("KERJA-IMPL-002 pengumuman dan penanda terbaca (§19, §9, §10, §14)"
     expect((await call(KEPALA_SMP, "GET", `/pengumuman/${randomUUID()}/terbaca`)).status).toBe(404);
     expect((await call(KEPALA_SMP, "GET", "/pengumuman/bukan-uuid/terbaca")).status).toBe(404);
 
-    // Nothing but markup is not a pengumuman; kirim_wa is not accepted until §7 is built.
+    // Nothing but markup is not a pengumuman. `kirim_wa` was refused until §7 was built; now it is
+    // the writer's switch, so the strictness that used to catch it is checked with a field we have
+    // never had.
     expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p> <br></p><script>x</script>" })).body.error).toBe("pengumuman_kosong");
-    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", kirim_wa: true })).status).toBe(400);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", mendesak: true })).status).toBe(400);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", kirim_wa: "ya" })).status).toBe(400);
     expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo" }, { origin: "https://lain.example" })).status).toBe(403);
     expect(await count("kerja_pengumuman")).toBe(1);
   });
@@ -2002,5 +2025,93 @@ describe("KERJA-IMPL-001 daily jobs", () => {
     expect(result).toMatchObject({ ruangBerakhir: 0, berkasDibuang: 0 });
     const stored = await pool.query<{ tanggal: string }>("SELECT nilai->>'tanggal' AS tanggal FROM kerja_status WHERE kunci = 'harian'");
     expect(stored.rows[0]!.tanggal).toBe("2026-11-11");
+  });
+});
+
+describe("WhatsApp lewat Kirim SQ (KERJA-IMPL-002 §7)", () => {
+  it("§8: Preferensi saya belongs to the person who asks, and both switches start on", async () => {
+    await seedRooms();
+    expect((await call(WAKASEK, "GET", "/preferensi")).body).toEqual({ waPengingat: true, waPenugasan: true });
+    // One field at a time: the other keeps its value.
+    expect((await call(WAKASEK, "PATCH", "/preferensi", { wa_pengingat: false })).body).toEqual({ waPengingat: false, waPenugasan: true });
+    expect((await call(WAKASEK, "PATCH", "/preferensi", { wa_penugasan: false })).body).toEqual({ waPengingat: false, waPenugasan: false });
+    expect((await call(WAKASEK, "GET", "/preferensi")).body).toEqual({ waPengingat: false, waPenugasan: false });
+    // Nobody else's switches moved, and there is no route to them.
+    expect((await call(KEPALA_SMP, "GET", "/preferensi")).body).toEqual({ waPengingat: true, waPenugasan: true });
+    expect((await call(WAKASEK, "PATCH", "/preferensi", {})).status).toBe(400);
+    expect((await call(WAKASEK, "PATCH", "/preferensi", { wa_pengingat: "ya" })).status).toBe(400);
+  });
+
+  it("§14 nomor 11: turning WhatsApp off leaves the in-app reminder untouched", async () => {
+    const seed = await seedRooms();
+    await call(TU_SMP, "PATCH", "/preferensi", { wa_pengingat: false, wa_penugasan: false });
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    expect(await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"))).toBe(1);
+    const kinds = await pool.query<{ jenis: string }>("SELECT jenis FROM kerja_notifikasi WHERE kartu_id = $1 AND person_id = $2", [kartu, TU_SMP]);
+    expect(kinds.rows.map((r) => r.jenis).sort()).toEqual(["penugasan", "tenggat_h1hari"]);
+  });
+
+  it("§7.2: a pengumuman records whether it was sent, and the switch defaults to off", async () => {
+    const seed = await seedRooms();
+    const diam = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Rapat Senin</p>" });
+    expect(diam.status).toBe(201);
+    const bersuara = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Rapat Selasa</p>", kirim_wa: true });
+    expect(bersuara.status).toBe(201);
+    const rows = await pool.query<{ id: string; kirim_wa: boolean }>("SELECT id, kirim_wa FROM kerja_pengumuman WHERE ruang_id = $1", [seed.smp]);
+    expect(new Map(rows.rows.map((r) => [r.id, r.kirim_wa]))).toEqual(new Map([[diam.body.id, false], [bersuara.body.id, true]]));
+  });
+
+  it("§7.1: nothing reaches Kirim SQ while no number source exists", async () => {
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"));
+    await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Rapat Rabu</p>", kirim_wa: true });
+    // The whole path runs — assignment, reminder and pengumuman — and hands Kirim SQ nothing,
+    // because there is no number to give (§7.1, DRAFT). The in-app side is intact.
+    expect(waDikirim).toEqual([]);
+    expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_notifikasi WHERE kartu_id = $1", [kartu])).rows[0]!.c)).toBe(2);
+  });
+
+  it("§7.3: one message per person, and moving a tenggat sends again instead of being refused", async () => {
+    waNomorAda = true;
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP, WAKASEK], tenggat_pada: "2026-11-11T02:00:00Z" });
+    // Two assignees, so two messages: a key naming only the card would make the second a replay.
+    expect(waDikirim).toHaveLength(2);
+    expect(new Set(waDikirim.map((item) => item.to)).size).toBe(2);
+
+    waDikirim = [];
+    await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"));
+    expect(waDikirim).toHaveLength(2);
+    expect(new Set(waDikirim.map((item) => item.key)).size).toBe(2);
+    for (const item of waDikirim) expect(item.text).toContain("Kirim laporan");
+
+    // Moving the deadline re-arms the marker, and the next reminder is a new message.
+    waDikirim = [];
+    await call(KEPALA_SMP, "PATCH", `/kartu/${kartu}`, { tenggat_pada: "2026-11-12T02:00:00Z" });
+    await kerja.reminders.runOnce(new Date("2026-11-11T03:00:00Z"));
+    expect(waDikirim).toHaveLength(2);
+
+    // Re-assigning the same person is a new notification, so a new message rather than a replay.
+    waDikirim = [];
+    await call(KEPALA_SMP, "PUT", `/kartu/${kartu}/orang`, { orang: [] });
+    await call(KEPALA_SMP, "PUT", `/kartu/${kartu}/orang`, { orang: [TU_SMP] });
+    expect(waDikirim).toHaveLength(1);
+  });
+
+  it("§7.3: WhatsApp cannot undo what is already written — a failing send leaves the card and the markers alone", async () => {
+    waNomorAda = true;
+    waGagal = "kirim_mati";
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Tetap tersimpan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    expect(kartu).toBeTruthy();
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Tetap terbit</p>", kirim_wa: true })).status).toBe(201);
+    // The reminder still counts as sent and its marker still closes: WhatsApp is the second way
+    // out, not the first, so a dead Kirim SQ must not make the worker repeat itself forever.
+    expect(await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"))).toBe(1);
+    expect(await kerja.reminders.runOnce(new Date("2026-11-10T03:05:00Z"))).toBe(0);
+    expect(waDikirim).toEqual([]);
+    // Penugasan and the reminder both still land in the app, untouched by the dead Kirim SQ.
+    expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_notifikasi WHERE kartu_id = $1", [kartu])).rows[0]!.c)).toBe(2);
   });
 });

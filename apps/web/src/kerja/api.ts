@@ -17,6 +17,8 @@ export interface KerjaContext {
   displayName: string;
   orang: { id: string; nama: string } | null;
   directoryTersedia: boolean;
+  /** KERJA-IMPL-002 §7.1: false while no source of WhatsApp numbers exists. */
+  waTersedia: boolean;
   pengelola: boolean;
 }
 

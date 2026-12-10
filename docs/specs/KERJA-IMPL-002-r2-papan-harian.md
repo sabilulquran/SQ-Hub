@@ -112,7 +112,7 @@ Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` rak
 | `kerja_cetakan_ceklis` | `cetakan_kartu_id`, `urutan`, `nama`, `butir` (jsonb: daftar `{nama, offset_hari}`) |
 | `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi: tanggal periode `YYYY-MM-DD` untuk tugas berulang, `manual:<uuid>` untuk paket tugas), `kartu_dibuat` (integer) |
 | `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan`. Rinciannya di §21 |
-| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, selalu `false` sampai §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
+| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, diisi penulis sejak §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
 | `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1. Satu baris per pembaca dan objek (kunci utama ketiganya); rincian di §19.2 |
 | `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur` (`papan`/`berkas`/`pengumuman`), `pada`. Satu baris per pemberi, objek, dan penerima; rincian di §20 |
 | `kerja_preferensi` | `person_id`, `wa_pengingat` (boolean, default true), `wa_penugasan` (boolean, default true), `diperbarui_pada` |
@@ -225,19 +225,41 @@ Mengikuti bentuk yang sudah dipakai aplikasi lain: port `WhatsAppSender` dengan 
 
 Kerja SQ **tidak** menyimpan kredensial WhatsApp, tidak memilih nomor pengirim, dan tidak membaca balasan. Nomor penerima diambil dari Organization Directory saat kirim dan tidak pernah disimpan di tabel `kerja_`.
 
+**Nomor itu belum ada.** Kontrak Organization Directory (HUB-IMPL-018, ADR-0007) tidak memuat nomor telepon: `organizationDirectoryPersonSchema` bersifat `strict` dan tidak punya medannya. Jadi `nomorBelumAda` menjawab `null` untuk semua orang, dan seluruh jalur WhatsApp terpasang, teruji, dan diam. `GET /context` menerbitkan `waTersedia: false` selama itu, dan layar yang menawarkan WhatsApp membaca medan itu: sakelar pengumuman disembunyikan, dan Preferensi saya mengatakan terus terang bahwa pilihannya belum mengubah apa pun (AGENTS.md §2). Yang masih dibutuhkan: **HCIS menerbitkan nomor lewat kontrak Directory**, yang berarti versi skema baru, keputusan privasi tentang nomor siapa yang boleh dibagikan ke aplikasi lain, dan spesifikasi di aplikasi itu — bukan keputusan Kerja SQ (AGENTS.md §6). Sampai itu diputuskan, `KERJA_WA_ENABLED` tidak ada gunanya dinyalakan. `DRAFT`
+
+Yang sudah berjalan tanpa nomor: sakelar per pengumuman, Preferensi saya, pemilihan adapter, penyusunan pesan, aturan kegagalan, dan ketiga templat §7.2 — semuanya diuji.
+
 ### 7.2 Apa yang dikirim
 
-| Kejadian | Isi pesan |
-| --- | --- |
-| Pengingat tenggat H−1 hari dan H−1 jam | judul kartu, tenggat dalam WIB, tautan ke kartu |
-| Kartu ditugaskan ke seseorang | judul kartu, nama ruang, siapa yang menugaskan, tautan |
-| Pengumuman ruang dengan `kirim_wa` | judul ruang, baris pertama pengumuman (maks 200 karakter), tautan |
+| Kejadian | Isi pesan | Sakelar §4.2 |
+| --- | --- | --- |
+| Pengingat tenggat H−1 hari dan H−1 jam | judul kartu, tenggat dalam WIB, tautan ke kartu | `wa_pengingat` |
+| Kartu ditugaskan ke seseorang di pop-up kartu | judul kartu, nama ruang, siapa yang menugaskan, tautan | `wa_penugasan` |
+| Pengumuman ruang dengan `kirim_wa` | judul ruang, baris pertama pengumuman (maks 200 karakter), tautan | `wa_pengingat` |
+
+Pengingat **mulai** (H−1 hari dan H−1 jam) tidak dikirim ke WhatsApp: waktu mulai adalah rencana, bukan tagihan. Sebutan (`@`) juga tidak — hanya penugasan. `DRAFT`
+
+Tiga jalur penugasan lain tetap **hanya di dalam aplikasi**, dan ini disengaja: **Tugaskan massal** (§11) dan **paket tugas / tugas berulang** (KERJA-IMPL-005) menugaskan banyak kartu sekaligus, jadi satu WhatsApp per kartu akan membanjiri orangnya alih-alih memberi tahu; **butir ceklis** bukan kartu, dan §7.2 menyebut kartu. Ketiganya tetap memunculkan pemberitahuan di Kerja SQ seperti biasa. `DRAFT`
+
+Sakelar pengumuman ikut `wa_pengingat` karena ia ruang yang memberi tahu, bukan tugas yang ditagihkan. `DRAFT`
 
 Tidak pernah: uraian kartu, isi komentar, nama lampiran, atau isi kartu lain. D-18.
 
 ### 7.3 Kegagalan
 
-Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup penanda anti-kirim-ulang kartu. Kirim SQ yang sedang tidak tersedia dicatat sekali per jalan worker, bukan sekali per kartu, supaya log tidak banjir. Tidak ada antrean coba-ulang di R2: pengingat yang terlewat adalah kehilangan satu pesan, bukan kehilangan data, dan antrean adalah proses baru yang ADR-0011 larang.
+Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup penanda anti-kirim-ulang kartu. Karena itu WhatsApp dikirim **sesudah transaksi commit**, bukan di dalamnya: pengingat yang sudah tertulis tetap tertulis, penugasan yang sudah tercatat tetap tercatat, dan penyusun pesan menelan galatnya sendiri sehingga tidak ada jalan bagi WhatsApp untuk membatalkan apa pun.
+
+Setiap pesan membawa kunci idempoten yang menamai **satu kejadian untuk satu orang**, karena Kirim SQ menolak kunci yang sama dipakai dua kali:
+
+| Kejadian | Kunci |
+| --- | --- |
+| Pengingat tenggat | `<penanda>:<kartu>:<orang>:<tenggat>` |
+| Penugasan | `notifikasi:<id notifikasi>` |
+| Pengumuman | `pengumuman:<pengumuman>:<orang>` |
+
+Kunci yang hanya menamai kartu akan membuat orang kedua pada kartu yang sama ditolak sebagai kiriman ulang. Tenggat ikut masuk kunci pengingat karena memindahkan tenggat membuka kembali penanda kartu, dan pengingat berikutnya adalah pesan baru, bukan ulangan. Penugasan memakai id notifikasinya sendiri — yang memang dibuat baru setiap kali — supaya menugaskan orang yang sama untuk kedua kalinya tetap satu pesan baru. Dengan itu, worker yang berjalan dua kali tidak mengirim dua kali, dan dua pengumuman di satu ruang tetap dua pesan.
+
+Satu kali kirim dibatasi `PER_KIRIM` (500) pesan dan dicatat bila terlampaui; R2 tidak punya antrean, jadi batas ini menjaga satu permintaan tidak menahan ratusan panggilan. Kirim SQ yang sedang tidak tersedia dicatat sekali per jalan worker, bukan sekali per kartu, supaya log tidak banjir. Tidak ada antrean coba-ulang di R2: pengingat yang terlewat adalah kehilangan satu pesan, bukan kehilangan data, dan antrean adalah proses baru yang ADR-0011 larang.
 
 ## 8. Layar
 
@@ -251,7 +273,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
 | **Cetakan** (`/ruang/:id/cetakan`) | Baru. Halaman ruang, bukan bagian Pengaturan, karena anggota menjalankan paket tugas sedangkan Pengaturan hanya untuk penanggung jawab; dibuka dari kepala Papan (semua peran) dan dari Pengaturan ruang. Daftar paket tugas dan tugas berulang, tombol *Jalankan sekarang*. Satu cetakan terbuka sebagai pop-up (`?cetakan=<id>` atau `baru`): rincian, riwayat jalan, dan penyunting isi. Penyunting mengikuti UX-FLOW-001: daftar kartu baku dan formulir satu kartu tidak pernah tampil bersamaan, dan tidak ada yang tersimpan sebelum *Simpan cetakan* |
 | **Pencarian** (`/ruang/:id/cari`) | Pilihan lingkup **Ruang ini / Semua ruang saya**, muncul hanya ketika sakelar §11 menyala; hasil bertambah dengan **Muat lagi**, bukan nomor halaman. Aturannya di §23 |
-| **Preferensi saya** | Baru. Sakelar pengingat dan penugasan lewat WhatsApp |
+| **Preferensi saya** (`/preferensi`) | Baru, di navigasi utama. Dua sakelar: pengingat (termasuk pengumuman) dan penugasan lewat WhatsApp. Halaman menyebut dengan jelas bahwa pemberitahuan di dalam aplikasi tetap datang, dan tidak pernah menampilkan nomor siapa pun |
 
 Dua aturan R1 tetap mengikat: setiap layar utama punya keadaan kosong yang menjelaskan langkah pertama, dan semuanya harus terpakai pada lebar ponsel.
 
@@ -287,7 +309,7 @@ Aksi massal **tidak** memperluas kewenangan: tiap kartu diperiksa satu per satu 
 
 | Env | Bawaan | Arti |
 | --- | --- | --- |
-| `KERJA_WA_ENABLED` | `false` | Menyalakan adapter `kirim`; `false` memakai adapter `log` |
+| `KERJA_WA_ENABLED` | `false` | Menyalakan adapter `kirim`; `false` memakai adapter `log`. Tidak ada gunanya dinyalakan sampai ada sumber nomor (§7.1) |
 | `KERJA_WA_CONSUMER` | `kerja` | Nama consumer di Kirim SQ |
 | `KERJA_CETAKAN_MAX_KARTU` | `20` | Batas kartu per cetakan (D-14) |
 | `KERJA_MASSAL_MAX_KARTU` | `100` | Batas kartu per aksi massal (D-15) |
@@ -331,9 +353,9 @@ Disk tidak menjadi gate baru: R2 tidak menambah jalur lampiran.
 7. Paket tugas bisa dibuat dari kartu yang sudah ada lewat aksi massal.
 8. Papan bisa dilihat sebagai kalender; menggeser kartu mengubah tenggatnya dan tercatat di riwayat; peninjau tidak bisa menggeser.
 9. Kartu yang tenggatnya dekat tengah malam WIB tampil pada tanggal yang sama di kalender layar lebar dan agenda ponsel.
-10. Pengingat tenggat dan pemberitahuan penugasan sampai ke WhatsApp lewat Kirim SQ, berisi hanya judul, tenggat, dan tautan.
-11. Orang yang mematikan WhatsApp di Preferensi berhenti menerimanya, dan tetap menerima pengingat in-app.
-12. Kirim SQ yang mati tidak menggagalkan pengingat in-app dan tidak membuat pengingat terkirim dua kali setelah pulih.
+10. Pengingat tenggat dan pemberitahuan penugasan sampai ke WhatsApp lewat Kirim SQ, berisi hanya judul, tenggat, dan tautan. **Belum bisa dipenuhi di R2** — §7.1: tidak ada sumber nomor. Jalurnya terpasang dan diuji dengan nomor palsu; kriteria ini terbuka sampai HCIS menerbitkan nomor lewat kontrak Directory. `DRAFT`
+11. Orang yang mematikan WhatsApp di Preferensi berhenti menerimanya, dan tetap menerima pengingat in-app. **Terbuka bersama nomor 10** (§7.1); penyaringannya sendiri sudah diuji.
+12. Kirim SQ yang mati tidak menggagalkan pengingat in-app dan tidak membuat pengingat terkirim dua kali setelah pulih. **Terbuka bersama nomor 10** (§7.1); perilaku gagal-diam dan kunci idempotennya sudah diuji.
 13. Pengumuman ruang terbaca oleh anggota dan peninjau, hanya bisa ditulis penanggung jawab, dan HTML tempelan dibersihkan.
 14. Penanda terbaca menunjukkan siapa sudah membuka kartu dan pengumuman.
 15. Apresiasi bisa diberikan pada kartu, komentar, lampiran, dan pengumuman, dengan penerima tercatat.
@@ -350,7 +372,7 @@ Mengikuti aturan rilis owner 2026-10-27 — rilis berjalan tanpa persetujuan ter
 3. Rilis dengan seluruh sakelar baru **mati**. Verifikasi R1 tidak berubah perilakunya.
 4. Nyalakan kategori kolom (tidak bersakelar — aktif begitu migration jalan), lalu minta penanggung jawab ruang meninjau kolomnya.
 5. Ukur gate §13 setelah sehari.
-6. Nyalakan `KERJA_WA_ENABLED`, lalu `KERJA_CARI_LINTAS_ENABLED`, satu per hari, bukan sekaligus.
+6. Nyalakan `KERJA_CARI_LINTAS_ENABLED` setelah gate §13 lulus. `KERJA_WA_ENABLED` dilewati: tanpa sumber nomor (§7.1) ia tidak mengubah apa pun.
 7. Buang `menandai_selesai` di migration berikutnya setelah seminggu stabil (§4.4).
 
 Jangan merilis pada jam 19 UTC (jam backup). Rollback: build sebelumnya tetap berjalan karena kode R2 menulis kedua kolom (§4.4); bila migration gagal, pulihkan dari backup langkah 2.
@@ -401,7 +423,7 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 - **Isi:** lewat komposer dan pembersih HTML yang sama dengan uraian kartu dan komentar (D-19), paling banyak 20.000 karakter. Pengumuman yang setelah dibersihkan tidak menyisakan teks yang terlihat ditolak (`pengumuman_kosong`); karakter tak terlihat tidak dihitung sebagai teks. Pembersihan bisa memanjangkan HTML (escape, atribut tautan); bila hasilnya melebihi 20.000 karakter, pengumuman ditolak (`pengumuman_terlalu_panjang`).
 - **`@sebut`** ditampilkan untuk anggota ruang, tetapi tidak membuat pemberitahuan tersendiri: pengumuman memang untuk seluruh anggota. `DRAFT`
 - **Tidak ada sunting dan tidak ada hapus** di R2. Koreksi ditulis sebagai pengumuman baru. Pengumuman adalah siaran yang sudah dibaca orang dan, nanti, sudah terkirim ke WhatsApp; mengubahnya diam-diam membuat penanda terbaca tidak lagi berarti. `DRAFT`
-- **`kirim_wa`** disimpan selalu `false` dan API belum menerimanya. Sakelarnya muncul bersama butir Kirim SQ (§7), supaya layar tidak menjanjikan pengiriman yang belum ada.
+- **`kirim_wa`** diisi penulisnya, bawaannya `false`. Sakelarnya ada di pop-up tulis sejak §7 dikerjakan; apa yang terkirim dan siapa yang menerimanya diatur §7.2, bukan di sini.
 - **Daftar** terbaru di atas, dua puluh per halaman, halaman berikutnya memakai id pengumuman terakhir sebagai kursor.
 - **Tahu ada yang baru:** pengumuman tidak membuat baris `kerja_notifikasi` (tabel itu terikat pada kartu). Daftar ruang, rincian ruang, dan kepala papan membawa `pengumumanBaru`: berapa dari dua puluh pengumuman terbaru ruang itu yang belum dibaca orang tersebut. Hanya halaman pertama yang dihitung, supaya membuka layar Pengumuman selalu mengosongkan angkanya.
 
@@ -592,3 +614,5 @@ Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbar
 | 2026-12-10 | §6.2 diberi catatan ke KERJA-IMPL-005: penugasan menurut peran, tanggal acuan, dan kartu paket tugas yang tidak menemukan orang jatuh ke orang yang menjalankannya |
 | 2026-12-10 | Pencarian lintas ruang: §23 baru (dua lingkup dengan penyaring ruang di dalam kueri, halaman 30 kartu berkursor `DRAFT`, tombol lingkup muncul hanya bila sakelar menyala, `cari_lintas_mati` saat mati); §8 merujuk ke sana |
 | 2026-12-10 | Pencarian lintas ruang, hasil review independen: §23.2 kartu yang disunting di tengah penelusuran naik ke atas dan boleh tidak muncul lagi (jaminannya: tidak ganda, dan kartu yang tak disentuh pasti terlihat); §23.3 Muat lagi memakai penyaring saat Cari ditekan; §23.4 jawaban hanya `items` dan `berikutnya`; §23.5 catatan indeks untuk gate |
+| 2026-12-10 | WhatsApp lewat Kirim SQ: §7.1 mencatat bahwa kontrak Directory belum memuat nomor telepon, jadi jalurnya terpasang dan diam sampai HCIS menerbitkannya (`DRAFT`); §7.2 menambah kolom sakelar dan menyatakan pengingat mulai serta sebutan tidak dikirim; §7.3 kirim sesudah commit dan kunci idempoten per kejadian; §8 Preferensi saya |
+| 2026-12-10 | WhatsApp, hasil review independen: §7.1 `waTersedia` di `/context` menutup layar yang menawarkan kiriman mustahil; §7.2 pengumuman mengirim baris pertama saja (sebelumnya 200 karakter dari seluruh isi) dan tiga jalur penugasan lain dinyatakan hanya in-app; §7.3 tabel kunci idempoten per orang dan batas `PER_KIRIM`; §11 dan §15 langkah 6 menyesuaikan sakelar; §14 nomor 10–12 ditandai terbuka; §19.1 `kirim_wa` kini diterima |

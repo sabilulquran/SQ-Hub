@@ -5,6 +5,7 @@ import { loadKerjaConfig } from "../src/modules/kerja/config.js";
 import { sanitizeHtml, safeHref } from "../src/modules/kerja/html.js";
 import { detectKind, safeFilename } from "../src/modules/kerja/lampiran.js";
 import { jakartaDate, jakartaHour } from "../src/modules/kerja/ruang.js";
+import { KerjaWaKeluar, logSender, nomorBelumAda, satuBaris, teksPengingat, teksPengumuman, teksPenugasan, waktuWib, type NomorWa, type WaPesan, type WhatsAppSender } from "../src/modules/kerja/wa.js";
 
 const PERSON = "hcis:employee:00000000-0000-4000-8000-000000000001";
 
@@ -157,5 +158,99 @@ describe("KERJA-IMPL-002 §6.3: cetakan periods", () => {
     expect(addDays("2027-03-01", -1)).toBe("2027-02-28");
     expect(diffDays("2026-11-20", "2026-11-23")).toBe(3);
     expect(diffDays("2026-11-20", "2026-11-19")).toBe(-1);
+  });
+});
+
+describe("KERJA-IMPL-002 \u00a77: what leaves for WhatsApp, and who gets it", () => {
+  const ORIGIN = "https://kerja.sabilulquran.or.id";
+  const KARTU = { id: "11111111-1111-4111-8111-111111111111", judul: "Susun jadwal ujian akhir semester", tenggatPada: "2026-12-14T02:00:00Z" };
+
+  it("\u00a77.2: a reminder carries the title, the deadline in WIB, and the link \u2014 nothing else", () => {
+    const besok = teksPengingat(ORIGIN, KARTU, "h1hari");
+    expect(besok).toContain("Susun jadwal ujian akhir semester");
+    expect(besok).toContain("besok");
+    expect(besok).toContain("WIB");
+    // 02:00 UTC is 09.00 in Jakarta, and the reader is in Jakarta.
+    expect(besok).toContain("09");
+    expect(besok).toContain(`${ORIGIN}/kartu/${KARTU.id}`);
+    expect(teksPengingat(ORIGIN, KARTU, "h1jam")).toContain("satu jam lagi");
+  });
+
+  it("\u00a77.2 (D-18): an assignment names the room and the assigner, and a pengumuman only its first line", () => {
+    const tugas = teksPenugasan(ORIGIN, { ...KARTU, ruangNama: "SMPIT Tahfizh" }, "Kepala SMPIT");
+    expect(tugas).toContain("Kepala SMPIT");
+    expect(tugas).toContain("SMPIT Tahfizh");
+    expect(tugas).toContain(`${ORIGIN}/kartu/${KARTU.id}`);
+    // §7.2 allows the FIRST line only. `satuBaris` collapses newlines, so truncating after it
+    // would have carried a later paragraph — about pay, say — out to WhatsApp.
+    const umum = teksPengumuman(ORIGIN, { ruangId: KARTU.id, ruangNama: "SMPIT Tahfizh", isi: "Rapat Senin pukul 08.00\nGaji Desember cair tanggal 28" });
+    expect(umum).toContain("Rapat Senin pukul 08.00");
+    expect(umum).not.toContain("Gaji");
+    expect(umum).not.toContain("28");
+    expect(umum).toContain(`${ORIGIN}/ruang/${KARTU.id}/pengumuman`);
+    // A first line longer than the limit is still cut at it.
+    expect(teksPengumuman(ORIGIN, { ruangId: KARTU.id, ruangNama: "R", isi: `${"a".repeat(300)}\nrahasia` })).not.toContain("rahasia");
+  });
+
+  it("a long line is cut at the limit with an ellipsis, and a short one is left alone", () => {
+    expect(satuBaris("  dua   spasi\nbaris ", 100)).toBe("dua spasi baris");
+    const panjang = satuBaris("a".repeat(300), 200);
+    expect(panjang).toHaveLength(200);
+    expect(panjang.endsWith("\u2026")).toBe(true);
+    expect(waktuWib("2026-12-14T02:00:00Z")).toMatch(/WIB$/);
+  });
+
+  it("\u00a77.1: there is no source of numbers today, and the port says so", () => {
+    expect(nomorBelumAda().nomor(PERSON)).toBeNull();
+    // The screens read this: a switch that cannot do anything is not offered.
+    expect(nomorBelumAda().tersedia()).toBe(false);
+  });
+
+  const fakePool = (rows: Array<{ person_id: string; wa_pengingat: boolean; wa_penugasan: boolean }>) =>
+    ({ query: async () => ({ rows }) }) as never;
+  const buku = (nomor: string | null): NomorWa => ({ nomor: () => nomor, tersedia: () => nomor !== null });
+  const perekam = (): WhatsAppSender & { dikirim: WaPesan[] } => {
+    const dikirim: WaPesan[] = [];
+    return { dikirim, kirim: async (pesan) => { dikirim.push(...pesan); return { terkirim: pesan.length, galat: null }; } };
+  };
+
+  it("\u00a74.2: a switch that is off stops its own messages and leaves the other alone", async () => {
+    const sender = perekam();
+    const keluar = new KerjaWaKeluar(
+      fakePool([{ person_id: PERSON, wa_pengingat: false, wa_penugasan: true }]),
+      sender, async () => buku("628123"), () => undefined,
+    );
+    const terkirim = await keluar.kirim([
+      { personId: PERSON, sakelar: "waPengingat", ref: "a", text: "pengingat" },
+      { personId: PERSON, sakelar: "waPenugasan", ref: "b", text: "penugasan" },
+    ]);
+    expect(terkirim).toBe(1);
+    expect(sender.dikirim.map((item) => item.ref)).toEqual(["b"]);
+  });
+
+  it("\u00a77.1: someone the Directory has no number for is skipped, not failed", async () => {
+    const sender = perekam();
+    const keluar = new KerjaWaKeluar(fakePool([]), sender, async () => buku(null), () => undefined);
+    expect(await keluar.kirim([{ personId: PERSON, sakelar: "waPengingat", ref: "a", text: "x" }])).toBe(0);
+    expect(sender.dikirim).toEqual([]);
+  });
+
+  it("\u00a77.3: a sender that throws is one lost message and one log line, never an exception", async () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const meledak: WhatsAppSender = { kirim: async () => { throw new Error("Kirim SQ tidak dapat dihubungi."); } };
+    const keluar = new KerjaWaKeluar(fakePool([]), meledak, async () => buku("628123"), (_line, fields) => lines.push(fields));
+    expect(await keluar.kirim([
+      { personId: PERSON, sakelar: "waPengingat", ref: "a", text: "x" },
+      { personId: PERSON, sakelar: "waPengingat", ref: "b", text: "y" },
+    ])).toBe(0);
+    // One line for the whole run, not one per card (\u00a77.3), and it names counts, not numbers or text.
+    expect(lines).toEqual([{ diminta: 2, terkirim: 0, sebab: "Kirim SQ tidak dapat dihubungi." }]);
+  });
+
+  it("the log adapter never writes a number or the message itself", async () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const hasil = await logSender((_line, fields) => lines.push(fields)).kirim([{ to: "628123456789", text: "rahasia", ref: "a" }]);
+    expect(hasil).toEqual({ terkirim: 1, galat: null });
+    expect(lines).toEqual([{ ref: "a", panjang: 7 }]);
   });
 });

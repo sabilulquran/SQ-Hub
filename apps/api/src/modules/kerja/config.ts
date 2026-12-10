@@ -15,6 +15,10 @@ export interface KerjaConfig {
   massalMaxKartu: number;
   /** KERJA-IMPL-002 §11 (D-14): most baku cards one cetakan may carry. */
   cetakanMaxKartu: number;
+  /** KERJA-IMPL-002 §7: off sends nothing; the `log` adapter stands in for Kirim SQ. */
+  waAktif: boolean;
+  /** The client id of Kerja SQ's own Kirim SQ application card (KIRIM-IMPL-003 §5). */
+  waConsumer: string;
   /** KERJA-IMPL-002 §11 and §13: cross-room search, off until the Mi8 gate passes. */
   cariLintasAktif: boolean;
 }
@@ -36,6 +40,8 @@ const envSchema = z.object({
   KERJA_MIN_FREE_DISK_BYTES: z.coerce.number().int().min(0).default(10 * 1024 * 1024 * 1024),
   KERJA_MASSAL_MAX_KARTU: z.coerce.number().int().min(1).max(1000).default(100),
   KERJA_CETAKAN_MAX_KARTU: z.coerce.number().int().min(1).max(100).default(20),
+  KERJA_WA_ENABLED: booleanString.prefault("false"),
+  KERJA_WA_CONSUMER: z.string().trim().regex(/^[a-z][a-z0-9-]{1,40}$/).default("kerja"),
   KERJA_CARI_LINTAS_ENABLED: booleanString.prefault("false"),
 });
 
@@ -57,6 +63,8 @@ export function loadKerjaConfig(env: NodeJS.ProcessEnv = process.env): KerjaConf
     minFreeDiskBytes: parsed.KERJA_MIN_FREE_DISK_BYTES,
     massalMaxKartu: parsed.KERJA_MASSAL_MAX_KARTU,
     cetakanMaxKartu: parsed.KERJA_CETAKAN_MAX_KARTU,
+    waAktif: parsed.KERJA_WA_ENABLED,
+    waConsumer: parsed.KERJA_WA_CONSUMER,
     cariLintasAktif: parsed.KERJA_CARI_LINTAS_ENABLED,
   };
 }

@@ -19,6 +19,7 @@ import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, 
 import type { KerjaAttachments, OwnerKind } from "./lampiran.js";
 import { bulkSchema, type KerjaBulk } from "./massal.js";
 import { announcementQuerySchema, announcementSchema, readSchema, type KerjaAnnouncements } from "./pengumuman.js";
+import { preferensiSchema, type KerjaPreferensi } from "./preferensi.js";
 import { viewCreateSchema, viewOrderSchema, viewUpdateSchema, type KerjaViews } from "./tampilan.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
@@ -50,6 +51,8 @@ export interface KerjaRouteDeps {
   views: KerjaViews;
   attachments: KerjaAttachments;
   search: KerjaSearch;
+  preferensi: KerjaPreferensi;
+  waTersedia: () => boolean;
   publicOrigin: string;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
   log?: (entry: Record<string, unknown>, message: string) => void;
@@ -169,6 +172,9 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
         displayName: context.displayName,
         orang: person && person.aktif ? { id: person.id, nama: person.nama } : null,
         directoryTersedia: view !== null,
+        // §7.1: false while no number source exists, so no screen offers a delivery that
+        // cannot happen (AGENTS.md §2: prefer a missing feature over an invented one).
+        waTersedia: deps.waTersedia(),
         pengelola: await isKerjaAdmin(deps.pool, context.identity),
       });
     } catch (error) {
@@ -203,6 +209,9 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   // §23: searching every room the viewer follows belongs to the person, not to one room.
   get("/cari", (request, v) => deps.search.search(v, null, searchQuerySchema.parse(request.query)));
   get("/cari/lingkup", () => Promise.resolve(deps.search.scopes()));
+  // §8 "Preferensi saya": a person's own switches, never anyone else's (§4.2).
+  get("/preferensi", (_request, v) => deps.preferensi.read(v));
+  write("PATCH", "/preferensi", (request, v) => deps.preferensi.write(v, preferensiSchema.parse(body(request))));
   write("POST", "/notifikasi/dibaca", (_request, v) => deps.boards.markRead(v, "semua"));
   write("POST", "/notifikasi/:id/dibaca", (request, v) => deps.boards.markRead(v, z.string().uuid().parse(params(request).id)));
 

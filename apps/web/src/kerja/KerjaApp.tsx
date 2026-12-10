@@ -8,11 +8,12 @@ import { KalenderPage } from "@/kerja/KalenderPage";
 import { KartuRedirect } from "@/kerja/KartuRedirect";
 import { KerjaShell } from "@/kerja/KerjaShell";
 import { PapanPage, RuangRedirect } from "@/kerja/PapanPage";
+import { PreferensiPage } from "@/kerja/PreferensiPage";
 import { PengaturanPage } from "@/kerja/PengaturanPage";
 import { resolveKerjaRoute, type KerjaRoute } from "@/kerja/routes";
 import { ArsipPage, BerkasPage, CariPage } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
-import { Link, secondaryButton, StateCard, ViewerContext } from "@/kerja/ui";
+import { Link, secondaryButton, StateCard, ViewerContext, WaContext } from "@/kerja/ui";
 import type { WorkspaceApplication } from "@/types";
 
 type AppState =
@@ -115,7 +116,7 @@ export function KerjaAppView({
       {ready && !usable && route.name !== "admin" ? (
         <StateCard kind="forbidden" title="Akun Anda belum tercatat di Organization Directory" body={ready.directoryTersedia ? "Kerja memakai data pegawai dari HCIS. Hubungi HCM agar akun Anda ditautkan ke data kepegawaian Anda." : "Organization Directory belum tersedia. Coba lagi beberapa saat."} />
       ) : null}
-      {usable || (ready && route.name === "admin") ? <ViewerContext.Provider value={ready.orang?.id ?? null}><Page route={route} /></ViewerContext.Provider> : null}
+      {usable || (ready && route.name === "admin") ? <ViewerContext.Provider value={ready.orang?.id ?? null}><WaContext.Provider value={ready.waTersedia}><Page route={route} /></WaContext.Provider></ViewerContext.Provider> : null}
     </KerjaShell>
   );
 }
@@ -134,6 +135,7 @@ function Page({ route }: { route: KerjaRoute }) {
     case "cetakan": return <CetakanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "pengumuman": return <PengumumanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "pengaturan": return <PengaturanPage key={route.ruangId} ruangId={route.ruangId} />;
+    case "preferensi": return <PreferensiPage />;
     case "admin": return <AdminPage />;
     default: return <StateCard kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke Tugas saya</Link>} />;
   }

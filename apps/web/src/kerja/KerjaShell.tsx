@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, FolderKanban, ListChecks, LogOut, Settings2 } from "lucide-react";
+import { Bell, CheckCheck, FolderKanban, ListChecks, LogOut, Settings2, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AppLauncher } from "@/components/AppLauncher";
@@ -14,10 +14,11 @@ import type { WorkspaceApplication } from "@/types";
 /** Kerja's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const KERJA_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "kerja-sq", name: "Kerja", canonicalUrl: "/" };
 
-type NavKey = "tugas" | "ruang" | "admin";
+type NavKey = "tugas" | "ruang" | "preferensi" | "admin";
 
 function navKey(route: KerjaRoute): NavKey | null {
   if (route.name === "tugas") return "tugas";
+  if (route.name === "preferensi") return "preferensi";
   if (route.name === "admin") return "admin";
   if (route.name === "not-found") return null;
   return "ruang";
@@ -49,6 +50,7 @@ export function KerjaShell({
   const items: Array<{ key: NavKey; label: string; href: string; icon: typeof ListChecks }> = [
     { key: "tugas", label: "Tugas saya", href: "/", icon: ListChecks },
     { key: "ruang", label: "Ruang", href: "/ruang", icon: FolderKanban },
+    { key: "preferensi", label: "Preferensi", href: "/preferensi", icon: SlidersHorizontal },
     ...(pengelola ? [{ key: "admin" as const, label: "Pengelola", href: "/pengelola", icon: Settings2 }] : []),
   ];
   return (
@@ -86,7 +88,8 @@ export function KerjaShell({
             ) : null}
           </div>
         </div>
-        <nav aria-label="Navigasi Kerja" className="mx-auto flex w-full max-w-7xl gap-1 px-4 pb-2 sm:px-6 lg:px-8">
+        {/* Four entries no longer fit a 320 px phone, so the nav scrolls rather than the page. */}
+        <nav aria-label="Navigasi Kerja" className="mx-auto flex w-full max-w-7xl gap-1 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:px-6 lg:px-8 [&::-webkit-scrollbar]:hidden">
           {items.map((item) => {
             const Icon = item.icon;
             return (
@@ -95,7 +98,7 @@ export function KerjaShell({
                 href={item.href}
                 ariaCurrent={item.key === active}
                 className={[
-                  "inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-center text-sm leading-tight sm:flex-none sm:px-3",
+                  "inline-flex min-h-10 shrink-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-center text-sm leading-tight sm:flex-none sm:px-3",
                   item.key === active ? "bg-brand-primary-pale font-semibold text-brand-primary-deep" : "font-medium text-muted-foreground transition-colors hover:bg-muted",
                 ].join(" ")}
               >

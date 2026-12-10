@@ -16,6 +16,7 @@ import { BilahMassal } from "@/kerja/massal";
 import { PapanPage } from "@/kerja/PapanPage";
 import { PembacaDialog, PengumumanPage } from "@/kerja/PengumumanPage";
 import { isKerjaHost, resolveKerjaRoute } from "@/kerja/routes";
+import { PreferensiPage } from "@/kerja/PreferensiPage";
 import { CardRows } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 
@@ -74,7 +75,7 @@ describe("Asia/Jakarta, 24-hour clock (KERJA-001 §13)", () => {
 
 describe("Kerja shell and pages", () => {
   it("shows the Kerja lockup without the SQ abbreviation, and Pengelola only to kerja_admin", () => {
-    const ready = { status: "ready" as const, context: { displayName: "Kepala SMPIT", orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, pengelola: false } };
+    const ready = { status: "ready" as const, context: { displayName: "Kepala SMPIT", orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, waTersedia: false, pengelola: false } };
     const html = renderToStaticMarkup(<KerjaAppView state={ready} route={{ name: "not-found" }} />);
     expect(html).toContain(">Kerja</p>");
     expect(html).not.toContain("Kerja SQ");
@@ -86,7 +87,7 @@ describe("Kerja shell and pages", () => {
 
   it("explains a refusal and a missing Directory person instead of showing empty pages", () => {
     expect(renderToStaticMarkup(<KerjaAppView state={{ status: "forbidden", code: "kerja_access_denied", message: "" }} route={{ name: "tugas" }} />)).toContain("Anda belum punya akses aplikasi Kerja");
-    const html = renderToStaticMarkup(<KerjaAppView state={{ status: "ready", context: { displayName: "X", orang: null, directoryTersedia: true, pengelola: false } }} route={{ name: "tugas" }} />);
+    const html = renderToStaticMarkup(<KerjaAppView state={{ status: "ready", context: { displayName: "X", orang: null, directoryTersedia: true, waTersedia: false, pengelola: false } }} route={{ name: "tugas" }} />);
     expect(html).toContain("belum tercatat di Organization Directory");
   });
 
@@ -715,5 +716,23 @@ describe("Pencarian lintas ruang (KERJA-IMPL-002 §23)", () => {
   it("§23.3: an empty result says which scope was searched", () => {
     expect(renderToStaticMarkup(<CardRows items={[]} empty="Tidak ada kartu yang cocok di ruang yang Anda ikuti." ruang />))
       .toContain("Tidak ada kartu yang cocok di ruang yang Anda ikuti.");
+  });
+});
+
+describe("Preferensi saya (KERJA-IMPL-002 \u00a78)", () => {
+  it("shows both switches, each with what it actually turns off", () => {
+    const html = renderToStaticMarkup(<PreferensiPage preview={{ waPengingat: true, waPenugasan: false }} />);
+    expect(html).toContain("Pengingat tenggat lewat WhatsApp");
+    expect(html).toContain("Pemberitahuan penugasan lewat WhatsApp");
+    // \u00a714 nomor 11: the page says plainly that in-app notifications keep coming.
+    expect(html).toContain("Pemberitahuan di dalam Kerja SQ tetap datang seperti biasa");
+    // The off switch renders unchecked, the on one checked.
+    expect(html.match(/checked/gu) ?? []).toHaveLength(1);
+  });
+
+  it("names no WhatsApp number, because Kerja SQ never holds one", () => {
+    const html = renderToStaticMarkup(<PreferensiPage preview={{ waPengingat: true, waPenugasan: true }} />);
+    expect(html).not.toMatch(/\+?62\d/u);
+    expect(html).toContain("hanya judul, tenggat, dan tautannya");
   });
 });

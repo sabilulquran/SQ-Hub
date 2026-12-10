@@ -127,6 +127,13 @@ export function useLoad<T>(load: () => Promise<T>, key: string, initial?: T): { 
 
 /** The signed-in person, so screens can mark what is their own (comments, uploads). */
 export const ViewerContext = createContext<string | null>(null);
+
+/**
+ * KERJA-IMPL-002 §7.1: whether WhatsApp can actually deliver anything. False while no source of
+ * numbers exists, and then no screen offers it — a switch that does nothing is worse than none.
+ */
+export const WaContext = createContext(false);
+export const useWaTersedia = (): boolean => useContext(WaContext);
 export function useViewerId(): string | null {
   return useContext(ViewerContext);
 }
