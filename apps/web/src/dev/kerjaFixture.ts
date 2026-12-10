@@ -311,7 +311,7 @@ export function installKerjaPreview(): void {
     if (cariLintas || path === `/ruang/${RUANG}/cari`) {
       const kata = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const cocok = cards.filter((card) => !card.arsip && (kata === "" || card.judul.toLowerCase().includes(kata)));
-      return json({ items: cocok, berikutnya: null, lintasTersedia: true });
+      return json({ items: cocok, berikutnya: null });
     }
     if (path.startsWith("/notifikasi")) return json({ belumDibaca: notifications.filter((item) => !item.dibaca).length, items: notifications });
     if (path === "/ruang" && method === "GET") return json(url.pathname.includes("/admin/") ? { items: [] } : { items: rooms.map((room) => (room.id === RUANG ? { ...room, pengumumanBaru: pengumumanBaru() } : room)) });

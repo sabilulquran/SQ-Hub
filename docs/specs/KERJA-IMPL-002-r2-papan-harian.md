@@ -558,11 +558,17 @@ Bagian ini merinci butir 10 dari §1 (KERJA-001 §6.6, D-17). Yang bertanda `DRA
 - **Tombol lingkup** *Ruang ini / Semua ruang saya* muncul hanya bila `GET /cari/lingkup` menjawab `{"lintas": true}` — layar tidak pernah menawarkan pencarian yang akan ditolak server.
 - **Baris hasil menyebut nama ruang** hanya pada lingkup "semua"; pada satu ruang namanya sudah ada di kepala layar.
 - **Penyaring penanggung jawab tidak ikut ke lingkup "semua"**, karena daftarnya adalah anggota satu ruang. `DRAFT`
-- **Muat lagi** menambah hasil di bawah yang sudah tampil, bukan mengganti halaman.
+- **Muat lagi** menambah hasil di bawah yang sudah tampil, bukan mengganti halaman. Ia meneruskan pencarian yang sedang tampil — lingkup dan penyaring yang dipakai saat Cari ditekan — bukan isi borang saat itu, yang bisa saja sudah diubah tanpa menekan Cari.
 
 ### 23.4 Sakelar
 
 `KERJA_CARI_LINTAS_ENABLED` (§11) bawaannya mati dan baru dinyalakan setelah gate §13 lulus. Saat mati: `GET /cari` menjawab **409 `cari_lintas_mati`**, `GET /cari/lingkup` menjawab `{"lintas": false}`, dan pencarian satu ruang tetap berjalan seperti biasa.
+
+Jawaban pencarian hanya memuat `items` dan `berikutnya`. Yang memberi tahu layar soal lingkup adalah `GET /cari/lingkup`, satu-satunya tempatnya, supaya tidak ada dua sumber yang bisa berselisih.
+
+### 23.5 Catatan untuk gate §13
+
+Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbarui_pada DESC, id DESC` di atas sekumpulan ruang, jadi kueri lintas ruang mengurutkan seluruh himpunan yang cocok. Ukur dulu dengan `EXPLAIN ANALYZE` pada data production saat gate dijalankan; bila p95 melewati 400 ms, tambahkan `kerja_kartu (ruang_id, diperbarui_pada DESC, id DESC)` lewat migration baru sebelum sakelarnya dinyalakan. Jangan menambahkan indeks itu lebih dulu tanpa angka. `DRAFT`
 
 ## Riwayat
 
@@ -585,3 +591,4 @@ Bagian ini merinci butir 10 dari §1 (KERJA-001 §6.6, D-17). Yang bertanda `DRA
 | 2026-12-04 | Tampilan kalender, hasil review independen: §22.3 kartu yang mulai dan tenggatnya satu hari tetap digeser utuh, dan kartu bermulai tanpa tenggat mendarat utuh pada hari yang dijatuhi; §22.4 Belum bertanggal menjadi daftar samping mulai 1024 px, kartu terbuka juga bagi peninjau, dan sel hari memakai nada abu wadah |
 | 2026-12-10 | §6.2 diberi catatan ke KERJA-IMPL-005: penugasan menurut peran, tanggal acuan, dan kartu paket tugas yang tidak menemukan orang jatuh ke orang yang menjalankannya |
 | 2026-12-10 | Pencarian lintas ruang: §23 baru (dua lingkup dengan penyaring ruang di dalam kueri, halaman 30 kartu berkursor `DRAFT`, tombol lingkup muncul hanya bila sakelar menyala, `cari_lintas_mati` saat mati); §8 merujuk ke sana |
+| 2026-12-10 | Pencarian lintas ruang, hasil review independen: §23.2 kartu yang disunting di tengah penelusuran naik ke atas dan boleh tidak muncul lagi (jaminannya: tidak ganda, dan kartu yang tak disentuh pasti terlihat); §23.3 Muat lagi memakai penyaring saat Cari ditekan; §23.4 jawaban hanya `items` dan `berikutnya`; §23.5 catatan indeks untuk gate |

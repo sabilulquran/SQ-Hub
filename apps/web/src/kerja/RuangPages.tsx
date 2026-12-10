@@ -1,5 +1,5 @@
 import { ArrowLeft, Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
 import { errorMessage, kerjaFetch, type KartuRingkas, type Lampiran, type RuangDetail } from "@/kerja/api";
@@ -64,31 +64,42 @@ export function CardRows({ items, empty, ruang = false }: { items: KartuRingkas[
 export function CariPage({ ruangId }: { ruangId: string }) {
   const [form, setForm] = useState({ q: "", status: "semua", orang: "", label: "", arsip: "false", tenggat_dari: "", tenggat_sampai: "" });
   const [lingkup, setLingkup] = useState<"ruang" | "semua">("ruang");
-  const [hasil, setHasil] = useState<{ items: KartuRingkas[]; berikutnya: string | null; lingkup: "ruang" | "semua" } | null>(null);
+  type Penyaring = typeof form;
+  const [hasil, setHasil] = useState<{ items: KartuRingkas[]; berikutnya: string | null; lingkup: "ruang" | "semua"; penyaring: Penyaring } | null>(null);
   const [memuat, setMemuat] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
   const lingkupTersedia = useLoad<{ lintas: boolean }>(() => kerjaFetch("/cari/lingkup"), "cari-lingkup");
   const lintasBoleh = lingkupTersedia.state.status === "ready" && lingkupTersedia.state.data.lintas;
 
+  // Muat lagi continues the search that is on screen, so it carries that search's scope and
+  // filters — not whatever the form says now, which the reader may have changed without pressing
+  // Cari. The counter drops any answer a newer search has overtaken, so two quick submissions, or
+  // a Muat lagi still in flight when a new search is made, never mix their results.
+  const urutan = useRef(0);
   async function cari(kursor?: string) {
-    const scope = kursor && hasil ? hasil.lingkup : lingkup;
+    const lanjutan = Boolean(kursor) && hasil !== null;
+    const scope = lanjutan ? hasil!.lingkup : lingkup;
+    const penyaring = lanjutan ? hasil!.penyaring : form;
     const params = new URLSearchParams(
       // §23.3: the person filter is a room's member list, so it does not travel across rooms.
-      Object.entries(form).filter(([key, value]) => value !== "" && !(scope === "semua" && key === "orang")),
+      Object.entries(penyaring).filter(([key, value]) => value !== "" && !(scope === "semua" && key === "orang")),
     );
     if (kursor) params.set("kursor", kursor);
+    const seq = (urutan.current += 1);
     setMemuat(true);
     setGalat(null);
     try {
       const path = scope === "semua" ? `/cari?${params}` : `/ruang/${ruangId}/cari?${params}`;
       const body = await kerjaFetch<{ items: KartuRingkas[]; berikutnya: string | null }>(path);
-      setHasil((prev) => (kursor && prev
-        ? { items: [...prev.items, ...body.items], berikutnya: body.berikutnya, lingkup: scope }
-        : { items: body.items, berikutnya: body.berikutnya, lingkup: scope }));
+      if (urutan.current !== seq) return;
+      setHasil((prev) => (lanjutan && prev
+        ? { items: [...prev.items, ...body.items], berikutnya: body.berikutnya, lingkup: scope, penyaring }
+        : { items: body.items, berikutnya: body.berikutnya, lingkup: scope, penyaring }));
     } catch (failure) {
+      if (urutan.current !== seq) return;
       setGalat(errorMessage(failure, "Pencarian gagal."));
     } finally {
-      setMemuat(false);
+      if (urutan.current === seq) setMemuat(false);
     }
   }
 

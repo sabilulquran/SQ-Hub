@@ -119,12 +119,12 @@ export class KerjaSearch {
     const rows = page.rows.slice(0, PER_PAGE);
     const last = rows[rows.length - 1];
     const berikutnya = page.rows.length > PER_PAGE && last ? `${last.pada}|${last.id}` : null;
-    if (rows.length === 0) return { items: [], berikutnya: null, lintasTersedia: this.lintasAktif() };
+    if (rows.length === 0) return { items: [], berikutnya: null };
 
     const ids = rows.map((row) => row.id);
     const view = await this.directory.view();
     const cards = await cardSummaries(this.pool, "k.id = ANY($1::uuid[])", [ids], "array_position($1::uuid[], k.id)");
-    return { items: cards.map((card) => withPeople(card, view)), berikutnya, lintasTersedia: this.lintasAktif() };
+    return { items: cards.map((card) => withPeople(card, view)), berikutnya };
   }
 }
 
@@ -135,7 +135,10 @@ function parseCursor(value: string | undefined): { pada: string; id: string } | 
   if (at <= 0) return null;
   const pada = value.slice(0, at);
   const id = value.slice(at + 1);
-  if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(pada)) return null;
+  // Exactly the shape we emit, and a time that really exists: anything else would reach
+  // Postgres as an out-of-range timestamp and surface as a failure instead of a fresh page.
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(pada)) return null;
+  if (Number.isNaN(Date.parse(pada))) return null;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   return { pada, id };
 }

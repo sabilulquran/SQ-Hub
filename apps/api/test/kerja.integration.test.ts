@@ -548,13 +548,17 @@ describe("KERJA-IMPL-001 Tugas Saya and search (§8, §12)", () => {
     const mine = (await call(WAKASEK, "GET", "/cari?q=akreditasi")).body;
     expect(ids(mine)).toEqual([smp, pkbm].sort());
     expect(mine.berikutnya).toBeNull();
-    expect(mine.lintasTersedia).toBe(true);
     expect(ids((await call(KEUANGAN, "GET", "/cari?q=akreditasi")).body)).toEqual([keu]);
     // A comment in a room they do not follow does not pull its card in either.
     await call(KEUANGAN, "POST", `/kartu/${keu}/komentar`, { isi: "Bahas akreditasi juga" });
     expect(ids((await call(WAKASEK, "GET", "/cari?q=akreditasi")).body)).toEqual([smp, pkbm].sort());
     // One room stays one room, and its filters still work.
     expect(ids((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi`)).body)).toEqual([smp]);
+    // §23.1: a peninjau searches what they follow, like anyone else — the Kabid reviews SMPIT only.
+    expect(ids((await call(KABID, "GET", "/cari?q=akreditasi")).body)).toEqual([smp]);
+    // §23.1: an archived room is still readable, so its cards are still found.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect(ids((await call(WAKASEK, "GET", "/cari?q=akreditasi")).body)).toEqual([smp, pkbm].sort());
   });
 
   it("§23.2: pages a long result without losing or repeating a card", async () => {
@@ -579,8 +583,14 @@ describe("KERJA-IMPL-001 Tugas Saya and search (§8, §12)", () => {
     expect(seen).toHaveLength(31);
     // And it really did climb to the top rather than vanish.
     expect((await call(WAKASEK, "GET", "/cari?q=paginasi")).body.items[0].id).toBe(made[0]);
-    // A cursor we never issued restarts paging instead of failing or leaking.
-    expect((await call(WAKASEK, "GET", "/cari?q=paginasi&kursor=bukan-kursor")).body.items).toHaveLength(30);
+    // A cursor we never issued restarts paging instead of failing or leaking — including one
+    // shaped like ours whose time cannot exist, which used to reach Postgres and become a 503.
+    const uuid = "11111111-1111-4111-8111-111111111111";
+    for (const bogus of ["bukan-kursor", `2026-12-10T99:99:99.000000Z|${uuid}`, `2026-13-45T00:00:00.000000Z|${uuid}`, `2026-12-10T00:00:00Z|${uuid}`]) {
+      const restart = await call(WAKASEK, "GET", `/cari?q=paginasi&kursor=${encodeURIComponent(bogus)}`);
+      expect(restart.status).toBe(200);
+      expect(restart.body.items).toHaveLength(30);
+    }
   });
 
   it("§11: the cross-room switch is a real gate, and the screen is told", async () => {
@@ -595,7 +605,7 @@ describe("KERJA-IMPL-001 Tugas Saya and search (§8, §12)", () => {
     // Searching one room keeps working while the switch is off.
     const one = await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi`);
     expect(one.status).toBe(200);
-    expect(one.body.lintasTersedia).toBe(false);
+    expect(one.body.items).toHaveLength(1);
   });
 });
 
