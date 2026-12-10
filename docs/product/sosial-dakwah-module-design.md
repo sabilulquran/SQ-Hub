@@ -99,7 +99,7 @@ Penerima manfaat ──► Usulan penyaluran ──► Persetujuan ──► Keu
 | Entitas | Isi utama | Catatan |
 | --- | --- | --- |
 | **Donatur** | Jenis (perorangan, lembaga, komunitas), nama, nama tampilan (boleh "Hamba Allah"), kontak, alamat, **izin kontak per kanal**, segmen, catatan relasi | Data pribadi. Nomor WA dan e-mail disamarkan di daftar. Donatur yang juga orang tua murid atau pegawai cukup diberi rujukan ID, tanpa menyalin datanya |
-| **Program** | Nama, jenis (`OTA / Pembangunan / Dakwah / Bantuan / Umum`), akad yang diterima, unit terkait, status | Program menentukan peruntukan dana; daftarnya tidak di-hardcode |
+| **Program** | Nama, jenis (`OTA / Pembangunan / Dakwah / Bantuan / Umum`), akad yang diterima, unit terkait, status | Program menentukan peruntukan dana; daftarnya tidak di-hardcode. Ini **program donasi**, bukan dimensi Program ADR-0017: tiap program donasi × akad menjadi satu Sumber Dana, dan boleh menunjuk satu Program kerja bawaan (ADR-0017 D7, A-10) |
 | **Kampanye** | Program, judul, target nominal (opsional), periode, halaman publik, progres | Progres dihitung dari donasi yang sudah dikonfirmasi Keuangan, bukan diketik |
 | **Donasi** | Donatur (boleh anonim), program, **akad**, nominal bulat rupiah, tanggal, metode (`Transfer / Tunai / Barang`), bukti, status `Dilaporkan → Dicocokkan → Dikonfirmasi`, atau `Ditolak` | Akad dan program tidak bisa diubah setelah Dikonfirmasi; koreksi lewat **pemindahan peruntukan** yang beralasan dan butuh izin donatur (§5.2) |
 | **Donasi rutin** | Donatur, program, nominal, pola bulanan, tanggal pengingat | Hanya pengingat. Tidak ada penarikan otomatis |

@@ -31,6 +31,7 @@ Setiap data penting harus memiliki satu system of record yang jelas. Aplikasi la
 | Meetings, minutes, decision register | Rapat SQ (design RAPAT-001) |
 | Finance business records (billing, SPP, cash/bank, budget) | Keuangan (design KEU-001) |
 | Donations, scholarships, aid | Sosial & Dakwah (design SOS-001) |
+| Shared dimension values: Unit / Sumber Dana / Program / Pos | HCIS / Keuangan / Kerja SQ / Keuangan (ADR-0017; interim catalog DIM-001) |
 | Student academic records | Sekolah (named only; no design yet) |
 | Governance summaries shown to the organs | each application (its Laporan face); Portal Organ only displays them and stores no domain data (ADR-0009, ADR-0012) |
 

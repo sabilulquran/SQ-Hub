@@ -64,6 +64,7 @@ ADR, specification, catatan rilis, dan runbook lama tidak ditulis ulang. Saat me
 - **Integration Contract** — interface yang disepakati untuk pertukaran data atau tindakan lintas domain, biasanya API/schema/event contract sesuai kebutuhan.
 - **Design System** — prinsip, tokens, komponen, dan pola UI bersama yang membuat aplikasi di SQ Suite konsisten.
 - **Hub Launcher** — peluncur aplikasi: daftar aplikasi yang dapat dibuka seseorang, tampil di SQ Hub dan di header tiap aplikasi.
+- **Dimensi bersama** — empat tanda pada setiap baris uang dan anggaran di SQ Suite: **Unit**, **Sumber Dana**, **Program**, **Pos** (ADR-0017). Nilainya di [DIM-001](dimensi-bersama.md).
 
 ## Reserved distinctions
 - Identity != Employee.
@@ -72,6 +73,8 @@ ADR, specification, catatan rilis, dan runbook lama tidak ditulis ulang. Saat me
 - Application Access != domain permission.
 - Authentication != authorization.
 - Organizational Unit != arbitrary label/string unit di aplikasi lokal.
+- Dimensi Program (program kerja, milik Kerja SQ) != program donasi Sosial (menjadi Sumber Dana) != program pendidikan SPMB.
+- Sumber Dana != rekening kas/bank. Pos != akun buku besar.
 - Organization Directory != workforce organization authoring/master.
 - Organization facts != approval policy atau workflow state.
 - Shared capability != business logic yang kebetulan dipakai di dua file.

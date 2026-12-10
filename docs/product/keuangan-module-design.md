@@ -123,6 +123,8 @@ Tutup kas harian (akun kas)
 | **Periode dan Pos Anggaran, Pagu** | Pagu per periode × unit × sumber dana × pos; revisi dan transfer pagu append-only | Sama |
 | **Tutup kas harian** | Hitung fisik vs saldo sistem per akun kas per hari; selisih wajib dijelaskan | Sama |
 
+> **Dimensi bersama (ADR-0017, 2026-12-10).** Unit, Sumber Dana, Program, dan Pos adalah kosakata bersama SQ Suite. Keuangan memiliki Sumber Dana dan Pos, termasuk pemetaan Pos ke kode akun eksternal; Unit dari Organization Directory; Program dari Kerja SQ. Setiap baris uang Keuangan menyimpan empat kolom itu dengan aturan per jenis baris di ADR-0017 D4. Sampai Keuangan berjalan, daftar nilai Sumber Dana dan Pos dijaga [DIM-001](../domain/dimensi-bersama.md), dan migration pertama Keuangan memuat kode yang sama (ADR-0017 D8). Konsekuensi opsi A (tanpa buku besar, keputusan owner 2026-12-10) tidak mengubah §2.
+
 Aturan yang dibawa utuh dari SIPAYA:
 
 - uang memakai **bilangan bulat rupiah**;
