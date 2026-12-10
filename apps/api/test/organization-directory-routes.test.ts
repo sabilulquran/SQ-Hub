@@ -84,7 +84,31 @@ describe("Organization Directory machine read contract", () => {
     expect((await get("/people?q=pegawai&active=false")).json().items[0].id).toBe(fixture().people[1]!.id);
     expect((await get(`/people?unitId=${fixture().units[1]!.id}`)).json().items).toHaveLength(1);
     expect((await get(`/people?unitId=${fixture().units[0]!.id}`)).json().items).toHaveLength(0);
-    expect((await get("/people")).body).not.toMatch(/email|phone|nik|payroll/);
+    expect((await get("/people")).body).not.toMatch(/email|phone|nik|payroll|whatsapp|telepon/i);
+  });
+
+  it("never hands a consumer a telephone number, whatever the projection carries", async () => {
+    const { get } = setup();
+    // KERJA-IMPL-002 §7.1 puts whatsappNumber in the projection for the one consumer that sends
+    // messages inside this process. Every read route here must strip it: a consumer asking for
+    // the people of a unit must not receive the staff telephone book with them.
+    const nomor = "+628111234567";
+    for (const person of projection!.snapshot.people) (person as { whatsappNumber?: string }).whatsappNumber = nomor;
+    const identity = fixture().people[0]!.identityRefs[0]!;
+    const jawaban = [
+      await get("/people"),
+      await get("/people?q=demo-001"),
+      await get(`/people/${encodeURIComponent(fixture().people[0]!.id)}`),
+      await get(`/people/by-identity?${new URLSearchParams(identity)}`),
+    ];
+    expect(jawaban.map((response) => response.statusCode)).toEqual([200, 200, 200, 200]);
+    for (const response of jawaban) {
+      expect(response.body).not.toContain(nomor);
+      expect(response.body).not.toContain(nomor.slice(1));
+      expect(response.body).not.toContain("whatsappNumber");
+    }
+    // The answers really do carry those people, so the assertions above are not empty.
+    expect(jawaban.every((response) => response.body.includes(fixture().people[0]!.id))).toBe(true);
   });
   it("uses exact opaque issuer+subject and returns inactive people without guessing", async () => {
     const { get } = setup();

@@ -39,6 +39,15 @@ const SEATS: Array<[string, string, string, string | null]> = [
   [P_TU, "Staf Tata Usaha SMPIT", U_SMPIT, P_KEPALA_SMP], [P_PKBM_KOSONG, "Bendahara PKBM", U_PKBM, P_KABID],
 ];
 const HOLDS: Record<string, string[]> = { [KABID]: [P_KABID], [KEPALA_SMP]: [P_KEPALA_SMP], [TU_SMP]: [P_TU] };
+/** §7.1: a stable E.164 number per person, the shape the Directory contract accepts. */
+const NOMOR = new Map<string, string>();
+function nomorUji(personId: string): string {
+  const ada = NOMOR.get(personId);
+  if (ada) return ada;
+  const baru = `+62811${String(1_000_000 + NOMOR.size)}`;
+  NOMOR.set(personId, baru);
+  return baru;
+}
 
 let directoryState: { people: Record<string, [string, string]>; inactive: Set<string>; synchronizedAt: string; version: string };
 function projection(): Projection {
@@ -53,6 +62,8 @@ function projection(): Projection {
         id, employeeNumber: `NIP${id.slice(-4)}`, displayName: name, active: !directoryState.inactive.has(id), employmentStatus: "tetap",
         startedOn: null, endedOn: null, currentPrimaryUnitId: unitId, structuralPositionIds: HOLDS[id] ?? [], primaryStructuralPositionId: HOLDS[id]?.[0] ?? null,
         identityRefs: [{ issuer: ISSUER, subject: `sub-${id.slice(-4)}` }],
+        // §7.1: the number reaches Kerja SQ only this way, so the tests drive the real path.
+        whatsappNumber: waNomorAda ? (nomorRusak ? `0${nomorUji(id).slice(3)}` : nomorUji(id)) : null,
       })),
     },
     tombstones: { units: [], positions: [], people: [] },
@@ -100,6 +111,8 @@ let activeConfig: KerjaConfig;
 let waDikirim: Array<{ key: string; to: string; text: string }> = [];
 /** §7.1: no number exists in production; a test turns one on to exercise the path. */
 let waNomorAda = false;
+/** §7.1: HCIS sending a local `08…` instead of E.164, which the shared contract allows through. */
+let nomorRusak = false;
 let waGagal: string | null = null;
 
 async function call(who: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown, options: { origin?: string | null } = {}) {
@@ -180,6 +193,7 @@ beforeEach(async () => {
   activeConfig = config();
   waDikirim = [];
   waNomorAda = false;
+  nomorRusak = false;
   waGagal = null;
   await app?.close();
   kerja = createKerjaModule({
@@ -203,7 +217,6 @@ beforeEach(async () => {
         return { id: key, status: "antre" };
       }) as never,
     },
-    nomor: { nomor: (personId: string) => (waNomorAda ? `62811${personId.slice(-4)}` : null), tersedia: () => waNomorAda },
   });
   app = Fastify();
   kerja.register(app);
@@ -2112,6 +2125,73 @@ describe("WhatsApp lewat Kirim SQ (KERJA-IMPL-002 §7)", () => {
     expect(await kerja.reminders.runOnce(new Date("2026-11-10T03:05:00Z"))).toBe(0);
     expect(waDikirim).toEqual([]);
     // Penugasan and the reminder both still land in the app, untouched by the dead Kirim SQ.
+    expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_notifikasi WHERE kartu_id = $1", [kartu])).rows[0]!.c)).toBe(2);
+  });
+
+  it("\u00a77.1: the Directory decides whether WhatsApp is on offer at all", async () => {
+    // Nobody has a number yet: the screens must say so instead of offering a dead switch.
+    expect((await call(KEPALA_SMP, "GET", "/context")).body).toMatchObject({ waTersedia: false });
+    waNomorAda = true;
+    kerja.directory.invalidate();
+    expect((await call(KEPALA_SMP, "GET", "/context")).body).toMatchObject({ waTersedia: true });
+    // A Directory that has never synchronized is the same answer, not an error.
+    directoryDown = true;
+    kerja.directory.invalidate();
+    expect((await call(KEPALA_SMP, "GET", "/context")).body).toMatchObject({ waTersedia: false });
+  });
+
+  it("\u00a77.1: a number is for sending, never for reading \u2014 no response carries one", async () => {
+    waNomorAda = true;
+    const seed = await seedRooms();
+    await pool.query("INSERT INTO kerja_admins (id, identity_issuer, identity_subject, granted_by, alasan) VALUES ($1, $2, $3, 'operator:test', 'Kepala HCM')", [randomUUID(), ISSUER, `sub-${HCM.slice(-4)}`]);
+    const jawaban = [
+      // The room itself, which carries its members.
+      await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}`),
+      // "Staf Keuangan" is active and not a member of this room, so both searches find somebody.
+      await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/calon?q=Staf`),
+      await call(HCM, "GET", "/admin/kerja/orang?q=Staf"),
+      await call(TU_SMP, "GET", "/context"),
+    ];
+    // Every number the Directory published in this test, not just one person's.
+    const semuaNomor = [...NOMOR.values()];
+    expect(semuaNomor.length).toBeGreaterThan(2);
+    for (const response of jawaban) {
+      // A route that answers 404 or 403 proves nothing, so the paths are checked, not assumed.
+      expect(response.status).toBe(200);
+      const teks = JSON.stringify(response.body);
+      // And an answer with nobody in it proves nothing either.
+      expect(teks).toContain("hcis:employee:");
+      for (const nomor of semuaNomor) {
+        expect(teks).not.toContain(nomor);
+        // Not the number in any other shape either: no bare digits, no missing plus.
+        expect(teks).not.toContain(nomor.slice(1));
+      }
+    }
+  });
+
+  it("\u00a77.1: a number HCIS sends in the wrong shape costs that person a message, not the snapshot", async () => {
+    waNomorAda = true;
+    nomorRusak = true;
+    const seed = await seedRooms();
+    // The Directory still loads \u2014 rooms work \u2014 and the unusable number is simply not used.
+    expect((await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}`)).status).toBe(200);
+    await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    expect(waDikirim).toEqual([]);
+    expect((await call(KEPALA_SMP, "GET", "/context")).body).toMatchObject({ waTersedia: false });
+  });
+
+  it("\u00a77.1: someone who leaves stops getting messages even while the number is still there", async () => {
+    waNomorAda = true;
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    expect(waDikirim.map((item) => item.to)).toEqual([nomorUji(TU_SMP)]);
+
+    waDikirim = [];
+    directoryState.inactive.add(TU_SMP);
+    kerja.directory.invalidate();
+    await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"));
+    expect(waDikirim).toEqual([]);
+    // The in-app reminder is still written: leaving the Directory is not a reason to lose it.
     expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_notifikasi WHERE kartu_id = $1", [kartu])).rows[0]!.c)).toBe(2);
   });
 });

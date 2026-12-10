@@ -45,6 +45,17 @@ export const organizationDirectoryPersonSchema = z.object({
   structuralPositionIds: z.array(positionId),
   primaryStructuralPositionId: positionId.nullable(),
   identityRefs: z.array(organizationDirectoryIdentityRefSchema),
+  /**
+   * KERJA-IMPL-002 §7.1: the person's WhatsApp number, published by HCIS, which owns it
+   * (AGENTS.md §6). Absent and null mean the same thing to every reader — no number, no message.
+   *
+   * Optional, and deliberately not pinned to E.164 here. A failed field in this schema rejects the
+   * WHOLE snapshot (`validation.ts`), so one person with a foreign number, or HCIS sending `08…`
+   * once, would stop the Directory from syncing for every application — organization facts
+   * included. The shape is therefore checked where the number is used, by the one consumer that
+   * sends messages, which drops the person instead of the snapshot.
+   */
+  whatsappNumber: z.string().trim().max(40).nullable().optional(),
 }).strict();
 
 export const organizationDirectorySnapshotSchema = z.object({

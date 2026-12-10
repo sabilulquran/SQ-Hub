@@ -181,12 +181,13 @@ Person:
 - startedOn/endedOn bila tersedia;
 - current primary unit id bila tersedia;
 - current structural position ids dan primary structural position id bila tersedia;
-- opaque OIDC identity refs bila mapped.
+- opaque OIDC identity refs bila mapped;
+- `whatsappNumber` bila HCIS menerbitkannya — **tidak dibaca lewat API ini**, lihat di bawah.
 
 Tidak diproyeksikan:
 - NIK;
 - alamat;
-- telepon;
+- telepon untuk dibaca consumer — lihat pengecualian `whatsappNumber` di bawah;
 - payroll/payslip;
 - rekening;
 - medical/biometric;
@@ -331,6 +332,21 @@ Ancestry:
 - `GET /internal/v1/organization-directory/people/by-identity?issuer=<issuer>&subject=<sub>`
 
 Search tidak mengembalikan email/telepon/NIK.
+
+### Pengecualian `whatsappNumber` (KERJA-IMPL-002 §7.1)
+
+Keputusan owner 10 Desember 2026: HCIS tetap pemilik nomor WhatsApp pegawai dan menerbitkannya lewat kontrak ini, supaya aplikasi yang mengirim pesan tidak menyimpan buku nomornya sendiri. Satu medan opsional `whatsappNumber` ikut dalam snapshot dan tersimpan di proyeksi.
+
+Yang berlaku untuk medan itu, dan hanya untuk medan itu:
+
+| | |
+| --- | --- |
+| Siapa yang boleh membacanya | hanya kode di dalam proses Hub yang benar-benar mengirim pesan (hari ini: Kerja SQ, lewat Kirim SQ) |
+| API baca mesin (`/people`, `/people/:id`, `/people/by-identity`) | **membuangnya** sebelum menjawab. Consumer mana pun yang meminta orang tidak pernah menerima nomor; ada uji yang menjaga ini dan gagal bila penyaringnya dilepas |
+| Bentuk | tidak dikunci di skema ini. Medan yang gagal akan menolak **seluruh** snapshot dan menghentikan Direktori untuk semua aplikasi; satu nomor luar negeri atau satu `08…` tidak boleh seberat itu. Pemakailah yang memeriksa bentuknya dan melewati orangnya |
+| Versi skema | tetap `hcis-organization-directory.v1`: tambahan opsional |
+
+Aplikasi baru yang ingin mengirim pesan **tidak** otomatis boleh membaca medan ini; ia butuh keputusan tersendiri, karena ini data pribadi yang keluar dari HCIS (ADR-0007: hindari menyalin PII yang tidak diperlukan).
 
 ### Error contract
 

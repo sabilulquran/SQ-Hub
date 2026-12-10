@@ -46,6 +46,19 @@ function found<T>(value: T | undefined): T {
   return value;
 }
 
+/**
+ * HUB-IMPL-018 §9: this API publishes organization facts, not personal data — no email, no
+ * telephone, no NIK. `whatsappNumber` lives in the projection for the one consumer that sends
+ * messages inside this process (KERJA-IMPL-002 §7.1); every read route strips it, so a consumer
+ * that asks for the people of a unit never receives the staff's telephone book with them.
+ */
+function tanpaNomor<T extends object>(person: T): Omit<T, "whatsappNumber"> {
+  if (!("whatsappNumber" in person)) return person;
+  const sisa = { ...person } as T & { whatsappNumber?: unknown };
+  delete sisa.whatsappNumber;
+  return sisa as Omit<T, "whatsappNumber">;
+}
+
 function page<T extends { id: string }>(items: T[], query: z.infer<typeof peopleSearch>, version: string, kind: string) {
   const filter = createHash("sha256").update(JSON.stringify([kind, query.q, query.active, query.unitId ?? null, query.limit])).digest("hex");
   let after = "";
@@ -131,20 +144,21 @@ export function registerOrganizationDirectoryRoutes(app: FastifyInstance, input:
         p.active === (query.active === "true")
         && (!query.unitId || ("currentPrimaryUnitId" in p && p.currentPrimaryUnitId === query.unitId))
         && (p.displayName.toLocaleLowerCase().includes(query.q.toLocaleLowerCase()) || ("employeeNumber" in p && p.employeeNumber.toLocaleLowerCase().includes(query.q.toLocaleLowerCase()))));
-      return { ...page(items, query, directory.version, "people"), directory };
+      const halaman = page(items, query, directory.version, "people");
+      return { ...halaman, items: halaman.items.map(tanpaNomor), directory };
     });
     routes.get("/people/by-identity", async (request) => {
       const identity = parse(z.object({ issuer: z.string().url().max(2048), subject: z.string().min(1).max(2048) }).strict(), request.query);
       const { value, directory } = await projection();
       const matches = value.snapshot.people.filter((p) => p.identityRefs.some((i) => i.issuer === identity.issuer && i.subject === identity.subject));
       if (matches.length > 1) throw new ReadError(409, "DIRECTORY_INTEGRITY_ERROR");
-      return { item: found(matches[0]), directory };
+      return { item: tanpaNomor(found(matches[0])), directory };
     });
     routes.get("/people/:personId", async (request) => {
       const params = parse(z.object({ personId }).strict(), request.params);
       parse(z.object({}).strict(), request.query);
       const { value, directory } = await projection();
-      return { item: found([...value.snapshot.people, ...value.tombstones.people].find((p) => p.id === params.personId)), directory };
+      return { item: tanpaNomor(found([...value.snapshot.people, ...value.tombstones.people].find((p) => p.id === params.personId))), directory };
     });
   }, { prefix: DIRECTORY_PREFIX });
 }

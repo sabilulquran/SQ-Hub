@@ -5,7 +5,7 @@ import { loadKerjaConfig } from "../src/modules/kerja/config.js";
 import { sanitizeHtml, safeHref } from "../src/modules/kerja/html.js";
 import { detectKind, safeFilename } from "../src/modules/kerja/lampiran.js";
 import { jakartaDate, jakartaHour } from "../src/modules/kerja/ruang.js";
-import { KerjaWaKeluar, logSender, nomorBelumAda, satuBaris, teksPengingat, teksPengumuman, teksPenugasan, waktuWib, type NomorWa, type WaPesan, type WhatsAppSender } from "../src/modules/kerja/wa.js";
+import { KerjaWaKeluar, logSender, nomorBelumAda, nomorDariDirectory, satuBaris, teksPengingat, teksPengumuman, teksPenugasan, waktuWib, type NomorWa, type WaPesan, type WhatsAppSender } from "../src/modules/kerja/wa.js";
 
 const PERSON = "hcis:employee:00000000-0000-4000-8000-000000000001";
 
@@ -200,10 +200,48 @@ describe("KERJA-IMPL-002 \u00a77: what leaves for WhatsApp, and who gets it", ()
     expect(waktuWib("2026-12-14T02:00:00Z")).toMatch(/WIB$/);
   });
 
-  it("\u00a77.1: there is no source of numbers today, and the port says so", () => {
+  it("\u00a77.1: with no Directory at all there is no number and the port says so", () => {
     expect(nomorBelumAda().nomor(PERSON)).toBeNull();
     // The screens read this: a switch that cannot do anything is not offered.
     expect(nomorBelumAda().tersedia()).toBe(false);
+  });
+
+  it("\u00a77.1: the Directory is the address book, and only an active person has an address", () => {
+    const LAIN = "hcis:employee:00000000-0000-4000-8000-000000000999";
+    const KELUAR = "hcis:employee:00000000-0000-4000-8000-000000000888";
+    const buku = nomorDariDirectory({
+      people: new Map([
+        [PERSON, { aktif: true, nomorWa: "+628111000000" }],
+        // HCIS already nulls the number of someone who has left; this is the second lock, because
+        // a stale projection must not keep sending work reminders to an ex-employee.
+        [KELUAR, { aktif: false, nomorWa: "+628111000001" }],
+        [LAIN, { aktif: true, nomorWa: null }],
+      ]),
+    });
+    expect(buku.nomor(PERSON)).toBe("+628111000000");
+    expect(buku.nomor(KELUAR)).toBeNull();
+    expect(buku.nomor(LAIN)).toBeNull();
+    expect(buku.nomor("hcis:employee:00000000-0000-4000-8000-000000000777")).toBeNull();
+    expect(buku.tersedia()).toBe(true);
+  });
+
+  it("\u00a77.1: a number in the wrong shape costs that person a message, not the snapshot", () => {
+    // The shared contract lets these through on purpose: rejecting them there would reject the
+    // whole snapshot and stop the Directory for every application, not just this one.
+    for (const salah of ["08111000000", "628111000000", "+60123456789", "+62811", "  ", "+6281100000000000"]) {
+      const buku = nomorDariDirectory({ people: new Map([[PERSON, { aktif: true, nomorWa: salah }]]) });
+      expect(buku.nomor(PERSON)).toBeNull();
+      expect(buku.tersedia()).toBe(false);
+    }
+    // Surrounding whitespace is HCIS being untidy, not a different number.
+    const rapi = nomorDariDirectory({ people: new Map([[PERSON, { aktif: true, nomorWa: " +628111000000 " }]]) });
+    expect(rapi.nomor(PERSON)).toBe("+628111000000");
+  });
+
+  it("\u00a77.1: a Directory that carries no number at all is the same as having none", () => {
+    const kosong = nomorDariDirectory({ people: new Map([[PERSON, { aktif: true, nomorWa: null }]]) });
+    expect(kosong.tersedia()).toBe(false);
+    expect(kosong.nomor(PERSON)).toBeNull();
   });
 
   const fakePool = (rows: Array<{ person_id: string; wa_pengingat: boolean; wa_penugasan: boolean }>) =>

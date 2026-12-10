@@ -18,6 +18,12 @@ export interface DirectoryPerson {
   /** KERJA-IMPL-005: structural seats held today (`hcis:org-position:<uuid>`) and the primary one. */
   posisiIds: string[];
   posisiUtamaId: string | null;
+  /**
+   * KERJA-IMPL-002 §7.1: E.164 WhatsApp number from HCIS, null when it publishes none. Personal
+   * data: it is read at send time and never goes into a response. Every route that returns a
+   * person builds its own literal (`{id, nama, unit}`), so none of them carries this field.
+   */
+  nomorWa: string | null;
 }
 
 /** KERJA-IMPL-005: a seat, for role rules in paket tugas (ADR-0016 D3). */
@@ -108,13 +114,15 @@ function buildView(projection: Projection, nowMs: number): DirectoryView {
       identities: person.identityRefs.map((ref) => ({ issuer: ref.issuer, subject: ref.subject })),
       posisiIds: person.structuralPositionIds ?? [],
       posisiUtamaId: person.primaryStructuralPositionId ?? null,
+      // Older stored projections predate the field; absent and null are the same answer.
+      nomorWa: person.whatsappNumber ?? null,
     };
     people.set(person.id, entry);
     for (const ref of entry.identities) byIdentity.set(identityKey(ref), entry);
   }
   for (const person of projection.tombstones.people) {
     if (!people.has(person.id)) {
-      people.set(person.id, { id: person.id, nama: person.displayName, nip: "", aktif: false, unitId: null, identities: [], posisiIds: [], posisiUtamaId: null });
+      people.set(person.id, { id: person.id, nama: person.displayName, nip: "", aktif: false, unitId: null, identities: [], posisiIds: [], posisiUtamaId: null, nomorWa: null });
     }
   }
   const stale = nowMs - Date.parse(projection.synchronizedAt) >= STALE_AFTER_MS;
