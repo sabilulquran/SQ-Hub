@@ -114,7 +114,7 @@ export class KerjaAnnouncements {
         [id, viewer.personId],
       );
     });
-    // §7.3: after the transaction, and never awaited for a result — a WhatsApp that cannot leave
+    // §7.3: after the transaction, and it swallows its own failures — a WhatsApp that cannot leave
     // must not undo a pengumuman that the room has already been shown.
     if (input.kirim_wa) await this.waPengumuman(viewer, id, ruangId, body.text);
     return { id };
@@ -126,21 +126,27 @@ export class KerjaAnnouncements {
    */
   private async waPengumuman(viewer: Viewer, pengumumanId: string, ruangId: string, teks: string) {
     if (!this.wa) return;
-    const room = (await this.pool.query<{ nama: string }>("SELECT nama FROM kerja_ruang WHERE id = $1", [ruangId])).rows[0];
-    if (!room) return;
-    const anggota = (await this.pool.query<{ person_id: string }>(
-      "SELECT person_id FROM kerja_ruang_anggota WHERE ruang_id = $1 AND person_id <> $2",
-      [ruangId, viewer.personId],
-    )).rows.map((row) => row.person_id);
-    const text = teksPengumuman(this.wa.origin, { ruangId, ruangNama: room.nama, barisPertama: teks });
-    // A pengumuman obeys the reminder switch: it is the room telling you something, not a task.
-    await this.wa.keluar.kirim(anggota.map((personId) => ({
-      personId,
-      sakelar: "waPengingat" as const,
-      // The id, not the room: two pengumuman in one room are two messages, not one sent twice.
-      ref: `pengumuman:${pengumumanId}:${personId}`,
-      text,
-    })));
+    // The pengumuman is already written and the room has already been shown it, so nothing from
+    // here on may reach the caller — a failed lookup must not turn a published pengumuman into a 503.
+    try {
+      const room = (await this.pool.query<{ nama: string }>("SELECT nama FROM kerja_ruang WHERE id = $1", [ruangId])).rows[0];
+      if (!room) return;
+      const anggota = (await this.pool.query<{ person_id: string }>(
+        "SELECT person_id FROM kerja_ruang_anggota WHERE ruang_id = $1 AND person_id <> $2",
+        [ruangId, viewer.personId],
+      )).rows.map((row) => row.person_id);
+      const text = teksPengumuman(this.wa.origin, { ruangId, ruangNama: room.nama, isi: teks });
+      // A pengumuman obeys the reminder switch: it is the room telling you something, not a task.
+      await this.wa.keluar.kirim(anggota.map((personId) => ({
+        personId,
+        sakelar: "waPengingat" as const,
+        // The id, not the room: two pengumuman in one room are two messages, not one sent twice.
+        ref: `pengumuman:${pengumumanId}:${personId}`,
+        text,
+      })));
+    } catch (failure) {
+      this.wa.keluar.catat({ terkirim: 0, sebab: failure instanceof Error ? failure.name : "unknown" });
+    }
   }
 
   /** §19.2: who of the room's current members has read one pengumuman, and who has not. */

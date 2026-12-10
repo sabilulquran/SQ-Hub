@@ -24,9 +24,8 @@ import { KerjaReminders } from "./pengingat.js";
 import { KerjaPreferensi } from "./preferensi.js";
 import { jakartaDate, jakartaHour, KerjaRooms } from "./ruang.js";
 import { KERJA_OIDC_TRANSACTION_COOKIE_NAME, KERJA_SESSION_COOKIE_NAME, registerKerjaAuthRoutes, registerKerjaRoutes } from "./routes.js";
-import type { KirimService } from "../kirim/service.js";
 import { KerjaViews } from "./tampilan.js";
-import { kirimSender, KerjaWaKeluar, logSender, nomorDariDirectory } from "./wa.js";
+import { kirimSender, KerjaWaKeluar, logSender, nomorBelumAda, type KirimUntukKerja, type NomorWa } from "./wa.js";
 
 export type KerjaLog = (entry: Record<string, unknown>, message: string) => void;
 
@@ -67,7 +66,9 @@ export function createKerjaModule(input: {
    * KERJA-IMPL-002 §7.1: Kirim SQ in this same process, used as the `kerja` consumer of its own
    * application card. Absent, or with the switch off, the `log` adapter stands in and sends nothing.
    */
-  kirim?: { requireConsumer: KirimService["requireConsumer"]; acceptMessage: KirimService["acceptMessage"] };
+  kirim?: KirimUntukKerja;
+  /** Test seam for §7.1: where a recipient's number comes from. Nothing supplies one yet. */
+  nomor?: NomorWa;
   /** Test seams. */
   auth?: HubAuthRuntime;
   now?: () => Date;
@@ -87,9 +88,10 @@ export function createKerjaModule(input: {
   });
   // §7.1: the adapter is chosen once, here; nothing downstream knows which one it got.
   const waSender = config.waAktif && input.kirim
-    ? kirimSender(input.kirim as Parameters<typeof kirimSender>[0], config.waConsumer)
+    ? kirimSender(input.kirim, config.waConsumer)
     : logSender((line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
-  const waKeluar = new KerjaWaKeluar(pool, waSender, async () => nomorDariDirectory(await directory.view()), (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
+  const waNomor = input.nomor ?? nomorBelumAda();
+  const waKeluar = new KerjaWaKeluar(pool, waSender, async () => waNomor, (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
   const wa = { keluar: waKeluar, origin: config.publicOrigin };
   const boards = new KerjaBoards(pool, directory, attachments, wa);
   const cards = new KerjaCards(pool, directory);
@@ -179,6 +181,7 @@ export function createKerjaModule(input: {
         appreciations,
         views,
         preferensi,
+        waTersedia: () => config.waAktif && waNomor.tersedia(),
         attachments,
         search,
         publicOrigin: config.publicOrigin,

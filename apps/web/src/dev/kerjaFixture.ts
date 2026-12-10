@@ -88,7 +88,7 @@ function detail(id: string): KartuDetail {
   };
 }
 
-const context: KerjaContext = { displayName: KEPALA.nama, orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, pengelola: true };
+const context: KerjaContext = { displayName: KEPALA.nama, orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, waTersedia: false, pengelola: true };
 const rooms: RuangRingkas[] = [
   { id: RUANG, jenis: "tetap", nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", berakhirPada: null, akanBerakhir: false, peran: "pj", kartuTerbuka: 3, kartuLewatTenggat: 1 },
   { id: "11111111-1111-4111-8111-111111111112", jenis: "panitia", nama: "Panitia SPMB 2027", status: "aktif", berakhirPada: "2026-12-01", akanBerakhir: true, peran: "anggota", kartuTerbuka: 7, kartuLewatTenggat: 0 },

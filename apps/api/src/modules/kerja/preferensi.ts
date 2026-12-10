@@ -26,16 +26,18 @@ export class KerjaPreferensi {
   }
 
   async write(viewer: Viewer, input: z.infer<typeof preferensiSchema>): Promise<Preferensi> {
-    const current = await this.read(viewer);
-    const next: Preferensi = {
-      waPengingat: input.wa_pengingat ?? current.waPengingat,
-      waPenugasan: input.wa_penugasan ?? current.waPenugasan,
-    };
-    await this.pool.query(
-      `INSERT INTO kerja_preferensi (person_id, wa_pengingat, wa_penugasan) VALUES ($1, $2, $3)
-       ON CONFLICT (person_id) DO UPDATE SET wa_pengingat = EXCLUDED.wa_pengingat, wa_penugasan = EXCLUDED.wa_penugasan, diperbarui_pada = now()`,
-      [viewer.personId, next.waPengingat, next.waPenugasan],
-    );
-    return next;
+    // One statement, and a field nobody sent keeps whatever the row holds now: reading first and
+    // writing both back would let two devices, each changing one switch, undo each other.
+    const row = (await this.pool.query<{ wa_pengingat: boolean; wa_penugasan: boolean }>(
+      `INSERT INTO kerja_preferensi (person_id, wa_pengingat, wa_penugasan)
+       VALUES ($1, COALESCE($2::boolean, true), COALESCE($3::boolean, true))
+       ON CONFLICT (person_id) DO UPDATE SET
+         wa_pengingat = COALESCE($2::boolean, kerja_preferensi.wa_pengingat),
+         wa_penugasan = COALESCE($3::boolean, kerja_preferensi.wa_penugasan),
+         diperbarui_pada = now()
+       RETURNING wa_pengingat, wa_penugasan`,
+      [viewer.personId, input.wa_pengingat ?? null, input.wa_penugasan ?? null],
+    )).rows[0]!;
+    return { waPengingat: row.wa_pengingat, waPenugasan: row.wa_penugasan };
   }
 }

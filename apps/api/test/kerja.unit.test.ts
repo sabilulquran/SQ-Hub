@@ -5,7 +5,7 @@ import { loadKerjaConfig } from "../src/modules/kerja/config.js";
 import { sanitizeHtml, safeHref } from "../src/modules/kerja/html.js";
 import { detectKind, safeFilename } from "../src/modules/kerja/lampiran.js";
 import { jakartaDate, jakartaHour } from "../src/modules/kerja/ruang.js";
-import { KerjaWaKeluar, logSender, nomorDariDirectory, satuBaris, teksPengingat, teksPengumuman, teksPenugasan, waktuWib, type NomorWa, type WaPesan, type WhatsAppSender } from "../src/modules/kerja/wa.js";
+import { KerjaWaKeluar, logSender, nomorBelumAda, satuBaris, teksPengingat, teksPengumuman, teksPenugasan, waktuWib, type NomorWa, type WaPesan, type WhatsAppSender } from "../src/modules/kerja/wa.js";
 
 const PERSON = "hcis:employee:00000000-0000-4000-8000-000000000001";
 
@@ -181,10 +181,15 @@ describe("KERJA-IMPL-002 \u00a77: what leaves for WhatsApp, and who gets it", ()
     expect(tugas).toContain("Kepala SMPIT");
     expect(tugas).toContain("SMPIT Tahfizh");
     expect(tugas).toContain(`${ORIGIN}/kartu/${KARTU.id}`);
-    const umum = teksPengumuman(ORIGIN, { ruangId: KARTU.id, ruangNama: "SMPIT Tahfizh", barisPertama: "Rapat Senin pukul 08.00\nJangan terlambat" });
-    // A pengumuman is rich text and WhatsApp is not: the rest is behind the link.
-    expect(umum).not.toContain("\nJangan terlambat");
+    // §7.2 allows the FIRST line only. `satuBaris` collapses newlines, so truncating after it
+    // would have carried a later paragraph — about pay, say — out to WhatsApp.
+    const umum = teksPengumuman(ORIGIN, { ruangId: KARTU.id, ruangNama: "SMPIT Tahfizh", isi: "Rapat Senin pukul 08.00\nGaji Desember cair tanggal 28" });
+    expect(umum).toContain("Rapat Senin pukul 08.00");
+    expect(umum).not.toContain("Gaji");
+    expect(umum).not.toContain("28");
     expect(umum).toContain(`${ORIGIN}/ruang/${KARTU.id}/pengumuman`);
+    // A first line longer than the limit is still cut at it.
+    expect(teksPengumuman(ORIGIN, { ruangId: KARTU.id, ruangNama: "R", isi: `${"a".repeat(300)}\nrahasia` })).not.toContain("rahasia");
   });
 
   it("a long line is cut at the limit with an ellipsis, and a short one is left alone", () => {
@@ -195,13 +200,15 @@ describe("KERJA-IMPL-002 \u00a77: what leaves for WhatsApp, and who gets it", ()
     expect(waktuWib("2026-12-14T02:00:00Z")).toMatch(/WIB$/);
   });
 
-  it("\u00a77.1: the Directory has no telephone number today, so nobody has one", () => {
-    expect(nomorDariDirectory(null).nomor(PERSON)).toBeNull();
+  it("\u00a77.1: there is no source of numbers today, and the port says so", () => {
+    expect(nomorBelumAda().nomor(PERSON)).toBeNull();
+    // The screens read this: a switch that cannot do anything is not offered.
+    expect(nomorBelumAda().tersedia()).toBe(false);
   });
 
   const fakePool = (rows: Array<{ person_id: string; wa_pengingat: boolean; wa_penugasan: boolean }>) =>
     ({ query: async () => ({ rows }) }) as never;
-  const buku = (nomor: string | null): NomorWa => ({ nomor: () => nomor });
+  const buku = (nomor: string | null): NomorWa => ({ nomor: () => nomor, tersedia: () => nomor !== null });
   const perekam = (): WhatsAppSender & { dikirim: WaPesan[] } => {
     const dikirim: WaPesan[] = [];
     return { dikirim, kirim: async (pesan) => { dikirim.push(...pesan); return { terkirim: pesan.length, galat: null }; } };

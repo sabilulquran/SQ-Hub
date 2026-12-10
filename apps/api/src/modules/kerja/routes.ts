@@ -52,6 +52,7 @@ export interface KerjaRouteDeps {
   attachments: KerjaAttachments;
   search: KerjaSearch;
   preferensi: KerjaPreferensi;
+  waTersedia: () => boolean;
   publicOrigin: string;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
   log?: (entry: Record<string, unknown>, message: string) => void;
@@ -171,6 +172,9 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
         displayName: context.displayName,
         orang: person && person.aktif ? { id: person.id, nama: person.nama } : null,
         directoryTersedia: view !== null,
+        // §7.1: false while no number source exists, so no screen offers a delivery that
+        // cannot happen (AGENTS.md §2: prefer a missing feature over an invented one).
+        waTersedia: deps.waTersedia(),
         pengelola: await isKerjaAdmin(deps.pool, context.identity),
       });
     } catch (error) {

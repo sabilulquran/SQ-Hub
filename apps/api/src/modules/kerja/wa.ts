@@ -1,7 +1,6 @@
 import type { Pool } from "pg";
 
 import type { KirimService, SendMessageInput } from "../kirim/service.js";
-import type { DirectoryView } from "./directory.js";
 
 /**
  * KERJA-IMPL-002 §7: WhatsApp is a second way out beside the in-app notification, never a
@@ -36,7 +35,9 @@ export function logSender(log: (line: string, fields: Record<string, unknown>) =
  * The real way out: Kirim SQ in this same process, as the `kerja` consumer of its own application
  * card (KIRIM-IMPL-003 §5), so the sending number and its credentials stay Kirim SQ's business.
  */
-export function kirimSender(kirim: KirimService, clientId: string): WhatsAppSender {
+export type KirimUntukKerja = Pick<KirimService, "requireConsumer" | "acceptMessage">;
+
+export function kirimSender(kirim: KirimUntukKerja, clientId: string): WhatsAppSender {
   return {
     async kirim(pesan) {
       if (pesan.length === 0) return { terkirim: 0, galat: null };
@@ -77,11 +78,13 @@ function pesanGalat(failure: unknown): string {
  */
 export interface NomorWa {
   nomor(personId: string): string | null;
+  /** False while no source of numbers exists at all, so a screen can say so instead of lying. */
+  tersedia(): boolean;
 }
 
-export function nomorDariDirectory(view: DirectoryView | null): NomorWa {
-  // `view` is taken now so the day HCIS publishes numbers this reads them and nothing else moves.
-  return { nomor: (personId) => (view?.people.get(personId) ? null : null) };
+/** There is no number anywhere, so there is nothing to look up and nothing to send. `DRAFT` */
+export function nomorBelumAda(): NomorWa {
+  return { nomor: () => null, tersedia: () => false };
 }
 
 /** §7.2: WIB, because a deadline is read by a person, not by a machine. */
@@ -120,8 +123,11 @@ export function teksPenugasan(origin: string, kartu: { id: string; judul: string
   return `${satuBaris(penugas, 80)} menugaskan Anda di ${satuBaris(kartu.ruangNama, 80)}: "${satuBaris(kartu.judul, 120)}".\n${tautanKartu(origin, kartu.id)}`;
 }
 
-export function teksPengumuman(origin: string, pengumuman: { ruangId: string; ruangNama: string; barisPertama: string }): string {
-  return `Pengumuman ${satuBaris(pengumuman.ruangNama, 80)}: ${satuBaris(pengumuman.barisPertama, 200)}\n${tautanRuang(origin, pengumuman.ruangId)}`;
+export function teksPengumuman(origin: string, pengumuman: { ruangId: string; ruangNama: string; isi: string }): string {
+  // §7.2 allows the FIRST line, so the split comes before the collapse: `satuBaris` turns every
+  // newline into a space, and truncating after that would carry later paragraphs into the message.
+  const barisPertama = satuBaris(pengumuman.isi.split(/\r?\n/)[0] ?? "", 200);
+  return `Pengumuman ${satuBaris(pengumuman.ruangNama, 80)}: ${barisPertama}\n${tautanRuang(origin, pengumuman.ruangId)}`;
 }
 
 /** §4.2: the two switches live on the person, not on the card. Absent means both are on. */
@@ -165,6 +171,14 @@ export class KerjaWaKeluar {
     private readonly log: (line: string, fields: Record<string, unknown>) => void,
   ) {}
 
+  /** §7.3: a room of many people is many messages; this caps one call, it does not queue. */
+  static readonly PER_KIRIM = 500;
+
+  /** For a caller whose own lookups failed before it could build a message (§7.3). */
+  catat(fields: Record<string, unknown>): void {
+    this.log("kerja.wa.gagal", fields);
+  }
+
   async kirim(tujuan: WaTujuan[]): Promise<number> {
     if (tujuan.length === 0) return 0;
     try {
@@ -176,6 +190,10 @@ export class KerjaWaKeluar {
         const to = buku.nomor(item.personId);
         if (!to) continue;
         pesan.push({ to, text: item.text, ref: item.ref });
+      }
+      if (pesan.length > KerjaWaKeluar.PER_KIRIM) {
+        this.log("kerja.wa.terlalu_banyak", { diminta: pesan.length, batas: KerjaWaKeluar.PER_KIRIM });
+        pesan.length = KerjaWaKeluar.PER_KIRIM;
       }
       const hasil = await this.sender.kirim(pesan);
       // One line for the whole run, named by count, so a Kirim SQ that is down does not flood it.

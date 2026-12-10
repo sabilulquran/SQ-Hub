@@ -85,21 +85,28 @@ export class KerjaBoards {
    * §7.3: sent after the transaction has committed, so a WhatsApp that fails cannot undo an
    * assignment, and never awaited for its result — `kirim` swallows its own failures.
    */
-  private async waPenugasan(viewer: Viewer, ditugaskan: string[], kartuId: string) {
+  private async waPenugasan(viewer: Viewer, ditugaskan: Ditugaskan[], kartuId: string) {
     if (!this.wa || ditugaskan.length === 0) return;
-    const row = (await this.pool.query<{ judul: string; ruang_nama: string }>(
-      "SELECT k.judul, r.nama AS ruang_nama FROM kerja_kartu k JOIN kerja_ruang r ON r.id = k.ruang_id WHERE k.id = $1",
-      [kartuId],
-    )).rows[0];
-    if (!row) return;
-    const view = await this.directory.view();
-    const penugas = view?.people.get(viewer.personId)?.nama ?? "Seseorang";
-    await this.wa.keluar.kirim(ditugaskan.map((personId) => ({
-      personId,
-      sakelar: "waPenugasan" as const,
-      ref: `penugasan:${kartuId}:${personId}`,
-      text: teksPenugasan(this.wa!.origin, { id: kartuId, judul: row.judul, ruangNama: row.ruang_nama }, penugas),
-    })));
+    // Everything here runs after the card is already written, so nothing in it may reach the
+    // caller: a database hiccup or a Directory that is down must not turn a saved card into a 503.
+    try {
+      const row = (await this.pool.query<{ judul: string; ruang_nama: string }>(
+        "SELECT k.judul, r.nama AS ruang_nama FROM kerja_kartu k JOIN kerja_ruang r ON r.id = k.ruang_id WHERE k.id = $1",
+        [kartuId],
+      )).rows[0];
+      if (!row) return;
+      const view = await this.directory.view();
+      const penugas = view?.people.get(viewer.personId)?.nama ?? "Seseorang";
+      await this.wa.keluar.kirim(ditugaskan.map((item) => ({
+        personId: item.personId,
+        sakelar: "waPenugasan" as const,
+        // The notification's own id: assigning the same person twice is two messages, not a replay.
+        ref: `notifikasi:${item.notifikasiId}`,
+        text: teksPenugasan(this.wa!.origin, { id: kartuId, judul: row.judul, ruangNama: row.ruang_nama }, penugas),
+      })));
+    } catch (failure) {
+      this.wa.keluar.catat({ diminta: ditugaskan.length, terkirim: 0, sebab: failure instanceof Error ? failure.name : "unknown" });
+    }
   }
 
   // ---- boards, columns, labels (pj, §7.3) ----
@@ -329,7 +336,7 @@ export class KerjaBoards {
     const orang = [...new Set(input.orang ?? [])];
     assertAssignable(orang, members);
     const id = randomUUID();
-    const ditugaskan: string[] = [];
+    const ditugaskan: Ditugaskan[] = [];
     await withTransaction(this.pool, async (client) => {
       const column = (await client.query<{ kategori: string }>("SELECT kategori FROM kerja_kolom WHERE id = $1", [kolomId])).rows[0]!;
       if (kategoriMenutup(column.kategori)) throw new KerjaError(400, "kolom_selesai", "Kartu baru dibuat di kolom yang belum selesai.");
@@ -491,7 +498,7 @@ export class KerjaBoards {
     await requireCardWritable(this.pool, kartuId);
     const members = await roomMembers(this.pool, akses.ruangId);
     const wanted = [...new Set(input.orang)];
-    const ditugaskan: string[] = [];
+    const ditugaskan: Ditugaskan[] = [];
     await withTransaction(this.pool, async (client) => {
       const current = new Set((await client.query<{ person_id: string }>("SELECT person_id FROM kerja_kartu_orang WHERE kartu_id = $1", [kartuId])).rows.map((r) => r.person_id));
       // People already on the card may stay even if they left the room (orphans, §5.6).
@@ -556,7 +563,7 @@ export class KerjaBoards {
     const members = await roomMembers(this.pool, akses.ruangId);
     const id = randomUUID();
     const written: string[] = [];
-    const ditugaskan: string[] = [];
+    const ditugaskan: Ditugaskan[] = [];
     await withTransaction(this.pool, async (client) => {
       await lockColumn(client, kolomId);
       const position = await client.query<{ posisi: string }>("SELECT COALESCE(max(posisi), 0) + $2 AS posisi FROM kerja_kartu WHERE kolom_id = $1 AND NOT arsip", [kolomId, STEP]);
@@ -750,13 +757,17 @@ export async function reopenCard(client: PoolClient, kartuId: string, previous: 
   await writeHistory(client, { kartuId, aksi: "dibuka", aktor: actor, lama: { jenis: previous } });
 }
 
-export async function notify(db: Db, people: string[], jenis: "penugasan" | "sebutan", kartuId: string, ditugaskan?: string[]) {
+export async function notify(db: Db, people: string[], jenis: "penugasan" | "sebutan", kartuId: string, ditugaskan?: Ditugaskan[]) {
   for (const person of new Set(people)) {
-    await db.query("INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id) VALUES ($1, $2, $3, $4)", [randomUUID(), person, jenis, kartuId]);
+    const id = randomUUID();
+    await db.query("INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id) VALUES ($1, $2, $3, $4)", [id, person, jenis, kartuId]);
     // KERJA-IMPL-002 §7.2: only an assignment goes on to WhatsApp; a mention does not (D-18).
-    if (ditugaskan && jenis === "penugasan") ditugaskan.push(person);
+    if (ditugaskan && jenis === "penugasan") ditugaskan.push({ personId: person, notifikasiId: id });
   }
 }
+
+/** The person told, and the notification that told them: its id is this message's name (§7.3). */
+export interface Ditugaskan { personId: string; notifikasiId: string }
 
 export function assertAssignable(people: string[], members: Map<string, string>) {
   for (const person of people) {

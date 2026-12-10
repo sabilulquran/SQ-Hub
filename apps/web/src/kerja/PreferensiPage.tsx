@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { errorMessage, kerjaFetch } from "@/kerja/api";
-import { ErrorNote, PageHeader, StateCard, useLoad } from "@/kerja/ui";
+import { ErrorNote, PageHeader, StateCard, useLoad, useWaTersedia } from "@/kerja/ui";
 
 export interface Preferensi {
   waPengingat: boolean;
@@ -30,6 +30,7 @@ const SAKELAR: Array<{ kunci: keyof Preferensi; medan: string; judul: string; ur
  */
 export function PreferensiPage({ preview }: { preview?: Preferensi }) {
   const { state } = useLoad<Preferensi>(() => kerjaFetch<Preferensi>("/preferensi"), "preferensi", preview);
+  const waTersedia = useWaTersedia();
   const [ubahan, setUbahan] = useState<Partial<Preferensi>>({});
   const [sibuk, setSibuk] = useState<keyof Preferensi | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
@@ -60,6 +61,12 @@ export function PreferensiPage({ preview }: { preview?: Preferensi }) {
       <p className="mb-4 max-w-prose text-sm leading-6 text-muted-foreground">
         Sakelar ini hanya mengatur WhatsApp. Pemberitahuan di dalam Kerja SQ tetap datang seperti biasa, dan isi kartu tidak pernah dikirim lewat WhatsApp — hanya judul, tenggat, dan tautannya.
       </p>
+      {waTersedia ? null : (
+        // §7.1: say it plainly rather than let someone set a switch that changes nothing today.
+        <p className="mb-4 rounded-2xl bg-muted px-4 py-3 text-sm leading-6">
+          <strong className="font-semibold">WhatsApp belum aktif.</strong> Kerja SQ belum punya sumber nomor WhatsApp, jadi sakelar ini belum mengubah apa pun. Pilihan Anda tersimpan dan akan berlaku begitu pengirimannya menyala.
+        </p>
+      )}
       <ErrorNote message={galat} />
       <ul className="space-y-2">
         {SAKELAR.map((item) => (

@@ -75,7 +75,7 @@ describe("Asia/Jakarta, 24-hour clock (KERJA-001 §13)", () => {
 
 describe("Kerja shell and pages", () => {
   it("shows the Kerja lockup without the SQ abbreviation, and Pengelola only to kerja_admin", () => {
-    const ready = { status: "ready" as const, context: { displayName: "Kepala SMPIT", orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, pengelola: false } };
+    const ready = { status: "ready" as const, context: { displayName: "Kepala SMPIT", orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, waTersedia: false, pengelola: false } };
     const html = renderToStaticMarkup(<KerjaAppView state={ready} route={{ name: "not-found" }} />);
     expect(html).toContain(">Kerja</p>");
     expect(html).not.toContain("Kerja SQ");
@@ -87,7 +87,7 @@ describe("Kerja shell and pages", () => {
 
   it("explains a refusal and a missing Directory person instead of showing empty pages", () => {
     expect(renderToStaticMarkup(<KerjaAppView state={{ status: "forbidden", code: "kerja_access_denied", message: "" }} route={{ name: "tugas" }} />)).toContain("Anda belum punya akses aplikasi Kerja");
-    const html = renderToStaticMarkup(<KerjaAppView state={{ status: "ready", context: { displayName: "X", orang: null, directoryTersedia: true, pengelola: false } }} route={{ name: "tugas" }} />);
+    const html = renderToStaticMarkup(<KerjaAppView state={{ status: "ready", context: { displayName: "X", orang: null, directoryTersedia: true, waTersedia: false, pengelola: false } }} route={{ name: "tugas" }} />);
     expect(html).toContain("belum tercatat di Organization Directory");
   });
 

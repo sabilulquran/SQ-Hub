@@ -8,7 +8,7 @@ import { Composer, RichText } from "@/kerja/Composer";
 import { formatTanggal, PERAN } from "@/kerja/format";
 import { FlashNote } from "@/kerja/massal";
 import { popupParam } from "@/kerja/popup";
-import { Avatar, ErrorNote, Link, PageHeader, primaryButton, secondaryButton, StateCard, useLoad, type Loaded } from "@/kerja/ui";
+import { Avatar, ErrorNote, Link, PageHeader, primaryButton, secondaryButton, StateCard, useLoad, useWaTersedia, type Loaded } from "@/kerja/ui";
 
 const tulis = popupParam("tulis");
 const pembaca = popupParam("dibaca");
@@ -169,6 +169,7 @@ function Butir({ item, anggota, baru }: { item: Pengumuman; anggota: number; bar
 /** §19.1: nothing is published until "Terbitkan pengumuman", and a published one cannot be changed. */
 function TulisDialog({ ruang, onTerbit }: { ruang: RuangDetail; onTerbit: () => void }) {
   const draf = useRef("");
+  const waTersedia = useWaTersedia();
   const [adaTeks, setAdaTeks] = useState(false);
   // §7.2: off unless the writer asks for it, because WhatsApp reaches people outside the app.
   const [kirimWa, setKirimWa] = useState(false);
@@ -203,13 +204,15 @@ function TulisDialog({ ruang, onTerbit }: { ruang: RuangDetail; onTerbit: () => 
         autoFocus
         onChange={(html, text) => { draf.current = html; setAdaTeks(text.trim().length > 0); }}
       />
-      <label className="mt-3 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm">
-        <input type="checkbox" className="mt-0.5" checked={kirimWa} onChange={(event) => setKirimWa(event.target.checked)} />
-        <span>
-          Kirim juga lewat WhatsApp
-          <span className="block text-xs leading-5 text-muted-foreground">Yang terkirim hanya nama ruang, baris pertama pengumuman, dan tautannya. Anggota yang mematikan WhatsApp di Preferensi tetap membacanya di sini.</span>
-        </span>
-      </label>
+      {waTersedia ? (
+        <label className="mt-3 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm">
+          <input type="checkbox" className="mt-0.5" checked={kirimWa} onChange={(event) => setKirimWa(event.target.checked)} />
+          <span>
+            Kirim juga lewat WhatsApp
+            <span className="block text-xs leading-5 text-muted-foreground">Yang terkirim hanya nama ruang, baris pertama pengumuman, dan tautannya. Anggota yang mematikan WhatsApp di Preferensi tetap membacanya di sini.</span>
+          </span>
+        </label>
+      ) : null}
       <p className="mt-3 text-xs leading-5 text-muted-foreground">Pengumuman yang sudah diterbitkan tidak bisa disunting atau dihapus. Bila ada yang keliru, tulis pengumuman baru sebagai ralat.</p>
       <ErrorNote message={galat} />
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
