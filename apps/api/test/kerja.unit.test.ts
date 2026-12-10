@@ -225,6 +225,19 @@ describe("KERJA-IMPL-002 \u00a77: what leaves for WhatsApp, and who gets it", ()
     expect(buku.tersedia()).toBe(true);
   });
 
+  it("\u00a77.1: a number in the wrong shape costs that person a message, not the snapshot", () => {
+    // The shared contract lets these through on purpose: rejecting them there would reject the
+    // whole snapshot and stop the Directory for every application, not just this one.
+    for (const salah of ["08111000000", "628111000000", "+60123456789", "+62811", "  ", "+6281100000000000"]) {
+      const buku = nomorDariDirectory({ people: new Map([[PERSON, { aktif: true, nomorWa: salah }]]) });
+      expect(buku.nomor(PERSON)).toBeNull();
+      expect(buku.tersedia()).toBe(false);
+    }
+    // Surrounding whitespace is HCIS being untidy, not a different number.
+    const rapi = nomorDariDirectory({ people: new Map([[PERSON, { aktif: true, nomorWa: " +628111000000 " }]]) });
+    expect(rapi.nomor(PERSON)).toBe("+628111000000");
+  });
+
   it("\u00a77.1: a Directory that carries no number at all is the same as having none", () => {
     const kosong = nomorDariDirectory({ people: new Map([[PERSON, { aktif: true, nomorWa: null }]]) });
     expect(kosong.tersedia()).toBe(false);

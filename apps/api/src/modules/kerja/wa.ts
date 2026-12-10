@@ -91,15 +91,26 @@ export interface BukuNomorSumber {
 }
 
 /**
- * §7.1: the Directory as the address book. Only an active person has an address — someone who has
- * left keeps no work reminders, and HCIS nulling the number is not the only thing standing between
- * them and a message. `tersedia()` is false while not one person has a number, which is what the
- * screens read to say "WhatsApp belum aktif" instead of offering a switch that changes nothing.
+ * §7.1: Indonesian mobile numbers in E.164. The Directory contract does not enforce this, on
+ * purpose: a bad value there would reject the whole snapshot and stop the Directory for every
+ * application. Here it costs one person their message, which is the right size of failure.
+ */
+const E164_ID = /^\+62\d{9,12}$/;
+
+/**
+ * §7.1: the Directory as the address book. Only an active person has an address: HCIS clears the
+ * number of someone who has left, and this is the second lock for the window where a snapshot
+ * marks them inactive but still carries it. A stale projection is a different problem and this
+ * does not solve it — it can only be as current as the last successful sync.
+ *
+ * `tersedia()` is false while not one person has a usable number, which is what the screens read
+ * to say "WhatsApp belum aktif" instead of offering a switch that changes nothing.
  */
 export function nomorDariDirectory(view: BukuNomorSumber): NomorWa {
   const buku = new Map<string, string>();
   for (const [id, person] of view.people) {
-    if (person.aktif && person.nomorWa) buku.set(id, person.nomorWa);
+    const nomor = person.nomorWa?.trim();
+    if (person.aktif && nomor && E164_ID.test(nomor)) buku.set(id, nomor);
   }
   return { nomor: (personId) => buku.get(personId) ?? null, tersedia: () => buku.size > 0 };
 }

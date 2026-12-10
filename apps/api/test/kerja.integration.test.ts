@@ -63,7 +63,7 @@ function projection(): Projection {
         startedOn: null, endedOn: null, currentPrimaryUnitId: unitId, structuralPositionIds: HOLDS[id] ?? [], primaryStructuralPositionId: HOLDS[id]?.[0] ?? null,
         identityRefs: [{ issuer: ISSUER, subject: `sub-${id.slice(-4)}` }],
         // §7.1: the number reaches Kerja SQ only this way, so the tests drive the real path.
-        whatsappNumber: waNomorAda ? nomorUji(id) : null,
+        whatsappNumber: waNomorAda ? (nomorRusak ? `0${nomorUji(id).slice(3)}` : nomorUji(id)) : null,
       })),
     },
     tombstones: { units: [], positions: [], people: [] },
@@ -111,6 +111,8 @@ let activeConfig: KerjaConfig;
 let waDikirim: Array<{ key: string; to: string; text: string }> = [];
 /** §7.1: no number exists in production; a test turns one on to exercise the path. */
 let waNomorAda = false;
+/** §7.1: HCIS sending a local `08…` instead of E.164, which the shared contract allows through. */
+let nomorRusak = false;
 let waGagal: string | null = null;
 
 async function call(who: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown, options: { origin?: string | null } = {}) {
@@ -191,6 +193,7 @@ beforeEach(async () => {
   activeConfig = config();
   waDikirim = [];
   waNomorAda = false;
+  nomorRusak = false;
   waGagal = null;
   await app?.close();
   kerja = createKerjaModule({
@@ -2140,18 +2143,41 @@ describe("WhatsApp lewat Kirim SQ (KERJA-IMPL-002 §7)", () => {
   it("\u00a77.1: a number is for sending, never for reading \u2014 no response carries one", async () => {
     waNomorAda = true;
     const seed = await seedRooms();
-    const nomor = nomorUji(TU_SMP);
-    for (const response of [
-      await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/calon?q=TU`),
-      await call(HCM, "GET", "/admin/orang?q=TU"),
-      await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/anggota`),
-      await call(KEPALA_SMP, "GET", "/context"),
-    ]) {
+    await pool.query("INSERT INTO kerja_admins (id, identity_issuer, identity_subject, granted_by, alasan) VALUES ($1, $2, $3, 'operator:test', 'Kepala HCM')", [randomUUID(), ISSUER, `sub-${HCM.slice(-4)}`]);
+    const jawaban = [
+      // The room itself, which carries its members.
+      await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}`),
+      // "Staf Keuangan" is active and not a member of this room, so both searches find somebody.
+      await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/calon?q=Staf`),
+      await call(HCM, "GET", "/admin/kerja/orang?q=Staf"),
+      await call(TU_SMP, "GET", "/context"),
+    ];
+    // Every number the Directory published in this test, not just one person's.
+    const semuaNomor = [...NOMOR.values()];
+    expect(semuaNomor.length).toBeGreaterThan(2);
+    for (const response of jawaban) {
+      // A route that answers 404 or 403 proves nothing, so the paths are checked, not assumed.
+      expect(response.status).toBe(200);
       const teks = JSON.stringify(response.body);
-      expect(teks).not.toContain(nomor);
-      // Not the number in any other shape either: no bare digits, no missing plus.
-      expect(teks).not.toContain(nomor.slice(1));
+      // And an answer with nobody in it proves nothing either.
+      expect(teks).toContain("hcis:employee:");
+      for (const nomor of semuaNomor) {
+        expect(teks).not.toContain(nomor);
+        // Not the number in any other shape either: no bare digits, no missing plus.
+        expect(teks).not.toContain(nomor.slice(1));
+      }
     }
+  });
+
+  it("\u00a77.1: a number HCIS sends in the wrong shape costs that person a message, not the snapshot", async () => {
+    waNomorAda = true;
+    nomorRusak = true;
+    const seed = await seedRooms();
+    // The Directory still loads \u2014 rooms work \u2014 and the unusable number is simply not used.
+    expect((await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}`)).status).toBe(200);
+    await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    expect(waDikirim).toEqual([]);
+    expect((await call(KEPALA_SMP, "GET", "/context")).body).toMatchObject({ waTersedia: false });
   });
 
   it("\u00a77.1: someone who leaves stops getting messages even while the number is still there", async () => {

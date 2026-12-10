@@ -67,8 +67,6 @@ export function createKerjaModule(input: {
    * application card. Absent, or with the switch off, the `log` adapter stands in and sends nothing.
    */
   kirim?: KirimUntukKerja;
-  /** Test seam for §7.1: stands in for the Organization Directory as the address book. */
-  nomor?: NomorWa;
   /** Test seams. */
   auth?: HubAuthRuntime;
   now?: () => Date;
@@ -92,12 +90,19 @@ export function createKerjaModule(input: {
     : logSender((line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
   // §7.1: read per send, not captured once, so a number HCIS publishes today is used today. The
   // Directory itself caches for 30 s, so this costs one map build, not one query, per call.
-  const bukuNomor = async (): Promise<NomorWa> => {
-    if (input.nomor) return input.nomor;
+  const bacaBuku = async (): Promise<NomorWa | null> => {
     const view = await directory.view();
-    return view ? nomorDariDirectory(view) : nomorBelumAda();
+    return view ? nomorDariDirectory(view) : null;
   };
-  const waKeluar = new KerjaWaKeluar(pool, waSender, bukuNomor, (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
+  const bukuUntukKirim = async (): Promise<NomorWa> => {
+    const buku = await bacaBuku();
+    if (buku) return buku;
+    // A Directory that cannot be read is not the same as nobody having a number. Without this
+    // line an operator reads a silent WhatsApp as working (AGENTS.md §11: no silent fallback).
+    log({ event: "kerja.wa.directory_mati" }, "kerja whatsapp");
+    return nomorBelumAda();
+  };
+  const waKeluar = new KerjaWaKeluar(pool, waSender, bukuUntukKirim, (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
   const wa = { keluar: waKeluar, origin: config.publicOrigin };
   const boards = new KerjaBoards(pool, directory, attachments, wa);
   const cards = new KerjaCards(pool, directory);
@@ -189,7 +194,8 @@ export function createKerjaModule(input: {
         preferensi,
         // A Directory that has never synced, or one with no number in it, answers false: the
         // screens then say so plainly rather than offer a switch that cannot change anything.
-        waTersedia: async () => config.waAktif && (await bukuNomor()).tersedia(),
+        // This path does not log: /context is called constantly and the send path owns that line.
+        waTersedia: async () => config.waAktif && ((await bacaBuku())?.tersedia() ?? false),
         attachments,
         search,
         publicOrigin: config.publicOrigin,
