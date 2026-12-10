@@ -45,6 +45,13 @@ export const organizationDirectoryPersonSchema = z.object({
   structuralPositionIds: z.array(positionId),
   primaryStructuralPositionId: positionId.nullable(),
   identityRefs: z.array(organizationDirectoryIdentityRefSchema),
+  /**
+   * KERJA-IMPL-002 §7.1: the person's WhatsApp number in E.164, published by HCIS, which owns it
+   * (AGENTS.md §6). Optional on purpose: this schema is strict, so a required field would reject
+   * every snapshot HCIS sends before it publishes one and stop the whole Directory from syncing.
+   * Absent and null mean the same thing to every reader — no number, no message.
+   */
+  whatsappNumber: z.string().regex(/^\+62\d{9,12}$/).nullable().optional(),
 }).strict();
 
 export const organizationDirectorySnapshotSchema = z.object({

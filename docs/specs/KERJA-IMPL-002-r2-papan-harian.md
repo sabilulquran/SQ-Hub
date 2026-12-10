@@ -225,9 +225,27 @@ Mengikuti bentuk yang sudah dipakai aplikasi lain: port `WhatsAppSender` dengan 
 
 Kerja SQ **tidak** menyimpan kredensial WhatsApp, tidak memilih nomor pengirim, dan tidak membaca balasan. Nomor penerima diambil dari Organization Directory saat kirim dan tidak pernah disimpan di tabel `kerja_`.
 
-**Nomor itu belum ada.** Kontrak Organization Directory (HUB-IMPL-018, ADR-0007) tidak memuat nomor telepon: `organizationDirectoryPersonSchema` bersifat `strict` dan tidak punya medannya. Jadi `nomorBelumAda` menjawab `null` untuk semua orang, dan seluruh jalur WhatsApp terpasang, teruji, dan diam. `GET /context` menerbitkan `waTersedia: false` selama itu, dan layar yang menawarkan WhatsApp membaca medan itu: sakelar pengumuman disembunyikan, dan Preferensi saya mengatakan terus terang bahwa pilihannya belum mengubah apa pun (AGENTS.md §2). Yang masih dibutuhkan: **HCIS menerbitkan nomor lewat kontrak Directory**, yang berarti versi skema baru, keputusan privasi tentang nomor siapa yang boleh dibagikan ke aplikasi lain, dan spesifikasi di aplikasi itu — bukan keputusan Kerja SQ (AGENTS.md §6). Sampai itu diputuskan, `KERJA_WA_ENABLED` tidak ada gunanya dinyalakan. `DRAFT`
+**Nomornya datang dari Organization Directory.** Keputusan owner 10 Desember 2026: HCIS tetap pemilik nomor dan menerbitkannya lewat kontrak Directory, bukan tiap orang mengisi nomornya sendiri di Kerja SQ. Alasan yang dipilih owner: satu sumber, dan orang yang ganti nomor cukup mengubahnya sekali. Larangan §10 nomor 4 (nomor tidak disimpan di tabel `kerja_`) **tetap berlaku**.
 
-Yang sudah berjalan tanpa nomor: sakelar per pengumuman, Preferensi saya, pemilihan adapter, penyusunan pesan, aturan kegagalan, dan ketiga templat §7.2 — semuanya diuji.
+Bentuknya di kontrak: `organizationDirectoryPersonSchema` memperoleh satu medan tambahan.
+
+| | |
+| --- | --- |
+| Medan | `whatsappNumber` |
+| Bentuk | E.164 Indonesia, `^\+62\d{9,12}$` |
+| Boleh kosong | ya — `null` dan tidak ada sama sekali berarti sama: tidak ada nomor, tidak ada pesan |
+| Wajib ada? | **tidak.** Skema itu `strict`; medan wajib akan menolak setiap snapshot HCIS yang belum memuatnya dan menghentikan seluruh sinkronisasi Direktori, bukan hanya nomornya |
+| Versi skema | tetap `hcis-organization-directory.v1`: tambahan opsional, pembaca lama tidak melihat perubahan |
+
+Urutannya penting dan sudah dijalankan: **Hub menerima medannya lebih dulu**, HCIS memancarkannya kemudian, di belakang sakelar `HCIS_DIRECTORY_PUBLISH_WHATSAPP` yang bawaannya mati. Terbalik urutannya, production kehilangan sinkronisasi Direktori sepenuhnya.
+
+`nomorDariDirectory` membangun buku alamat dari proyeksi Directory saat kirim, bukan sekali saat start, sehingga nomor yang diterbitkan HCIS hari ini dipakai hari ini. **Hanya orang yang `aktif` punya alamat** — HCIS sudah mengosongkan nomor orang yang keluar, dan ini kunci keduanya, supaya proyeksi yang basi tidak terus mengirimi mantan pegawai pengingat pekerjaan. `nomorBelumAda` tersisa untuk keadaan Directory belum pernah tersinkron.
+
+Nomor itu data pribadi: dibaca saat kirim, tidak pernah masuk ke jawaban API mana pun. Setiap rute yang mengembalikan orang menyusun literalnya sendiri (`{id, nama, unit}`), jadi tidak satu pun membawa medan ini, dan ada uji yang menjaga itu. Di log ia tidak pernah muncul — adapter `log` hanya menulis `{ref, panjang}`.
+
+`GET /context` menerbitkan `waTersedia`: benar hanya bila `KERJA_WA_ENABLED` hidup **dan** ada sedikitnya satu nomor di Directory. Selama salah satunya belum, sakelar pengumuman disembunyikan dan Preferensi saya mengatakan terus terang bahwa pilihannya belum mengubah apa pun (AGENTS.md §2).
+
+Yang sudah berjalan: sakelar per pengumuman, Preferensi saya, pemilihan adapter, penyusunan pesan, aturan kegagalan, dan ketiga templat §7.2 — semuanya diuji.
 
 ### 7.2 Apa yang dikirim
 
@@ -353,9 +371,9 @@ Disk tidak menjadi gate baru: R2 tidak menambah jalur lampiran.
 7. Paket tugas bisa dibuat dari kartu yang sudah ada lewat aksi massal.
 8. Papan bisa dilihat sebagai kalender; menggeser kartu mengubah tenggatnya dan tercatat di riwayat; peninjau tidak bisa menggeser.
 9. Kartu yang tenggatnya dekat tengah malam WIB tampil pada tanggal yang sama di kalender layar lebar dan agenda ponsel.
-10. Pengingat tenggat dan pemberitahuan penugasan sampai ke WhatsApp lewat Kirim SQ, berisi hanya judul, tenggat, dan tautan. **Belum bisa dipenuhi di R2** — §7.1: tidak ada sumber nomor. Jalurnya terpasang dan diuji dengan nomor palsu; kriteria ini terbuka sampai HCIS menerbitkan nomor lewat kontrak Directory. `DRAFT`
-11. Orang yang mematikan WhatsApp di Preferensi berhenti menerimanya, dan tetap menerima pengingat in-app. **Terbuka bersama nomor 10** (§7.1); penyaringannya sendiri sudah diuji.
-12. Kirim SQ yang mati tidak menggagalkan pengingat in-app dan tidak membuat pengingat terkirim dua kali setelah pulih. **Terbuka bersama nomor 10** (§7.1); perilaku gagal-diam dan kunci idempotennya sudah diuji.
+10. Pengingat tenggat dan pemberitahuan penugasan sampai ke WhatsApp lewat Kirim SQ, berisi hanya judul, tenggat, dan tautan. Sisi Hub lengkap: kontrak Directory menerima `whatsappNumber`, dan uji integrasi menjalankan jalur sebenarnya dari proyeksi Directory sampai Kirim SQ. **Terbuka sampai HCIS memancarkan nomornya** dan sakelarnya dinyalakan (§7.1).
+11. Orang yang mematikan WhatsApp di Preferensi berhenti menerimanya, dan tetap menerima pengingat in-app. **Terbuka bersama nomor 10**; penyaringannya sendiri sudah diuji.
+12. Kirim SQ yang mati tidak menggagalkan pengingat in-app dan tidak membuat pengingat terkirim dua kali setelah pulih. **Terbuka bersama nomor 10**; perilaku gagal-diam dan kunci idempotennya sudah diuji.
 13. Pengumuman ruang terbaca oleh anggota dan peninjau, hanya bisa ditulis penanggung jawab, dan HTML tempelan dibersihkan.
 14. Penanda terbaca menunjukkan siapa sudah membuka kartu dan pengumuman.
 15. Apresiasi bisa diberikan pada kartu, komentar, lampiran, dan pengumuman, dengan penerima tercatat.
@@ -372,7 +390,7 @@ Mengikuti aturan rilis owner 2026-10-27 — rilis berjalan tanpa persetujuan ter
 3. Rilis dengan seluruh sakelar baru **mati**. Verifikasi R1 tidak berubah perilakunya.
 4. Nyalakan kategori kolom (tidak bersakelar — aktif begitu migration jalan), lalu minta penanggung jawab ruang meninjau kolomnya.
 5. Ukur gate §13 setelah sehari.
-6. Nyalakan `KERJA_CARI_LINTAS_ENABLED` setelah gate §13 lulus. `KERJA_WA_ENABLED` dilewati: tanpa sumber nomor (§7.1) ia tidak mengubah apa pun.
+6. Nyalakan `KERJA_CARI_LINTAS_ENABLED` setelah gate §13 lulus. `KERJA_WA_ENABLED` dilewati sampai HCIS memancarkan nomor lewat kontrak Directory (§7.1); sebelum itu ia tidak mengubah apa pun. Urutan rilisnya: Hub yang menerima `whatsappNumber` lebih dulu, baru HCIS menyalakan `HCIS_DIRECTORY_PUBLISH_WHATSAPP`.
 7. Buang `menandai_selesai` di migration berikutnya setelah seminggu stabil (§4.4).
 
 Jangan merilis pada jam 19 UTC (jam backup). Rollback: build sebelumnya tetap berjalan karena kode R2 menulis kedua kolom (§4.4); bila migration gagal, pulihkan dari backup langkah 2.
@@ -616,3 +634,4 @@ Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbar
 | 2026-12-10 | Pencarian lintas ruang, hasil review independen: §23.2 kartu yang disunting di tengah penelusuran naik ke atas dan boleh tidak muncul lagi (jaminannya: tidak ganda, dan kartu yang tak disentuh pasti terlihat); §23.3 Muat lagi memakai penyaring saat Cari ditekan; §23.4 jawaban hanya `items` dan `berikutnya`; §23.5 catatan indeks untuk gate |
 | 2026-12-10 | WhatsApp lewat Kirim SQ: §7.1 mencatat bahwa kontrak Directory belum memuat nomor telepon, jadi jalurnya terpasang dan diam sampai HCIS menerbitkannya (`DRAFT`); §7.2 menambah kolom sakelar dan menyatakan pengingat mulai serta sebutan tidak dikirim; §7.3 kirim sesudah commit dan kunci idempoten per kejadian; §8 Preferensi saya |
 | 2026-12-10 | WhatsApp, hasil review independen: §7.1 `waTersedia` di `/context` menutup layar yang menawarkan kiriman mustahil; §7.2 pengumuman mengirim baris pertama saja (sebelumnya 200 karakter dari seluruh isi) dan tiga jalur penugasan lain dinyatakan hanya in-app; §7.3 tabel kunci idempoten per orang dan batas `PER_KIRIM`; §11 dan §15 langkah 6 menyesuaikan sakelar; §14 nomor 10–12 ditandai terbuka; §19.1 `kirim_wa` kini diterima |
+| 2026-12-10 | Keputusan owner: nomor WhatsApp datang dari HCIS lewat kontrak Directory, bukan diisi sendiri di Kerja SQ. §7.1 ditulis ulang (`whatsappNumber` opsional, hanya orang aktif, tidak pernah masuk jawaban API); §14 nomor 10–12 dan §15 langkah 6 menyebut pemblokirnya yang baru: HCIS memancarkan nomornya |

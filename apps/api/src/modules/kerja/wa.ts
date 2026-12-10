@@ -70,11 +70,9 @@ function pesanGalat(failure: unknown): string {
 }
 
 /**
- * §7.1: the recipient's number comes from Organization Directory at send time. The Directory
- * contract (HUB-IMPL-018, ADR-0007) carries no telephone number today — `organizationDirectory
- * PersonSchema` is strict and has none — so this returns null for everyone and nothing is sent.
- * HCIS publishing numbers through that contract is a decision for another application and another
- * specification; until it is taken, the whole WhatsApp path is wired, tested and silent. `DRAFT`
+ * §7.1: the recipient's number comes from Organization Directory at send time. Kerja SQ never
+ * stores a number of its own (§10 nomor 4) — HCIS owns the fact and publishes it through the
+ * Directory contract (AGENTS.md §6), so a person who changes number changes it in one place.
  */
 export interface NomorWa {
   nomor(personId: string): string | null;
@@ -82,9 +80,28 @@ export interface NomorWa {
   tersedia(): boolean;
 }
 
-/** There is no number anywhere, so there is nothing to look up and nothing to send. `DRAFT` */
+/** No Directory yet, or it carries no number at all: nothing to look up, nothing to send. */
 export function nomorBelumAda(): NomorWa {
   return { nomor: () => null, tersedia: () => false };
+}
+
+/** What `nomorDariDirectory` needs of a Directory view; the whole view satisfies it. */
+export interface BukuNomorSumber {
+  people: Map<string, { aktif: boolean; nomorWa: string | null }>;
+}
+
+/**
+ * §7.1: the Directory as the address book. Only an active person has an address — someone who has
+ * left keeps no work reminders, and HCIS nulling the number is not the only thing standing between
+ * them and a message. `tersedia()` is false while not one person has a number, which is what the
+ * screens read to say "WhatsApp belum aktif" instead of offering a switch that changes nothing.
+ */
+export function nomorDariDirectory(view: BukuNomorSumber): NomorWa {
+  const buku = new Map<string, string>();
+  for (const [id, person] of view.people) {
+    if (person.aktif && person.nomorWa) buku.set(id, person.nomorWa);
+  }
+  return { nomor: (personId) => buku.get(personId) ?? null, tersedia: () => buku.size > 0 };
 }
 
 /** §7.2: WIB, because a deadline is read by a person, not by a machine. */

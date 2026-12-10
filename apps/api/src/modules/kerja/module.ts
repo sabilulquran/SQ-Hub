@@ -25,7 +25,7 @@ import { KerjaPreferensi } from "./preferensi.js";
 import { jakartaDate, jakartaHour, KerjaRooms } from "./ruang.js";
 import { KERJA_OIDC_TRANSACTION_COOKIE_NAME, KERJA_SESSION_COOKIE_NAME, registerKerjaAuthRoutes, registerKerjaRoutes } from "./routes.js";
 import { KerjaViews } from "./tampilan.js";
-import { kirimSender, KerjaWaKeluar, logSender, nomorBelumAda, type KirimUntukKerja, type NomorWa } from "./wa.js";
+import { kirimSender, KerjaWaKeluar, logSender, nomorBelumAda, nomorDariDirectory, type KirimUntukKerja, type NomorWa } from "./wa.js";
 
 export type KerjaLog = (entry: Record<string, unknown>, message: string) => void;
 
@@ -67,7 +67,7 @@ export function createKerjaModule(input: {
    * application card. Absent, or with the switch off, the `log` adapter stands in and sends nothing.
    */
   kirim?: KirimUntukKerja;
-  /** Test seam for §7.1: where a recipient's number comes from. Nothing supplies one yet. */
+  /** Test seam for §7.1: stands in for the Organization Directory as the address book. */
   nomor?: NomorWa;
   /** Test seams. */
   auth?: HubAuthRuntime;
@@ -90,8 +90,14 @@ export function createKerjaModule(input: {
   const waSender = config.waAktif && input.kirim
     ? kirimSender(input.kirim, config.waConsumer)
     : logSender((line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
-  const waNomor = input.nomor ?? nomorBelumAda();
-  const waKeluar = new KerjaWaKeluar(pool, waSender, async () => waNomor, (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
+  // §7.1: read per send, not captured once, so a number HCIS publishes today is used today. The
+  // Directory itself caches for 30 s, so this costs one map build, not one query, per call.
+  const bukuNomor = async (): Promise<NomorWa> => {
+    if (input.nomor) return input.nomor;
+    const view = await directory.view();
+    return view ? nomorDariDirectory(view) : nomorBelumAda();
+  };
+  const waKeluar = new KerjaWaKeluar(pool, waSender, bukuNomor, (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
   const wa = { keluar: waKeluar, origin: config.publicOrigin };
   const boards = new KerjaBoards(pool, directory, attachments, wa);
   const cards = new KerjaCards(pool, directory);
@@ -181,7 +187,9 @@ export function createKerjaModule(input: {
         appreciations,
         views,
         preferensi,
-        waTersedia: () => config.waAktif && waNomor.tersedia(),
+        // A Directory that has never synced, or one with no number in it, answers false: the
+        // screens then say so plainly rather than offer a switch that cannot change anything.
+        waTersedia: async () => config.waAktif && (await bukuNomor()).tersedia(),
         attachments,
         search,
         publicOrigin: config.publicOrigin,

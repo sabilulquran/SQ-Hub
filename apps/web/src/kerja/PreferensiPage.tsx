@@ -64,7 +64,7 @@ export function PreferensiPage({ preview }: { preview?: Preferensi }) {
       {waTersedia ? null : (
         // §7.1: say it plainly rather than let someone set a switch that changes nothing today.
         <p className="mb-4 rounded-2xl bg-muted px-4 py-3 text-sm leading-6">
-          <strong className="font-semibold">WhatsApp belum aktif.</strong> Kerja SQ belum punya sumber nomor WhatsApp, jadi sakelar ini belum mengubah apa pun. Pilihan Anda tersimpan dan akan berlaku begitu pengirimannya menyala.
+          <strong className="font-semibold">WhatsApp belum aktif.</strong> Pengiriman lewat WhatsApp belum menyala, jadi sakelar ini belum mengubah apa pun. Pilihan Anda tersimpan dan akan berlaku begitu pengirimannya menyala.
         </p>
       )}
       <ErrorNote message={galat} />
