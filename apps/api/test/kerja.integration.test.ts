@@ -1383,9 +1383,12 @@ describe("KERJA-IMPL-002 pengumuman dan penanda terbaca (§19, §9, §10, §14)"
     expect((await call(KEPALA_SMP, "GET", `/pengumuman/${randomUUID()}/terbaca`)).status).toBe(404);
     expect((await call(KEPALA_SMP, "GET", "/pengumuman/bukan-uuid/terbaca")).status).toBe(404);
 
-    // Nothing but markup is not a pengumuman; kirim_wa is not accepted until §7 is built.
+    // Nothing but markup is not a pengumuman. `kirim_wa` was refused until §7 was built; now it is
+    // the writer's switch, so the strictness that used to catch it is checked with a field we have
+    // never had.
     expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p> <br></p><script>x</script>" })).body.error).toBe("pengumuman_kosong");
-    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", kirim_wa: true })).status).toBe(400);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", mendesak: true })).status).toBe(400);
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo", kirim_wa: "ya" })).status).toBe(400);
     expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "Halo" }, { origin: "https://lain.example" })).status).toBe(403);
     expect(await count("kerja_pengumuman")).toBe(1);
   });

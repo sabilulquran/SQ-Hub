@@ -411,7 +411,7 @@ Bagian ini merinci butir 7 dan 8 dari §1. Yang bertanda `DRAFT` adalah bawaan y
 - **Isi:** lewat komposer dan pembersih HTML yang sama dengan uraian kartu dan komentar (D-19), paling banyak 20.000 karakter. Pengumuman yang setelah dibersihkan tidak menyisakan teks yang terlihat ditolak (`pengumuman_kosong`); karakter tak terlihat tidak dihitung sebagai teks. Pembersihan bisa memanjangkan HTML (escape, atribut tautan); bila hasilnya melebihi 20.000 karakter, pengumuman ditolak (`pengumuman_terlalu_panjang`).
 - **`@sebut`** ditampilkan untuk anggota ruang, tetapi tidak membuat pemberitahuan tersendiri: pengumuman memang untuk seluruh anggota. `DRAFT`
 - **Tidak ada sunting dan tidak ada hapus** di R2. Koreksi ditulis sebagai pengumuman baru. Pengumuman adalah siaran yang sudah dibaca orang dan, nanti, sudah terkirim ke WhatsApp; mengubahnya diam-diam membuat penanda terbaca tidak lagi berarti. `DRAFT`
-- **`kirim_wa`** disimpan selalu `false` dan API belum menerimanya. Sakelarnya muncul bersama butir Kirim SQ (§7), supaya layar tidak menjanjikan pengiriman yang belum ada.
+- **`kirim_wa`** diisi penulisnya, bawaannya `false`. Sakelarnya ada di pop-up tulis sejak §7 dikerjakan; apa yang terkirim dan siapa yang menerimanya diatur §7.2, bukan di sini.
 - **Daftar** terbaru di atas, dua puluh per halaman, halaman berikutnya memakai id pengumuman terakhir sebagai kursor.
 - **Tahu ada yang baru:** pengumuman tidak membuat baris `kerja_notifikasi` (tabel itu terikat pada kartu). Daftar ruang, rincian ruang, dan kepala papan membawa `pengumumanBaru`: berapa dari dua puluh pengumuman terbaru ruang itu yang belum dibaca orang tersebut. Hanya halaman pertama yang dihitung, supaya membuka layar Pengumuman selalu mengosongkan angkanya.
 
