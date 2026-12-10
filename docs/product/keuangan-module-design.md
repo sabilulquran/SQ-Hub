@@ -2,10 +2,10 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Keuangan adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia dirancang sebagai program dan database sendiri (bawaan ADR-0014 D6). Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Keuangan sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi atau perubahan production.
-**Spesifikasi:** KEU-001 (usulan). Spesifikasi implementasi belum ada.
-**Tanggal:** 2026-10-26 (revisi 0)
-**Terkait:** `docs/domain/ownership-and-integration.md` (Finance sebagai pemilik catatan keuangan), ADR-0001, ADR-0007 (Organization Directory), ADR-0009 (Ringkasan Yayasan), ADR-0010 (realm keluarga), ADR-0011 + `kirim-sq-module-design.md`; SPMB `sq-spmb/docs/product/module-design.md` (SPMB-001 §6.4, §7); Keluarga SQ `sq-keluarga/docs/product/module-design.md` (K1); HCIS `docs/domain/payroll-calculation-v1.md` + ADR-0003 HCIS (PAY-003, PROPOSED)
+**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi atau perubahan production. Prasyarat §14 nomor 1, 2, 4, dan 5 selesai 2026-12-10; nomor 3 (wawancara, §15) masih menahan kode.
+**Spesifikasi:** KEU-001 (usulan). Implementasi R1: [KEU-IMPL-001](../specs/KEU-IMPL-001-r1-penagihan.md) (DRAFT).
+**Tanggal:** 2026-10-26 (revisi 0) · 2026-12-10 (revisi 1: keputusan §13, §6.3 selaras ADR-0003 HCIS, kapasitas Mi8 §12.1, wawancara §15)
+**Terkait:** `docs/domain/ownership-and-integration.md` (Finance sebagai pemilik catatan keuangan), ADR-0001, ADR-0007 (Organization Directory), ADR-0009 (Ringkasan Yayasan), ADR-0010 (realm keluarga), ADR-0011 + `kirim-sq-module-design.md`, ADR-0017 + DIM-001 (dimensi bersama); SPMB `spmb-sq/docs/product/module-design.md` (SPMB-001 revisi 9, §5 Kursi, §6.4, §7); Keluarga SQ `keluarga-sq/docs/product/module-design.md` (K1); HCIS `docs/domain/payroll-calculation-v1.md`, `docs/domain/employee-loans.md` (LOAN-001), dan ADR-0003 HCIS (PAY-003, ACCEPTED 2026-10-27, amandemen 2026-12-10)
 
 ## 1. Dasar
 
@@ -18,7 +18,7 @@ Pekerjaan keuangan yayasan saat ini berjalan di spreadsheet dan di sela-sela mod
 - **Potong gaji untuk biaya pendidikan anak pegawai** diketik HC per periode sebagai komponen `CHILD_EDU` di payroll HCIS (payroll-calculation-v1 §3.1 dan §4). Rinciannya berasal dari catatan yang tidak tersambung ke tagihan.
 - **Kas, bank, voucher pengeluaran, kasbon kegiatan, dan pagu** dicatat di spreadsheet. Tiga yang teramati dalam audit SIPAYA Fase 4: `Voucher, Kuitansi & Kasbon.xlsx`, `Keuangan Divisi Usaha.xlsx`, dan `2026 Rekening Kas Operasional.xlsx`.
 
-> **DISCOVERY.** Daftar spreadsheet di atas berasal dari audit read-only untuk SIPAYA (DANA_BUDGET_CONTROL_ACTIVE, 2026-09-30) dan belum dicocokkan ulang dengan bagian keuangan. Juga belum diketahui di mana SPP murid lama dicatat saat ini; HCIS menyebut "sistem SPP di luar" tanpa nama.
+> **DISCOVERY.** Daftar spreadsheet di atas berasal dari audit read-only untuk SIPAYA (DANA_BUDGET_CONTROL_ACTIVE, 2026-09-30) dan belum dicocokkan ulang dengan bagian keuangan. Juga belum diketahui di mana SPP murid lama dicatat saat ini; HCIS menyebut "sistem SPP di luar" tanpa nama. Pertanyaannya ada di §15.
 
 ### 1.2 Hasil yang dituju
 
@@ -79,7 +79,7 @@ Keuangan adalah **domain bisnis** dengan data miliknya sendiri, jadi mengikuti p
 - tampilan untuk orang tua **tidak** dibangun di keuangan., tetapi di Keluarga SQ (pola "satu UI portal + BFF", Keluarga SQ §8). Keuangan menyediakan API untuk realm `sq-keluarga`;
 - unit dibaca dari Organization Directory SQ Hub (ADR-0007), bukan dari tabel unit sendiri.
 
-**Kapasitas Mi8:** aplikasi baru menambah satu proses API dan satu web. Ukur memori sebelum spesifikasi implementasi (§12).
+**Kapasitas Mi8:** aplikasi baru menambah satu proses API; web-nya berkas statis yang disajikan nginx yang sudah ada. Diukur 2026-12-10: R1 muat dengan syarat (§12.1).
 
 ## 4. Konsep dan entitas
 
@@ -278,34 +278,51 @@ Pembatalan kursi Pasti hanya lewat **Mengundurkan diri** yang dicatat panitia, l
 
 #### 6.2.6 Perubahan yang dibutuhkan di SPMB
 
-Bagian ini mengubah SPMB-001, jadi perlu revisi dokumen SPMB setelah §13 diputuskan:
+Keenam butir di bawah sudah masuk SPMB-001: butir 1–4 dan 6 di revisi 8 (2026-10-26), butir 5 dirinci dan kasus tepi §6.2.5 dilengkapi di revisi 9 (2026-12-10). Letaknya:
 
-1. Entitas **Kursi** per pendaftaran: keadaan, waktu berubah, syarat yang memicu, snapshot ambang, versi status Keuangan yang dipakai.
-2. Pengaturan program: **Syarat kursi pasti** (nominal / persen / lunas), bisa disalin dari tahun sebelumnya.
-3. Implementasi penghitung kuota dengan rumus §6.2.2, termasuk saat keputusan massal (kepala unit memutuskan banyak pendaftar sekaligus; penolakan harus jelas per pendaftar bila sisa habis).
-4. Aturan Gugur sesuai §6.2.4: usulan Gugur memakai **tenggat efektif dari Keuangan**, bukan batas daftar ulang gelombang secara langsung.
-5. **Jalur manual sebelum Keuangan R1:** Petugas Keuangan mencatat **nominal dibayar**, kesepakatan cicilan, dan perpanjangan tenggat (dengan alasan), bukan hanya status, supaya penilaian otomatis sudah jalan sejak SPMB R2a.
-6. Notifikasi keluarga "Kursi sudah pasti", dan butir antrean panitia "Kursi pasti perlu ditinjau".
+| # | Perubahan | Di SPMB-001 |
+| --- | --- | --- |
+| 1 | Entitas **Kursi** per pendaftaran: keadaan, waktu berubah, syarat yang memicu, snapshot ambang, versi status Keuangan yang dipakai | §4 (entitas Kursi), §5 Kursi |
+| 2 | Pengaturan program: **Syarat kursi pasti** (nominal / persen / lunas), bisa disalin dari tahun sebelumnya | §4 (Program), §5 Kursi |
+| 3 | Penghitung kuota dengan rumus §6.2.2, termasuk keputusan massal dengan penolakan per pendaftar bila sisa habis | §5 Kursi |
+| 4 | Aturan Gugur memakai **tenggat efektif dari Keuangan**, bukan batas daftar ulang gelombang secara langsung | §5 Pendaftaran, §5 Kursi |
+| 5 | **Jalur manual sebelum Keuangan R1:** Petugas Keuangan mencatat pembayaran (nominal, tanggal, cara), kesepakatan cicilan atau potong gaji, dan perpanjangan tenggat beralasan; status pelunasan **dihitung** dari catatan itu, bukan diketik | §7 Jalur manual Petugas Keuangan |
+| 6 | Notifikasi keluarga "Kursi sudah pasti" dan butir antrean panitia "Kursi pasti perlu ditinjau" | §6.2, §8 |
 
 ### 6.3 HCIS: gaji, potong gaji, dan pinjaman pegawai
 
-**Pembayaran gaji (R3).** ADR-0003 HCIS (masih PROPOSED) menaruh konfirmasi bayar di HCIS (`payroll.payments.confirm`, status `APPROVED → PAYMENT_CONFIRMED`). Agar uang yang keluar tercatat di Kas & Bank tanpa dikerjakan dua kali, usulannya:
+Diselaraskan 2026-12-10 dengan ADR-0003 HCIS (ACCEPTED 2026-10-27) beserta amandemennya hari ini, payroll-calculation-v1 §2, §4, §6, §7, dan LOAN-001. Pembagiannya: **HCIS memiliki hitungan, status periode payroll, dan register pinjaman. Keuangan memiliki uang yang keluar dan masuk.** Fakta "uang sudah dibayar" ditulis sekali di Keuangan, lalu dikirim ke HCIS lewat API HCIS. Begitu jalur Keuangan menyala, tombol yang sama di HCIS dimatikan dengan sakelar (prinsip jalur manual §6).
 
-1. Saat periode payroll **APPROVED**, HCIS mengirim ringkasan ke Keuangan: periode, total bersih, rekap per unit, dan jumlah penerima. **Tanpa** rincian rekening per pegawai; rincian itu tetap dibaca di laporan HCIS.
-2. Keuangan membuat **Voucher gaji** yang sudah berstatus disetujui, karena pengesahan Direktur di HCIS adalah persetujuannya. Tidak ada persetujuan ulang di Keuangan.
-3. Kasir membayar dari akun bank, lalu Keuangan mencatat pengeluaran di Buku Kas dan memanggil API HCIS untuk menandai **PAYMENT_CONFIRMED**. Konfirmasi dilakukan sekali, di Keuangan.
+**Keadaan HCIS hari ini**, yang menjadi jalur manual sampai rilis Keuangan terkait:
 
-Ini mengubah satu langkah di payroll-calculation-v1 §6, jadi perlu dibahas bersama ADR-0003 HCIS sebelum ACCEPTED (§13 nomor 3).
+- Kepala Keuangan mengonfirmasi bayar di HCIS (`payroll.payments.confirm`, `APPROVED → PAYMENT_CONFIRMED`) dari daftar transfer CSV. Pembayaran langsung ke bank tetap di luar v1 (ADR-0003 D2).
+- HC mengetik potongan pendidikan anak (`CHILD_EDU`) per periode (payroll-calculation-v1 §4).
+- Staf Keuangan (`finance_officer`) mencatat pencairan dan pembayaran tunai/transfer pinjaman di HCIS (LOAN-001 §5.5–5.6). Potongan gaji pinjaman tercatat otomatis saat periode disahkan, bila sakelar `LOAN_PAYROLL_DEDUCTION_ENABLED` menyala.
+- PAY-003 belum menjadi jalur slip resmi. Per 2026-12-10 belum ada periode gaji di production.
 
-**Potong gaji untuk biaya pendidikan anak pegawai (R5).**
+**Pembayaran gaji (R3).**
 
-1. Keuangan menyusun daftar **potongan per pegawai per periode** dari kesepakatan cicilan berjenis potong gaji: uang masuk, SPP, dan biaya lain yang disepakati.
-2. HCIS membaca daftar itu sebagai input komponen `CHILD_EDU`, menggantikan entri manual HC (payroll-calculation-v1 §4). Rincian per tagihan tetap di Keuangan; HCIS hanya menerima total per pegawai beserta rujukan.
-3. Setelah periode payroll **PAYMENT_CONFIRMED**, Keuangan mencatat pembayaran bermetode **Potong gaji** dan mengalokasikannya ke tagihan. Kuitansi terbit seperti biasa.
-4. Potong gaji **tidak** menghasilkan penerimaan di Buku Kas, karena uangnya tidak pernah berpindah. Yang tercatat di Buku Kas adalah gaji bersih yang lebih kecil. Laporan penagihan menampilkan potong gaji sebagai jalur pelunasan tersendiri.
-5. Bila HCIS mengubah nilai yang benar-benar dipotong (mis. reopen periode), HCIS mengirim versi baru dan Keuangan membalik atau menambah pembayaran sesuai selisihnya.
+1. Saat periode **APPROVED**, HCIS mengirim ringkasan: periode, total dibayar, jumlah penerima, dan rekap per Unit (ID Directory) dengan Pos `GAJI` (baris "Ringkasan gaji per unit" di ADR-0017 D4). Rincian rekening per pegawai **tidak** dikirim; kasir tetap membaca daftar transfer di HCIS (`payroll.transfers.read.organization`).
+2. Keuangan membuat **Voucher gaji** yang langsung berstatus disetujui, karena pengesahan Direktur di HCIS adalah persetujuannya. Kasir memilih Sumber Dana per Unit (ADR-0017 A-07).
+3. Kasir membayar, Keuangan mencatat pengeluaran di Buku Kas, lalu memanggil API HCIS untuk **PAYMENT_CONFIRMED** atas nama orang yang membayar.
+4. Buka ulang setelah bayar mengikuti aturan HCIS: pembayaran lama tetap fakta, dan selisihnya masuk periode berikutnya (payroll-calculation-v1 §6).
 
-**Pinjaman pegawai (kasbon HCIS).** Saldo dan potongannya tetap milik HCIS (`LOAN`). Keuangan hanya mencairkan pokoknya sebagai pengeluaran (R3) dengan rujukan pinjaman HCIS. Pelunasannya terjadi lewat potongan gaji, jadi tidak ada penerimaan kas.
+**Potong gaji biaya pendidikan anak (jembatan di R1, otomatis di R5).**
+
+1. **R1.** Keuangan mencatat kesepakatan potong gaji beserta persetujuan tertulis pegawai, lalu menyusun daftar potongan per pegawai per periode (CSV) untuk HC. HC masih mengetik `CHILD_EDU`. Setelah periode **PAYMENT_CONFIRMED**, Kasir mencatat pembayaran bermetode **Potong gaji** dengan rujukan periode, lalu kuitansi terbit.
+2. **R5.** HCIS membaca daftar itu lewat adapter (ADR-0003 D3) sebagai input `CHILD_EDU`. Rincian per tagihan tetap di Keuangan; HCIS hanya menerima total per pegawai beserta rujukan.
+3. **R5.** Saat **PAYMENT_CONFIRMED**, HCIS mengirim nilai yang benar-benar dipotong per pegawai, dan Keuangan mencatat pembayarannya otomatis. Buka ulang menghasilkan versi baru, lalu Keuangan membalik atau menambah pembayaran sesuai selisihnya.
+
+**Pinjaman pegawai (kasbon HCIS, R2–R3).** Saldo, jadwal, dan potongannya tetap milik HCIS.
+
+1. **Pencairan (R3).** HCIS mengirim pinjaman yang **APPROVED** (rantai LOAN-002 sudah lengkap) ke antrean Keuangan. Kasir membayar lewat voucher yang langsung berstatus disetujui, Keuangan mencatat pengeluaran, lalu memanggil API pencairan HCIS (`disbursedOn`, `method`, `reference` = nomor voucher, `firstDueMonth`). HCIS tetap menegakkan pemisahan tugas LOAN-001 D-14 terhadap orang yang membayar.
+2. **Pembayaran tunai/transfer (R2).** Keuangan mencatat penerimaan di Buku Kas, lalu memanggil API pembayaran HCIS. Potongan gaji pinjaman tetap otomatis di HCIS.
+
+Potong gaji, baik untuk tagihan maupun pinjaman, **tidak** menghasilkan penerimaan di Buku Kas, karena uangnya tidak pernah berpindah. Yang tercatat di Buku Kas adalah gaji bersih yang lebih kecil. Laporan penagihan menampilkan potong gaji sebagai jalur pelunasan tersendiri.
+
+Pencairan dan pelunasan pinjaman bukan belanja atau pendapatan, jadi tidak cocok dengan Pos yang sekarang. Perlakuan dimensinya diputuskan lewat revisi ADR-0017 D4 saat R3 (§13 nomor 13).
+
+Perubahan yang dibutuhkan di repo HCIS sudah dicatat sebagai amandemen ADR-0003 HCIS 2026-12-10 (`DRAFT`), dengan penunjuk di payroll-calculation-v1 §4, §6 dan LOAN-001 §5.5. Kontrak API-nya ditulis di spesifikasi R3 dan R5 Keuangan, bersama spesifikasi HCIS yang menerimanya.
 
 ### 6.4 Keluarga SQ
 
@@ -330,7 +347,7 @@ Ini mengubah satu langkah di payroll-calculation-v1 §6, jadi perlu dibahas bers
 
 - **Organization Directory:** unit pemilik tagihan, akun keuangan, pagu, dan permintaan pengeluaran.
 - **Application Access:** siapa boleh membuka keuangan.; peran di dalam aplikasi diatur Keuangan.
-- **Ringkasan Yayasan (ADR-0009):** Keuangan menerbitkan kontrak ringkasan untuk Organ Yayasan, misalnya total tagihan terbit, terbayar, dan tunggakan per unit; saldo kas dan bank; realisasi anggaran. Hanya angka agregat.
+- **Ringkasan Yayasan (ADR-0009):** Keuangan menerbitkan kontrak ringkasan untuk Organ Yayasan, misalnya total tagihan terbit, terbayar, dan tunggakan per unit; saldo kas dan bank; realisasi anggaran. Hanya angka agregat. Agregat Pos `GAJI` **tidak** ditampilkan selama batas HCIS ORG-003-F/ORG-010-F berlaku (amandemen ADR-0003 HCIS 2026-12-10 A3).
 
 ### 6.8 Sekolah (kelak)
 
@@ -396,36 +413,87 @@ Aksen kategori Keuangan: belum dipilih (biru dipakai SPMB, oranye dipakai Karir)
 
 | Risiko | Penanganan |
 | --- | --- |
-| Memori Mi8 tidak cukup untuk satu aplikasi lagi | Ukur sebelum spesifikasi implementasi; opsi menunda R2–R4 sampai server lain tersedia |
+| Memori Mi8 tidak cukup untuk satu aplikasi lagi | Diukur 2026-12-10 (§12.1): R1 muat dengan batas heap, tanpa nomor WA, dan gate ukur ulang. R2–R4 di proses yang sama. Swap sudah 85–90%, jadi tidak ada ruang untuk aplikasi berikutnya sebelum pindah server |
 | Aturan kursi pasti bertentangan dengan KAK ("tidak melunasi = mengundurkan diri") | Bawaan `lunas` sesuai KAK; kelonggaran hanya per pendaftar oleh Keuangan; Gugur selalu dikonfirmasi panitia (§6.2.4) |
 | Kelonggaran Keuangan dipakai terlalu longgar sehingga kursi tertahan lama | Batas perpanjangan yang butuh Kepala Keuangan; laporan SPMB menampilkan kursi Dipesan dengan tenggat yang sudah diperpanjang |
 | Keuangan R1 belum siap saat daftar ulang 2027/2028 | Jalur manual SPMB dengan nominal dibayar (§6.2.6 butir 5) |
-| Konfirmasi bayar gaji dikerjakan di dua tempat | Satu konfirmasi di Keuangan yang memanggil HCIS (§6.3), diputuskan bersama ADR-0003 HCIS |
-| Modul melebar menjadi sistem akuntansi | COA, jurnal, dan laporan akuntansi resmi hanya lewat keputusan PO terpisah (§13 nomor 7) |
+| Konfirmasi bayar gaji dikerjakan di dua tempat | Satu konfirmasi di Keuangan yang memanggil HCIS, dan tombol HCIS dimatikan sakelar saat R3 menyala (§6.3, amandemen ADR-0003 HCIS 2026-12-10) |
+| Modul melebar menjadi sistem akuntansi | Owner memilih opsi A 2026-12-10: tanpa buku besar, laporan ISAK 335 disusun di luar, Keuangan mengekspor data bertanda dimensi (§13 nomor 7) |
 | Kode SIPAYA tergoda disalin mentah | Ambil aturan domain dan uji kasusnya; lapisan multi-tenant SIPAYA tidak dibawa |
+| Kode ditulis sebelum praktik keuangan yang nyata diketahui | Wawancara §15 menahan kode; bagian KEU-IMPL-001 yang bergantung padanya ditandai `MENUNGGU WAWANCARA` |
 
-## 13. Keputusan terbuka
+### 12.1 Kapasitas Mi8 (diukur 2026-12-10)
 
-| # | Pertanyaan | Saran |
+Diukur read-only lewat `ssh mi8vps-root` pada 2026-12-10 pukul 15.32–15.40 UTC, di luar jendela rilis. Mi8 adalah ponsel Xiaomi Mi 8 (Android, kernel 4.4, aarch64) dengan Ubuntu chroot; PostgreSQL berjalan di Termux.
+
+| Sumber daya | Terukur | Catatan |
 | --- | --- | --- |
-| 1 | Cara menyelaraskan Gugur dengan KAK (§6.2.4) | **Tiga lapis:** aturan program bawaan `lunas` sesuai KAK, penilaian otomatis oleh SPMB, kelonggaran per pendaftar oleh Keuangan (perpanjangan tenggat, cicilan, potong gaji). Gugur tetap dikonfirmasi panitia. KAK tahun berikutnya memakai kalimat usulan §6.2.4 |
-| 1a | Batas perpanjangan tenggat yang boleh diberikan Petugas Penagihan tanpa Kepala Keuangan | 30 hari dari tenggat awal |
-| 2 | Kesepakatan potong gaji yang disetujui langsung membuat kursi pasti? | **Ya**, karena pegawai sudah terikat lewat payroll |
-| 3 | Konfirmasi bayar gaji di Keuangan, yang lalu menandai HCIS (§6.3)? | **Ya**, dibahas sebelum ADR-0003 HCIS ACCEPTED |
-| 4 | Nama untuk uang muka kegiatan | **Uang muka kegiatan**; "kasbon" tetap berarti pinjaman pegawai di HCIS |
-| 5 | Meterai kuitansi di atas Rp5.000.000 | Mulai dengan meterai fisik di kuitansi cetak yang diminta keluarga; e-meterai diputuskan setelah biaya per dokumen diketahui |
-| 6 | Nomor WhatsApp Keuangan | Tunda sampai memori Mi8 cukup; sementara notifikasi di portal saja |
-| 7 | COA dan laporan akuntansi resmi | Di luar R1–R4; dinilai ulang setelah R2 berjalan satu semester |
-| 8 | Ambang kursi pasti bawaan per program | **`lunas`**, sesuai KAK. Ambang persen (mis. 50%) hanya bila KAK tahun itu menuliskannya |
-| 9 | Biaya pendaftaran tetap ditagih SPMB atau pindah ke Keuangan | **Tetap di SPMB**; Keuangan hanya menerima kuitansinya sebagai penerimaan kas (R2) |
+| CPU | 8 inti (4 × 1,84 GHz + 4 × 2,21 GHz), 7 online; load 0,00 / 0,02 / 0,07; idle 67–80% | Longgar |
+| Memori | Total 3,64 GiB; tersedia (`MemAvailable`) 1,26 GiB | |
+| Swap (zram 2,2 GiB) | Terpakai 1,85–1,97 GiB (85–90%), sisa ±0,3 GiB; swap-in 10–700 halaman/detik | Sudah tertekan; Android mencatat `am_low_memory` berulang |
+| Ambang pembunuh memori Android (LMK) | Tingkat tertinggi 565 MiB | Ruang aman di atas ambang ±0,7 GiB |
+| Disk `/data` | 49 GiB, terpakai 36 GiB, sisa 13 GiB (73%) | Longgar |
+
+Pemakaian per proses (RSS + swap) sebagai pembanding: Keycloak ±590 MiB, HCIS API ±110, `kirim-wa` ±100, SPMB API ±95, SQ Hub API ±87, Karir API ±63, `directory-proxy` ±58, Aset API ±57, Keluarga API ±49. Web tiap aplikasi berupa berkas statis yang disajikan nginx yang sudah ada (web SPMB: 20 MiB untuk dua rilis), jadi **tidak** menambah proses.
+
+**Kebutuhan Keuangan R1**, dengan SPMB API sebagai pembanding karena stack-nya sama: satu proses API 80–120 MiB ditambah koneksi PostgreSQL 20–40 MiB, total ±150 MiB. Disk ±0,5 GiB untuk tiga rilis, database, PDF, dan backup tahun pertama.
+
+**Kesimpulan (`DRAFT`, 2026-12-10).** Keuangan R1 **muat** di Mi8. ±150 MiB adalah sekitar 20% ruang aman di atas ambang LMK, sementara CPU dan disk longgar. Syaratnya:
+
+1. heap Node dibatasi `--max-old-space-size=192` dan pool database paling banyak 4 koneksi;
+2. tanpa nomor WhatsApp sendiri (adapter `log`, §13 nomor 6). Satu nomor Kirim SQ (±170 MiB, §6.6) tidak muat bersamaan;
+3. gate rilis mengukur ulang: `MemAvailable` ≥ 900 MiB dan swap tersisa ≥ 250 MiB sebelum cutover, lalu RSS + swap Keuangan ≤ 150 MiB setelah 24 jam (KEU-IMPL-001 §13);
+4. R2–R4 masuk ke proses yang sama sehingga tidak menambah proses. R5 dan nomor WA Keuangan dinilai ulang dengan pengukuran baru.
+
+Swap yang sudah 85–90% berarti Mi8 tidak punya cadangan untuk aplikasi lain sesudah Keuangan. Pindah server tetap langkah berikutnya sesudah Keuangan (STRUKTUR-001, urutan prioritas).
+
+## 13. Keputusan
+
+Status `DRAFT` berarti bawaan yang diambil agent di bawah instruksi berdiri owner 2026-10-26/27 untuk jalan terus dengan default paling masuk akal; owner bisa menggantinya kapan saja. Nomor 1, 1a, 2, dan 8 ternyata sudah diputuskan Product Owner pada 2026-10-26 dan dicatat di SPMB-001 §14 (commit `ea76ba0` repo `spmb-sq`), tetapi dokumen ini belum ikut diperbarui sampai revisi 1.
+
+| # | Pertanyaan | Keputusan | Status | Alasan singkat |
+| --- | --- | --- | --- | --- |
+| 1 | Cara menyelaraskan Gugur dengan KAK (§6.2.4) | **Tiga lapis:** aturan program bawaan `lunas` sesuai KAK, penilaian otomatis oleh SPMB, kelonggaran per pendaftar oleh Keuangan (perpanjangan tenggat, cicilan, potong gaji). Gugur tetap dikonfirmasi panitia. KAK tahun berikutnya memakai kalimat usulan §6.2.4 | **Diputuskan** PO 2026-10-26 | Sesuai KAK tanpa menggugurkan pendaftar yang sudah bersepakat dengan Keuangan |
+| 1a | Batas perpanjangan tenggat yang boleh diberikan Petugas Penagihan tanpa Kepala Keuangan | 30 hari dari tenggat awal | **Diputuskan** PO 2026-10-26 | Cukup untuk satu siklus gaji; lebih lama menahan kursi yang bisa diberikan ke cadangan |
+| 2 | Kesepakatan potong gaji yang disetujui langsung membuat kursi pasti? | **Ya** | **Diputuskan** PO 2026-10-26 | Pegawai sudah terikat lewat payroll |
+| 3 | Konfirmasi bayar gaji di Keuangan, yang lalu menandai HCIS (§6.3)? | **Ya, mulai R3.** Sampai itu Kepala Keuangan tetap mengonfirmasi di HCIS. Dicatat sebagai amandemen ADR-0003 HCIS | `DRAFT` 2026-12-10 | Uang yang keluar adalah fakta Kas & Bank; satu konfirmasi di satu tempat |
+| 4 | Nama untuk uang muka kegiatan | **Uang muka kegiatan**; "kasbon" tetap berarti pinjaman pegawai di HCIS | `DRAFT` 2026-12-10 | "Kasbon" sudah dipakai LOAN-001 HCIS |
+| 5 | Meterai kuitansi di atas Rp5.000.000 | Meterai fisik pada kuitansi cetak yang diminta keluarga; e-meterai diputuskan setelah biaya per dokumen diketahui | `DRAFT` 2026-12-10, dikonfirmasi konsultan pajak (§15 W8) | Tidak menambah biaya per dokumen sebelum volumenya diketahui |
+| 6 | Nomor WhatsApp Keuangan | Ditunda. R1 memakai adapter `log` dan pemberitahuan di portal saja | `DRAFT` 2026-12-10 | Swap Mi8 sudah 85–90% (§12.1) |
+| 7 | COA dan laporan akuntansi resmi | **Tidak dibangun (opsi A).** Laporan ISAK 335 disusun akuntan atau sistem eksternal; Keuangan mengekspor data bertanda dimensi | **Diputuskan** owner 2026-12-10 | Kosakata dimensinya dikunci di ADR-0017 |
+| 8 | Ambang kursi pasti bawaan per program | **`lunas`**, sesuai KAK. Ambang persen (mis. 50%) hanya bila KAK tahun itu menuliskannya | **Diputuskan** PO 2026-10-26 | Sesuai KAK |
+| 9 | Biaya pendaftaran tetap ditagih SPMB atau pindah ke Keuangan | **Tetap di SPMB**; Keuangan menerima kuitansinya sebagai penerimaan kas (R2) | `DRAFT` 2026-12-10 | SPMB R1 sudah menagihnya di production lewat `BillingProvider`; memindahkannya tidak menambah nilai |
+| 10 | Status pelunasan di jalur manual SPMB | **Dihitung** dari catatan Petugas Keuangan (pembayaran, kesepakatan, perpanjangan), bukan diketik | `DRAFT` 2026-12-10 (SPMB-001 revisi 9 §7) | Status ketikan bisa bertentangan dengan nominal, padahal aturan kursi membaca nominal |
+| 11 | Penyetuju perpanjangan di atas 30 hari selama jalur manual SPMB | Peran **Kepala Keuangan** di SPMB, dan bukan orang yang mencatatnya | `DRAFT` 2026-12-10 | Menegakkan nomor 1a sebelum Keuangan ada |
+| 12 | Potong gaji sebelum R5 | Daftar potongan CSV untuk HC, lalu pembayaran Potong gaji dicatat manual setelah periode `PAYMENT_CONFIRMED` (§6.3) | `DRAFT` 2026-12-10 | Kursi pasti lewat potong gaji (nomor 2) butuh pelunasan yang terlacak sejak R1 |
+| 13 | Dimensi pencairan dan pelunasan pinjaman pegawai | Usulan: Pos `kosong`, ditandai jenis mutasi `PINJAMAN-PEGAWAI` di ekspor. Diputuskan lewat revisi ADR-0017 D4 | `TBD`, saat R3 | Pinjaman bukan pendapatan atau belanja |
+| 14 | Beasiswa yang dibiayai dana terikat (mis. OTA) | Penyesuaian dengan penanggung **dana terikat** dan Sumber Dana-nya (mis. `OTA`), bukan potongan biasa | `DRAFT` 2026-12-10, dikonfirmasi akuntan (§15 W8) | ISAK 335 memisahkan pendapatan dan pelepasan dana terikat; potongan biasa menghapus jejak itu |
+| 15 | Keuangan R1 di Mi8 | Boleh, dengan syarat §12.1 | `DRAFT` 2026-12-10 | Hasil ukur §12.1 |
 
 ## 14. Langkah berikutnya
 
-1. Product Owner memutuskan §13 nomor 1, 1a, 2, dan 8, karena semuanya menentukan revisi SPMB-001 untuk R2a.
-2. Revisi SPMB-001 (§6.2.6) di repository `sq-spmb`, termasuk jalur manual nominal dibayar.
-3. Wawancara singkat bagian keuangan: spreadsheet yang benar-benar dipakai, di mana SPP murid lama dicatat, rekening resmi yang aktif, dan siapa memegang peran §7. Hasilnya mengganti catatan DISCOVERY di §1.1.
-4. Bahas §6.3 bersama ADR-0003 HCIS.
-5. Ukur kapasitas Mi8 untuk satu aplikasi lagi.
-6. Baru setelah itu: ADR bila diperlukan, lalu spesifikasi implementasi `KEU-IMPL-001` untuk R1 saja.
+| # | Prasyarat | Keadaan 2026-12-10 |
+| --- | --- | --- |
+| 1 | Product Owner memutuskan §13 nomor 1, 1a, 2, dan 8 | **Selesai.** Diputuskan PO 2026-10-26 (SPMB-001 §14); nomor terbuka lain diberi bawaan `DRAFT` (§13) |
+| 2 | Revisi SPMB-001 (§6.2.6), termasuk jalur manual nominal dibayar | **Selesai.** SPMB-001 revisi 8 (2026-10-26) dan revisi 9 (2026-12-10, `spmb-sq` PR #117) |
+| 3 | Wawancara singkat bagian keuangan | **Belum.** Butuh manusia; pertanyaannya di §15. Hasilnya mengganti catatan DISCOVERY §1.1 dan mengisi bagian `MENUNGGU WAWANCARA` di KEU-IMPL-001 |
+| 4 | Bahas §6.3 bersama ADR-0003 HCIS | **Selesai.** §6.3 revisi 1 dan amandemen ADR-0003 HCIS 2026-12-10 (`hcisysq` PR #457) |
+| 5 | Ukur kapasitas Mi8 untuk satu aplikasi lagi | **Selesai.** §12.1 |
+| 6 | Spesifikasi implementasi `KEU-IMPL-001` untuk R1 | **DRAFT** ditulis 2026-12-10. Menjadi ACCEPTED setelah langkah 3 selesai dan bagian `MENUNGGU WAWANCARA` terisi |
 
-Sebelum langkah 1–5 selesai, tidak ada kode yang ditulis.
+Sebelum langkah 3 selesai, tidak ada kode yang ditulis dan repo `sq-keuangan` belum dibuat.
+
+## 15. Wawancara bagian keuangan
+
+Untuk Kepala Keuangan atau orang yang sekarang memegang pembukuan yayasan, ±30 menit. Jangan meminta atau mencatat nomor rekening lengkap, data murid, atau data gaji di dokumen ini; cukup nama berkas, nama bank, dan nama peran. Jawaban dicatat di bagian akhir KEU-IMPL-001.
+
+| # | Pertanyaan | Mengisi |
+| --- | --- | --- |
+| W1 | Spreadsheet atau aplikasi apa yang sekarang dipakai untuk tagihan, pembayaran, kas/bank, dan pengeluaran? Siapa yang mengisi masing-masing? | §1.1, KEU-IMPL-001 §14 (migrasi) |
+| W2 | Di mana SPP dan uang masuk murid lama dicatat (nama berkas atau sistem), per bulan atau hanya saldo, dan siapa pemegangnya? | §11 (piutang lama), R5 |
+| W3 | Rekening resmi mana yang aktif menerima pembayaran keluarga (bank, atas nama, per unit atau yayasan), dan di loket mana tunai diterima? | KEU-IMPL-001 §5 (tempat terima), §9 (tagihan PDF) |
+| W4 | Siapa yang sekarang menjalankan tiap peran §7 (Kepala Keuangan, kasir per unit, petugas penagihan), dan adakah satu orang yang memegang lebih dari satu? | KEU-IMPL-001 §8 (peran, pemisahan wewenang) |
+| W5 | Bagaimana kuitansi dibuat sekarang: format nomornya, dicetak atau dikirim berkas, dan perlukah nomor lama dilanjutkan? | KEU-IMPL-001 §9 (penomoran) |
+| W6 | Bagaimana mutasi rekening dicocokkan dengan pembayaran keluarga (internet banking atau rekening koran, siapa, berapa kali sehari), dan apakah kode unik transfer dipakai? | KEU-IMPL-001 §6.4 (konfirmasi transfer) |
+| W7 | Bagaimana cicilan uang masuk dan potong gaji anak pegawai disepakati sekarang: siapa menyetujui, ada formulir tertulis, dan berapa angsuran paling banyak? | KEU-IMPL-001 §6.3 (kesepakatan), §6.3 di atas |
+| W8 | Siapa akuntan atau konsultan pajak yayasan dan aplikasi apa yang dipakainya menyusun laporan? Apakah kuitansi di atas Rp5.000.000 sekarang bermeterai, dan beasiswa OTA dicatat sebagai potongan atau sebagai pemakaian dana OTA? | §8, §13 nomor 5 dan 14, ADR-0017 D6 (bentuk ekspor) |
