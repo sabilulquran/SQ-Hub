@@ -305,6 +305,14 @@ export function installKerjaPreview(): void {
     if (path === "/context") return json(context);
     if (path === "/launcher") return json({ applications: [{ key: "kerja-sq", name: "Kerja", canonicalUrl: "/" }, { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id" }] });
     if (path === "/tugas-saya") return json(tasks());
+    // §23: both scopes of search, so the screen can be tried with the sample data.
+    if (path === "/cari/lingkup") return json({ lintas: true });
+    const cariLintas = path === "/cari";
+    if (cariLintas || path === `/ruang/${RUANG}/cari`) {
+      const kata = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const cocok = cards.filter((card) => !card.arsip && (kata === "" || card.judul.toLowerCase().includes(kata)));
+      return json({ items: cocok, berikutnya: null });
+    }
     if (path.startsWith("/notifikasi")) return json({ belumDibaca: notifications.filter((item) => !item.dibaca).length, items: notifications });
     if (path === "/ruang" && method === "GET") return json(url.pathname.includes("/admin/") ? { items: [] } : { items: rooms.map((room) => (room.id === RUANG ? { ...room, pengumumanBaru: pengumumanBaru() } : room)) });
     if (path === `/ruang/${RUANG}/pengumuman` && method === "GET") {

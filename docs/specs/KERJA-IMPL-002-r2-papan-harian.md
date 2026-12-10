@@ -250,7 +250,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | **Pengumuman ruang** (`/ruang/:id/pengumuman`) | Baru. Daftar pengumuman dengan tanda "Baru" dan "Dibaca n dari m"; komposer untuk penanggung jawab ruang dan daftar pembaca dibuka sebagai pop-up (`?tulis=1`, `?dibaca=<id>`). Kepala papan menautkan ke sini dengan jumlah yang belum dibaca, dan kartu ruang di daftar Ruang menyebut "n pengumuman baru". Aturannya di §19 |
 | **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
 | **Cetakan** (`/ruang/:id/cetakan`) | Baru. Halaman ruang, bukan bagian Pengaturan, karena anggota menjalankan paket tugas sedangkan Pengaturan hanya untuk penanggung jawab; dibuka dari kepala Papan (semua peran) dan dari Pengaturan ruang. Daftar paket tugas dan tugas berulang, tombol *Jalankan sekarang*. Satu cetakan terbuka sebagai pop-up (`?cetakan=<id>` atau `baru`): rincian, riwayat jalan, dan penyunting isi. Penyunting mengikuti UX-FLOW-001: daftar kartu baku dan formulir satu kartu tidak pernah tampil bersamaan, dan tidak ada yang tersimpan sebelum *Simpan cetakan* |
-| **Pencarian** | Pilihan lingkup: ruang ini / semua ruang saya |
+| **Pencarian** (`/ruang/:id/cari`) | Pilihan lingkup **Ruang ini / Semua ruang saya**, muncul hanya ketika sakelar §11 menyala; hasil bertambah dengan **Muat lagi**, bukan nomor halaman. Aturannya di §23 |
 | **Preferensi saya** | Baru. Sakelar pengingat dan penugasan lewat WhatsApp |
 
 Dua aturan R1 tetap mengikat: setiap layar utama punya keadaan kosong yang menjelaskan langkah pertama, dan semuanya harus terpakai pada lebar ponsel.
@@ -533,6 +533,43 @@ Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya t
 - **Papan ketik menjangkau semuanya tanpa menggeser**: tiap kartu di kalender adalah tombol yang membuka pop-up kartu, dan tenggat diubah di sana dengan isian tanggal yang sudah ada. Kartu terbuka dengan klik, ketuk, Enter, atau Spasi, **juga bagi peninjau dan di ruang terarsip** — yang dibatasi peran hanyalah menggeser.
 - Tombol pindah tampilan **Papan / Kalender** ada di kepala papan, pada kedua layar.
 
+
+## 23. Pencarian lintas ruang
+
+Bagian ini merinci butir 10 dari §1 (KERJA-001 §6.6, D-17). Yang bertanda `DRAFT` adalah bawaan yang diambil saat implementasi dan belum diputuskan Product Owner.
+
+### 23.1 Lingkup
+
+- **Dua lingkup, satu pencarian.** `GET /ruang/:id/cari` mencari di satu ruang seperti di R1; `GET /cari` mencari di **seluruh ruang yang pencarinya ikuti**. Penyaring, kata kunci, dan bentuk jawabannya sama.
+- **Penyaring ruang dipasang di kueri, bukan sesudahnya** (§10 nomor 1): lingkup "semua" memakai `k.ruang_id IN (SELECT ruang_id FROM kerja_ruang_anggota WHERE person_id = …)` sebagai syarat pertama, dan subkueri yang sama membatasi pencarian isi komentar. Kartu di ruang yang tidak diikuti tidak pernah masuk ke rencana kueri, apalagi ke jawaban.
+- **Tidak ada peran baru.** Semua peran ruang — termasuk peninjau — mencari di ruang yang mereka ikuti. Mencari tidak membuka apa pun yang tidak boleh dibaca.
+- **Ruang terarsip ikut tercari**, karena isinya tetap boleh dibaca. Kartu yang diarsipkan tetap butuh `arsip=true` seperti di R1.
+
+### 23.2 Halaman
+
+- **Tiga puluh kartu per halaman** di kedua lingkup. `DRAFT`
+- **Urutan**: `diperbarui_pada` menurun, dengan id sebagai pemutus seri, supaya dua kartu yang diperbarui pada saat yang sama tidak pernah bertukar tempat antar halaman.
+- **Kursor, bukan nomor halaman.** Jawaban membawa `berikutnya`; halaman berikutnya meminta `kursor=<berikutnya>`. Kartu yang disunting orang lain di tengah penelusuran tidak menggeser baris di halaman berikutnya, dan tidak ada kartu yang muncul dua kali. Setiap kartu yang tidak disentuh siapa pun selama penelusuran pasti terlihat tepat sekali.
+- **Kartu yang disunting di tengah penelusuran naik ke atas**, karena urutannya "terakhir diperbarui". Kalau ia sudah lewat dari halaman yang sedang dibaca, ia tidak muncul lagi di halaman berikutnya — ia ada di baris pertama pencarian yang baru, tempat pembaca memang mencarinya. Urutan yang beku di tengah penelusuran butuh potret hasil, dan itu tidak diminta §23. `DRAFT`
+- **Kursor yang tidak kami terbitkan diperlakukan seperti tanpa kursor**: penelusuran mulai dari awal. Tidak ada galat, dan tidak ada yang bocor, karena kursor hanya memuat waktu dan id kartu yang sudah boleh dibaca pencarinya.
+
+### 23.3 Layar
+
+- **Tombol lingkup** *Ruang ini / Semua ruang saya* muncul hanya bila `GET /cari/lingkup` menjawab `{"lintas": true}` — layar tidak pernah menawarkan pencarian yang akan ditolak server.
+- **Baris hasil menyebut nama ruang** hanya pada lingkup "semua"; pada satu ruang namanya sudah ada di kepala layar.
+- **Penyaring penanggung jawab tidak ikut ke lingkup "semua"**, karena daftarnya adalah anggota satu ruang. `DRAFT`
+- **Muat lagi** menambah hasil di bawah yang sudah tampil, bukan mengganti halaman. Ia meneruskan pencarian yang sedang tampil — lingkup dan penyaring yang dipakai saat Cari ditekan — bukan isi borang saat itu, yang bisa saja sudah diubah tanpa menekan Cari.
+
+### 23.4 Sakelar
+
+`KERJA_CARI_LINTAS_ENABLED` (§11) bawaannya mati dan baru dinyalakan setelah gate §13 lulus. Saat mati: `GET /cari` menjawab **409 `cari_lintas_mati`**, `GET /cari/lingkup` menjawab `{"lintas": false}`, dan pencarian satu ruang tetap berjalan seperti biasa.
+
+Jawaban pencarian hanya memuat `items` dan `berikutnya`. Yang memberi tahu layar soal lingkup adalah `GET /cari/lingkup`, satu-satunya tempatnya, supaya tidak ada dua sumber yang bisa berselisih.
+
+### 23.5 Catatan untuk gate §13
+
+Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbarui_pada DESC, id DESC` di atas sekumpulan ruang, jadi kueri lintas ruang mengurutkan seluruh himpunan yang cocok. Ukur dulu dengan `EXPLAIN ANALYZE` pada data production saat gate dijalankan; bila p95 melewati 400 ms, tambahkan `kerja_kartu (ruang_id, diperbarui_pada DESC, id DESC)` lewat migration baru sebelum sakelarnya dinyalakan. Jangan menambahkan indeks itu lebih dulu tanpa angka. `DRAFT`
+
 ## Riwayat
 
 | Tanggal | Perubahan |
@@ -551,4 +588,7 @@ Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya t
 | 2026-12-04 | Tampilan tersimpan (API): §21 baru (milik orang, dua tempat, isi penyaring per tempat dan pemeriksaannya saat disimpan, `tersedia`, batas nama dan 20 per tempat `DRAFT`, urutan seluruh daftar); §4.2 merujuk ke sana |
 | 2026-12-04 | Tampilan tersimpan (web): §8 menyebut bentuk bilah di Tugas Saya dan papan; §21.3 menyebut pop-up simpan dan atur |
 | 2026-12-04 | Tampilan kalender (web): §22 baru — kalender adalah tampilan kedua papan tanpa tabel, rute, atau migration baru; penempatan menurut tanggal WIB; jam tenggat tetap saat digeser; batang mulai–tenggat bergeser utuh; kartu tertutup tersembunyi. §8 dan §12 merujuk ke sana |
+| 2026-12-04 | Tampilan kalender, hasil review independen: §22.3 kartu yang mulai dan tenggatnya satu hari tetap digeser utuh, dan kartu bermulai tanpa tenggat mendarat utuh pada hari yang dijatuhi; §22.4 Belum bertanggal menjadi daftar samping mulai 1024 px, kartu terbuka juga bagi peninjau, dan sel hari memakai nada abu wadah |
 | 2026-12-10 | §6.2 diberi catatan ke KERJA-IMPL-005: penugasan menurut peran, tanggal acuan, dan kartu paket tugas yang tidak menemukan orang jatuh ke orang yang menjalankannya |
+| 2026-12-10 | Pencarian lintas ruang: §23 baru (dua lingkup dengan penyaring ruang di dalam kueri, halaman 30 kartu berkursor `DRAFT`, tombol lingkup muncul hanya bila sakelar menyala, `cari_lintas_mati` saat mati); §8 merujuk ke sana |
+| 2026-12-10 | Pencarian lintas ruang, hasil review independen: §23.2 kartu yang disunting di tengah penelusuran naik ke atas dan boleh tidak muncul lagi (jaminannya: tidak ganda, dan kartu yang tak disentuh pasti terlihat); §23.3 Muat lagi memakai penyaring saat Cari ditekan; §23.4 jawaban hanya `items` dan `berikutnya`; §23.5 catatan indeks untuk gate |

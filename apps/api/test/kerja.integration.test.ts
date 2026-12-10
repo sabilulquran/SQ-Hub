@@ -91,9 +91,12 @@ function config(): KerjaConfig {
   return {
     oidc: { clientId: "kerja-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN, mediaRoot,
     maxUploadBytes: 64 * 1024, roomQuotaBytes: 100 * 1024, reminderIntervalMs: 60_000, directorySyncHour: 5, minFreeDiskBytes: 10 * 1024 * 1024 * 1024,
-    massalMaxKartu: 100, cetakanMaxKartu: 20,
+    massalMaxKartu: 100, cetakanMaxKartu: 20, cariLintasAktif: true,
   };
 }
+
+/** The config object the module holds, so a test can flip a switch without rebuilding it. */
+let activeConfig: KerjaConfig;
 
 async function call(who: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown, options: { origin?: string | null } = {}) {
   const response = await app.inject({
@@ -169,9 +172,10 @@ beforeEach(async () => {
   directoryDown = false;
   freeBytes = 50 * 1024 * 1024 * 1024;
   now = new Date("2026-11-10T03:00:00Z");
+  activeConfig = config();
   await app?.close();
   kerja = createKerjaModule({
-    pool, config: config(), keycloakIssuer: ISSUER, auth,
+    pool, config: activeConfig, keycloakIssuer: ISSUER, auth,
     access: { async checkAccess(identity) {
       if (accessFails) throw new Error("access store down");
       return { allowed: allowed.has(identity.subject) } as Awaited<ReturnType<import("../src/modules/application-access/service.js").ApplicationAccessService["checkAccess"]>>;
@@ -530,6 +534,78 @@ describe("KERJA-IMPL-001 Tugas Saya and search (§8, §12)", () => {
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi`)).body.items).toHaveLength(3);
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi&arsip=true`)).body.items).toHaveLength(4);
     expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/arsip`)).body.items.map((k: { id: string }) => k.id)).toEqual([archived]);
+  });
+
+  it("§23: searches every room the viewer follows, and never one they do not", async () => {
+    const seed = await seedRooms();
+    const smp = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Akreditasi sekolah" });
+    const pkbm = await card(KEPALA_PKBM, seed.pkbmBoard.kolom[0].id, { judul: "Akreditasi PKBM" });
+    const keuKolom = (await call(KEUANGAN, "GET", `/papan/${seed.keuBoard}`)).body.kolom[0].id;
+    const keu = await card(KEUANGAN, keuKolom, { judul: "Akreditasi anggaran" });
+    const ids = (body: { items: Array<{ id: string }> }) => body.items.map((item) => item.id).sort();
+
+    // The wakasek follows SMPIT and PKBM; the Keuangan card is not theirs to see.
+    const mine = (await call(WAKASEK, "GET", "/cari?q=akreditasi")).body;
+    expect(ids(mine)).toEqual([smp, pkbm].sort());
+    expect(mine.berikutnya).toBeNull();
+    expect(ids((await call(KEUANGAN, "GET", "/cari?q=akreditasi")).body)).toEqual([keu]);
+    // A comment in a room they do not follow does not pull its card in either.
+    await call(KEUANGAN, "POST", `/kartu/${keu}/komentar`, { isi: "Bahas akreditasi juga" });
+    expect(ids((await call(WAKASEK, "GET", "/cari?q=akreditasi")).body)).toEqual([smp, pkbm].sort());
+    // One room stays one room, and its filters still work.
+    expect(ids((await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi`)).body)).toEqual([smp]);
+    // §23.1: a peninjau searches what they follow, like anyone else — the Kabid reviews SMPIT only.
+    expect(ids((await call(KABID, "GET", "/cari?q=akreditasi")).body)).toEqual([smp]);
+    // §23.1: an archived room is still readable, so its cards are still found.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect(ids((await call(WAKASEK, "GET", "/cari?q=akreditasi")).body)).toEqual([smp, pkbm].sort());
+  });
+
+  it("§23.2: pages a long result without losing or repeating a card", async () => {
+    const seed = await seedRooms();
+    const made: string[] = [];
+    for (let index = 0; index < 32; index += 1) {
+      made.push(await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: `Paginasi ${index}` }));
+    }
+    const first = (await call(WAKASEK, "GET", "/cari?q=paginasi")).body;
+    expect(first.items).toHaveLength(30);
+    expect(first.berikutnya).toBeTruthy();
+    // Editing a card between the pages must not shift page two or repeat a row. The edited card
+    // itself climbs to the top of the "last updated" order, above the cursor, so it is not shown
+    // again on page two — it is at the head of a fresh search, which is where a reader expects it.
+    await call(KEPALA_SMP, "PATCH", `/kartu/${made[0]}`, { judul: "Paginasi disunting" });
+    const second = (await call(WAKASEK, "GET", `/cari?q=paginasi&kursor=${encodeURIComponent(String(first.berikutnya))}`)).body;
+    expect(second.berikutnya).toBeNull();
+    const seen = [...first.items, ...second.items].map((item: { id: string }) => item.id);
+    expect(new Set(seen).size).toBe(seen.length);
+    // Every card nobody touched is seen exactly once; only the edited one may be missing.
+    expect(made.slice(1).filter((id) => !seen.includes(id))).toEqual([]);
+    expect(seen).toHaveLength(31);
+    // And it really did climb to the top rather than vanish.
+    expect((await call(WAKASEK, "GET", "/cari?q=paginasi")).body.items[0].id).toBe(made[0]);
+    // A cursor we never issued restarts paging instead of failing or leaking — including one
+    // shaped like ours whose time cannot exist, which used to reach Postgres and become a 503.
+    const uuid = "11111111-1111-4111-8111-111111111111";
+    for (const bogus of ["bukan-kursor", `2026-12-10T99:99:99.000000Z|${uuid}`, `2026-13-45T00:00:00.000000Z|${uuid}`, `2026-12-10T00:00:00Z|${uuid}`]) {
+      const restart = await call(WAKASEK, "GET", `/cari?q=paginasi&kursor=${encodeURIComponent(bogus)}`);
+      expect(restart.status).toBe(200);
+      expect(restart.body.items).toHaveLength(30);
+    }
+  });
+
+  it("§11: the cross-room switch is a real gate, and the screen is told", async () => {
+    const seed = await seedRooms();
+    await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Akreditasi sekolah" });
+    expect((await call(WAKASEK, "GET", "/cari/lingkup")).body).toEqual({ lintas: true });
+    activeConfig.cariLintasAktif = false;
+    expect((await call(WAKASEK, "GET", "/cari/lingkup")).body).toEqual({ lintas: false });
+    const refused = await call(WAKASEK, "GET", "/cari?q=akreditasi");
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("cari_lintas_mati");
+    // Searching one room keeps working while the switch is off.
+    const one = await call(WAKASEK, "GET", `/ruang/${seed.smp}/cari?q=akreditasi`);
+    expect(one.status).toBe(200);
+    expect(one.body.items).toHaveLength(1);
   });
 });
 

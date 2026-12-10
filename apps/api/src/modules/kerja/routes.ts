@@ -200,6 +200,9 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
 
   get("/tugas-saya", (request, v) => deps.boards.myTasks(v, tasksQuerySchema.parse(request.query)));
   get("/notifikasi", (_request, v) => deps.boards.notifications(v));
+  // §23: searching every room the viewer follows belongs to the person, not to one room.
+  get("/cari", (request, v) => deps.search.search(v, null, searchQuerySchema.parse(request.query)));
+  get("/cari/lingkup", () => Promise.resolve(deps.search.scopes()));
   write("POST", "/notifikasi/dibaca", (_request, v) => deps.boards.markRead(v, "semua"));
   write("POST", "/notifikasi/:id/dibaca", (request, v) => deps.boards.markRead(v, z.string().uuid().parse(params(request).id)));
 
