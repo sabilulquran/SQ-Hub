@@ -33,7 +33,7 @@ Migration `0036_kerja_cetakan_penugasan.sql`, hanya menambah kolom yang boleh ko
 
 Constraint `kerja_cetakan_kartu_penugasan_check` memastikan pasangan jenis dan ref selalu cocok. Penugasan `PERSON` tetap memakai `kerja_cetakan_kartu_orang` seperti R2, sehingga cetakan lama tidak berubah arti.
 
-Aturan penugasan dan perhitungan tanggal memakai `apps/api/src/modules/kerja/checklist-engine.ts`, salinan byte-identik dari mesin aturan HCIS (ADR-0016 D1). Kesamaannya dikunci oleh `test/fixtures/checklist-conformance.v1.json` dan hash di dalamnya.
+Aturan penugasan memakai `apps/api/src/modules/kerja/checklist-engine.ts`, salinan byte-identik dari mesin aturan HCIS (ADR-0016 D1). Kesamaannya dikunci oleh `test/fixtures/checklist-conformance.v1.json` dan hash di dalamnya. Tanggal kartu dihitung dengan helper tanggal Kerja SQ yang sudah ada (offset hari kalender dari tanggal acuan, jam WIB tetap); hasilnya sama dengan `dueDate` mesin itu (A-01).
 
 ## 3. Penugasan menurut peran
 
@@ -42,7 +42,7 @@ Satu kartu baku membawa **paling banyak satu** aturan peran, di samping nol samp
 | Jenis | Di layar | Siapa yang ditugaskan saat kartu lahir |
 | --- | --- | --- |
 | `POSITION` | Pemegang jabatan | pemegang aktif jabatan itu menurut Directory |
-| `UNIT` | Pimpinan unit | pemegang jabatan pimpinan unit itu (`DRAFT` A-03: jabatan aktif di unit itu yang induknya di luar unit atau tidak ada) |
+| `UNIT` | Pimpinan unit | pemegang jabatan pimpinan unit itu (`DRAFT` A-03: jabatan aktif di unit itu yang induknya di luar unit atau tidak ada; lihat catatan di bawah) |
 | `SUBJECT_MANAGER` | Atasan langsung orang yang bersangkutan | pemegang jabatan induk dari jabatan utama orang yang bersangkutan, naik melewati jabatan kosong (`DRAFT` A-05) |
 | `SUBJECT` | Orang yang bersangkutan | orang yang dipilih saat paket dijalankan (§4) |
 
@@ -53,6 +53,8 @@ Aturan pemilihan:
 - Jabatan dan unit diperiksa **saat cetakan disimpan**: harus ada dan aktif di Directory. Bila tidak, simpan ditolak `penugasan_tidak_sah`. Jabatan yang belakangan dihapus atau dinonaktifkan di HCIS tetap tersimpan di cetakan; penyunting menandainya `tersedia: false` dan kartu yang lahir jatuh ke pemilik (§5).
 - Pemilih jabatan dan unit di penyunting memakai `GET /api/kerja/ruang/:id/peran-organisasi?q=…`, hanya untuk pj ruang. Jawabannya hanya nama jabatan, nama unitnya, dan nama unit, paling banyak dua puluh tiap jenis. Tidak ada daftar orang.
 - Directory yang belum pernah tersinkron membuat simpan cetakan yang memakai jabatan/unit, pemilih, dan jalan cetakan yang memakai aturan peran gagal tertutup dengan `503 directory_belum_tersedia`. Cetakan tanpa aturan peran tidak membaca Directory dan berjalan seperti R2.
+- **Tugas berulang tidak tentang siapa pun.** Cetakan berjadwal yang memakai `SUBJECT` atau `SUBJECT_MANAGER` ditolak saat disimpan (`penugasan_tidak_sah`), dan penyunting tidak menawarkan kedua pilihan itu untuk tugas berulang.
+- **Catatan A-03.** Directory belum menerbitkan jabatan pimpinan tiap unit, sehingga Kerja SQ menyimpulkannya dari pohon jabatan: setiap jabatan aktif di unit itu yang induknya di luar unit dihitung pimpinan. Pada struktur yang punya jabatan staf langsung di bawah jabatan unit lain (misalnya bendahara unit yang melapor ke kepala bidang), jabatan staf itu ikut terhitung. HCIS memakai pengikatan `LEADER` dari ORG-004, jadi aturan `UNIT` yang sama bisa menghasilkan orang berbeda di kedua aplikasi. Perbedaan ini `DRAFT` sampai Directory menerbitkan jabatan pimpinan tiap unit; sampai saat itu, pilih `POSITION` bila jabatan pimpinannya sudah jelas.
 - *Jadikan paket tugas* dari kartu yang sudah ada (KERJA-IMPL-002 §6.4) tidak membuat aturan peran; orangnya ikut sebagai orang tertentu seperti sebelumnya.
 
 ## 4. Menjalankan paket tugas
@@ -78,13 +80,13 @@ Kartu baku yang **menunjuk seseorang** — orang tertentu atau aturan peran — 
 1. Orang tertentu yang masih pj/anggota ruang ditugaskan seperti R2.
 2. Aturan peran diselesaikan; orang yang ditemukan ditambahkan bila belum ada.
 3. Bila tetap tidak ada orang, kartu diberikan kepada **pemilik jalan**, yaitu orang yang menekan *Jalankan sekarang* (selama ia masih pj/anggota ruang). Riwayat `tambah_orang` mencatat `pemilik: true` dan alasannya.
-4. Jalan yang tidak dihadiri orang — tugas berulang — tidak punya pemilik. Kartunya lahir tanpa penanggung jawab dan muncul di daftar "yatim" pj ruang; riwayat `dibuat` mencatat `tanpa_penanggung_jawab` dengan alasannya.
+4. Jalan yang tidak dihadiri orang — tugas berulang — tidak punya pemilik. Kartunya lahir tanpa penanggung jawab dan muncul di daftar "yatim" pj ruang (`GET /api/kerja/ruang/:id/yatim`, dengan `orang: null` dan `alasan`) sampai seseorang ditugaskan, kartunya ditutup, atau diarsipkan; riwayat `dibuat` mencatat `tanpa_penanggung_jawab` dengan alasannya.
 
 Alasan yang dicatat (kode mesin, di layar memakai teks Indonesia):
 
 | Kode | Di layar |
 | --- | --- |
-| `POSITION_VACANT` | jabatannya kosong |
+| `POSITION_VACANT` | jabatannya kosong atau tidak aktif |
 | `UNIT_WITHOUT_LEADER` | unitnya tidak punya pimpinan |
 | `NO_MANAGER` | atasannya tidak tercatat |
 | `NO_SUBJECT` | tidak ada orang yang bersangkutan |
@@ -106,7 +108,7 @@ Kartu baku yang sejak awal **tidak menunjuk siapa pun** tetap lahir tanpa penang
 ## 7. Uji
 
 - `test/kerja.checklist-engine.unit.test.ts` — mesin aturan terhadap vektor bersama dan hash berkas.
-- `test/kerja.integration.test.ts` › *KERJA-IMPL-005 paket tugas berperan* — jabatan, atasan, subjek, jabatan kosong, peninjau yang tidak memenuhi syarat, offset dari tanggal acuan, badan kosong, validasi `tanggal_acuan_tidak_sah`/`subjek_bukan_anggota`/`penugasan_tidak_sah`, pemilih khusus pj, dan tugas berulang tanpa pemilik.
+- `test/kerja.integration.test.ts` › *KERJA-IMPL-005 paket tugas berperan* — jabatan, atasan, subjek, jabatan kosong, peninjau yang tidak memenuhi syarat, offset dari tanggal acuan, badan kosong, validasi `tanggal_acuan_tidak_sah`/`subjek_bukan_anggota`/`penugasan_tidak_sah`, pemilih khusus pj, tugas berulang tanpa pemilik dan daftar yatimnya, penolakan aturan subjek pada tugas berulang, gagal tertutup tanpa Directory (simpan, jalan, pemilih, dan periode berjadwal yang diulang, bukan hilang), peninjau yang tidak boleh menjalankan, dan orang tertentu yang semuanya sudah keluar.
 
 ## 8. Rilis dan pemulihan
 
@@ -118,3 +120,4 @@ Kartu baku yang sejak awal **tidak menunjuk siapa pun** tetap lahir tanpa penang
 | Tanggal | Perubahan |
 | --- | --- |
 | 2026-12-10 | Pertama, bagian dari CHECKLIST-001 (ADR-0016). |
+| 2026-12-10 | Hasil review independen: kartu tanpa penanggung jawab dari tugas berulang masuk daftar yatim; aturan subjek ditolak pada tugas berulang; catatan A-03 tentang perbedaan pimpinan unit dengan HCIS; uji gagal tertutup. |

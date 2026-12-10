@@ -380,7 +380,7 @@ export class KerjaTemplates {
     const id = randomUUID();
     const now = this.now();
     await withTransaction(this.pool, async (client) => {
-      const cards = await this.resolve(client, ruangId, input.kartu);
+      const cards = await this.resolve(client, ruangId, input.kartu, input.jadwal !== null);
       await client.query(
         "INSERT INTO kerja_cetakan (id, ruang_id, nama, jadwal, lahir_h_minus, dibuat_oleh) VALUES ($1, $2, $3, $4, $5, $6)",
         [id, ruangId, input.nama, input.jadwal ? JSON.stringify({ ...input.jadwal, sejak: jakartaDate(now) }) : null, input.jadwal ? input.lahir_h_minus : 0, viewer.actor],
@@ -399,7 +399,7 @@ export class KerjaTemplates {
     const now = this.now();
     await withTransaction(this.pool, async (client) => {
       const current = (await client.query<{ jadwal: unknown }>("SELECT jadwal FROM kerja_cetakan WHERE id = $1 FOR UPDATE", [cetakanId])).rows[0]!;
-      const cards = await this.resolve(client, akses.ruangId, input.kartu);
+      const cards = await this.resolve(client, akses.ruangId, input.kartu, input.jadwal !== null);
       const before = parseJadwal(current.jadwal);
       // An unchanged schedule keeps its `sejak`; a new one starts counting from today.
       const jadwal = input.jadwal ? { ...input.jadwal, sejak: before && sameSchedule(before, input.jadwal) ? before.sejak : jakartaDate(now) } : null;
@@ -602,7 +602,8 @@ export class KerjaTemplates {
   // ---- internals ----
 
   /** Checks every baku card against the room as it is now, and cleans its description. */
-  private async resolve(db: Db, ruangId: string, cards: KartuInput[]): Promise<ResolvedCard[]> {
+  /** `berulang`: a tugas berulang has no subject, so the two subject rules can never find anyone there. */
+  private async resolve(db: Db, ruangId: string, cards: KartuInput[], berulang: boolean): Promise<ResolvedCard[]> {
     if (cards.length > this.options.maxKartu) throw new KerjaError(400, "terlalu_banyak", `Satu cetakan dibatasi ${this.options.maxKartu} kartu.`);
     const members = await roomMembers(db, ruangId);
     const columns = new Map((await db.query<{ id: string; papan_id: string; kategori: string }>(
@@ -622,6 +623,9 @@ export class KerjaTemplates {
       }
       if (card.penugasan?.jenis === "UNIT" && view?.units.get(card.penugasan.ref)?.aktif !== true) {
         invalid("Unit untuk penugasan tidak aktif di Organization Directory.", "penugasan_tidak_sah");
+      }
+      if (berulang && (card.penugasan?.jenis === "SUBJECT" || card.penugasan?.jenis === "SUBJECT_MANAGER")) {
+        invalid("Tugas berulang tidak punya orang yang bersangkutan. Pilih penugasan lain.", "penugasan_tidak_sah");
       }
       if (kategoriMenutup(column.kategori)) invalid("Kartu baru lahir di kolom yang belum selesai.", "kolom_selesai");
       if (card.mulai_offset_hari !== null && card.tenggat_offset_hari !== null && card.mulai_offset_hari > card.tenggat_offset_hari) {

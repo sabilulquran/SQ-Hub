@@ -26,17 +26,6 @@ export const PERAN_LABEL: Record<PeranJenis, string> = {
   SUBJECT: "Orang yang bersangkutan",
 };
 
-/** Why a card went to the owner (or the yatim list), as the history and the screen show it. */
-export const ALASAN_LABEL: Record<string, string> = {
-  PERSON_INACTIVE: "orangnya tidak aktif",
-  POSITION_VACANT: "jabatannya kosong",
-  UNIT_WITHOUT_LEADER: "unitnya tidak punya pimpinan",
-  NO_MANAGER: "atasannya tidak tercatat",
-  NO_SUBJECT: "tidak ada orang yang bersangkutan",
-  NOT_ELIGIBLE: "orangnya bukan anggota ruang",
-  RULE_INVALID: "aturan penugasannya tidak sah",
-};
-
 export function storedPenugasan(jenis: string | null, ref: string | null): Penugasan | null {
   if (!jenis) return null;
   const parsed = penugasanSchema.safeParse(jenis === "POSITION" || jenis === "UNIT" ? { jenis, ref } : { jenis });

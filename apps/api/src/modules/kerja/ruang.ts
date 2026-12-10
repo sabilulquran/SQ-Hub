@@ -326,7 +326,11 @@ export class KerjaRooms {
     return this.removeMember(viewer, usulan.ruang_id, usulan.person_id, input);
   }
 
-  /** §5.6: open cards assigned to someone who left the room or is inactive in the Directory. */
+  /**
+   * §5.6: open cards assigned to someone who left the room or is inactive in the Directory, and
+   * (KERJA-IMPL-005 §5) open cards a cetakan bore without anyone because its role rule found no
+   * one: those carry `orang: null` and the reason.
+   */
   async orphans(viewer: Viewer, ruangId: string) {
     await requireRoom(this.pool, ruangId, viewer, "kelola");
     const view = await this.directory.view();
@@ -336,10 +340,22 @@ export class KerjaRooms {
        WHERE k.ruang_id = $1 AND NOT k.arsip AND k.selesai_jenis IS NULL ORDER BY k.tenggat_pada NULLS LAST, k.judul`,
       [ruangId],
     );
+    const unowned = await this.pool.query<{ id: string; judul: string; tenggat_pada: Date | null; alasan: string }>(
+      `SELECT k.id, k.judul, k.tenggat_pada, r.baru->>'tanpa_penanggung_jawab' AS alasan
+         FROM kerja_kartu k JOIN kerja_riwayat r ON r.kartu_id = k.id AND r.aksi = 'dibuat'
+        WHERE k.ruang_id = $1 AND NOT k.arsip AND k.selesai_jenis IS NULL
+          AND r.baru ? 'tanpa_penanggung_jawab'
+          AND NOT EXISTS (SELECT 1 FROM kerja_kartu_orang o WHERE o.kartu_id = k.id)
+        ORDER BY k.tenggat_pada NULLS LAST, k.judul`,
+      [ruangId],
+    );
     return {
-      items: result.rows
-        .filter((row) => !members.has(row.person_id) || (view !== null && !view.people.get(row.person_id)?.aktif))
-        .map((row) => ({ kartuId: row.id, judul: row.judul, orang: personRef(view, row.person_id), tenggatPada: row.tenggat_pada?.toISOString() ?? null })),
+      items: [
+        ...result.rows
+          .filter((row) => !members.has(row.person_id) || (view !== null && !view.people.get(row.person_id)?.aktif))
+          .map((row) => ({ kartuId: row.id, judul: row.judul, orang: personRef(view, row.person_id), alasan: null, tenggatPada: row.tenggat_pada?.toISOString() ?? null })),
+        ...unowned.rows.map((row) => ({ kartuId: row.id, judul: row.judul, orang: null, alasan: row.alasan, tenggatPada: row.tenggat_pada?.toISOString() ?? null })),
+      ],
     };
   }
 

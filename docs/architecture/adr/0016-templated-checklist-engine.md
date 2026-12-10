@@ -67,7 +67,7 @@ A template item is **copied** into the run when the run starts, and a library ta
 A task always resolves to **one accountable person**. When the rule names nobody usable (vacant seat, no manager, person no longer active, not a member of the Kerja SQ room), the task falls to the **checklist owner** and the reason is stored (`POSITION_VACANT`, `NO_MANAGER`, …). It never hangs without an owner:
 
 - HCIS: the owner is the HC officer who recorded the employment action. If that account has no employee record, the task waits on the HC worklist, which is the owner of last resort.
-- Kerja SQ: the owner of a run started with the button is the person who pressed it. A scheduled run has no person, so a task that falls back is born without an assignee and lands on the room's "yatim" list, which belongs to the room's penanggung jawab (KERJA-IMPL-001, unchanged).
+- Kerja SQ: the owner of a run started with the button is the person who pressed it. A scheduled run has no person, so a task that falls back is born without an assignee and lands on the room's "yatim" list, which belongs to the room's penanggung jawab (KERJA-IMPL-001 §5.6, widened by KERJA-IMPL-005 §5 to include cards born without anyone).
 
 Organization facts come from each application's own source: HCIS reads its tables (ORG-004 seats and the `LEADER` binding, `employees.direct_manager_employee_id`), Kerja SQ reads the Organization Directory (positions, parent positions, primary seat). No new registry of people is created.
 
@@ -105,7 +105,7 @@ Items carry a sequence. Neither application builds dependencies between tasks.
 | --- | --- | --- |
 | A-01 | Offsets count **calendar days**, not working days | Working calendars differ per unit; calendar days are predictable and match KERJA-IMPL-002 §6.2 |
 | A-02 | Seeded template contents (EMP-014 §6) | No document lists them; drafted for a foundation running schools |
-| A-03 | `UNIT` means the unit's leader, not "anyone in the unit" | One accountable person per task (D3); a group inbox has no one to remind |
+| A-03 | `UNIT` means the unit's leader, not "anyone in the unit". HCIS reads the ORG-004 `LEADER` binding; Kerja SQ infers the leading seat from the seat tree, because the Directory does not publish it yet, so the two can differ until it does (KERJA-IMPL-005 §3) | One accountable person per task (D3); a group inbox has no one to remind |
 | A-04 | Several incumbents of one seat: the smallest identifier wins | Deterministic in both applications |
 | A-05 | HCIS manager = `employees.direct_manager_employee_id`, then the parent seat; Kerja SQ = the parent seat (climbing past vacant seats) | Each uses its own source; the meaning "atasan langsung" is the same |
 | A-06 | WhatsApp on the due date at 07:00 WIB, then once overdue at H+1 and every 7 days while open; the owner is told once at H+1 | Enough to be seen, not enough to be muted |

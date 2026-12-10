@@ -35,7 +35,7 @@ export const PERAN_LABEL: Record<PeranJenis, string> = {
 /** KERJA-IMPL-005 §5: why a card went to the person who ran the paket, or was born without anyone. */
 export const ALASAN_LABEL: Record<string, string> = {
   PERSON_INACTIVE: "orangnya tidak aktif",
-  POSITION_VACANT: "jabatannya kosong",
+  POSITION_VACANT: "jabatannya kosong atau tidak aktif",
   UNIT_WITHOUT_LEADER: "unitnya tidak punya pimpinan",
   NO_MANAGER: "atasannya tidak tercatat",
   NO_SUBJECT: "tidak ada orang yang bersangkutan",
@@ -200,6 +200,10 @@ export function periksaDraf(draf: Draf, batas: { kartu: number; butir: number })
   for (const [index, kartu] of draf.kartu.entries()) {
     const masalah = periksaKartu(kartu, batas.butir);
     if (masalah) return `Kartu ${index + 1}: ${masalah}`;
+    // KERJA-IMPL-005 §3: a tugas berulang is about no one, so the two subject rules never find anyone.
+    if (draf.jenis !== "paket" && perluSubjek(kartu.penugasan?.jenis)) {
+      return `Kartu ${index + 1}: tugas berulang tidak punya orang yang bersangkutan. Pilih penugasan lain.`;
+    }
   }
   return null;
 }

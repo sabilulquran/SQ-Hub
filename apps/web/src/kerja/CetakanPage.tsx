@@ -128,7 +128,7 @@ export function CetakanPage({ ruangId, preview }: { ruangId: string; preview?: {
           </p>
           <div className="mt-4 space-y-3">
             <Field label="Hari H" helper="Misalnya tanggal rapat, tanggal pegawai mulai bekerja, atau tanggal serah terima. Bawaannya hari ini.">
-              <input type="date" className="sq-admin-input" value={tanggalAcuan} onChange={(event) => setTanggalAcuan(event.target.value)} disabled={sibuk} />
+              <input type="date" className="sq-admin-input" value={tanggalAcuan} min={batasAcuan(-365)} max={batasAcuan(365)} onChange={(event) => setTanggalAcuan(event.target.value)} disabled={sibuk} />
             </Field>
             {akanJalan.perluSubjek !== false ? (
               <Field label="Orang yang bersangkutan" helper="Diisi bila paket ini tentang satu orang. Kartu untuk orang itu atau atasannya ditugaskan menurut pilihan ini.">
@@ -147,6 +147,11 @@ export function CetakanPage({ ruangId, preview }: { ruangId: string; preview?: {
       ) : null}
     </>
   );
+}
+
+/** KERJA-IMPL-005 §4: hari H lies within 365 days of today (WIB), as the server checks. */
+function batasAcuan(hari: number): string {
+  return wibDate(new Date(Date.now() + hari * 86_400_000).toISOString());
 }
 
 function Daftar({ judul, jumlah, kosong, children }: { judul: string; jumlah: number; kosong: string; children: ReactNode }) {

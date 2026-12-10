@@ -353,6 +353,7 @@ function Formulir({ ruang, batas, awal, papan, kotor, onBatal, onSimpan }: {
         nomor={langkah.indeks + 1}
         papan={papan}
         ruang={ruang}
+        berulang={draf.jenis !== "paket"}
         batasButir={batas.butir}
         onBatal={() => setLangkah(null)}
         onPakai={(kartu) => {
@@ -589,12 +590,13 @@ function Kelompok({ judul, sisi, children }: { judul: string; sisi?: string; chi
   );
 }
 
-function KartuForm({ awal, baru, nomor, papan, ruang, batasButir, onBatal, onPakai }: {
+function KartuForm({ awal, baru, nomor, papan, ruang, berulang, batasButir, onBatal, onPakai }: {
   awal: DrafKartu;
   baru: boolean;
   nomor: number;
   papan: Papan[];
   ruang: RuangDetail;
+  berulang: boolean;
   batasButir: number;
   onBatal: () => void;
   onPakai: (kartu: DrafKartu) => void;
@@ -678,7 +680,7 @@ function KartuForm({ awal, baru, nomor, papan, ruang, batasButir, onBatal, onPak
         </Kelompok>
 
         <Kelompok judul="Penugasan menurut peran">
-          <PenugasanField ruangId={ruang.id} value={kartu.penugasan} onChange={(penugasan) => ubah({ penugasan })} />
+          <PenugasanField ruangId={ruang.id} berulang={berulang} value={kartu.penugasan} onChange={(penugasan) => ubah({ penugasan })} />
         </Kelompok>
 
         <Kelompok judul="Label">
@@ -773,8 +775,15 @@ const PILIHAN_PERAN: Array<{ id: PeranJenis | ""; nama: string }> = [
  * KERJA-IMPL-005 §3: one role rule per baku card. The person is found when the card is born; a seat
  * or unit is picked from the Organization Directory by name (the list never shows people).
  */
-function PenugasanField({ ruangId, value, onChange }: { ruangId: string; value: DrafPenugasan | null; onChange: (value: DrafPenugasan | null) => void }) {
+function PenugasanField({ ruangId, berulang, value, onChange }: {
+  ruangId: string;
+  /** A tugas berulang is about no one: the subject rules are not offered (KERJA-IMPL-005 §3). */
+  berulang: boolean;
+  value: DrafPenugasan | null;
+  onChange: (value: DrafPenugasan | null) => void;
+}) {
   const jenis = value?.jenis ?? "";
+  const pilihan = PILIHAN_PERAN.filter((item) => !berulang || !perluSubjek(item.id || null) || item.id === jenis);
   const pilihTempat = jenis === "POSITION" || jenis === "UNIT";
   return (
     <div className="space-y-2">
@@ -787,7 +796,7 @@ function PenugasanField({ ruangId, value, onChange }: { ruangId: string; value: 
           onChange(next === "" ? null : { jenis: next, ref: null, nama: PERAN_LABEL[next] });
         }}
       >
-        {PILIHAN_PERAN.map((item) => <option key={item.id} value={item.id}>{item.nama}</option>)}
+        {pilihan.map((item) => <option key={item.id} value={item.id}>{item.nama}</option>)}
       </select>
       {value && pilihTempat ? <PilihTempat ruangId={ruangId} value={value} onChange={onChange} /> : null}
       <p className="text-xs text-muted-foreground">

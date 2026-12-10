@@ -270,6 +270,11 @@ describe("Cetakan (KERJA-IMPL-002 §6, §8, §9)", () => {
     expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [baru] }, batas)).toBe("Kartu 1: Isi judul kartu.");
     expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [{ ...baru, judul: "A", mulai: 3, tenggat: 1 }] }, batas)).toBe("Kartu 1: Hari mulai tidak boleh sesudah hari tenggat.");
     expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [{ ...baru, judul: "A", tenggat: 0 }] }, batas)).toBeNull();
+    // KERJA-IMPL-005 §3: a tugas berulang is about no one.
+    const subjek = { ...baru, judul: "A", penugasan: { jenis: "SUBJECT_MANAGER" as const, ref: null, nama: "Atasan" } };
+    expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [subjek] }, batas)).toBeNull();
+    expect(periksaDraf({ ...drafKosong(), nama: "X", jenis: "harian", kartu: [subjek] }, batas))
+      .toBe("Kartu 1: tugas berulang tidak punya orang yang bersangkutan. Pilih penugasan lain.");
   });
 
   it("KERJA-IMPL-005: shows each card's role rule and each run's day H, drops a gone seat when editing, and sends the rule", () => {
