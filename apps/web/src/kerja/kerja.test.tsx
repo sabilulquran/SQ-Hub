@@ -5,7 +5,7 @@ import type { Apresiasi, CetakanDetail, DaftarTampilan, DaftarCetakan, DaftarPen
 import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
-import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
+import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, periksaKartu, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
 import { formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { KalenderPage } from "@/kerja/KalenderPage";
@@ -171,8 +171,8 @@ describe("Cetakan (KERJA-IMPL-002 §6, §8, §9)", () => {
     ruang: { id: ID, nama: "SMPIT", status: "aktif", peranSaya }, dibuatOleh: KEPALA, dibuatPada: "2026-11-01T02:00:00Z", batas: { kartu: 20, butir: 20 },
     kartu: [
       { id: "k-a", papan: { id: ID, nama: "Papan kerja" }, kolom: { id: "k1", nama: "Akan dikerjakan", tersedia: true }, judul: "Susun jadwal", uraian: "", mulaiOffsetHari: null, tenggatOffsetHari: 3,
-        orang: [{ ...KEPALA, anggota: true }, { ...KABID, anggota: false }], label: [{ id: "l1", nama: "Penting", warna: "merah" }], ceklis: [{ nama: "Berkas", butir: [{ nama: "SK", offsetHari: -1 }, { nama: "", offsetHari: null }] }] },
-      { id: "k-b", papan: { id: ID, nama: "Papan kerja" }, kolom: { id: "hilang", nama: "Menunggu", tersedia: false }, judul: "Cetak soal", uraian: "", mulaiOffsetHari: null, tenggatOffsetHari: null, orang: [], label: [], ceklis: [] },
+        orang: [{ ...KEPALA, anggota: true }, { ...KABID, anggota: false }], penugasan: null, label: [{ id: "l1", nama: "Penting", warna: "merah" }], ceklis: [{ nama: "Berkas", butir: [{ nama: "SK", offsetHari: -1 }, { nama: "", offsetHari: null }] }] },
+      { id: "k-b", papan: { id: ID, nama: "Papan kerja" }, kolom: { id: "hilang", nama: "Menunggu", tersedia: false }, judul: "Cetak soal", uraian: "", mulaiOffsetHari: null, tenggatOffsetHari: null, orang: [], penugasan: null, label: [], ceklis: [] },
     ],
     jalan: [],
   });
@@ -270,6 +270,33 @@ describe("Cetakan (KERJA-IMPL-002 §6, §8, §9)", () => {
     expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [baru] }, batas)).toBe("Kartu 1: Isi judul kartu.");
     expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [{ ...baru, judul: "A", mulai: 3, tenggat: 1 }] }, batas)).toBe("Kartu 1: Hari mulai tidak boleh sesudah hari tenggat.");
     expect(periksaDraf({ ...drafKosong(), nama: "X", kartu: [{ ...baru, judul: "A", tenggat: 0 }] }, batas)).toBeNull();
+  });
+
+  it("KERJA-IMPL-005: shows each card's role rule and each run's day H, drops a gone seat when editing, and sends the rule", () => {
+    const SEAT = "hcis:org-position:00000000-0000-4000-a000-000000000003";
+    const berperan = detail("pj");
+    berperan.kartu = [
+      { ...berperan.kartu[0]!, penugasan: { jenis: "POSITION", ref: SEAT, label: "Pemegang jabatan", nama: "Staf Tata Usaha", tersedia: true } },
+      { ...berperan.kartu[1]!, penugasan: { jenis: "UNIT", ref: "hcis:org-node:00000000-0000-4000-8000-000000000002", label: "Pimpinan unit", nama: "PKBM", tersedia: false } },
+    ];
+    berperan.jalan = [{ pada: "2026-11-20T02:00:00Z", oleh: KEPALA, periode: null, kartuDibuat: 2, tanggalAcuan: "2026-12-01", subjek: KABID }];
+    const html = renderToStaticMarkup(
+      <Rincian id="p1" ruang={ruang("pj")} batas={{ kartu: 20, butir: 20 }} versi={0} kotor={{ current: false }} onClose={noop} onChanged={noop} onJalankan={noop} preview={berperan} />,
+    );
+    expect(html).toContain("Menurut peran: Pemegang jabatan, Staf Tata Usaha");
+    expect(html).toContain("Unit ini sudah tidak aktif di Direktori Organisasi.");
+    expect(html).toContain("Hari H 1 Des 2026");
+    expect(html).toContain(`tentang ${KABID.nama}`);
+
+    const { draf, catatan } = drafDari(berperan, [board("pj")]);
+    expect(draf.kartu[0]!.penugasan).toEqual({ jenis: "POSITION", ref: SEAT, nama: "Staf Tata Usaha" });
+    expect(draf.kartu[1]!.penugasan).toBeNull();
+    expect(catatan).toContain("1 penugasan menurut peran menunjuk jabatan atau unit yang sudah tidak aktif dan dilepas dari cetakan ini saat disimpan.");
+    const body = badanDari({ ...draf, kartu: [draf.kartu[0]!, { ...draf.kartu[1]!, penugasan: { jenis: "SUBJECT_MANAGER", ref: null, nama: "" } }] });
+    expect(body.kartu.map((kartu) => kartu.penugasan)).toEqual([{ jenis: "POSITION", ref: SEAT }, { jenis: "SUBJECT_MANAGER" }]);
+    // A seat rule needs its seat before the card can be used.
+    expect(periksaKartu({ ...draf.kartu[0]!, penugasan: { jenis: "POSITION", ref: null, nama: "" } }, 20)).toBe("Pilih jabatan untuk penugasan menurut peran.");
+    expect(periksaKartu({ ...draf.kartu[0]!, penugasan: { jenis: "UNIT", ref: null, nama: "" } }, 20)).toBe("Pilih unit untuk penugasan menurut peran.");
   });
 
   it("§6.4: only the pj of the board's room gets Jadikan paket in the bulk bar", () => {

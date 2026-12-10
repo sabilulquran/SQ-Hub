@@ -4,10 +4,12 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 
 import { isUuid, requireRoom, roomMembers, type Peran, type RuangAkses, type Tingkat, type Viewer } from "./access.js";
+import { resolveAssignee, type FallbackReason, type OrgFacts } from "./checklist-engine.js";
 import { invalid, KerjaError, notFound, withTransaction, writeHistory, type Db } from "./db.js";
-import type { KerjaDirectory } from "./directory.js";
+import type { DirectoryView, KerjaDirectory } from "./directory.js";
 import { sanitizeForDisplay, sanitizeHtml } from "./html.js";
 import { assertAssignable, kategoriMenutup, notify } from "./papan.js";
+import { describePenugasan, kerjaOrgFacts, penugasanSchema, storedPenugasan, type Penugasan } from "./penugasan.js";
 import { jakartaDate, personRef } from "./ruang.js";
 
 /**
@@ -52,6 +54,8 @@ const kartuSchema = z.object({
   mulai_offset_hari: offset.default(null),
   tenggat_offset_hari: offset.default(null),
   orang: z.array(personId).max(20).default([]),
+  // KERJA-IMPL-005 §3: one role rule, resolved when the card is born.
+  penugasan: penugasanSchema.nullable().default(null),
   label: z.array(uuid).max(20).default([]),
   ceklis: z.array(ceklisSchema).max(CETAKAN_MAX_BUTIR).default([]),
 }).strict();
@@ -64,6 +68,11 @@ export const cetakanSchema = z.object({
 }).strict();
 export const cetakanAktifSchema = z.object({ aktif: z.boolean() }).strict();
 export const cetakanDariKartuSchema = z.object({ nama: z.string().trim().min(1).max(120), kartu: z.array(uuid).min(1).max(100) }).strict();
+/** KERJA-IMPL-005 §4: what a paket tugas is run for. Both optional; the old body `{}` still works. */
+export const cetakanJalanSchema = z.object({ tanggal_acuan: isoDate.optional(), subjek: personId.optional() }).strict();
+export const peranQuerySchema = z.object({ q: z.string().trim().max(100).default("") }).strict();
+/** §4: how far the anchor may sit from today. The same bound as an offset (ADR-0016 OFFSET_MAX). */
+const ACUAN_MAX_HARI = 365;
 
 type CetakanInput = z.infer<typeof cetakanSchema>;
 type KartuInput = CetakanInput["kartu"][number];
@@ -74,6 +83,13 @@ const DAY = 86_400_000;
 
 export function addDays(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+}
+
+/** A YYYY-MM-DD string that names a real calendar day (not 2026-02-30). */
+function isRealDate(date: string): boolean {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const at = new Date(Date.UTC(year, month - 1, day));
+  return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
 }
 
 export function diffDays(from: string, to: string): number {
@@ -197,8 +213,16 @@ interface ResolvedCard {
   mulaiOffset: number | null;
   tenggatOffset: number | null;
   orang: string[];
+  penugasan: Penugasan | null;
   label: string[];
   ceklis: Array<{ nama: string; butir: Butir[] }>;
+}
+
+/** KERJA-IMPL-005 §4: what one run is for. `pemilik` is the person who pressed the button. */
+interface JalanKonteks {
+  tanggalAcuan: string;
+  subjek: string | null;
+  pemilik: string | null;
 }
 
 export class KerjaTemplates {
@@ -222,6 +246,13 @@ export class KerjaTemplates {
     const ruangId = (await db.query<{ ruang_id: string }>("SELECT ruang_id FROM kerja_cetakan WHERE id = $1", [cetakanId])).rows[0]?.ruang_id;
     if (!ruangId) notFound();
     return requireRoom(db, ruangId, viewer, tingkat);
+  }
+
+  /** Role rules need the Directory; without a synchronized one the caller fails closed (503). */
+  private async requireDirectory(): Promise<DirectoryView> {
+    const view = await this.directory.view();
+    if (!view) throw new KerjaError(503, "directory_belum_tersedia", "Organization Directory belum tersedia.");
+    return view;
   }
 
   // ---- reading (every role of the room) ----
@@ -256,9 +287,10 @@ export class KerjaTemplates {
       this.pool.query<{
         id: string; papan_id: string; papan_nama: string; kolom_id: string; kolom_nama: string; kolom_dihapus: boolean; kolom_kategori: string;
         judul: string; uraian: string; tenggat_offset_hari: number | null; mulai_offset_hari: number | null;
+        penugasan_jenis: string | null; penugasan_ref: string | null;
       }>(
         `SELECT k.id, k.papan_id, p.nama AS papan_nama, k.kolom_id, c.nama AS kolom_nama, c.dihapus AS kolom_dihapus, c.kategori AS kolom_kategori,
-                k.judul, k.uraian, k.tenggat_offset_hari, k.mulai_offset_hari
+                k.judul, k.uraian, k.tenggat_offset_hari, k.mulai_offset_hari, k.penugasan_jenis, k.penugasan_ref
          FROM kerja_cetakan_kartu k JOIN kerja_papan p ON p.id = k.papan_id JOIN kerja_kolom c ON c.id = k.kolom_id
          WHERE k.cetakan_id = $1 ORDER BY k.urutan, k.id`,
         [cetakanId],
@@ -277,8 +309,9 @@ export class KerjaTemplates {
          WHERE k.cetakan_id = $1 ORDER BY c.urutan, c.id`,
         [cetakanId],
       ),
-      this.pool.query<{ dijalankan_pada: Date; oleh: string; periode: string; kartu_dibuat: number }>(
-        "SELECT dijalankan_pada, oleh, periode, kartu_dibuat FROM kerja_cetakan_jalan WHERE cetakan_id = $1 ORDER BY dijalankan_pada DESC, id DESC LIMIT 20",
+      this.pool.query<{ dijalankan_pada: Date; oleh: string; periode: string; kartu_dibuat: number; tanggal_acuan: string | null; subjek: string | null }>(
+        `SELECT dijalankan_pada, oleh, periode, kartu_dibuat, to_char(tanggal_acuan, 'YYYY-MM-DD') AS tanggal_acuan, subjek
+         FROM kerja_cetakan_jalan WHERE cetakan_id = $1 ORDER BY dijalankan_pada DESC, id DESC LIMIT 20`,
         [cetakanId],
       ),
       roomMembers(this.pool, row.ruang_id),
@@ -302,6 +335,7 @@ export class KerjaTemplates {
         tenggatOffsetHari: card.tenggat_offset_hari,
         // `anggota` false: this person left the room and is skipped when the cetakan runs (§6.2).
         orang: people.rows.filter((p) => p.cetakan_kartu_id === card.id).map((p) => ({ ...personRef(view, p.person_id), anggota: assignable(members, p.person_id) })),
+        penugasan: ((stored) => (stored ? describePenugasan(view, stored) : null))(storedPenugasan(card.penugasan_jenis, card.penugasan_ref)),
         label: labels.rows.filter((l) => l.cetakan_kartu_id === card.id).map((l) => ({ id: l.id, nama: l.nama, warna: l.warna })),
         ceklis: lists.rows.filter((c) => c.cetakan_kartu_id === card.id).map((c) => ({
           nama: c.nama,
@@ -313,8 +347,29 @@ export class KerjaTemplates {
         oleh: actorRef(run.oleh),
         periode: run.periode.startsWith("manual:") ? null : run.periode,
         kartuDibuat: run.kartu_dibuat,
+        tanggalAcuan: run.tanggal_acuan,
+        subjek: run.subjek ? personRef(view, run.subjek) : null,
       })),
     };
+  }
+
+  /**
+   * KERJA-IMPL-005 §3: active seats and units whose name contains `q`, twenty of each at most,
+   * for the role-rule picker. The editor is pj-only, so is this list. Names only, no people.
+   */
+  async roleOptions(viewer: Viewer, ruangId: string, query: z.infer<typeof peranQuerySchema>) {
+    await requireRoom(this.pool, ruangId, viewer, "kelola");
+    const view = await this.requireDirectory();
+    const needle = query.q.toLocaleLowerCase("id-ID");
+    const matches = (name: string) => needle === "" || name.toLocaleLowerCase("id-ID").includes(needle);
+    const byName = <T extends { nama: string; id: string }>(a: T, b: T) => a.nama.localeCompare(b.nama, "id-ID") || a.id.localeCompare(b.id);
+    const jabatan = [...view.positions.values()]
+      .filter((seat) => seat.aktif && (matches(seat.nama) || matches(view.units.get(seat.unitId)?.nama ?? "")))
+      .sort(byName).slice(0, 20)
+      .map((seat) => ({ id: seat.id, nama: seat.nama, unit: view.units.get(seat.unitId)?.nama ?? null }));
+    const unit = [...view.units.values()].filter((item) => item.aktif && matches(item.nama)).sort(byName).slice(0, 20)
+      .map((item) => ({ id: item.id, nama: item.nama }));
+    return { jabatan, unit };
   }
 
   // ---- authoring (pj, §9) ----
@@ -434,7 +489,7 @@ export class KerjaTemplates {
         resolved.push({
           kolomId, papanId: card.papan_id, judul: card.judul, uraian: card.uraian, uraianTeks: card.uraian_teks,
           // A start is kept only next to a deadline of its own card.
-          mulaiOffset: tenggat === null ? null : relative(card.mulai_pada), tenggatOffset: tenggat, orang: people, label: labels, ceklis,
+          mulaiOffset: tenggat === null ? null : relative(card.mulai_pada), tenggatOffset: tenggat, orang: people, penugasan: null, label: labels, ceklis,
         });
       }
       await client.query("INSERT INTO kerja_cetakan (id, ruang_id, nama, jadwal, lahir_h_minus, dibuat_oleh) VALUES ($1, $2, $3, NULL, 0, $4)", [id, ruangId, input.nama, viewer.actor]);
@@ -446,19 +501,31 @@ export class KerjaTemplates {
 
   // ---- running ----
 
-  /** §9: pj and anggota run a paket tugas; the tanggal jalan is the day the button is pressed (§6.2). */
-  async run(viewer: Viewer, cetakanId: string) {
-    await this.require(this.pool, cetakanId, viewer, "kerja");
+  /**
+   * §9: pj and anggota run a paket tugas. KERJA-IMPL-005 §4: offsets count from the chosen
+   * `tanggal_acuan` (the activity date; today when none is given, as before), and the run may name
+   * the person it is about. The person who presses the button owns the run (ADR-0016 D3).
+   */
+  async run(viewer: Viewer, cetakanId: string, input: z.infer<typeof cetakanJalanSchema> = {}) {
+    const akses = await this.require(this.pool, cetakanId, viewer, "kerja");
     const today = jakartaDate(this.now());
+    const tanggalAcuan = input.tanggal_acuan ?? today;
+    if (!isRealDate(tanggalAcuan) || Math.abs(diffDays(today, tanggalAcuan)) > ACUAN_MAX_HARI) {
+      invalid(`Tanggal acuan paling jauh ${ACUAN_MAX_HARI} hari dari hari ini.`, "tanggal_acuan_tidak_sah");
+    }
+    if (input.subjek && !(await roomMembers(this.pool, akses.ruangId)).has(input.subjek)) {
+      invalid("Orang yang bersangkutan harus anggota ruang ini.", "subjek_bukan_anggota");
+    }
+    const konteks: JalanKonteks = { tanggalAcuan, subjek: input.subjek ?? null, pemilik: viewer.personId };
     const kartuDibuat = await withTransaction(this.pool, async (client) => {
       const row = (await client.query<{ ruang_id: string; jadwal: unknown; aktif: boolean }>("SELECT ruang_id, jadwal, aktif FROM kerja_cetakan WHERE id = $1 FOR UPDATE", [cetakanId])).rows[0]!;
       if (row.jadwal !== null) throw new KerjaError(409, "cetakan_berjadwal", "Tugas berulang lahir sendiri sesuai jadwalnya.");
       if (!row.aktif) throw new KerjaError(409, "cetakan_nonaktif", "Paket tugas ini dinonaktifkan. Aktifkan dulu untuk menjalankannya.");
       const run = (await client.query<{ id: string }>(
-        "INSERT INTO kerja_cetakan_jalan (cetakan_id, oleh, periode) VALUES ($1, $2, $3) RETURNING id",
-        [cetakanId, viewer.actor, `manual:${randomUUID()}`],
+        "INSERT INTO kerja_cetakan_jalan (cetakan_id, oleh, periode, tanggal_acuan, subjek) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        [cetakanId, viewer.actor, `manual:${randomUUID()}`, konteks.tanggalAcuan, konteks.subjek],
       )).rows[0]!;
-      const created = await this.bear(client, cetakanId, row.ruang_id, today, viewer.actor, viewer.personId);
+      const created = await this.bear(client, cetakanId, row.ruang_id, konteks, viewer.actor, viewer.personId);
       await client.query("UPDATE kerja_cetakan_jalan SET kartu_dibuat = $2 WHERE id = $1", [run.id, created]);
       await client.query("UPDATE kerja_cetakan SET terakhir_jalan_pada = now() WHERE id = $1", [cetakanId]);
       return created;
@@ -504,11 +571,13 @@ export class KerjaTemplates {
           if (period === null) return 0;
           // The idempotency key: a second round on the same date finds the period taken and stops here.
           const run = (await client.query<{ id: string }>(
-            "INSERT INTO kerja_cetakan_jalan (cetakan_id, oleh, periode) VALUES ($1, $2, $3) ON CONFLICT (cetakan_id, periode) DO NOTHING RETURNING id",
-            [row.id, SYSTEM_ACTOR, period],
+            "INSERT INTO kerja_cetakan_jalan (cetakan_id, oleh, periode, tanggal_acuan) VALUES ($1, $2, $3, $4) ON CONFLICT (cetakan_id, periode) DO NOTHING RETURNING id",
+            [row.id, SYSTEM_ACTOR, period, period],
           )).rows[0];
           if (!run) return 0;
-          const created = await this.bear(client, row.id, row.ruang_id, period, SYSTEM_ACTOR, null);
+          // An unattended run has no subject and no owner: a card that falls back is born without
+          // an assignee and lands on the room's yatim list (ADR-0016 D3).
+          const created = await this.bear(client, row.id, row.ruang_id, { tanggalAcuan: period, subjek: null, pemilik: null }, SYSTEM_ACTOR, null);
           await client.query("UPDATE kerja_cetakan_jalan SET kartu_dibuat = $2 WHERE id = $1", [run.id, created]);
           await client.query("UPDATE kerja_cetakan SET terakhir_jalan_pada = now() WHERE id = $1", [row.id]);
           return created;
@@ -541,10 +610,19 @@ export class KerjaTemplates {
        WHERE k.id = ANY($1::uuid[]) AND p.ruang_id = $2 AND NOT k.dihapus`,
       [[...new Set(cards.map((card) => card.kolom_id))], ruangId],
     )).rows.map((row) => [row.id, row]));
+    // KERJA-IMPL-005 §3: a seat or unit must exist and be active in the Directory when it is chosen.
+    const needsDirectory = cards.some((card) => card.penugasan?.jenis === "POSITION" || card.penugasan?.jenis === "UNIT");
+    const view = needsDirectory ? await this.requireDirectory() : null;
     const resolved: ResolvedCard[] = [];
     for (const card of cards) {
       const column = columns.get(card.kolom_id);
       if (!column) invalid("Kolom tujuan harus kolom di ruang ini.", "kolom_tidak_sah");
+      if (card.penugasan?.jenis === "POSITION" && view?.positions.get(card.penugasan.ref)?.aktif !== true) {
+        invalid("Jabatan untuk penugasan tidak aktif di Organization Directory.", "penugasan_tidak_sah");
+      }
+      if (card.penugasan?.jenis === "UNIT" && view?.units.get(card.penugasan.ref)?.aktif !== true) {
+        invalid("Unit untuk penugasan tidak aktif di Organization Directory.", "penugasan_tidak_sah");
+      }
       if (kategoriMenutup(column.kategori)) invalid("Kartu baru lahir di kolom yang belum selesai.", "kolom_selesai");
       if (card.mulai_offset_hari !== null && card.tenggat_offset_hari !== null && card.mulai_offset_hari > card.tenggat_offset_hari) {
         invalid("Hari mulai tidak boleh sesudah hari tenggat.", "tanggal_tidak_sah");
@@ -562,7 +640,7 @@ export class KerjaTemplates {
       const uraian = sanitizeHtml(card.uraian, (id) => members.has(id));
       resolved.push({
         kolomId: card.kolom_id, papanId: column.papan_id, judul: card.judul, uraian: uraian.html, uraianTeks: uraian.text.slice(0, 20000),
-        mulaiOffset: card.mulai_offset_hari, tenggatOffset: card.tenggat_offset_hari, orang, label,
+        mulaiOffset: card.mulai_offset_hari, tenggatOffset: card.tenggat_offset_hari, orang, penugasan: card.penugasan, label,
         ceklis: card.ceklis.map((list) => ({ nama: list.nama, butir: list.butir.map((item) => ({ nama: item.nama, offset_hari: item.offset_hari })) })),
       });
     }
@@ -573,9 +651,13 @@ export class KerjaTemplates {
     for (const [index, card] of cards.entries()) {
       const id = randomUUID();
       await client.query(
-        `INSERT INTO kerja_cetakan_kartu (id, cetakan_id, urutan, papan_id, kolom_id, judul, uraian, uraian_teks, tenggat_offset_hari, mulai_offset_hari)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [id, cetakanId, index, card.papanId, card.kolomId, card.judul, card.uraian, card.uraianTeks, card.tenggatOffset, card.mulaiOffset],
+        `INSERT INTO kerja_cetakan_kartu (id, cetakan_id, urutan, papan_id, kolom_id, judul, uraian, uraian_teks, tenggat_offset_hari, mulai_offset_hari,
+           penugasan_jenis, penugasan_ref)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          id, cetakanId, index, card.papanId, card.kolomId, card.judul, card.uraian, card.uraianTeks, card.tenggatOffset, card.mulaiOffset,
+          card.penugasan?.jenis ?? null, card.penugasan && "ref" in card.penugasan ? card.penugasan.ref : null,
+        ],
       );
       for (const person of card.orang) await client.query("INSERT INTO kerja_cetakan_kartu_orang (cetakan_kartu_id, person_id) VALUES ($1, $2)", [id, person]);
       for (const label of card.label) await client.query("INSERT INTO kerja_cetakan_kartu_label (cetakan_kartu_id, label_id) VALUES ($1, $2)", [id, label]);
@@ -594,15 +676,27 @@ export class KerjaTemplates {
    * that is gone or now closes cards is replaced by the board's first open column. A board with no
    * open column at all fails the whole run (409): nothing is born and no period is consumed, so a
    * tugas berulang is born on a later round once the board has an open column again.
+   *
+   * KERJA-IMPL-005 §5 (ADR-0016 D3): a role rule is resolved through the shared engine against the
+   * Directory as it is now. A card whose baku named someone (a person or a role) but would be born
+   * with nobody goes to the run's owner, with the reason in its history; an unattended run has no
+   * owner, so that card is born without an assignee and lands on the yatim list, as before.
    */
-  private async bear(client: PoolClient, cetakanId: string, ruangId: string, tanggalJalan: string, actor: string, actorPerson: string | null): Promise<number> {
+  private async bear(client: PoolClient, cetakanId: string, ruangId: string, konteks: JalanKonteks, actor: string, actorPerson: string | null): Promise<number> {
+    const tanggalJalan = konteks.tanggalAcuan;
     const members = await roomMembers(client, ruangId);
     const cards = (await client.query<{
       id: string; papan_id: string; kolom_id: string; judul: string; uraian: string; tenggat_offset_hari: number | null; mulai_offset_hari: number | null;
+      penugasan_jenis: string | null; penugasan_ref: string | null;
     }>(
-      "SELECT id, papan_id, kolom_id, judul, uraian, tenggat_offset_hari, mulai_offset_hari FROM kerja_cetakan_kartu WHERE cetakan_id = $1 ORDER BY urutan, id",
+      `SELECT id, papan_id, kolom_id, judul, uraian, tenggat_offset_hari, mulai_offset_hari, penugasan_jenis, penugasan_ref
+       FROM kerja_cetakan_kartu WHERE cetakan_id = $1 ORDER BY urutan, id`,
       [cetakanId],
     )).rows;
+    // The Directory is read only when a role rule needs it; without it the run fails (503) and a
+    // tugas berulang is retried on a later round, like any other failed run.
+    const facts: OrgFacts | null = cards.some((card) => card.penugasan_jenis) ? kerjaOrgFacts(await this.requireDirectory(), members) : null;
+    const pemilik = konteks.pemilik && assignable(members, konteks.pemilik) ? konteks.pemilik : null;
     // Lock first, read after: every column of the target boards, in one fixed order, so two runs
     // never wait on each other and a column cannot be removed or turned into a closing one between
     // choosing it and bearing the card into it.
@@ -625,6 +719,20 @@ export class KerjaTemplates {
       const kolomId = targets.get(card.id)!;
       const id = randomUUID();
       const uraian = sanitizeHtml(card.uraian, (person) => members.has(person));
+      const named = (await client.query<{ person_id: string }>("SELECT person_id FROM kerja_cetakan_kartu_orang WHERE cetakan_kartu_id = $1 ORDER BY person_id", [card.id])).rows
+        .map((row) => row.person_id);
+      const assigned: Array<{ person: string; catatan: Record<string, unknown> }> = named
+        .filter((person) => assignable(members, person)).map((person) => ({ person, catatan: {} }));
+      let alasan: FallbackReason | null = named.length > 0 && assigned.length === 0 ? "NOT_ELIGIBLE" : null;
+      const rule = storedPenugasan(card.penugasan_jenis, card.penugasan_ref);
+      if (rule && facts) {
+        const resolution = resolveAssignee({ kind: rule.jenis, ref: "ref" in rule ? rule.ref : null }, { subjectId: konteks.subjek, ownerId: null, facts });
+        if (resolution.assigneeId && !assigned.some((entry) => entry.person === resolution.assigneeId)) {
+          assigned.push({ person: resolution.assigneeId, catatan: { penugasan: rule.jenis } });
+        }
+        if (resolution.fallback && !alasan) alasan = resolution.fallback;
+      }
+      if (assigned.length === 0 && alasan && pemilik) assigned.push({ person: pemilik, catatan: { pemilik: true, alasan } });
       const position = await client.query<{ posisi: string }>("SELECT COALESCE(max(posisi), 0) + $2 AS posisi FROM kerja_kartu WHERE kolom_id = $1 AND NOT arsip", [kolomId, STEP]);
       await client.query(
         `INSERT INTO kerja_kartu (id, ruang_id, kolom_id, judul, uraian, uraian_teks, mulai_pada, tenggat_pada, posisi, dibuat_oleh)
@@ -637,13 +745,14 @@ export class KerjaTemplates {
         ],
       );
       await client.query("INSERT INTO kerja_pengingat (kartu_id) VALUES ($1)", [id]);
-      await writeHistory(client, { kartuId: id, aksi: "dibuat", aktor: actor, baru: { kolom_id: kolomId, cetakan_id: cetakanId } });
-      const people = (await client.query<{ person_id: string }>("SELECT person_id FROM kerja_cetakan_kartu_orang WHERE cetakan_kartu_id = $1 ORDER BY person_id", [card.id])).rows
-        .map((row) => row.person_id).filter((person) => assignable(members, person));
-      for (const person of people) {
-        await client.query("INSERT INTO kerja_kartu_orang (kartu_id, person_id) VALUES ($1, $2)", [id, person]);
-        await writeHistory(client, { kartuId: id, aksi: "tambah_orang", aktor: actor, baru: { person_id: person } });
+      // KERJA-IMPL-005 §5: a card born with nobody although its baku named someone says why.
+      const yatim = assigned.length === 0 && alasan ? { tanpa_penanggung_jawab: alasan } : {};
+      await writeHistory(client, { kartuId: id, aksi: "dibuat", aktor: actor, baru: { kolom_id: kolomId, cetakan_id: cetakanId, ...yatim } });
+      for (const entry of assigned) {
+        await client.query("INSERT INTO kerja_kartu_orang (kartu_id, person_id) VALUES ($1, $2)", [id, entry.person]);
+        await writeHistory(client, { kartuId: id, aksi: "tambah_orang", aktor: actor, baru: { person_id: entry.person, ...entry.catatan } });
       }
+      const people = assigned.map((entry) => entry.person);
       // Labels belong to a board: only those of the board the card is actually born on come along.
       await client.query(
         `INSERT INTO kerja_kartu_label (kartu_id, label_id)

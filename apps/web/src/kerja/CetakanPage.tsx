@@ -1,13 +1,13 @@
 import { ArrowLeft, Play, Plus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { errorMessage, kerjaFetch, type DaftarCetakan, type RuangDetail } from "@/kerja/api";
+import { errorMessage, kerjaFetch, type DaftarCetakan, type JalanBody, type RuangDetail } from "@/kerja/api";
 import { CetakanDialog, CetakanLink, type PermintaanJalan } from "@/kerja/CetakanDialog";
 import { teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { openCetakan } from "@/kerja/cetakanUrl";
-import { formatTanggal } from "@/kerja/format";
+import { formatTanggal, wibDate } from "@/kerja/format";
 import { FlashNote, Lembar } from "@/kerja/massal";
-import { Link, PageHeader, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
+import { Field, Link, PageHeader, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
 
 /**
  * KERJA-IMPL-002 §6, §8: the room's cetakan. Two lists of one entity — paket tugas (run with the
@@ -19,7 +19,15 @@ export function CetakanPage({ ruangId, preview }: { ruangId: string; preview?: {
   const ruang = useLoad<RuangDetail>(() => kerjaFetch<RuangDetail>(`/ruang/${ruangId}`), ruangId, preview?.ruang);
   const daftar = useLoad<DaftarCetakan>(() => kerjaFetch<DaftarCetakan>(`/ruang/${ruangId}/cetakan`), ruangId, preview?.daftar);
   const [flash, setFlash] = useState<{ pesan: string; tautan?: { href: string; teks: string } } | null>(null);
-  const [akanJalan, setAkanJalan] = useState<PermintaanJalan | null>(null);
+  const [akanJalan, setAkanJalanState] = useState<PermintaanJalan | null>(null);
+  // KERJA-IMPL-005 §4: day H of the run (today by default) and whom it is about.
+  const [tanggalAcuan, setTanggalAcuan] = useState("");
+  const [subjek, setSubjek] = useState("");
+  const setAkanJalan = (item: PermintaanJalan | null) => {
+    setAkanJalanState(item);
+    setTanggalAcuan(wibDate(new Date().toISOString()));
+    setSubjek("");
+  };
   const [sibuk, setSibuk] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
   const [versi, setVersi] = useState(0);
@@ -50,7 +58,8 @@ export function CetakanPage({ ruangId, preview }: { ruangId: string; preview?: {
     setSibuk(true);
     setGalat(null);
     try {
-      const hasil = await kerjaFetch<{ kartuDibuat: number }>(`/cetakan/${akanJalan.id}/jalankan`, { method: "POST" });
+      const body: JalanBody = { ...(tanggalAcuan ? { tanggal_acuan: tanggalAcuan } : {}), ...(subjek ? { subjek } : {}) };
+      const hasil = await kerjaFetch<{ kartuDibuat: number }>(`/cetakan/${akanJalan.id}/jalankan`, { method: "POST", body });
       setFlash({ pesan: `${hasil.kartuDibuat} kartu dibuat dari paket "${akanJalan.nama}".`, ...(papanPertama ? { tautan: { href: `/papan/${papanPertama.id}`, teks: "Buka papan" } } : {}) });
       setAkanJalan(null);
       setVersi((value) => value + 1);
@@ -115,8 +124,21 @@ export function CetakanPage({ ruangId, preview }: { ruangId: string; preview?: {
       {akanJalan ? (
         <Lembar judul="Jalankan paket tugas" galat={galat} onBatal={() => { if (!sibuk) setAkanJalan(null); }}>
           <p className="text-sm leading-6 text-muted-foreground">
-            <span className="font-semibold text-foreground">{akanJalan.nama}</span> akan membuat {akanJalan.jumlahKartu} kartu baru di papan ruang ini. Tenggatnya dihitung dari hari ini.
+            <span className="font-semibold text-foreground">{akanJalan.nama}</span> akan membuat {akanJalan.jumlahKartu} kartu baru di papan ruang ini. Tenggatnya dihitung dari hari H.
           </p>
+          <div className="mt-4 space-y-3">
+            <Field label="Hari H" helper="Misalnya tanggal rapat, tanggal pegawai mulai bekerja, atau tanggal serah terima. Bawaannya hari ini.">
+              <input type="date" className="sq-admin-input" value={tanggalAcuan} onChange={(event) => setTanggalAcuan(event.target.value)} disabled={sibuk} />
+            </Field>
+            {akanJalan.perluSubjek !== false ? (
+              <Field label="Orang yang bersangkutan" helper="Diisi bila paket ini tentang satu orang. Kartu untuk orang itu atau atasannya ditugaskan menurut pilihan ini.">
+                <select className="sq-admin-input" value={subjek} onChange={(event) => setSubjek(event.target.value)} disabled={sibuk}>
+                  <option value="">Tidak ada</option>
+                  {room.anggota.filter((person) => person.aktif).map((person) => <option key={person.id} value={person.id}>{person.nama}</option>)}
+                </select>
+              </Field>
+            ) : null}
+          </div>
           <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button type="button" className={secondaryButton} onClick={() => setAkanJalan(null)} disabled={sibuk}>Batal</button>
             <button type="button" className={primaryButton} onClick={() => void jalankan()} disabled={sibuk}>Jalankan sekarang</button>
