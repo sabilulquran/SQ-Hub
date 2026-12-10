@@ -8,6 +8,7 @@ import { KalenderPage } from "@/kerja/KalenderPage";
 import { KartuRedirect } from "@/kerja/KartuRedirect";
 import { KerjaShell } from "@/kerja/KerjaShell";
 import { PapanPage, RuangRedirect } from "@/kerja/PapanPage";
+import { PreferensiPage } from "@/kerja/PreferensiPage";
 import { PengaturanPage } from "@/kerja/PengaturanPage";
 import { resolveKerjaRoute, type KerjaRoute } from "@/kerja/routes";
 import { ArsipPage, BerkasPage, CariPage } from "@/kerja/RuangPages";
@@ -134,6 +135,7 @@ function Page({ route }: { route: KerjaRoute }) {
     case "cetakan": return <CetakanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "pengumuman": return <PengumumanPage key={route.ruangId} ruangId={route.ruangId} />;
     case "pengaturan": return <PengaturanPage key={route.ruangId} ruangId={route.ruangId} />;
+    case "preferensi": return <PreferensiPage />;
     case "admin": return <AdminPage />;
     default: return <StateCard kind="empty" title="Halaman tidak ditemukan" action={<Link className={secondaryButton} href="/">Ke Tugas saya</Link>} />;
   }

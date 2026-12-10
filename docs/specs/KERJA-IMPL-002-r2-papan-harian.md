@@ -112,7 +112,7 @@ Skema R2 dikirim **per fitur, satu migration per berkas**, bukan satu `0030` rak
 | `kerja_cetakan_ceklis` | `cetakan_kartu_id`, `urutan`, `nama`, `butir` (jsonb: daftar `{nama, offset_hari}`) |
 | `kerja_cetakan_jalan` | `cetakan_id`, `dijalankan_pada`, `oleh`, `periode` (text, kunci idempotensi: tanggal periode `YYYY-MM-DD` untuk tugas berulang, `manual:<uuid>` untuk paket tugas), `kartu_dibuat` (integer) |
 | `kerja_tampilan` | `person_id`, `lingkup` (`tugas-saya`/`ruang`), `ruang_id` (nullable), `nama`, `penyaring` (jsonb), `urutan`. Rinciannya di §21 |
-| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, selalu `false` sampai §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
+| `kerja_pengumuman` | `ruang_id`, `penulis`, `isi`, `isi_teks`, `kirim_wa` (boolean, diisi penulis sejak §7 dikerjakan), `dibuat_pada`. Rincian di §19.1 |
 | `kerja_terbaca` | `jenis_objek` (`kartu`/`pengumuman`), `objek_id`, `person_id`, `pada` — **belum ada di `0019`** meski tercatat di KERJA-001 §7.1. Satu baris per pembaca dan objek (kunci utama ketiganya); rincian di §19.2 |
 | `kerja_apresiasi` | `jenis_objek` (`kartu`/`komentar`/`lampiran`/`pengumuman`), `objek_id`, `pemberi`, `penerima`, `jenis_fitur` (`papan`/`berkas`/`pengumuman`), `pada`. Satu baris per pemberi, objek, dan penerima; rincian di §20 |
 | `kerja_preferensi` | `person_id`, `wa_pengingat` (boolean, default true), `wa_penugasan` (boolean, default true), `diperbarui_pada` |
@@ -225,19 +225,29 @@ Mengikuti bentuk yang sudah dipakai aplikasi lain: port `WhatsAppSender` dengan 
 
 Kerja SQ **tidak** menyimpan kredensial WhatsApp, tidak memilih nomor pengirim, dan tidak membaca balasan. Nomor penerima diambil dari Organization Directory saat kirim dan tidak pernah disimpan di tabel `kerja_`.
 
+**Nomor itu belum ada.** Kontrak Organization Directory (HUB-IMPL-018, ADR-0007) tidak memuat nomor telepon: `organizationDirectoryPersonSchema` bersifat `strict` dan tidak punya medannya. Jadi `nomorDariDirectory` menjawab `null` untuk semua orang, dan seluruh jalur WhatsApp terpasang, teruji, dan diam. Yang masih dibutuhkan: **HCIS menerbitkan nomor lewat kontrak Directory**, yang berarti versi skema baru, keputusan privasi tentang nomor siapa yang boleh dibagikan ke aplikasi lain, dan spesifikasi di aplikasi itu — bukan keputusan Kerja SQ (AGENTS.md §6). Sampai itu diputuskan, `KERJA_WA_ENABLED` tidak ada gunanya dinyalakan. `DRAFT`
+
+Yang sudah berjalan tanpa nomor: sakelar per pengumuman, Preferensi saya, pemilihan adapter, penyusunan pesan, aturan kegagalan, dan ketiga templat §7.2 — semuanya diuji.
+
 ### 7.2 Apa yang dikirim
 
-| Kejadian | Isi pesan |
-| --- | --- |
-| Pengingat tenggat H−1 hari dan H−1 jam | judul kartu, tenggat dalam WIB, tautan ke kartu |
-| Kartu ditugaskan ke seseorang | judul kartu, nama ruang, siapa yang menugaskan, tautan |
-| Pengumuman ruang dengan `kirim_wa` | judul ruang, baris pertama pengumuman (maks 200 karakter), tautan |
+| Kejadian | Isi pesan | Sakelar §4.2 |
+| --- | --- | --- |
+| Pengingat tenggat H−1 hari dan H−1 jam | judul kartu, tenggat dalam WIB, tautan ke kartu | `wa_pengingat` |
+| Kartu ditugaskan ke seseorang | judul kartu, nama ruang, siapa yang menugaskan, tautan | `wa_penugasan` |
+| Pengumuman ruang dengan `kirim_wa` | judul ruang, baris pertama pengumuman (maks 200 karakter), tautan | `wa_pengingat` |
+
+Pengingat **mulai** (H−1 hari dan H−1 jam) tidak dikirim ke WhatsApp: waktu mulai adalah rencana, bukan tagihan. Sebutan (`@`) juga tidak — hanya penugasan. `DRAFT`
+
+Sakelar pengumuman ikut `wa_pengingat` karena ia ruang yang memberi tahu, bukan tugas yang ditagihkan. `DRAFT`
 
 Tidak pernah: uraian kartu, isi komentar, nama lampiran, atau isi kartu lain. D-18.
 
 ### 7.3 Kegagalan
 
-Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup penanda anti-kirim-ulang kartu. Kirim SQ yang sedang tidak tersedia dicatat sekali per jalan worker, bukan sekali per kartu, supaya log tidak banjir. Tidak ada antrean coba-ulang di R2: pengingat yang terlewat adalah kehilangan satu pesan, bukan kehilangan data, dan antrean adalah proses baru yang ADR-0011 larang.
+Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup penanda anti-kirim-ulang kartu. Karena itu WhatsApp dikirim **sesudah transaksi commit**, bukan di dalamnya: pengingat yang sudah tertulis tetap tertulis, penugasan yang sudah tercatat tetap tercatat, dan penyusun pesan menelan galatnya sendiri sehingga tidak ada jalan bagi WhatsApp untuk membatalkan apa pun.
+
+Setiap pesan membawa kunci idempoten yang menamai kejadiannya (`tenggat_h1jam:<kartu>`, `penugasan:<kartu>:<orang>`, `pengumuman:<pengumuman>:<orang>`), jadi worker yang berjalan dua kali tidak mengirim dua kali, dan dua pengumuman di satu ruang tetap dua pesan. Kirim SQ yang sedang tidak tersedia dicatat sekali per jalan worker, bukan sekali per kartu, supaya log tidak banjir. Tidak ada antrean coba-ulang di R2: pengingat yang terlewat adalah kehilangan satu pesan, bukan kehilangan data, dan antrean adalah proses baru yang ADR-0011 larang.
 
 ## 8. Layar
 
@@ -251,7 +261,7 @@ Kegagalan kirim WA **tidak** menggagalkan pengingat in-app dan tidak menutup pen
 | **Pengaturan ruang → Kolom** | Baru. Nama, warna, urutan, dan **kategori** tiap kolom; bilah pemberitahuan §4.3 sampai ditinjau sekali |
 | **Cetakan** (`/ruang/:id/cetakan`) | Baru. Halaman ruang, bukan bagian Pengaturan, karena anggota menjalankan paket tugas sedangkan Pengaturan hanya untuk penanggung jawab; dibuka dari kepala Papan (semua peran) dan dari Pengaturan ruang. Daftar paket tugas dan tugas berulang, tombol *Jalankan sekarang*. Satu cetakan terbuka sebagai pop-up (`?cetakan=<id>` atau `baru`): rincian, riwayat jalan, dan penyunting isi. Penyunting mengikuti UX-FLOW-001: daftar kartu baku dan formulir satu kartu tidak pernah tampil bersamaan, dan tidak ada yang tersimpan sebelum *Simpan cetakan* |
 | **Pencarian** (`/ruang/:id/cari`) | Pilihan lingkup **Ruang ini / Semua ruang saya**, muncul hanya ketika sakelar §11 menyala; hasil bertambah dengan **Muat lagi**, bukan nomor halaman. Aturannya di §23 |
-| **Preferensi saya** | Baru. Sakelar pengingat dan penugasan lewat WhatsApp |
+| **Preferensi saya** (`/preferensi`) | Baru, di navigasi utama. Dua sakelar: pengingat (termasuk pengumuman) dan penugasan lewat WhatsApp. Halaman menyebut dengan jelas bahwa pemberitahuan di dalam aplikasi tetap datang, dan tidak pernah menampilkan nomor siapa pun |
 
 Dua aturan R1 tetap mengikat: setiap layar utama punya keadaan kosong yang menjelaskan langkah pertama, dan semuanya harus terpakai pada lebar ponsel.
 
@@ -592,3 +602,4 @@ Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbar
 | 2026-12-10 | §6.2 diberi catatan ke KERJA-IMPL-005: penugasan menurut peran, tanggal acuan, dan kartu paket tugas yang tidak menemukan orang jatuh ke orang yang menjalankannya |
 | 2026-12-10 | Pencarian lintas ruang: §23 baru (dua lingkup dengan penyaring ruang di dalam kueri, halaman 30 kartu berkursor `DRAFT`, tombol lingkup muncul hanya bila sakelar menyala, `cari_lintas_mati` saat mati); §8 merujuk ke sana |
 | 2026-12-10 | Pencarian lintas ruang, hasil review independen: §23.2 kartu yang disunting di tengah penelusuran naik ke atas dan boleh tidak muncul lagi (jaminannya: tidak ganda, dan kartu yang tak disentuh pasti terlihat); §23.3 Muat lagi memakai penyaring saat Cari ditekan; §23.4 jawaban hanya `items` dan `berikutnya`; §23.5 catatan indeks untuk gate |
+| 2026-12-10 | WhatsApp lewat Kirim SQ: §7.1 mencatat bahwa kontrak Directory belum memuat nomor telepon, jadi jalurnya terpasang dan diam sampai HCIS menerbitkannya (`DRAFT`); §7.2 menambah kolom sakelar dan menyatakan pengingat mulai serta sebutan tidak dikirim; §7.3 kirim sesudah commit dan kunci idempoten per kejadian; §8 Preferensi saya |

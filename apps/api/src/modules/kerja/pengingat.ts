@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 
 import { withTransaction } from "./db.js";
+import { teksPengingat, type KerjaWaKeluar, type WaTujuan } from "./wa.js";
 
 type Marker = "mulai_h1hari" | "mulai_h1jam" | "tenggat_h1hari" | "tenggat_h1jam";
 
@@ -20,10 +21,17 @@ const RULES: Array<{ marker: Marker; field: "mulai_pada" | "tenggat_pada"; befor
  * sends nothing. Times are absolute instants; Asia/Jakarta only matters for display.
  */
 export class KerjaReminders {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    /** KERJA-IMPL-002 §7: the second way out. Absent in R1 and in tests that do not care. */
+    private readonly wa?: { keluar: KerjaWaKeluar; origin: string },
+  ) {}
 
   async runOnce(now: Date = new Date()): Promise<number> {
     let sent = 0;
+    // §7.3: gathered while the rows are in hand, sent after every transaction has committed, so a
+    // WhatsApp that fails can neither roll back a reminder nor reopen a card's marker.
+    const tujuan: WaTujuan[] = [];
     for (const rule of RULES) {
       sent += await withTransaction(this.pool, async (client) => {
         const due = await client.query<{ kartu_id: string }>(
@@ -45,6 +53,24 @@ export class KerjaReminders {
            SELECT gen_random_uuid(), o.person_id, $2, o.kartu_id FROM kerja_kartu_orang o WHERE o.kartu_id = ANY($1::uuid[])`,
           [ids, rule.marker],
         );
+        // §7.2 sends deadline reminders only; a start time is a plan, not a bill.
+        if (this.wa && rule.field === "tenggat_pada") {
+          const kartu = await client.query<{ id: string; judul: string; tenggat_pada: string; person_id: string }>(
+            `SELECT k.id, k.judul, k.tenggat_pada, o.person_id
+               FROM kerja_kartu k JOIN kerja_kartu_orang o ON o.kartu_id = k.id
+              WHERE k.id = ANY($1::uuid[])`,
+            [ids],
+          );
+          const jenis = rule.marker === "tenggat_h1jam" ? "h1jam" : "h1hari";
+          for (const row of kartu.rows) {
+            tujuan.push({
+              personId: row.person_id,
+              sakelar: "waPengingat",
+              ref: `${rule.marker}:${row.id}`,
+              text: teksPengingat(this.wa.origin, { id: row.id, judul: row.judul, tenggatPada: new Date(row.tenggat_pada).toISOString() }, jenis),
+            });
+          }
+        }
         await client.query(
           `UPDATE kerja_pengingat SET ${rule.marker}_pada = $2
              ${rule.earlierMarker ? `, ${rule.earlierMarker}_pada = COALESCE(${rule.earlierMarker}_pada, $2)` : ""}
@@ -54,6 +80,7 @@ export class KerjaReminders {
         return inserted.rowCount ?? 0;
       });
     }
+    if (this.wa) await this.wa.keluar.kirim(tujuan);
     return sent;
   }
 }

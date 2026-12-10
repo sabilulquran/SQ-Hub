@@ -9,6 +9,7 @@ import { invalid, notFound, withTransaction, type Db } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { sanitizeForDisplay, sanitizeHtml } from "./html.js";
 import { PENGUMUMAN_HALAMAN, personRef } from "./ruang.js";
+import { teksPengumuman, type KerjaWaKeluar } from "./wa.js";
 
 /**
  * KERJA-IMPL-002 §19: pengumuman ruang (a room's broadcast to its members) and penanda terbaca
@@ -24,7 +25,13 @@ import { PENGUMUMAN_HALAMAN, personRef } from "./ruang.js";
  * archived is frozen: its markers are still shown, none is added.
  */
 
-export const announcementSchema = z.object({ isi: z.string().min(1).max(20000) }).strict();
+export const announcementSchema = z
+  .object({
+    isi: z.string().min(1).max(20000),
+    /** KERJA-IMPL-002 §7.2: one switch per pengumuman, chosen by whoever writes it. */
+    kirim_wa: z.boolean().default(false),
+  })
+  .strict();
 export const announcementQuerySchema = z.object({ sebelum: z.string().uuid().optional() }).strict();
 export const readSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(50) }).strict();
 
@@ -35,6 +42,8 @@ export class KerjaAnnouncements {
   constructor(
     private readonly pool: Pool,
     private readonly directory: KerjaDirectory,
+    /** KERJA-IMPL-002 §7: WhatsApp beside the in-app pengumuman. Absent means in-app only. */
+    private readonly wa?: { keluar: KerjaWaKeluar; origin: string },
   ) {}
 
   /** §19.1: newest first, one page of PENGUMUMAN_HALAMAN; `sebelum` is the last id of the page before. */
@@ -96,8 +105,8 @@ export class KerjaAnnouncements {
       await client.query("SELECT 1 FROM kerja_ruang_anggota WHERE ruang_id = $1 AND person_id = $2 FOR SHARE", [ruangId, viewer.personId]);
       await requireRoom(client, ruangId, viewer, "kelola");
       await client.query(
-        "INSERT INTO kerja_pengumuman (id, ruang_id, penulis, isi, isi_teks) VALUES ($1, $2, $3, $4, $5)",
-        [id, ruangId, viewer.actor, body.html, body.text.slice(0, 10000)],
+        "INSERT INTO kerja_pengumuman (id, ruang_id, penulis, isi, isi_teks, kirim_wa) VALUES ($1, $2, $3, $4, $5, $6)",
+        [id, ruangId, viewer.actor, body.html, body.text.slice(0, 10000), input.kirim_wa],
       );
       // The writer has read their own pengumuman.
       await client.query(
@@ -105,7 +114,33 @@ export class KerjaAnnouncements {
         [id, viewer.personId],
       );
     });
+    // §7.3: after the transaction, and never awaited for a result — a WhatsApp that cannot leave
+    // must not undo a pengumuman that the room has already been shown.
+    if (input.kirim_wa) await this.waPengumuman(viewer, id, ruangId, body.text);
     return { id };
+  }
+
+  /**
+   * §7.2: the room's name, the pengumuman's first line (at most 200 characters) and a link —
+   * never the rest of it. Everyone in the room is told except the person who wrote it.
+   */
+  private async waPengumuman(viewer: Viewer, pengumumanId: string, ruangId: string, teks: string) {
+    if (!this.wa) return;
+    const room = (await this.pool.query<{ nama: string }>("SELECT nama FROM kerja_ruang WHERE id = $1", [ruangId])).rows[0];
+    if (!room) return;
+    const anggota = (await this.pool.query<{ person_id: string }>(
+      "SELECT person_id FROM kerja_ruang_anggota WHERE ruang_id = $1 AND person_id <> $2",
+      [ruangId, viewer.personId],
+    )).rows.map((row) => row.person_id);
+    const text = teksPengumuman(this.wa.origin, { ruangId, ruangNama: room.nama, barisPertama: teks });
+    // A pengumuman obeys the reminder switch: it is the room telling you something, not a task.
+    await this.wa.keluar.kirim(anggota.map((personId) => ({
+      personId,
+      sakelar: "waPengingat" as const,
+      // The id, not the room: two pengumuman in one room are two messages, not one sent twice.
+      ref: `pengumuman:${pengumumanId}:${personId}`,
+      text,
+    })));
   }
 
   /** §19.2: who of the room's current members has read one pengumuman, and who has not. */

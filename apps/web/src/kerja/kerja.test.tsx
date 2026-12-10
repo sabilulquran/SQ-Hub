@@ -16,6 +16,7 @@ import { BilahMassal } from "@/kerja/massal";
 import { PapanPage } from "@/kerja/PapanPage";
 import { PembacaDialog, PengumumanPage } from "@/kerja/PengumumanPage";
 import { isKerjaHost, resolveKerjaRoute } from "@/kerja/routes";
+import { PreferensiPage } from "@/kerja/PreferensiPage";
 import { CardRows } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 
@@ -715,5 +716,23 @@ describe("Pencarian lintas ruang (KERJA-IMPL-002 §23)", () => {
   it("§23.3: an empty result says which scope was searched", () => {
     expect(renderToStaticMarkup(<CardRows items={[]} empty="Tidak ada kartu yang cocok di ruang yang Anda ikuti." ruang />))
       .toContain("Tidak ada kartu yang cocok di ruang yang Anda ikuti.");
+  });
+});
+
+describe("Preferensi saya (KERJA-IMPL-002 \u00a78)", () => {
+  it("shows both switches, each with what it actually turns off", () => {
+    const html = renderToStaticMarkup(<PreferensiPage preview={{ waPengingat: true, waPenugasan: false }} />);
+    expect(html).toContain("Pengingat tenggat lewat WhatsApp");
+    expect(html).toContain("Pemberitahuan penugasan lewat WhatsApp");
+    // \u00a714 nomor 11: the page says plainly that in-app notifications keep coming.
+    expect(html).toContain("Pemberitahuan di dalam Kerja SQ tetap datang seperti biasa");
+    // The off switch renders unchecked, the on one checked.
+    expect(html.match(/checked/gu) ?? []).toHaveLength(1);
+  });
+
+  it("names no WhatsApp number, because Kerja SQ never holds one", () => {
+    const html = renderToStaticMarkup(<PreferensiPage preview={{ waPengingat: true, waPenugasan: true }} />);
+    expect(html).not.toMatch(/\+?62\d/u);
+    expect(html).toContain("hanya judul, tenggat, dan tautannya");
   });
 });

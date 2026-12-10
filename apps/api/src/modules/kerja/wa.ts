@@ -1,0 +1,189 @@
+import type { Pool } from "pg";
+
+import type { KirimService, SendMessageInput } from "../kirim/service.js";
+import type { DirectoryView } from "./directory.js";
+
+/**
+ * KERJA-IMPL-002 §7: WhatsApp is a second way out beside the in-app notification, never a
+ * replacement. Kerja SQ holds no WhatsApp credential, picks no sending number, and reads no reply
+ * (§7.1); it hands Kirim SQ a recipient and a line of text and forgets about it.
+ */
+export interface WaPesan {
+  /** The recipient's number, as the Directory gives it. Never stored in a `kerja_` table (§10 nomor 4). */
+  to: string;
+  text: string;
+  /** Carried to Kirim SQ for tracing only; it names the card or pengumuman, not its contents. */
+  ref: string;
+}
+
+export interface WhatsAppSender {
+  /** Never throws: a WhatsApp that is down is one lost message, not a failed reminder (§7.3). */
+  kirim(pesan: WaPesan[]): Promise<{ terkirim: number; galat: string | null }>;
+}
+
+/** The default, and what development and `KERJA_WA_ENABLED=false` use: it writes, it does not send. */
+export function logSender(log: (line: string, fields: Record<string, unknown>) => void): WhatsAppSender {
+  return {
+    async kirim(pesan) {
+      // The number is a personal datum and the text is the message: neither belongs in a log line.
+      for (const item of pesan) log("kerja.wa.log", { ref: item.ref, panjang: item.text.length });
+      return { terkirim: pesan.length, galat: null };
+    },
+  };
+}
+
+/**
+ * The real way out: Kirim SQ in this same process, as the `kerja` consumer of its own application
+ * card (KIRIM-IMPL-003 §5), so the sending number and its credentials stay Kirim SQ's business.
+ */
+export function kirimSender(kirim: KirimService, clientId: string): WhatsAppSender {
+  return {
+    async kirim(pesan) {
+      if (pesan.length === 0) return { terkirim: 0, galat: null };
+      let consumer;
+      try {
+        consumer = await kirim.requireConsumer(clientId);
+      } catch (failure) {
+        // One failure for the whole run, not one per card: §7.3 keeps the log from flooding.
+        return { terkirim: 0, galat: pesanGalat(failure) };
+      }
+      let terkirim = 0;
+      let galat: string | null = null;
+      for (const item of pesan) {
+        const input: SendMessageInput = { jenis: "notifikasi", to: item.to, text: item.text, prioritas: "normal", ref: item.ref };
+        try {
+          // The ref is stable per event, so a worker that runs twice does not send twice.
+          await kirim.acceptMessage(consumer, `kerja:${item.ref}`, input);
+          terkirim += 1;
+        } catch (failure) {
+          galat ??= pesanGalat(failure);
+        }
+      }
+      return { terkirim, galat };
+    },
+  };
+}
+
+function pesanGalat(failure: unknown): string {
+  return failure instanceof Error ? failure.message : "Kirim SQ tidak dapat dihubungi.";
+}
+
+/**
+ * §7.1: the recipient's number comes from Organization Directory at send time. The Directory
+ * contract (HUB-IMPL-018, ADR-0007) carries no telephone number today — `organizationDirectory
+ * PersonSchema` is strict and has none — so this returns null for everyone and nothing is sent.
+ * HCIS publishing numbers through that contract is a decision for another application and another
+ * specification; until it is taken, the whole WhatsApp path is wired, tested and silent. `DRAFT`
+ */
+export interface NomorWa {
+  nomor(personId: string): string | null;
+}
+
+export function nomorDariDirectory(view: DirectoryView | null): NomorWa {
+  // `view` is taken now so the day HCIS publishes numbers this reads them and nothing else moves.
+  return { nomor: (personId) => (view?.people.get(personId) ? null : null) };
+}
+
+/** §7.2: WIB, because a deadline is read by a person, not by a machine. */
+export function waktuWib(iso: string): string {
+  const formatted = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(iso));
+  return `${formatted} WIB`;
+}
+
+/** One line, collapsed: a pengumuman is rich text, and WhatsApp is not. */
+export function satuBaris(teks: string, batas: number): string {
+  const rapi = teks.replace(/\s+/gu, " ").trim();
+  return rapi.length <= batas ? rapi : `${rapi.slice(0, batas - 1).trimEnd()}…`;
+}
+
+export function tautanKartu(origin: string, kartuId: string): string {
+  return `${origin}/kartu/${kartuId}`;
+}
+
+export function tautanRuang(origin: string, ruangId: string): string {
+  return `${origin}/ruang/${ruangId}/pengumuman`;
+}
+
+/**
+ * §7.2 is the whole list of what may leave: a card's title, its deadline, who assigned it, a
+ * pengumuman's first line, and a link. Never the card's body, a comment, an attachment's name, or
+ * anything from another card (D-18).
+ */
+export function teksPengingat(origin: string, kartu: { id: string; judul: string; tenggatPada: string }, jenis: "h1hari" | "h1jam"): string {
+  const kapan = jenis === "h1hari" ? "besok" : "satu jam lagi";
+  return `Pengingat Kerja SQ: "${satuBaris(kartu.judul, 120)}" jatuh tempo ${kapan}, ${waktuWib(kartu.tenggatPada)}.\n${tautanKartu(origin, kartu.id)}`;
+}
+
+export function teksPenugasan(origin: string, kartu: { id: string; judul: string; ruangNama: string }, penugas: string): string {
+  return `${satuBaris(penugas, 80)} menugaskan Anda di ${satuBaris(kartu.ruangNama, 80)}: "${satuBaris(kartu.judul, 120)}".\n${tautanKartu(origin, kartu.id)}`;
+}
+
+export function teksPengumuman(origin: string, pengumuman: { ruangId: string; ruangNama: string; barisPertama: string }): string {
+  return `Pengumuman ${satuBaris(pengumuman.ruangNama, 80)}: ${satuBaris(pengumuman.barisPertama, 200)}\n${tautanRuang(origin, pengumuman.ruangId)}`;
+}
+
+/** §4.2: the two switches live on the person, not on the card. Absent means both are on. */
+export interface Preferensi {
+  waPengingat: boolean;
+  waPenugasan: boolean;
+}
+
+export const PREFERENSI_BAKU: Preferensi = { waPengingat: true, waPenugasan: true };
+
+export async function bacaPreferensi(pool: Pool, people: string[]): Promise<Map<string, Preferensi>> {
+  const unik = [...new Set(people)];
+  const out = new Map<string, Preferensi>(unik.map((id) => [id, PREFERENSI_BAKU]));
+  if (unik.length === 0) return out;
+  const rows = await pool.query<{ person_id: string; wa_pengingat: boolean; wa_penugasan: boolean }>(
+    "SELECT person_id, wa_pengingat, wa_penugasan FROM kerja_preferensi WHERE person_id = ANY($1::text[])",
+    [unik],
+  );
+  for (const row of rows.rows) out.set(row.person_id, { waPengingat: row.wa_pengingat, waPenugasan: row.wa_penugasan });
+  return out;
+}
+
+export interface WaTujuan {
+  personId: string;
+  text: string;
+  ref: string;
+  /** Which switch of §4.2 this message obeys. */
+  sakelar: "waPengingat" | "waPenugasan";
+}
+
+/**
+ * §7.3: one place decides who actually gets a message, and it never throws. A reminder that is
+ * already written in-app stays written; a WhatsApp that cannot leave is one lost message, and R2
+ * has no retry queue on purpose — a queue is a new process, which ADR-0011 forbids.
+ */
+export class KerjaWaKeluar {
+  constructor(
+    private readonly pool: Pool,
+    private readonly sender: WhatsAppSender,
+    private readonly nomor: () => Promise<NomorWa>,
+    private readonly log: (line: string, fields: Record<string, unknown>) => void,
+  ) {}
+
+  async kirim(tujuan: WaTujuan[]): Promise<number> {
+    if (tujuan.length === 0) return 0;
+    try {
+      const preferensi = await bacaPreferensi(this.pool, tujuan.map((item) => item.personId));
+      const buku = await this.nomor();
+      const pesan: WaPesan[] = [];
+      for (const item of tujuan) {
+        if (!(preferensi.get(item.personId) ?? PREFERENSI_BAKU)[item.sakelar]) continue;
+        const to = buku.nomor(item.personId);
+        if (!to) continue;
+        pesan.push({ to, text: item.text, ref: item.ref });
+      }
+      const hasil = await this.sender.kirim(pesan);
+      // One line for the whole run, named by count, so a Kirim SQ that is down does not flood it.
+      if (hasil.galat) this.log("kerja.wa.gagal", { diminta: pesan.length, terkirim: hasil.terkirim, sebab: hasil.galat });
+      return hasil.terkirim;
+    } catch (failure) {
+      this.log("kerja.wa.gagal", { diminta: tujuan.length, terkirim: 0, sebab: pesanGalat(failure) });
+      return 0;
+    }
+  }
+}

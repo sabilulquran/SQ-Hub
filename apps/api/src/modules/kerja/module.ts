@@ -21,9 +21,12 @@ import { assertMediaRoot, KerjaAttachments } from "./lampiran.js";
 import { KerjaBulk } from "./massal.js";
 import { KerjaBoards } from "./papan.js";
 import { KerjaReminders } from "./pengingat.js";
+import { KerjaPreferensi } from "./preferensi.js";
 import { jakartaDate, jakartaHour, KerjaRooms } from "./ruang.js";
 import { KERJA_OIDC_TRANSACTION_COOKIE_NAME, KERJA_SESSION_COOKIE_NAME, registerKerjaAuthRoutes, registerKerjaRoutes } from "./routes.js";
+import type { KirimService } from "../kirim/service.js";
 import { KerjaViews } from "./tampilan.js";
+import { kirimSender, KerjaWaKeluar, logSender, nomorDariDirectory } from "./wa.js";
 
 export type KerjaLog = (entry: Record<string, unknown>, message: string) => void;
 
@@ -41,6 +44,7 @@ export interface KerjaModule {
   announcements: KerjaAnnouncements;
   appreciations: KerjaAppreciations;
   views: KerjaViews;
+  preferensi: KerjaPreferensi;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
@@ -59,6 +63,11 @@ export function createKerjaModule(input: {
   workspaceApplications?: HubWorkspaceApplicationSource;
   hubOrigin?: string;
   secureCookies?: boolean;
+  /**
+   * KERJA-IMPL-002 §7.1: Kirim SQ in this same process, used as the `kerja` consumer of its own
+   * application card. Absent, or with the switch off, the `log` adapter stands in and sends nothing.
+   */
+  kirim?: { requireConsumer: KirimService["requireConsumer"]; acceptMessage: KirimService["acceptMessage"] };
   /** Test seams. */
   auth?: HubAuthRuntime;
   now?: () => Date;
@@ -76,11 +85,17 @@ export function createKerjaModule(input: {
     minFreeDiskBytes: config.minFreeDiskBytes,
     ...(input.freeBytes ? { freeBytes: input.freeBytes } : {}),
   });
-  const boards = new KerjaBoards(pool, directory, attachments);
+  // §7.1: the adapter is chosen once, here; nothing downstream knows which one it got.
+  const waSender = config.waAktif && input.kirim
+    ? kirimSender(input.kirim as Parameters<typeof kirimSender>[0], config.waConsumer)
+    : logSender((line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
+  const waKeluar = new KerjaWaKeluar(pool, waSender, async () => nomorDariDirectory(await directory.view()), (line, fields) => log({ event: line, ...fields }, "kerja whatsapp"));
+  const wa = { keluar: waKeluar, origin: config.publicOrigin };
+  const boards = new KerjaBoards(pool, directory, attachments, wa);
   const cards = new KerjaCards(pool, directory);
   const bulk = new KerjaBulk(pool, config.massalMaxKartu);
   const templates = new KerjaTemplates(pool, directory, { maxKartu: config.cetakanMaxKartu, ...(input.now ? { now: input.now } : {}) });
-  const announcements = new KerjaAnnouncements(pool, directory);
+  const announcements = new KerjaAnnouncements(pool, directory, wa);
   const appreciations = new KerjaAppreciations(pool, directory);
   const views = new KerjaViews(pool);
   let searchConfig: string | null = null;
@@ -91,7 +106,8 @@ export function createKerjaModule(input: {
     }
     return searchConfig;
   }, () => config.cariLintasAktif);
-  const reminders = new KerjaReminders(pool);
+  const reminders = new KerjaReminders(pool, wa);
+  const preferensi = new KerjaPreferensi(pool);
   const workspaceApplications = input.workspaceApplications ?? new PgHubWorkspaceRepository(pool);
 
   const auth = input.auth ?? new HubAuthService(
@@ -141,6 +157,7 @@ export function createKerjaModule(input: {
     announcements,
     appreciations,
     views,
+    preferensi,
     attachments,
     search,
     reminders,
@@ -161,6 +178,7 @@ export function createKerjaModule(input: {
         announcements,
         appreciations,
         views,
+        preferensi,
         attachments,
         search,
         publicOrigin: config.publicOrigin,

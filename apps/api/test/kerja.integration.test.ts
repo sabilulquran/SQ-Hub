@@ -91,12 +91,13 @@ function config(): KerjaConfig {
   return {
     oidc: { clientId: "kerja-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN, mediaRoot,
     maxUploadBytes: 64 * 1024, roomQuotaBytes: 100 * 1024, reminderIntervalMs: 60_000, directorySyncHour: 5, minFreeDiskBytes: 10 * 1024 * 1024 * 1024,
-    massalMaxKartu: 100, cetakanMaxKartu: 20, cariLintasAktif: true,
+    massalMaxKartu: 100, cetakanMaxKartu: 20, cariLintasAktif: true, waAktif: true, waConsumer: "kerja",
   };
 }
 
 /** The config object the module holds, so a test can flip a switch without rebuilding it. */
 let activeConfig: KerjaConfig;
+let waDikirim: string[] = [];
 
 async function call(who: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown, options: { origin?: string | null } = {}) {
   const response = await app.inject({
@@ -173,6 +174,7 @@ beforeEach(async () => {
   freeBytes = 50 * 1024 * 1024 * 1024;
   now = new Date("2026-11-10T03:00:00Z");
   activeConfig = config();
+  waDikirim = [];
   await app?.close();
   kerja = createKerjaModule({
     pool, config: activeConfig, keycloakIssuer: ISSUER, auth,
@@ -184,6 +186,11 @@ beforeEach(async () => {
     workspaceApplications: { listApplications: async () => [] } as never,
     now: () => now,
     freeBytes: async () => freeBytes,
+    // §7.1: a stand-in for Kirim SQ, so a test can see whether anything was handed to it.
+    kirim: {
+      requireConsumer: (async () => ({ id: "c1" })) as never,
+      acceptMessage: (async (_consumer: unknown, key: string) => { waDikirim.push(key); return { id: key, status: "antre" }; }) as never,
+    },
   });
   app = Fastify();
   kerja.register(app);
@@ -2002,5 +2009,50 @@ describe("KERJA-IMPL-001 daily jobs", () => {
     expect(result).toMatchObject({ ruangBerakhir: 0, berkasDibuang: 0 });
     const stored = await pool.query<{ tanggal: string }>("SELECT nilai->>'tanggal' AS tanggal FROM kerja_status WHERE kunci = 'harian'");
     expect(stored.rows[0]!.tanggal).toBe("2026-11-11");
+  });
+});
+
+describe("WhatsApp lewat Kirim SQ (KERJA-IMPL-002 §7)", () => {
+  it("§8: Preferensi saya belongs to the person who asks, and both switches start on", async () => {
+    await seedRooms();
+    expect((await call(WAKASEK, "GET", "/preferensi")).body).toEqual({ waPengingat: true, waPenugasan: true });
+    // One field at a time: the other keeps its value.
+    expect((await call(WAKASEK, "PATCH", "/preferensi", { wa_pengingat: false })).body).toEqual({ waPengingat: false, waPenugasan: true });
+    expect((await call(WAKASEK, "PATCH", "/preferensi", { wa_penugasan: false })).body).toEqual({ waPengingat: false, waPenugasan: false });
+    expect((await call(WAKASEK, "GET", "/preferensi")).body).toEqual({ waPengingat: false, waPenugasan: false });
+    // Nobody else's switches moved, and there is no route to them.
+    expect((await call(KEPALA_SMP, "GET", "/preferensi")).body).toEqual({ waPengingat: true, waPenugasan: true });
+    expect((await call(WAKASEK, "PATCH", "/preferensi", {})).status).toBe(400);
+    expect((await call(WAKASEK, "PATCH", "/preferensi", { wa_pengingat: "ya" })).status).toBe(400);
+  });
+
+  it("§14 nomor 11: turning WhatsApp off leaves the in-app reminder untouched", async () => {
+    const seed = await seedRooms();
+    await call(TU_SMP, "PATCH", "/preferensi", { wa_pengingat: false, wa_penugasan: false });
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    expect(await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"))).toBe(1);
+    const kinds = await pool.query<{ jenis: string }>("SELECT jenis FROM kerja_notifikasi WHERE kartu_id = $1 AND person_id = $2", [kartu, TU_SMP]);
+    expect(kinds.rows.map((r) => r.jenis).sort()).toEqual(["penugasan", "tenggat_h1hari"]);
+  });
+
+  it("§7.2: a pengumuman records whether it was sent, and the switch defaults to off", async () => {
+    const seed = await seedRooms();
+    const diam = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Rapat Senin</p>" });
+    expect(diam.status).toBe(201);
+    const bersuara = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Rapat Selasa</p>", kirim_wa: true });
+    expect(bersuara.status).toBe(201);
+    const rows = await pool.query<{ id: string; kirim_wa: boolean }>("SELECT id, kirim_wa FROM kerja_pengumuman WHERE ruang_id = $1", [seed.smp]);
+    expect(new Map(rows.rows.map((r) => [r.id, r.kirim_wa]))).toEqual(new Map([[diam.body.id, false], [bersuara.body.id, true]]));
+  });
+
+  it("§7.1: nothing reaches Kirim SQ while the Directory carries no number", async () => {
+    const seed = await seedRooms();
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Kirim laporan", orang: [TU_SMP], tenggat_pada: "2026-11-11T02:00:00Z" });
+    await kerja.reminders.runOnce(new Date("2026-11-10T03:00:00Z"));
+    await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pengumuman`, { isi: "<p>Rapat Rabu</p>", kirim_wa: true });
+    // The whole path runs — assignment, reminder and pengumuman — and hands Kirim SQ nothing,
+    // because `nomorDariDirectory` has no number to give (§7.1, DRAFT). The in-app side is intact.
+    expect(waDikirim).toEqual([]);
+    expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_notifikasi WHERE kartu_id = $1", [kartu])).rows[0]!.c)).toBe(2);
   });
 });

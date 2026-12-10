@@ -238,6 +238,9 @@ const kerja = kerjaConfig
       workspaceApplications,
       hubOrigin,
       secureCookies: config.hubCookieSecure,
+      // KERJA-IMPL-002 §7.1: Kirim SQ is already in this process; Kerja SQ reaches it as its own
+      // consumer and never holds a WhatsApp credential of its own.
+      ...(kirim ? { kirim: kirim.service } : {}),
       log: (entry, message) => kerjaLog(entry, message),
     })
   : undefined;

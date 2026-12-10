@@ -294,6 +294,8 @@ function apresiasi(jenis: string, id: string, pemilik: string[]): Apresiasi {
   };
 }
 
+let preferensi = { waPengingat: true, waPenugasan: true };
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -307,6 +309,13 @@ export function installKerjaPreview(): void {
     if (path === "/tugas-saya") return json(tasks());
     // §23: both scopes of search, so the screen can be tried with the sample data.
     if (path === "/cari/lingkup") return json({ lintas: true });
+    // §8 "Preferensi saya": switches that live in the browser for the sample data.
+    if (path === "/preferensi" && method === "GET") return json(preferensi);
+    if (path === "/preferensi" && method === "PATCH") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { wa_pengingat?: boolean; wa_penugasan?: boolean };
+      preferensi = { waPengingat: body.wa_pengingat ?? preferensi.waPengingat, waPenugasan: body.wa_penugasan ?? preferensi.waPenugasan };
+      return json(preferensi);
+    }
     const cariLintas = path === "/cari";
     if (cariLintas || path === `/ruang/${RUANG}/cari`) {
       const kata = (url.searchParams.get("q") ?? "").trim().toLowerCase();

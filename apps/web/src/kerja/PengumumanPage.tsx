@@ -170,6 +170,8 @@ function Butir({ item, anggota, baru }: { item: Pengumuman; anggota: number; bar
 function TulisDialog({ ruang, onTerbit }: { ruang: RuangDetail; onTerbit: () => void }) {
   const draf = useRef("");
   const [adaTeks, setAdaTeks] = useState(false);
+  // §7.2: off unless the writer asks for it, because WhatsApp reaches people outside the app.
+  const [kirimWa, setKirimWa] = useState(false);
   const [sibuk, setSibuk] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
 
@@ -182,7 +184,7 @@ function TulisDialog({ ruang, onTerbit }: { ruang: RuangDetail; onTerbit: () => 
     setSibuk(true);
     setGalat(null);
     try {
-      await kerjaFetch(`/ruang/${ruang.id}/pengumuman`, { method: "POST", body: { isi: draf.current } });
+      await kerjaFetch(`/ruang/${ruang.id}/pengumuman`, { method: "POST", body: { isi: draf.current, kirim_wa: kirimWa } });
       tulis.close();
       onTerbit();
     } catch (failure) {
@@ -201,6 +203,13 @@ function TulisDialog({ ruang, onTerbit }: { ruang: RuangDetail; onTerbit: () => 
         autoFocus
         onChange={(html, text) => { draf.current = html; setAdaTeks(text.trim().length > 0); }}
       />
+      <label className="mt-3 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm">
+        <input type="checkbox" className="mt-0.5" checked={kirimWa} onChange={(event) => setKirimWa(event.target.checked)} />
+        <span>
+          Kirim juga lewat WhatsApp
+          <span className="block text-xs leading-5 text-muted-foreground">Yang terkirim hanya nama ruang, baris pertama pengumuman, dan tautannya. Anggota yang mematikan WhatsApp di Preferensi tetap membacanya di sini.</span>
+        </span>
+      </label>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">Pengumuman yang sudah diterbitkan tidak bisa disunting atau dihapus. Bila ada yang keliru, tulis pengumuman baru sebagai ralat.</p>
       <ErrorNote message={galat} />
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
