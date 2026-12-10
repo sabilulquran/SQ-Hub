@@ -1,4 +1,4 @@
-import type { CetakanBody, CetakanDetail, CetakanRingkas, Jadwal, Papan } from "@/kerja/api";
+import type { CetakanBody, CetakanDetail, CetakanRingkas, Jadwal, Papan, Penugasan, PeranJenis } from "@/kerja/api";
 import { formatHari, teksJadwal } from "@/kerja/format";
 
 /**
@@ -17,6 +17,35 @@ export interface DrafCeklis {
   butir: DrafButir[];
 }
 
+/** KERJA-IMPL-005 §3: the editor's role rule. `ref` stays null until a seat or unit is picked. */
+export interface DrafPenugasan {
+  jenis: PeranJenis;
+  ref: string | null;
+  /** The picked seat or unit, for the screen only. */
+  nama: string;
+}
+
+export const PERAN_LABEL: Record<PeranJenis, string> = {
+  POSITION: "Pemegang jabatan",
+  UNIT: "Pimpinan unit",
+  SUBJECT_MANAGER: "Atasan langsung orang yang bersangkutan",
+  SUBJECT: "Orang yang bersangkutan",
+};
+
+/** KERJA-IMPL-005 §5: why a card went to the person who ran the paket, or was born without anyone. */
+export const ALASAN_LABEL: Record<string, string> = {
+  PERSON_INACTIVE: "orangnya tidak aktif",
+  POSITION_VACANT: "jabatannya kosong atau tidak aktif",
+  UNIT_WITHOUT_LEADER: "unitnya tidak punya pimpinan",
+  NO_MANAGER: "atasannya tidak tercatat",
+  NO_SUBJECT: "tidak ada orang yang bersangkutan",
+  NOT_ELIGIBLE: "orangnya bukan anggota ruang",
+  RULE_INVALID: "aturan penugasannya tidak sah",
+};
+
+/** A rule that needs the person the run is about. */
+export const perluSubjek = (jenis: PeranJenis | undefined | null): boolean => jenis === "SUBJECT" || jenis === "SUBJECT_MANAGER";
+
 export interface DrafKartu {
   /** Stable list key; never sent. */
   kunci: string;
@@ -27,6 +56,7 @@ export interface DrafKartu {
   mulai: number | null;
   tenggat: number | null;
   orang: string[];
+  penugasan: DrafPenugasan | null;
   label: string[];
   ceklis: DrafCeklis[];
 }
@@ -60,7 +90,7 @@ export function drafKosong(): Draf {
 export function kartuKosong(papan: Papan | undefined): DrafKartu {
   return {
     kunci: kunciBaru(), papanId: papan?.id ?? "", kolomId: kolomTerbuka(papan)[0]?.id ?? "", judul: "", uraian: "",
-    mulai: null, tenggat: null, orang: [], label: [], ceklis: [],
+    mulai: null, tenggat: null, orang: [], penugasan: null, label: [], ceklis: [],
   };
 }
 
@@ -68,10 +98,12 @@ export function kartuKosong(papan: Papan | undefined): DrafKartu {
  * The stored cetakan as a draft. What can no longer be saved is repaired here and reported in
  * `catatan`, so the author sees why the content changed: a default assignee who left the room is
  * dropped, and a card whose column is gone or now closes cards moves to the board's first open one.
+ * A role rule whose seat or unit is no longer active is dropped too (KERJA-IMPL-005 §3).
  */
 export function drafDari(detail: CetakanDetail, papan: Papan[]): { draf: Draf; catatan: string[] } {
   let orangLepas = 0;
   let kolomPindah = 0;
+  let peranLepas = 0;
   const kartu = detail.kartu.map((item): DrafKartu => {
     const board = papan.find((entry) => entry.id === item.papan.id);
     const open = kolomTerbuka(board);
@@ -79,15 +111,19 @@ export function drafDari(detail: CetakanDetail, papan: Papan[]): { draf: Draf; c
     if (kolomId !== item.kolom.id) kolomPindah += 1;
     const orang = item.orang.filter((person) => person.anggota).map((person) => person.id);
     orangLepas += item.orang.length - orang.length;
+    const rule = item.penugasan;
+    if (rule && !rule.tersedia) peranLepas += 1;
+    const penugasan: DrafPenugasan | null = rule && rule.tersedia ? { jenis: rule.jenis, ref: "ref" in rule ? rule.ref : null, nama: rule.nama } : null;
     return {
       kunci: kunciBaru(), papanId: item.papan.id, kolomId, judul: item.judul, uraian: item.uraian,
-      mulai: item.mulaiOffsetHari, tenggat: item.tenggatOffsetHari, orang, label: item.label.map((label) => label.id),
+      mulai: item.mulaiOffsetHari, tenggat: item.tenggatOffsetHari, orang, penugasan, label: item.label.map((label) => label.id),
       ceklis: item.ceklis.map((list) => ({ nama: list.nama, butir: list.butir.map((butir) => ({ nama: butir.nama, offset: butir.offsetHari })) })),
     };
   });
   const jadwal = detail.jadwal;
   const catatan: string[] = [];
   if (orangLepas > 0) catatan.push(`${orangLepas} penanggung jawab baku sudah bukan anggota ruang dan dilepas dari cetakan ini saat disimpan.`);
+  if (peranLepas > 0) catatan.push(`${peranLepas} penugasan menurut peran menunjuk jabatan atau unit yang sudah tidak aktif dan dilepas dari cetakan ini saat disimpan.`);
   if (kolomPindah > 0) catatan.push(`${kolomPindah} kartu kolom tujuannya sudah dihapus atau kini menutup kartu; kolomnya diganti kolom terbuka pertama papan itu.`);
   return {
     draf: {
@@ -125,12 +161,19 @@ export function badanDari(draf: Draf): CetakanBody {
       mulai_offset_hari: kartu.mulai,
       tenggat_offset_hari: kartu.tenggat,
       orang: kartu.orang,
+      penugasan: penugasanBadan(kartu.penugasan),
       label: kartu.label,
       ceklis: kartu.ceklis
         .map((list) => ({ nama: list.nama.trim(), butir: list.butir.filter((butir) => butir.nama.trim() !== "").map((butir) => ({ nama: butir.nama.trim(), offset_hari: butir.offset })) }))
         .filter((list) => list.nama !== ""),
     })),
   };
+}
+
+function penugasanBadan(rule: DrafPenugasan | null): Penugasan | null {
+  if (!rule) return null;
+  if (rule.jenis === "POSITION" || rule.jenis === "UNIT") return rule.ref ? { jenis: rule.jenis, ref: rule.ref } : null;
+  return { jenis: rule.jenis };
 }
 
 export function jumlahButir(kartu: Pick<DrafKartu, "ceklis">): number {
@@ -142,6 +185,9 @@ export function periksaKartu(kartu: DrafKartu, batasButir: number): string | nul
   if (kartu.judul.trim() === "") return "Isi judul kartu.";
   if (kartu.kolomId === "") return "Pilih kolom tujuan. Papan ini belum punya kolom yang terbuka.";
   if (kartu.mulai !== null && kartu.tenggat !== null && kartu.mulai > kartu.tenggat) return "Hari mulai tidak boleh sesudah hari tenggat.";
+  if (kartu.penugasan && (kartu.penugasan.jenis === "POSITION" || kartu.penugasan.jenis === "UNIT") && !kartu.penugasan.ref) {
+    return kartu.penugasan.jenis === "POSITION" ? "Pilih jabatan untuk penugasan menurut peran." : "Pilih unit untuk penugasan menurut peran.";
+  }
   if (kartu.ceklis.some((list) => list.nama.trim() === "" && list.butir.some((butir) => butir.nama.trim() !== ""))) return "Beri nama pada ceklis yang punya butir.";
   if (jumlahButir(kartu) > batasButir) return `Satu kartu dibatasi ${batasButir} butir ceklis.`;
   return null;
@@ -154,6 +200,10 @@ export function periksaDraf(draf: Draf, batas: { kartu: number; butir: number })
   for (const [index, kartu] of draf.kartu.entries()) {
     const masalah = periksaKartu(kartu, batas.butir);
     if (masalah) return `Kartu ${index + 1}: ${masalah}`;
+    // KERJA-IMPL-005 §3: a tugas berulang is about no one, so the two subject rules never find anyone.
+    if (draf.jenis !== "paket" && perluSubjek(kartu.penugasan?.jenis)) {
+      return `Kartu ${index + 1}: tugas berulang tidak punya orang yang bersangkutan. Pilih penugasan lain.`;
+    }
   }
   return null;
 }

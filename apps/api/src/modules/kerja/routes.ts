@@ -12,7 +12,7 @@ import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-reposi
 import type { Viewer } from "./access.js";
 import type { KerjaAppreciations } from "./apresiasi.js";
 import { searchQuerySchema, type KerjaSearch } from "./cari.js";
-import { cetakanAktifSchema, cetakanDariKartuSchema, cetakanSchema, type KerjaTemplates } from "./cetakan.js";
+import { cetakanAktifSchema, cetakanDariKartuSchema, cetakanJalanSchema, cetakanSchema, peranQuerySchema, type KerjaTemplates } from "./cetakan.js";
 import { KerjaError } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import { checklistSchema, commentSchema, commentUpdateSchema, itemCreateSchema, itemUpdateSchema, type KerjaCards } from "./kartu.js";
@@ -267,7 +267,9 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   get("/cetakan/:id", (request, v) => deps.templates.get(v, params(request).id!));
   write("PUT", "/cetakan/:id", (request, v) => deps.templates.update(v, params(request).id!, cetakanSchema.parse(body(request))));
   write("POST", "/cetakan/:id/aktif", (request, v) => deps.templates.setActive(v, params(request).id!, cetakanAktifSchema.parse(body(request)).aktif));
-  write("POST", "/cetakan/:id/jalankan", (request, v) => deps.templates.run(v, params(request).id!));
+  write("POST", "/cetakan/:id/jalankan", (request, v) => deps.templates.run(v, params(request).id!, cetakanJalanSchema.parse(body(request))));
+  // KERJA-IMPL-005 §3: seats and units a role rule may name (pj only, the editor's picker).
+  get("/ruang/:id/peran-organisasi", (request, v) => deps.templates.roleOptions(v, params(request).id!, peranQuerySchema.parse(request.query)));
 
   // ---- pengumuman ruang and penanda terbaca (KERJA-IMPL-002 §19) ----
 

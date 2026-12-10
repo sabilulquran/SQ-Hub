@@ -286,6 +286,17 @@ export type Jadwal =
   | { jenis: "bulanan"; tanggal: number }
   | { jenis: "tahunan"; tanggal: number; bulan: number };
 
+/** KERJA-IMPL-005 §3: a role rule on a baku card. A named person stays in `orang`. */
+export type PeranJenis = "POSITION" | "UNIT" | "SUBJECT_MANAGER" | "SUBJECT";
+export type Penugasan = { jenis: "POSITION" | "UNIT"; ref: string } | { jenis: "SUBJECT_MANAGER" | "SUBJECT" };
+/** As the server shows it: `tersedia` false when the seat or unit is no longer active in the Directory. */
+export type PenugasanTampil = Penugasan & { label: string; nama: string; tersedia: boolean };
+/** The role-rule picker (pj only): names of active seats and units, no people. */
+export interface PilihanPeran {
+  jabatan: Array<{ id: string; nama: string; unit: string | null }>;
+  unit: Array<{ id: string; nama: string }>;
+}
+
 export interface CetakanRingkas {
   id: string;
   nama: string;
@@ -314,6 +325,7 @@ export interface CetakanKartu {
   tenggatOffsetHari: number | null;
   /** `anggota` false: this person left the room and is skipped when the cetakan runs. */
   orang: Array<Orang & { anggota: boolean }>;
+  penugasan: PenugasanTampil | null;
   label: Label[];
   ceklis: Array<{ nama: string; butir: Array<{ nama: string; offsetHari: number | null }> }>;
 }
@@ -324,7 +336,8 @@ export interface CetakanDetail extends CetakanRingkas {
   dibuatPada: string;
   batas: { kartu: number; butir: number };
   kartu: CetakanKartu[];
-  jalan: Array<{ pada: string; oleh: Orang; periode: string | null; kartuDibuat: number }>;
+  /** KERJA-IMPL-005 §4: `tanggalAcuan` is day H of that run (null before the field existed); `subjek` whom it was about. */
+  jalan: Array<{ pada: string; oleh: Orang; periode: string | null; kartuDibuat: number; tanggalAcuan: string | null; subjek: Orang | null }>;
 }
 
 export interface CetakanBody {
@@ -338,9 +351,16 @@ export interface CetakanBody {
     mulai_offset_hari: number | null;
     tenggat_offset_hari: number | null;
     orang: string[];
+    penugasan: Penugasan | null;
     label: string[];
     ceklis: Array<{ nama: string; butir: Array<{ nama: string; offset_hari: number | null }> }>;
   }>;
+}
+
+/** KERJA-IMPL-005 §4: what a paket tugas is run for. Both optional. */
+export interface JalanBody {
+  tanggal_acuan?: string;
+  subjek?: string;
 }
 
 /** KERJA-IMPL-002 §19: pengumuman ruang and penanda terbaca. */

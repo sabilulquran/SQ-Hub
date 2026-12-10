@@ -5,7 +5,8 @@ import { DetailDialog } from "@/components/DetailDialog";
 import { useDismiss } from "@/components/useDismiss";
 
 import { TombolApresiasi } from "@/kerja/Apresiasi";
-import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type Lampiran, type Orang, type Papan, type Pembaca } from "@/kerja/api";
+import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type Lampiran, type Orang, type Papan, type Pembaca, type PeranJenis } from "@/kerja/api";
+import { ALASAN_LABEL, PERAN_LABEL } from "@/kerja/cetakanDraf";
 import { Composer, RichText } from "@/kerja/Composer";
 import { formatTanggal, fromWibInput, JENIS_SELESAI, RIWAYAT, toWibInput, ukuranBerkas } from "@/kerja/format";
 import { Avatar, dangerButton, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad, useViewerId } from "@/kerja/ui";
@@ -663,7 +664,16 @@ function describeChange(item: KartuDetail["riwayat"][number]): string {
   const baru = item.baru ?? {};
   const lama = item.lama ?? {};
   if (item.aksi === "pindah_kolom") return `ke ${String(baru.kolom ?? "")}`;
-  if (item.aksi === "tambah_orang") return String(baru.orang ?? "");
+  if (item.aksi === "tambah_orang") {
+    // KERJA-IMPL-005 §5: a card from a paket says why it went to this person.
+    const orang = String(baru.orang ?? "");
+    if (baru.pemilik === true) return `${orang}, yang menjalankan paket, karena ${ALASAN_LABEL[String(baru.alasan)] ?? "tidak ada yang cocok"}`;
+    if (typeof baru.penugasan === "string") return `${orang} sebagai ${(PERAN_LABEL[baru.penugasan as PeranJenis] ?? "").toLowerCase()}`;
+    return orang;
+  }
+  if (item.aksi === "dibuat" && typeof baru.tanpa_penanggung_jawab === "string") {
+    return `tanpa penanggung jawab karena ${ALASAN_LABEL[baru.tanpa_penanggung_jawab] ?? "tidak ada yang cocok"}`;
+  }
   if (item.aksi === "lepas_orang") return String(lama.orang ?? "");
   if (item.aksi === "ditutup") return `sebagai ${JENIS_SELESAI[baru.jenis as JenisSelesai] ?? ""}`.toLowerCase();
   if (item.aksi === "ubah_tenggat") return `menjadi ${formatTanggal((baru.tenggat_pada as string | null) ?? null)}`;

@@ -31,6 +31,14 @@ const NAMES: Record<string, [string, string]> = {
   [TU_SMP]: ["TU SMPIT", U_SMPIT], [KEPALA_PKBM]: ["Kepala PKBM", U_PKBM], [KEUANGAN]: ["Staf Keuangan", U_KEU], [HCM]: ["Kepala HCM", U_KEU],
 };
 const session = (id: string) => `s-${id.slice(-4)}`;
+// KERJA-IMPL-005: seats. Kepala SMPIT reports to the Kabid seat; TU reports to Kepala SMPIT; the PKBM seat is empty.
+const seat = (n: number) => `hcis:org-position:00000000-0000-4000-a000-${String(n).padStart(12, "0")}`;
+const P_KABID = seat(1), P_KEPALA_SMP = seat(2), P_TU = seat(3), P_PKBM_KOSONG = seat(4);
+const SEATS: Array<[string, string, string, string | null]> = [
+  [P_KABID, "Kepala Bidang Pendidikan", U_BIDANG, null], [P_KEPALA_SMP, "Kepala SMPIT", U_SMPIT, P_KABID],
+  [P_TU, "Staf Tata Usaha SMPIT", U_SMPIT, P_KEPALA_SMP], [P_PKBM_KOSONG, "Bendahara PKBM", U_PKBM, P_KABID],
+];
+const HOLDS: Record<string, string[]> = { [KABID]: [P_KABID], [KEPALA_SMP]: [P_KEPALA_SMP], [TU_SMP]: [P_TU] };
 
 let directoryState: { people: Record<string, [string, string]>; inactive: Set<string>; synchronizedAt: string; version: string };
 function projection(): Projection {
@@ -40,9 +48,10 @@ function projection(): Projection {
       asOf: "2026-11-10",
       version: directoryState.version,
       units: units.map(([id, name, parent]) => ({ id, name, nodeType: "unit", parentUnitId: parent, active: true, effectiveFrom: "2020-01-01", effectiveTo: null })),
+      positions: SEATS.map(([id, title, unitId, parent]) => ({ id, unitId, title, parentPositionId: parent, active: true, effectiveFrom: "2020-01-01", effectiveTo: null })),
       people: Object.entries(directoryState.people).map(([id, [name, unitId]]) => ({
         id, employeeNumber: `NIP${id.slice(-4)}`, displayName: name, active: !directoryState.inactive.has(id), employmentStatus: "tetap",
-        startedOn: null, endedOn: null, currentPrimaryUnitId: unitId, structuralPositionIds: [], primaryStructuralPositionId: null,
+        startedOn: null, endedOn: null, currentPrimaryUnitId: unitId, structuralPositionIds: HOLDS[id] ?? [], primaryStructuralPositionId: HOLDS[id]?.[0] ?? null,
         identityRefs: [{ issuer: ISSUER, subject: `sub-${id.slice(-4)}` }],
       })),
     },
@@ -53,6 +62,8 @@ function projection(): Projection {
 
 const allowed = new Set<string>();
 let accessFails = false;
+/** KERJA-IMPL-005: true makes the Directory look never synchronized (the source returns nothing). */
+let directoryDown = false;
 const auth: HubAuthRuntime = {
   async getSession(token) {
     const id = Object.keys(NAMES).concat(BARU).find((candidate) => session(candidate) === token);
@@ -155,6 +166,7 @@ beforeEach(async () => {
   allowed.clear();
   for (const id of [...Object.keys(NAMES), BARU]) allowed.add(`sub-${id.slice(-4)}`);
   accessFails = false;
+  directoryDown = false;
   freeBytes = 50 * 1024 * 1024 * 1024;
   now = new Date("2026-11-10T03:00:00Z");
   await app?.close();
@@ -164,7 +176,7 @@ beforeEach(async () => {
       if (accessFails) throw new Error("access store down");
       return { allowed: allowed.has(identity.subject) } as Awaited<ReturnType<import("../src/modules/application-access/service.js").ApplicationAccessService["checkAccess"]>>;
     } },
-    directorySource: { read: async () => projection() },
+    directorySource: { read: async () => (directoryDown ? null : projection()) },
     workspaceApplications: { listApplications: async () => [] } as never,
     now: () => now,
     freeBytes: async () => freeBytes,
@@ -1063,6 +1075,197 @@ describe("KERJA-IMPL-002 cetakan (§6, §9, §12, §14)", () => {
     expect(await count("kerja_cetakan_jalan")).toBe(2);
     // Nothing left to do: the next round stops at the cheap check.
     expect(await kerja.templates.runScheduled(tomorrow)).toEqual({ kartu: 0, gagal: 0, galat: [] });
+  });
+});
+
+describe("KERJA-IMPL-005 paket tugas berperan (ADR-0016 D3, D4)", () => {
+  type Born = { judul: string; tenggat: string | null; orang: string[] };
+  const born = async (ruangId: string): Promise<Born[]> => (await pool.query<Born>(
+    `SELECT k.judul, to_char(k.tenggat_pada AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI') AS tenggat,
+            COALESCE((SELECT array_agg(o.person_id ORDER BY o.person_id) FROM kerja_kartu_orang o WHERE o.kartu_id = k.id), '{}') AS orang
+     FROM kerja_kartu k WHERE k.ruang_id = $1 ORDER BY k.judul`,
+    [ruangId],
+  )).rows;
+  const history = async (judul: string) => (await pool.query<{ aksi: string; baru: Record<string, unknown> }>(
+    "SELECT r.aksi, r.baru FROM kerja_riwayat r JOIN kerja_kartu k ON k.id = r.kartu_id WHERE k.judul = $1 ORDER BY r.id",
+    [judul],
+  )).rows;
+
+  it("resolves seats, the subject and the subject's manager, counts offsets from the chosen anchor, and gives an unresolvable card to the person who ran it", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const created = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Serah terima jabatan", jadwal: null,
+      kartu: [
+        { kolom_id: todo, judul: "A Siapkan berkas", tenggat_offset_hari: -3, penugasan: { jenis: "POSITION", ref: P_TU } },
+        { kolom_id: todo, judul: "B Tanda tangan atasan", tenggat_offset_hari: 1, penugasan: { jenis: "SUBJECT_MANAGER" } },
+        { kolom_id: todo, judul: "C Kas PKBM", tenggat_offset_hari: 7, penugasan: { jenis: "POSITION", ref: P_PKBM_KOSONG } },
+        { kolom_id: todo, judul: "D Laporan ke bidang", penugasan: { jenis: "UNIT", ref: U_BIDANG } },
+        { kolom_id: todo, judul: "E Isi formulir", tenggat_offset_hari: 0, penugasan: { jenis: "SUBJECT" } },
+        { kolom_id: todo, judul: "F Tanpa siapa pun" },
+      ],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+
+    const got = (await call(KABID, "GET", `/cetakan/${id}`)).body;
+    expect(got.kartu.map((k: { penugasan: unknown }) => k.penugasan)).toEqual([
+      expect.objectContaining({ jenis: "POSITION", ref: P_TU, nama: "Staf Tata Usaha SMPIT", tersedia: true }),
+      expect.objectContaining({ jenis: "SUBJECT_MANAGER", nama: "Atasan langsung orang yang bersangkutan" }),
+      expect.objectContaining({ jenis: "POSITION", nama: "Bendahara PKBM" }),
+      expect.objectContaining({ jenis: "UNIT", nama: "Bidang Pendidikan" }),
+      expect.objectContaining({ jenis: "SUBJECT" }),
+      null,
+    ]);
+
+    // §4: the anggota runs it for an activity on 1 Dec, about TU SMPIT.
+    const run = await call(WAKASEK, "POST", `/cetakan/${id}/jalankan`, { tanggal_acuan: "2026-12-01", subjek: TU_SMP });
+    expect(run.status).toBe(200);
+    expect(run.body).toEqual({ kartuDibuat: 6 });
+    expect(await born(seed.smp)).toEqual([
+      { judul: "A Siapkan berkas", tenggat: "2026-11-28 16:00", orang: [TU_SMP] },
+      // TU's seat reports to the Kepala SMPIT seat.
+      { judul: "B Tanda tangan atasan", tenggat: "2026-12-02 16:00", orang: [KEPALA_SMP] },
+      // Vacant seat → the owner of the run.
+      { judul: "C Kas PKBM", tenggat: "2026-12-08 16:00", orang: [WAKASEK] },
+      // The Bidang's leader is only a reviewer of this room → not eligible → the owner.
+      { judul: "D Laporan ke bidang", tenggat: null, orang: [WAKASEK] },
+      { judul: "E Isi formulir", tenggat: "2026-12-01 16:00", orang: [TU_SMP] },
+      // A card that named nobody stays unassigned, as authored.
+      { judul: "F Tanpa siapa pun", tenggat: null, orang: [] },
+    ]);
+    expect((await history("C Kas PKBM")).find((row) => row.aksi === "tambah_orang")?.baru)
+      .toEqual({ person_id: WAKASEK, pemilik: true, alasan: "POSITION_VACANT" });
+    expect((await history("D Laporan ke bidang")).find((row) => row.aksi === "tambah_orang")?.baru)
+      .toEqual({ person_id: WAKASEK, pemilik: true, alasan: "NOT_ELIGIBLE" });
+    expect((await history("A Siapkan berkas")).find((row) => row.aksi === "tambah_orang")?.baru).toEqual({ person_id: TU_SMP, penugasan: "POSITION" });
+
+    const after = (await call(KEPALA_SMP, "GET", `/cetakan/${id}`)).body;
+    expect(after.jalan[0]).toEqual(expect.objectContaining({ tanggalAcuan: "2026-12-01", subjek: expect.objectContaining({ id: TU_SMP }) }));
+
+    // Without a body the anchor is today, as before KERJA-IMPL-005, and subject rules fall back.
+    await pool.query("TRUNCATE kerja_kartu, kerja_kartu_orang, kerja_riwayat, kerja_pengingat, kerja_notifikasi CASCADE");
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`)).status).toBe(200);
+    const plain = await born(seed.smp);
+    expect(plain.find((row) => row.judul === "E Isi formulir")).toEqual({ judul: "E Isi formulir", tenggat: "2026-11-10 16:00", orang: [KEPALA_SMP] });
+    expect((await history("E Isi formulir")).find((row) => row.aksi === "tambah_orang")?.baru)
+      .toEqual({ person_id: KEPALA_SMP, pemilik: true, alasan: "NO_SUBJECT" });
+  });
+
+  it("refuses an anchor too far away, a subject outside the room, and a seat the Directory does not know; the picker is the pj's", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const unknownSeat = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Salah", jadwal: null, kartu: [{ kolom_id: todo, judul: "X", penugasan: { jenis: "POSITION", ref: seat(99) } }],
+    });
+    expect(unknownSeat.status).toBe(400);
+    expect(unknownSeat.body.error).toBe("penugasan_tidak_sah");
+    const badShape = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Salah", jadwal: null, kartu: [{ kolom_id: todo, judul: "X", penugasan: { jenis: "SUBJECT", ref: P_TU } }],
+    });
+    expect(badShape.status).toBe(400);
+
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Rapat", jadwal: null, kartu: [{ kolom_id: todo, judul: "Undangan", penugasan: { jenis: "SUBJECT" } }],
+    })).body.id as string;
+    const far = await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`, { tanggal_acuan: "2028-01-01" });
+    expect([far.status, far.body.error]).toEqual([400, "tanggal_acuan_tidak_sah"]);
+    const notADay = await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`, { tanggal_acuan: "2026-02-30" });
+    expect([notADay.status, notADay.body.error]).toEqual([400, "tanggal_acuan_tidak_sah"]);
+    const outsider = await call(KEPALA_SMP, "POST", `/cetakan/${id}/jalankan`, { subjek: KEUANGAN });
+    expect([outsider.status, outsider.body.error]).toEqual([400, "subjek_bukan_anggota"]);
+    expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_kartu")).rows[0]!.c)).toBe(0);
+
+    const options = await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/peran-organisasi?q=smpit`);
+    expect(options.status).toBe(200);
+    expect(options.body.jabatan.map((item: { id: string }) => item.id)).toEqual([P_KEPALA_SMP, P_TU]);
+    expect(options.body.unit).toEqual([{ id: U_SMPIT, nama: "SMPIT Tahfizh Sabilul Qur'an" }]);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/peran-organisasi`)).status).toBe(403);
+  });
+
+  it("an unattended scheduled run has no owner: a card whose seat is empty is born without anyone and says why", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const created = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Laporan kas", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: todo, judul: "Kas harian", tenggat_offset_hari: 0, penugasan: { jenis: "POSITION", ref: P_PKBM_KOSONG } }],
+    });
+    expect(created.status).toBe(201);
+    expect(await born(seed.smp)).toEqual([{ judul: "Kas harian", tenggat: "2026-11-10 16:00", orang: [] }]);
+    expect((await history("Kas harian"))[0]).toEqual({ aksi: "dibuat", baru: expect.objectContaining({ tanpa_penanggung_jawab: "POSITION_VACANT" }) });
+    expect((await pool.query<{ tanggal_acuan: string }>("SELECT to_char(tanggal_acuan, 'YYYY-MM-DD') AS tanggal_acuan FROM kerja_cetakan_jalan")).rows)
+      .toEqual([{ tanggal_acuan: "2026-11-10" }]);
+    // §5: the pj finds it on the yatim list, with the reason.
+    const yatim = await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/yatim`);
+    expect(yatim.status).toBe(200);
+    expect(yatim.body.items).toEqual([expect.objectContaining({ judul: "Kas harian", orang: null, alasan: "POSITION_VACANT" })]);
+  });
+
+  it("a tugas berulang refuses the subject rules: it is about no one", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    for (const jenis of ["SUBJECT", "SUBJECT_MANAGER"]) {
+      const refused = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+        nama: "Harian", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: todo, judul: "X", penugasan: { jenis } }],
+      });
+      expect([refused.status, refused.body.error], jenis).toEqual([400, "penugasan_tidak_sah"]);
+    }
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Pegawai baru", jadwal: null, kartu: [{ kolom_id: todo, judul: "Kenalan", penugasan: { jenis: "SUBJECT_MANAGER" } }],
+    })).body.id as string;
+    const toSchedule = await call(KEPALA_SMP, "PUT", `/cetakan/${id}`, {
+      nama: "Pegawai baru", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: todo, judul: "Kenalan", penugasan: { jenis: "SUBJECT_MANAGER" } }],
+    });
+    expect([toSchedule.status, toSchedule.body.error]).toEqual([400, "penugasan_tidak_sah"]);
+    expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_cetakan")).rows[0]!.c)).toBe(1);
+  });
+
+  it("fails closed without the Directory: a seat rule is not saved, run or picked (503), and a scheduled period is retried, not lost", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const paket = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Serah terima", jadwal: null, kartu: [{ kolom_id: todo, judul: "Berkas", penugasan: { jenis: "POSITION", ref: P_TU } }],
+    })).body.id as string;
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Kas", jadwal: { jenis: "harian" }, kartu: [{ kolom_id: todo, judul: "Kas harian", tenggat_offset_hari: 0, penugasan: { jenis: "POSITION", ref: P_TU } }],
+    })).status).toBe(201);
+    const cards = async () => Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_kartu")).rows[0]!.c);
+    expect(await cards()).toBe(1);
+
+    directoryDown = true;
+    now = new Date(now.getTime() + 60_000); // past the 30-second Directory cache
+    const save = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Lagi", jadwal: null, kartu: [{ kolom_id: todo, judul: "Y", penugasan: { jenis: "UNIT", ref: U_SMPIT } }],
+    });
+    expect([save.status, save.body.error]).toEqual([503, "directory_belum_tersedia"]);
+    expect((await call(KEPALA_SMP, "POST", `/cetakan/${paket}/jalankan`, {})).status).toBe(503);
+    expect((await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/peran-organisasi?q=tu`)).status).toBe(503);
+    // The editor cannot open either, so no rule is dropped as if its seat were gone.
+    expect((await call(KEPALA_SMP, "GET", `/cetakan/${paket}`)).status).toBe(503);
+    expect(await kerja.templates.runScheduled(new Date("2026-11-11T03:00:00Z"))).toMatchObject({ kartu: 0, gagal: 1, galat: [expect.objectContaining({ kode: "directory_belum_tersedia" })] });
+    expect(await cards()).toBe(1);
+
+    directoryDown = false;
+    expect(await kerja.templates.runScheduled(new Date("2026-11-11T03:00:00Z"))).toMatchObject({ kartu: 1, gagal: 0 });
+    expect((await pool.query<{ p: string }>("SELECT to_char(tanggal_acuan, 'YYYY-MM-DD') AS p FROM kerja_cetakan_jalan ORDER BY tanggal_acuan")).rows.map((row) => row.p))
+      .toEqual(["2026-11-10", "2026-11-11"]);
+  });
+
+  it("only pj and anggota run a paket, only the pj picks a seat, and named people who all left hand the card to the person who ran it", async () => {
+    const seed = await seedRooms();
+    const todo = seed.smpBoard.kolom[0].id as string;
+    const id = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/cetakan`, {
+      nama: "Rapat", jadwal: null, kartu: [{ kolom_id: todo, judul: "Notulen", orang: [TU_SMP] }],
+    })).body.id as string;
+    expect((await call(KABID, "POST", `/cetakan/${id}/jalankan`, {})).status).toBe(403);
+    expect((await call(KEUANGAN, "POST", `/cetakan/${id}/jalankan`, {})).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/ruang/${seed.smp}/peran-organisasi`)).status).toBe(404);
+    expect((await call(KABID, "GET", `/ruang/${seed.smp}/peran-organisasi`)).status).toBe(403);
+
+    expect((await call(KEPALA_SMP, "DELETE", `/ruang/${seed.smp}/anggota/${TU_SMP}`, { alasan: "Mutasi" })).status).toBe(200);
+    expect((await call(WAKASEK, "POST", `/cetakan/${id}/jalankan`, {})).status).toBe(200);
+    expect(await born(seed.smp)).toEqual([{ judul: "Notulen", tenggat: null, orang: [WAKASEK] }]);
+    expect((await history("Notulen")).find((row) => row.aksi === "tambah_orang")?.baru)
+      .toEqual({ person_id: WAKASEK, pemilik: true, alasan: "NOT_ELIGIBLE" });
   });
 });
 

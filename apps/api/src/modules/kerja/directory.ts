@@ -15,6 +15,18 @@ export interface DirectoryPerson {
   aktif: boolean;
   unitId: string | null;
   identities: Array<{ issuer: string; subject: string }>;
+  /** KERJA-IMPL-005: structural seats held today (`hcis:org-position:<uuid>`) and the primary one. */
+  posisiIds: string[];
+  posisiUtamaId: string | null;
+}
+
+/** KERJA-IMPL-005: a seat, for role rules in paket tugas (ADR-0016 D3). */
+export interface DirectoryPosition {
+  id: string;
+  nama: string;
+  unitId: string;
+  indukId: string | null;
+  aktif: boolean;
 }
 
 export interface DirectoryUnit {
@@ -30,6 +42,7 @@ export interface DirectoryView {
   stale: boolean;
   people: Map<string, DirectoryPerson>;
   units: Map<string, DirectoryUnit>;
+  positions: Map<string, DirectoryPosition>;
   personByIdentity(identity: { issuer: string; subject: string }): DirectoryPerson | null;
   ancestry(unitId: string): DirectoryUnit[];
 }
@@ -72,6 +85,17 @@ function buildView(projection: Projection, nowMs: number): DirectoryView {
   for (const unit of projection.tombstones.units) {
     if (!units.has(unit.id)) units.set(unit.id, { id: unit.id, nama: unit.name, jenis: "", indukId: null, aktif: false });
   }
+  const positions = new Map<string, DirectoryPosition>();
+  // Older stored projections and test stubs may predate seats; read them as having none.
+  for (const position of projection.snapshot.positions ?? []) {
+    const effective = position.effectiveFrom <= asOf && (!position.effectiveTo || position.effectiveTo >= asOf);
+    positions.set(position.id, {
+      id: position.id, nama: position.title, unitId: position.unitId, indukId: position.parentPositionId, aktif: position.active && effective,
+    });
+  }
+  for (const position of projection.tombstones.positions ?? []) {
+    if (!positions.has(position.id)) positions.set(position.id, { id: position.id, nama: position.title, unitId: "", indukId: null, aktif: false });
+  }
   const people = new Map<string, DirectoryPerson>();
   const byIdentity = new Map<string, DirectoryPerson>();
   for (const person of projection.snapshot.people) {
@@ -82,13 +106,15 @@ function buildView(projection: Projection, nowMs: number): DirectoryView {
       aktif: person.active,
       unitId: person.currentPrimaryUnitId,
       identities: person.identityRefs.map((ref) => ({ issuer: ref.issuer, subject: ref.subject })),
+      posisiIds: person.structuralPositionIds ?? [],
+      posisiUtamaId: person.primaryStructuralPositionId ?? null,
     };
     people.set(person.id, entry);
     for (const ref of entry.identities) byIdentity.set(identityKey(ref), entry);
   }
   for (const person of projection.tombstones.people) {
     if (!people.has(person.id)) {
-      people.set(person.id, { id: person.id, nama: person.displayName, nip: "", aktif: false, unitId: null, identities: [] });
+      people.set(person.id, { id: person.id, nama: person.displayName, nip: "", aktif: false, unitId: null, identities: [], posisiIds: [], posisiUtamaId: null });
     }
   }
   const stale = nowMs - Date.parse(projection.synchronizedAt) >= STALE_AFTER_MS;
@@ -97,6 +123,7 @@ function buildView(projection: Projection, nowMs: number): DirectoryView {
     stale,
     people,
     units,
+    positions,
     personByIdentity(identity) {
       return byIdentity.get(identityKey(identity)) ?? null;
     },

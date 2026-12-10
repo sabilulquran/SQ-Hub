@@ -177,6 +177,8 @@ Offset dihitung dari **tanggal jalan**, bukan dari tanggal cetakan dibuat. Untuk
 
 Penanggung jawab baku yang sudah tidak menjadi anggota ruang pada saat cetakan berjalan **dilewati, bukan menggagalkan pembuatan kartu**, dan kartunya lahir tanpa penanggung jawab sehingga muncul di layar "yatim" penanggung jawab ruang — jalur yang sudah ada sejak R1.
 
+> **Sejak [KERJA-IMPL-005](KERJA-IMPL-005-paket-tugas-berperan.md) §5:** pada paket tugas yang dijalankan dengan tombol, kartu itu jatuh ke orang yang menjalankannya dengan alasan tercatat. Tugas berulang tetap melahirkan kartu tanpa penanggung jawab. Kartu baku juga bisa menunjuk peran (jabatan, pimpinan unit, atasan, orang yang bersangkutan), dan offset paket tugas bisa dihitung dari tanggal acuan yang dipilih.
+
 Tiga catatan implementasi:
 
 - **Jam bawaan** `DRAFT`: offset hanya menyimpan hari, jadi tenggat kartu dan butir ceklis yang lahir jatuh pada **16.00 WIB** dan mulai pada **08.00 WIB** hari itu. Jamnya bisa diubah di kartu setelah lahir.
@@ -549,3 +551,4 @@ Alamatnya `/papan/:id/kalender`, sebuah halaman, bukan parameter query, supaya t
 | 2026-12-04 | Tampilan tersimpan (API): §21 baru (milik orang, dua tempat, isi penyaring per tempat dan pemeriksaannya saat disimpan, `tersedia`, batas nama dan 20 per tempat `DRAFT`, urutan seluruh daftar); §4.2 merujuk ke sana |
 | 2026-12-04 | Tampilan tersimpan (web): §8 menyebut bentuk bilah di Tugas Saya dan papan; §21.3 menyebut pop-up simpan dan atur |
 | 2026-12-04 | Tampilan kalender (web): §22 baru — kalender adalah tampilan kedua papan tanpa tabel, rute, atau migration baru; penempatan menurut tanggal WIB; jam tenggat tetap saat digeser; batang mulai–tenggat bergeser utuh; kartu tertutup tersembunyi. §8 dan §12 merujuk ke sana |
+| 2026-12-10 | §6.2 diberi catatan ke KERJA-IMPL-005: penugasan menurut peran, tanggal acuan, dan kartu paket tugas yang tidak menemukan orang jatuh ke orang yang menjalankannya |

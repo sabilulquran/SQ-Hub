@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
 import { errorMessage, kerjaFetch, type Calon, type Kategori, type Orang, type Papan, type Peran, type RuangDetail, type Warna } from "@/kerja/api";
+import { ALASAN_LABEL } from "@/kerja/cetakanDraf";
 import { formatTanggal, KATEGORI, PERAN, WARNA } from "@/kerja/format";
 import { ErrorNote, LabelChip, Link, PageHeader, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
 
@@ -178,17 +179,18 @@ function Proposals({ ruangId, ask }: { ruangId: string; ask: (pending: Pending) 
 }
 
 function Orphans({ ruangId }: { ruangId: string }) {
-  const list = useLoad<{ items: Array<{ kartuId: string; judul: string; orang: Orang; tenggatPada: string | null }> }>(() => kerjaFetch(`/ruang/${ruangId}/yatim`), ruangId);
+  // KERJA-IMPL-005 §5: `orang` is null for a card a cetakan bore without anyone; `alasan` says why.
+  const list = useLoad<{ items: Array<{ kartuId: string; judul: string; orang: Orang | null; alasan: string | null; tenggatPada: string | null }> }>(() => kerjaFetch(`/ruang/${ruangId}/yatim`), ruangId);
   if (list.state.status !== "ready" || list.state.data.items.length === 0) return null;
   return (
     <Panel>
       <SectionTitle>Kartu yatim</SectionTitle>
-      <p className="mb-2 text-xs text-muted-foreground">Kartu terbuka yang ditugaskan kepada orang yang sudah keluar dari ruang atau tidak aktif lagi. Tugaskan ulang.</p>
+      <p className="mb-2 text-xs text-muted-foreground">Kartu terbuka yang ditugaskan kepada orang yang sudah keluar dari ruang atau tidak aktif lagi, atau yang lahir dari cetakan tanpa penanggung jawab. Tugaskan ulang.</p>
       <ul className="space-y-1">
         {list.state.data.items.map((item) => (
-          <li key={`${item.kartuId}-${item.orang.id}`} className="text-sm">
+          <li key={`${item.kartuId}-${item.orang?.id ?? "tanpa"}`} className="text-sm">
             <CardLink kartuId={item.kartuId} className="font-semibold text-brand-primary-deep hover:underline">{item.judul}</CardLink>
-            <span className="text-muted-foreground"> · {item.orang.nama}{item.tenggatPada ? ` · tenggat ${formatTanggal(item.tenggatPada)}` : ""}</span>
+            <span className="text-muted-foreground"> · {item.orang ? item.orang.nama : `belum ada penanggung jawab (${item.alasan ? ALASAN_LABEL[item.alasan] ?? item.alasan : "tidak diketahui"})`}{item.tenggatPada ? ` · tenggat ${formatTanggal(item.tenggatPada)}` : ""}</span>
           </li>
         ))}
       </ul>

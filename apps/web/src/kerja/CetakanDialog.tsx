@@ -1,11 +1,11 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Pencil, Play, Plus, Trash2, X } from "lucide-react";
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { DetailDialog } from "@/components/DetailDialog";
-import { errorMessage, kerjaFetch, type CetakanDetail, type Papan, type RuangDetail } from "@/kerja/api";
+import { errorMessage, kerjaFetch, type CetakanDetail, type Papan, type PeranJenis, type PilihanPeran, type RuangDetail } from "@/kerja/api";
 import {
-  badanDari, drafDari, drafKosong, jumlahButir, kartuKosong, kolomTerbuka, MAKS_LAHIR, periksaDraf, periksaKartu, teksBerikutnya, teksLahir,
-  type Draf, type DrafKartu, type JenisCetakan,
+  badanDari, drafDari, drafKosong, jumlahButir, kartuKosong, kolomTerbuka, MAKS_LAHIR, PERAN_LABEL, periksaDraf, periksaKartu, perluSubjek, teksBerikutnya, teksLahir,
+  type Draf, type DrafKartu, type DrafPenugasan, type JenisCetakan,
 } from "@/kerja/cetakanDraf";
 import { CETAKAN_PARAM, closeCetakan, openCetakan, useOpenCetakan } from "@/kerja/cetakanUrl";
 import { Composer, RichText } from "@/kerja/Composer";
@@ -43,6 +43,8 @@ export interface PermintaanJalan {
   id: string;
   nama: string;
   jumlahKartu: number;
+  /** KERJA-IMPL-005 §4: false when no card needs the person the run is about; unknown from the list. */
+  perluSubjek?: boolean;
 }
 
 export function CetakanDialog({
@@ -212,7 +214,7 @@ export function Rincian({
       {bolehJalan || pj ? (
         <div className="mt-3 flex flex-wrap gap-2">
           {bolehJalan ? (
-            <button type="button" className={primaryButton} disabled={sibuk} onClick={() => onJalankan({ id: data.id, nama: data.nama, jumlahKartu: data.kartu.length })}>
+            <button type="button" className={primaryButton} disabled={sibuk} onClick={() => onJalankan({ id: data.id, nama: data.nama, jumlahKartu: data.kartu.length, perluSubjek: data.kartu.some((kartu) => perluSubjek(kartu.penugasan?.jenis)) })}>
               <Play className="h-4 w-4" aria-hidden="true" />Jalankan sekarang
             </button>
           ) : null}
@@ -234,6 +236,16 @@ export function Rincian({
                 <AvatarStack people={kartu.orang.filter((person) => person.anggota)} />
               </div>
               {!kartu.kolom.tersedia ? <p className="mt-1.5 rounded-lg bg-warning-soft px-2 py-1 text-xs text-warning-ink">Kolom ini sudah dihapus atau kini menutup kartu. Kartu lahir di kolom terbuka pertama papan itu.</p> : null}
+              {kartu.penugasan ? (
+                <p className="mt-1.5 text-xs text-foreground">
+                  Menurut peran: {kartu.penugasan.jenis === "POSITION" || kartu.penugasan.jenis === "UNIT" ? `${kartu.penugasan.label}, ${kartu.penugasan.nama}` : kartu.penugasan.label}
+                </p>
+              ) : null}
+              {kartu.penugasan && !kartu.penugasan.tersedia ? (
+                <p className="mt-1.5 rounded-lg bg-warning-soft px-2 py-1 text-xs text-warning-ink">
+                  {kartu.penugasan.jenis === "UNIT" ? "Unit" : "Jabatan"} ini sudah tidak aktif di Direktori Organisasi. Kartunya lahir untuk orang yang menjalankan paket, atau tanpa penanggung jawab pada tugas berulang.
+                </p>
+              ) : null}
               {kartu.orang.some((person) => !person.anggota) ? (
                 <p className="mt-1.5 rounded-lg bg-warning-soft px-2 py-1 text-xs text-warning-ink">
                   {kartu.orang.filter((person) => !person.anggota).map((person) => person.nama).join(", ")} sudah bukan anggota ruang dan dilewati saat kartu lahir.
@@ -249,7 +261,7 @@ export function Rincian({
             </li>
           ))}
         </ol>
-        <p className="mt-2 text-xs text-muted-foreground">Hari H adalah tanggal jalan: {data.jadwal ? "tanggal periode jadwalnya" : "hari paket dijalankan"}. Tenggat lahir pukul 16.00 dan mulai pukul 08.00 WIB.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Hari H adalah {data.jadwal ? "tanggal periode jadwalnya" : "tanggal acuan yang dipilih saat paket dijalankan, bawaannya hari itu"}. Tenggat lahir pukul 16.00 dan mulai pukul 08.00 WIB.</p>
       </Bagian>
 
       <Bagian judul="Riwayat jalan">
@@ -260,7 +272,10 @@ export function Rincian({
             {data.jalan.map((jalan) => (
               <li key={`${jalan.pada}:${jalan.periode ?? ""}`} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2">
                 <span className="text-foreground">{formatTanggal(jalan.pada)} · {jalan.oleh.nama}</span>
-                <span className="text-xs tabular-nums text-muted-foreground">{jalan.periode ? `Periode ${formatHari(jalan.periode)} · ` : ""}{jalan.kartuDibuat} kartu</span>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {jalan.periode ? `Periode ${formatHari(jalan.periode)} · ` : jalan.tanggalAcuan ? `Hari H ${formatHari(jalan.tanggalAcuan)} · ` : ""}
+                  {jalan.subjek ? `tentang ${jalan.subjek.nama} · ` : ""}{jalan.kartuDibuat} kartu
+                </span>
               </li>
             ))}
           </ul>
@@ -338,6 +353,7 @@ function Formulir({ ruang, batas, awal, papan, kotor, onBatal, onSimpan }: {
         nomor={langkah.indeks + 1}
         papan={papan}
         ruang={ruang}
+        berulang={draf.jenis !== "paket"}
         batasButir={batas.butir}
         onBatal={() => setLangkah(null)}
         onPakai={(kartu) => {
@@ -467,7 +483,8 @@ function Formulir({ ruang, batas, awal, papan, kotor, onBatal, onSimpan }: {
                   <p className="break-words font-semibold text-foreground">{indeks + 1}. {kartu.judul}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {namaKolom(kartu)} · {kartu.tenggat === null ? "tanpa tenggat" : `tenggat ${teksOffset(kartu.tenggat)}`}
-                    {kartu.orang.length > 0 ? ` · ${kartu.orang.length} orang` : ""}{jumlahButir(kartu) > 0 ? ` · ${jumlahButir(kartu)} butir` : ""}
+                    {kartu.orang.length > 0 ? ` · ${kartu.orang.length} orang` : ""}{kartu.penugasan ? ` · ${kartu.penugasan.ref ? kartu.penugasan.nama : PERAN_LABEL[kartu.penugasan.jenis].toLowerCase()}` : ""}
+                    {jumlahButir(kartu) > 0 ? ` · ${jumlahButir(kartu)} butir` : ""}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -573,12 +590,13 @@ function Kelompok({ judul, sisi, children }: { judul: string; sisi?: string; chi
   );
 }
 
-function KartuForm({ awal, baru, nomor, papan, ruang, batasButir, onBatal, onPakai }: {
+function KartuForm({ awal, baru, nomor, papan, ruang, berulang, batasButir, onBatal, onPakai }: {
   awal: DrafKartu;
   baru: boolean;
   nomor: number;
   papan: Papan[];
   ruang: RuangDetail;
+  berulang: boolean;
   batasButir: number;
   onBatal: () => void;
   onPakai: (kartu: DrafKartu) => void;
@@ -638,7 +656,7 @@ function KartuForm({ awal, baru, nomor, papan, ruang, batasButir, onBatal, onPak
           <Kelompok judul="Tenggat"><OffsetField label="Tenggat" kosong="Tanpa tenggat" value={kartu.tenggat} onChange={(tenggat) => ubah({ tenggat })} /></Kelompok>
           <Kelompok judul="Mulai"><OffsetField label="Mulai" kosong="Tanpa tanggal mulai" value={kartu.mulai} onChange={(mulai) => ubah({ mulai })} /></Kelompok>
         </div>
-        <p className="-mt-2 text-xs text-muted-foreground">Hari H adalah tanggal jalan: tanggal periode pada tugas berulang, atau hari paket dijalankan.</p>
+        <p className="-mt-2 text-xs text-muted-foreground">Hari H adalah tanggal periode pada tugas berulang, atau tanggal acuan yang dipilih saat paket dijalankan.</p>
 
         <Kelompok judul="Penanggung jawab baku">
           {anggota.length === 0 ? (
@@ -659,6 +677,10 @@ function KartuForm({ awal, baru, nomor, papan, ruang, batasButir, onBatal, onPak
               })}
             </ul>
           )}
+        </Kelompok>
+
+        <Kelompok judul="Penugasan menurut peran">
+          <PenugasanField ruangId={ruang.id} berulang={berulang} value={kartu.penugasan} onChange={(penugasan) => ubah({ penugasan })} />
         </Kelompok>
 
         <Kelompok judul="Label">
@@ -738,5 +760,110 @@ function KartuForm({ awal, baru, nomor, papan, ruang, batasButir, onBatal, onPak
         <button type="button" className={primaryButton} onClick={pakai}>Pakai kartu ini</button>
       </div>
     </>
+  );
+}
+
+const PILIHAN_PERAN: Array<{ id: PeranJenis | ""; nama: string }> = [
+  { id: "", nama: "Tidak ada" },
+  { id: "POSITION", nama: PERAN_LABEL.POSITION },
+  { id: "UNIT", nama: PERAN_LABEL.UNIT },
+  { id: "SUBJECT_MANAGER", nama: PERAN_LABEL.SUBJECT_MANAGER },
+  { id: "SUBJECT", nama: PERAN_LABEL.SUBJECT },
+];
+
+/**
+ * KERJA-IMPL-005 §3: one role rule per baku card. The person is found when the card is born; a seat
+ * or unit is picked from the Organization Directory by name (the list never shows people).
+ */
+function PenugasanField({ ruangId, berulang, value, onChange }: {
+  ruangId: string;
+  /** A tugas berulang is about no one: the subject rules are not offered (KERJA-IMPL-005 §3). */
+  berulang: boolean;
+  value: DrafPenugasan | null;
+  onChange: (value: DrafPenugasan | null) => void;
+}) {
+  const jenis = value?.jenis ?? "";
+  const pilihan = PILIHAN_PERAN.filter((item) => !berulang || !perluSubjek(item.id || null) || item.id === jenis);
+  const pilihTempat = jenis === "POSITION" || jenis === "UNIT";
+  return (
+    <div className="space-y-2">
+      <select
+        aria-label="Penugasan menurut peran"
+        className="sq-admin-input"
+        value={jenis}
+        onChange={(event) => {
+          const next = event.target.value as PeranJenis | "";
+          onChange(next === "" ? null : { jenis: next, ref: null, nama: PERAN_LABEL[next] });
+        }}
+      >
+        {pilihan.map((item) => <option key={item.id} value={item.id}>{item.nama}</option>)}
+      </select>
+      {value && pilihTempat ? <PilihTempat ruangId={ruangId} value={value} onChange={onChange} /> : null}
+      <p className="text-xs text-muted-foreground">
+        {jenis === ""
+          ? "Pilih peran bila orangnya bisa berganti, misalnya pemegang jabatan atau atasan pegawai baru."
+          : perluSubjek(value?.jenis)
+            ? "Orang yang bersangkutan dipilih saat paket dijalankan. Bila tidak ada, kartu jatuh ke orang yang menjalankan paket."
+            : "Orangnya ditentukan saat kartu lahir. Bila kosong atau bukan anggota ruang, kartu jatuh ke orang yang menjalankan paket."}
+      </p>
+    </div>
+  );
+}
+
+function PilihTempat({ ruangId, value, onChange }: { ruangId: string; value: DrafPenugasan; onChange: (value: DrafPenugasan) => void }) {
+  const [cari, setCari] = useState("");
+  const [hasil, setHasil] = useState<PilihanPeran | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  useEffect(() => {
+    let batal = false;
+    const timer = window.setTimeout(() => {
+      kerjaFetch<PilihanPeran>(`/ruang/${ruangId}/peran-organisasi?q=${encodeURIComponent(cari.trim())}`)
+        .then((data) => { if (!batal) { setHasil(data); setGalat(null); } })
+        .catch((failure: unknown) => { if (!batal) setGalat(errorMessage(failure, "Daftar jabatan dan unit belum dapat dimuat.")); });
+    }, 250);
+    return () => { batal = true; window.clearTimeout(timer); };
+  }, [ruangId, cari]);
+  const jabatan = value.jenis === "POSITION";
+  const pilihan = jabatan
+    ? (hasil?.jabatan ?? []).map((item) => ({ id: item.id, nama: item.nama, rincian: item.unit }))
+    : (hasil?.unit ?? []).map((item) => ({ id: item.id, nama: item.nama, rincian: null }));
+  return (
+    <div className="rounded-xl border border-border/70 p-3">
+      <p className="text-sm text-foreground">
+        {value.ref ? <>Terpilih: <span className="font-semibold">{value.nama}</span></> : <span className="text-muted-foreground">{jabatan ? "Belum ada jabatan yang dipilih." : "Belum ada unit yang dipilih."}</span>}
+      </p>
+      <input
+        type="search"
+        aria-label={jabatan ? "Cari jabatan" : "Cari unit"}
+        className="sq-admin-input mt-2"
+        maxLength={100}
+        placeholder={jabatan ? "Cari nama jabatan atau unit" : "Cari nama unit"}
+        value={cari}
+        onChange={(event) => setCari(event.target.value)}
+      />
+      <ErrorNote message={galat} />
+      {hasil && pilihan.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Tidak ada yang cocok.</p> : null}
+      <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+        {pilihan.map((item) => {
+          const on = value.ref === item.id;
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                aria-pressed={on}
+                onClick={() => onChange({ jenis: value.jenis, ref: item.id, nama: item.rincian ? `${item.nama} (${item.rincian})` : item.nama })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm ${on ? "bg-brand-primary-pale text-brand-primary-deep" : "hover:bg-muted/60"}`}
+              >
+                <PilihKotak checked={on} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{item.nama}</span>
+                  {item.rincian ? <span className="block truncate text-xs text-muted-foreground">{item.rincian}</span> : null}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
