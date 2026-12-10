@@ -16,6 +16,7 @@ import { BilahMassal } from "@/kerja/massal";
 import { PapanPage } from "@/kerja/PapanPage";
 import { PembacaDialog, PengumumanPage } from "@/kerja/PengumumanPage";
 import { isKerjaHost, resolveKerjaRoute } from "@/kerja/routes";
+import { CardRows } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 
 const ID = "22222222-2222-4222-8222-222222222222";
@@ -684,5 +685,35 @@ describe("Kalender (KERJA-IMPL-002 §22)", () => {
     expect(render(papanKalender("anggota"))).toContain("Geser kartu ke sebuah tanggal");
     const arsip = papanKalender("pj");
     expect(render({ ...arsip, ruang: { ...arsip.ruang, status: "arsip" } })).not.toContain("Geser kartu ke sebuah tanggal");
+  });
+});
+
+describe("Pencarian lintas ruang (KERJA-IMPL-002 §23)", () => {
+  const hasil: KartuRingkas[] = [
+    {
+      id: "c-1", ruangId: ID, ruangNama: "SMPIT", papanId: ID, papanNama: "Papan kerja", kolomId: "k1", kolomNama: "Akan dikerjakan",
+      judul: "Akreditasi sekolah", mulaiPada: null, tenggatPada: null, selesaiJenis: null, arsip: false, posisi: "1024",
+      label: [], orang: [], ceklis: { selesai: 0, total: 0 }, komentar: 0, lampiran: 0,
+    },
+    {
+      id: "c-2", ruangId: "r-2", ruangNama: "Panitia SPMB 2027", papanId: "p-2", papanNama: "Persiapan", kolomId: "k2", kolomNama: "Selesai",
+      judul: "Akreditasi berkas", mulaiPada: null, tenggatPada: null, selesaiJenis: null, arsip: false, posisi: "2048",
+      label: [], orang: [], ceklis: { selesai: 0, total: 0 }, komentar: 0, lampiran: 0,
+    },
+  ];
+
+  it("§23.3: a row names its room only when the rows can come from more than one", () => {
+    const lintas = renderToStaticMarkup(<CardRows items={hasil} empty="kosong" ruang />);
+    expect(lintas).toContain("SMPIT · Papan kerja · Akan dikerjakan");
+    expect(lintas).toContain("Panitia SPMB 2027 · Persiapan · Selesai");
+    // Inside one room the name is already in the page header, so the row does not repeat it.
+    const satu = renderToStaticMarkup(<CardRows items={hasil} empty="kosong" />);
+    expect(satu).toContain("Papan kerja · Akan dikerjakan");
+    expect(satu).not.toContain("SMPIT · Papan kerja");
+  });
+
+  it("§23.3: an empty result says which scope was searched", () => {
+    expect(renderToStaticMarkup(<CardRows items={[]} empty="Tidak ada kartu yang cocok di ruang yang Anda ikuti." ruang />))
+      .toContain("Tidak ada kartu yang cocok di ruang yang Anda ikuti.");
   });
 });

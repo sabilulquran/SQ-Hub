@@ -90,7 +90,7 @@ export function createKerjaModule(input: {
       searchConfig = row?.cfg === "indonesian" ? "indonesian" : "simple";
     }
     return searchConfig;
-  });
+  }, () => config.cariLintasAktif);
   const reminders = new KerjaReminders(pool);
   const workspaceApplications = input.workspaceApplications ?? new PgHubWorkspaceRepository(pool);
 
