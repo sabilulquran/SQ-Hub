@@ -23,6 +23,7 @@ import { KerjaShell } from "@/kerja/KerjaShell";
 import { PersetujuanPage, VersiPage, VersiPanel } from "@/kerja/VersiPage";
 import { CardRows } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
+import { primaryButton, secondaryButton } from "@/kerja/ui";
 
 const ID = "22222222-2222-4222-8222-222222222222";
 const person = (n: number, nama: string) => ({ id: `hcis:employee:00000000-0000-4000-9000-00000000000${n}`, nama, aktif: true });
@@ -87,6 +88,14 @@ describe("Kerja shell and pages", () => {
     expect(html).not.toContain('href="/pengelola"');
     const admin = renderToStaticMarkup(<KerjaAppView state={{ ...ready, context: { ...ready.context, pengelola: true } }} route={{ name: "not-found" }} />);
     expect(admin).toContain('href="/pengelola"');
+  });
+
+  it("KERJA-DESIGN-001 L1: every screen head carries the tasks accent icon, and no button changes colour", () => {
+    const html = renderToStaticMarkup(<TugasPage preview={{ ruang: [], items: [] }} />);
+    expect(html).toContain("bg-cat-task-soft text-cat-task");
+    // Desain C rule 1: action buttons stay teal. The accent is for icons, labels and markers.
+    expect(primaryButton).not.toContain("cat-task");
+    expect(secondaryButton).not.toContain("cat-task");
   });
 
   it("explains a refusal and a missing Directory person instead of showing empty pages", () => {
@@ -690,6 +699,14 @@ describe("Kalender (KERJA-IMPL-002 §22)", () => {
     expect(render(papanKalender("anggota"))).toContain("Geser kartu ke sebuah tanggal");
     const arsip = papanKalender("pj");
     expect(render({ ...arsip, ruang: { ...arsip.ruang, status: "arsip" } })).not.toContain("Geser kartu ke sebuah tanggal");
+  });
+
+  it("KERJA-DESIGN-001 L1: today wears the tasks accent on a raised surface, not the teal of the buttons", () => {
+    const html = render(papanKalender());
+    // `cat-task` on `cat-task-soft` is only 4.08:1 in light mode; on surface-raised it is 4.61:1.
+    expect(html).toContain("border-cat-task bg-surface-raised");
+    expect(html).not.toContain("bg-cat-task-soft/60");
+    expect(html).toContain("font-bold text-cat-task");
   });
 });
 

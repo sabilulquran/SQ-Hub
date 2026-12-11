@@ -355,13 +355,13 @@ function Pekan({ hari, kartu, hariIni, dalamPeriode, tinggi, sasaran, sedangDise
           <div
             key={item}
             data-hari={item}
-            className={`rounded-xl border ${sasaran === item ? "border-brand-primary bg-brand-primary-pale/60 ring-2 ring-brand-primary" : item === hariIni ? "border-brand-primary/60 bg-muted/50" : `border-border/60 ${dalamPeriode(item) ? "bg-muted/50" : "bg-muted/20"}`}`}
+            className={`rounded-xl border ${sasaran === item ? "border-brand-primary bg-brand-primary-pale/60 ring-2 ring-brand-primary" : item === hariIni ? "border-cat-task bg-surface-raised" : `border-border/60 ${dalamPeriode(item) ? "bg-muted/50" : "bg-muted/20"}`}`}
           />
         ))}
       </div>
       <div className="relative grid grid-cols-7 gap-1 pb-1">
         {hari.map((item) => (
-          <div key={item} className={`px-2 pt-1 text-xs tabular-nums ${item === hariIni ? "font-bold text-brand-primary-deep" : dalamPeriode(item) ? "text-muted-foreground" : "text-muted-foreground/50"}`}>
+          <div key={item} className={`px-2 pt-1 text-xs tabular-nums ${item === hariIni ? "font-bold text-cat-task" : dalamPeriode(item) ? "text-muted-foreground" : "text-muted-foreground/50"}`}>
             <span aria-hidden="true">{Number(item.slice(8, 10))}</span>
             <span className="sr-only">{formatHari(item)}{item === hariIni ? ", hari ini" : ""}</span>
           </div>
@@ -402,10 +402,10 @@ function Agenda({ hari, kartu, hariIni, sasaran, sedangDiseret, openCardId, drag
   return (
     <ul className="flex flex-col gap-3">
       {isi.map((row) => (
-        <li key={row.hari} data-hari={row.hari} className={`rounded-xl border p-2 ${sasaran === row.hari ? "border-brand-primary bg-brand-primary-pale/60" : row.hari === hariIni ? "border-brand-primary/60 bg-muted/50" : "border-border/60 bg-muted/40"}`}>
+        <li key={row.hari} data-hari={row.hari} className={`rounded-xl border p-2 ${sasaran === row.hari ? "border-brand-primary bg-brand-primary-pale/60" : row.hari === hariIni ? "border-cat-task bg-surface-raised" : "border-border/60 bg-muted/40"}`}>
           <h3 className="mb-2 flex flex-wrap items-center gap-2 px-1 text-sm font-semibold text-brand-heading">
             <span>{HARI_PENDEK[hariDalamPekan(row.hari)]}, {formatHari(row.hari)}</span>
-            {row.hari === hariIni ? <span className="rounded-full bg-brand-primary-pale px-2 py-0.5 text-[11px] font-bold text-brand-primary-deep">Hari ini</span> : null}
+            {row.hari === hariIni ? <span className="rounded-full border border-cat-task/40 bg-surface-raised px-2 py-0.5 text-[11px] font-bold text-cat-task">Hari ini</span> : null}
           </h3>
           <ul className="flex flex-col gap-2">
             {row.kartu.map((card) => (

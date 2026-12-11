@@ -340,9 +340,14 @@ export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan
   return (
     <>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <Link href={`/ruang/${data.ruang.id}`} className="text-xs text-muted-foreground hover:underline">{data.ruang.nama}{data.ruang.status === "arsip" ? " · diarsipkan" : ""}</Link>
-          <h1 className="font-display text-2xl font-semibold tracking-[-0.01em] text-brand-heading">{data.nama}</h1>
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cat-task-soft text-cat-task sm:flex" aria-hidden="true">
+            {tampilan === "kalender" ? <CalendarDays className="h-5 w-5" /> : <Columns3 className="h-5 w-5" />}
+          </span>
+          <div className="min-w-0">
+            <Link href={`/ruang/${data.ruang.id}`} className="text-xs text-muted-foreground hover:underline">{data.ruang.nama}{data.ruang.status === "arsip" ? " · diarsipkan" : ""}</Link>
+            <h1 className="font-display text-2xl font-semibold tracking-[-0.01em] text-brand-heading">{data.nama}</h1>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           {actions}

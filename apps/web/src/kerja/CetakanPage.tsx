@@ -1,4 +1,4 @@
-import { ArrowLeft, Play, Plus } from "lucide-react";
+import { ArrowLeft, Play, Plus, Repeat } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { errorMessage, kerjaFetch, type DaftarCetakan, type JalanBody, type RuangDetail } from "@/kerja/api";
@@ -75,6 +75,7 @@ export function CetakanPage({ ruangId, preview }: { ruangId: string; preview?: {
     <>
       <PageHeader
         eyebrow={<Link href={papanPertama ? `/papan/${papanPertama.id}` : "/ruang"} className="inline-flex items-center gap-1 hover:underline"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{room.nama}</Link>}
+        icon={Repeat}
         title="Cetakan"
         actions={pj ? <button type="button" className={`${primaryButton} col-span-2`} onClick={() => openCetakan("baru")}><Plus className="h-4 w-4" aria-hidden="true" />Buat cetakan</button> : undefined}
       >

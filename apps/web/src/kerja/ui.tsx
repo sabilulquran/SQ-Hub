@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 
 import type { Label, Orang } from "@/kerja/api";
 import { tanggalTile, WARNA } from "@/kerja/format";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, type LucideIcon } from "lucide-react";
 import { navigate } from "@/kerja/routes";
 
 // Shared SQ Core primitives already used by Kirim SQ; reused here rather than copied.
@@ -143,13 +143,24 @@ export function ErrorNote({ message }: { message: string | null }) {
   return <p role="alert" className="mt-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">{message}</p>;
 }
 
-export function PageHeader({ eyebrow, title, actions, children }: { eyebrow?: ReactNode; title: string; actions?: ReactNode; children?: ReactNode }) {
+/**
+ * KERJA-DESIGN-001 L1: the screen icon carries the tasks accent (Desain C `cat-task`), the one
+ * colour that says "Kerja SQ" at a glance. Icons, labels and markers only — buttons stay teal.
+ */
+export function PageHeader({ icon: Icon, eyebrow, title, actions, children }: { icon?: LucideIcon; eyebrow?: ReactNode; title: string; actions?: ReactNode; children?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-start gap-3">
+        {Icon ? (
+          <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cat-task-soft text-cat-task sm:flex" aria-hidden="true">
+            <Icon className="h-5 w-5" />
+          </span>
+        ) : null}
+        <div className="min-w-0">
         {eyebrow ? <div className="mb-1 text-xs text-muted-foreground">{eyebrow}</div> : null}
         <h1 className="font-display text-2xl font-semibold tracking-[-0.01em] text-brand-heading">{title}</h1>
         {children}
+        </div>
       </div>
       {actions ? <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap">{actions}</div> : null}
     </div>
