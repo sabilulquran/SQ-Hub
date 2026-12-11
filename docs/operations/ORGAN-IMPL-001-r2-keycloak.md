@@ -1,6 +1,6 @@
 # ORGAN-IMPL-001 R2 — Keycloak and configuration for deciding in the Portal Organ Yayasan
 
-**Status:** §1 and §2 APPLIED to the realm on 2026-11-18. §3 to §7 not started: both flags are off, so nothing has changed for anyone. Each step follows the SQ Core release rules (dry run first, report afterwards, never at 19 UTC).
+**Status:** §2 APPLIED to the realm on 2026-11-18 and still in place. **§1 as applied on 2026-11-18 was wrong and is no longer in the realm** - see §1, which now records what it did to ordinary sign-ins and what the corrected structure has to be. §3 to §7 not started: both flags are off, so nothing has changed for anyone. Each step follows the SQ Core release rules (dry run first, report afterwards, never at 19 UTC).
 
 **Scope:** realm `sq-staff`, the existing client `sq-organ`, a new audience-only client for decisions, and the realm's Level of Authentication. R1 (`ORGAN-IMPL-001-keycloak.md`) is a prerequisite and is already live.
 
@@ -16,9 +16,12 @@
 
 The third is not a blocker for switching R2 on: an empty list is correct and harmless. It is a blocker for seeing anything happen.
 
-## 1. Level of Authentication in the realm — APPLIED 2026-11-18
+## 1. Level of Authentication in the realm — WRONG AS APPLIED, NOT IN THE REALM NOW
 
-`organ-r2-keycloak.sh stepup` in `sq-core-ops` does this, and `stepup-off` undoes it.
+`organ-r2-keycloak.sh stepup` in `sq-core-ops` does this, and `stepup-off` undoes it. Since
+sq-core-ops#122, `stepup` refuses to run against a flow that has no Level of Authentication below
+level 2 - which is exactly the state that made the 18 November application wrong. Read **What was
+wrong** below before running it again.
 
 What the realm looked like before it ran told us the original plan would not work. The bound browser
 flow is `akun-sq-browser-trusted-device`, and its conditional 2FA sub-flow holds `OTP Form`, `WebAuthn`
@@ -63,6 +66,71 @@ A trusted device (HUB-IMPL-012) and a recovery code must **not** reach level 2 (
 structure makes that so by construction — the step-up sub-flow contains `auth-otp-form` and nothing
 else — but it is still to be confirmed with a real sign-in, in §4.
 
+### What was wrong
+
+That structure asks every person who signs in to any application for a TOTP code, not only members
+of the Portal Organ. `ConditionalLoaAuthenticator.matchCondition()` returns `true` outright while
+the authentication in progress has no level yet:
+
+```java
+int currentAuthenticationLoa = acrStore.getLevelOfAuthenticationFromCurrentAuthentication();
+...
+if (currentAuthenticationLoa < Constants.MINIMUM_LOA) { return true; }
+```
+
+`NO_LOA` is `-1` and `MINIMUM_LOA` is `0`, so a fresh sign-in from `hcis`, `kirim-sq`, `kerja-sq`,
+`sekretariat-sq` — none of which sends `acr_values` — satisfies the level 2 condition and runs its
+`auth-otp-form`. That is a different execution from `sq-trusted-device-otp`, so a remembered device
+cannot skip it: the person is asked for a code on every sign-in, which is the complaint the owner
+raised about trusted devices not lasting. Keycloak's own step-up example wraps the username and
+password form in a level 1 condition first; this flow had only the level 2 one.
+
+The checks in the table below could not see it. The authorization endpoint returns the password
+form either way; the step-up only appears after the password is submitted, which no check did.
+
+Production evidence. A session created on 2026-12-11 at 07:50:45 WIB from client `hcis` carried the
+user-session note `loa-map={"2":1796950245}`, and 1796950245 is that same second. Only
+`AcrStore.setLevelAuthenticated` writes that map, and in Keycloak 26.7.2 only
+`ConditionalLoaAuthenticator` calls it (`CookieAuthenticator` sets the level for the request alone
+and copies the map it finds, timestamps included), so a level 2 condition ran and succeeded in an
+ordinary `hcis` sign-in. In the same period OTP form failures (`LOGIN_ERROR` with
+`invalid_user_credentials` and a `selected_credential_id`) ran at 2 before 18 November and 9 on or
+after, on `sekretariat-sq`, `hcis`, `kerja-sq` and `kirim-sq`.
+
+### Where the realm stands
+
+Checked on 2026-12-11 at 08:44 WIB: `sq-staff` has **no** `conditional-level-of-authentication`
+execution in any flow, and no `organ-stepup-loa2` sub-flow. The bound browser flow is still
+`akun-sq-browser-trusted-device`, its built-in `OTP Form`, `WebAuthn` and recovery code form are
+still DISABLED, and `sq-trusted-device-otp` is still the only enabled second factor. §1 is
+therefore undone, and ordinary sign-ins no longer carry the extra code step.
+
+It was undone some time between 07:50:45 and 08:44 that morning. Nothing records by whom: realm
+events are off for `sq-staff` (`eventsEnabled=false`, admin events too), `stepup-off` writes no
+backup, and the newest file in `/data/local/mi8vps/backups/` is from 18 November. That gap is a
+reason to turn realm events on for `sq-staff`, as the other realms already have them.
+
+### The structure R2 needs before §1 is applied again
+
+The first factor has to carry a level, so that the level 2 condition has something to compare
+against:
+
+```
+akun-sq-browser-trusted-device forms
+  organ-loa1                              CONDITIONAL
+    Condition - Level of Authentication   REQUIRED      level 1, max age = SSO session max
+    Username Password Form                REQUIRED
+  … Browser - Conditional 2FA             CONDITIONAL                 (unchanged)
+  organ-stepup-loa2                       CONDITIONAL
+    Condition - Level of Authentication   REQUIRED      level 2, max age 900s
+    OTP Form                              REQUIRED
+```
+
+Two things still have to be settled before that is applied (`DRAFT`): which level
+`sq-trusted-device-otp` reaches - it must stay 1, never 2, or a remembered device becomes a way
+past the step-up - and that `acr.loa.map` stays on `sq-organ` alone. Neither can be confirmed from
+configuration; both need a real sign-in, which is why §4's probes come first.
+
 ### What was checked after it was applied
 
 | Check | Result |
@@ -71,6 +139,9 @@ else — but it is still to be confirmed with a real sign-in, in §4.
 | the same with `acr_values=2` | `200`, the ordinary username and password form (the OTP step comes after it) |
 | Keycloak `runtime.log` | no "REQUIRED and ALTERNATIVE elements at same level" warning |
 | `stepup` run twice more | no change, and the sub-flow stays the last step of `forms` |
+
+None of these reaches the step that was wrong. A check that would have: sign in to an application
+that is not `sq-organ` and confirm no code is asked for on a device that is already trusted.
 
 Rollback is `organ-r2-keycloak.sh stepup-off`. The backup each run writes to
 `/data/local/mi8vps/backups/organ-r2-flow-<stamp>.json` is the flow as it was.
@@ -129,7 +200,7 @@ The `acr` probe is the one ADR-0012 D4 made R2 wait for. If it fails, stop: leav
 
 ## 5. Order
 
-1. Realm: Level of Authentication (§1), then the trusted-device check.
+1. Realm: Level of Authentication (§1) **in the corrected structure**, then the trusted-device check. The 18 November shape must not be applied again; sq-core-ops#122 makes `stepup` refuse it.
 2. Client and scope (§2).
 3. HCIS release with ORG-015, flags still off.
 4. SQ Hub release with R2, flag still off.
