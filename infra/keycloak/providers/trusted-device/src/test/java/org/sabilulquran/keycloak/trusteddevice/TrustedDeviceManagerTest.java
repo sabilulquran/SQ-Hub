@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -99,6 +100,40 @@ class TrustedDeviceManagerTest {
     }
 
     @Test
+    void aFullAccountDropsItsOldestRecordWhateverOrderKeycloakReturnsThemIn() {
+        // Ten devices trusted on ten different days. The last one is the device about to sign in.
+        List<String> records = new ArrayList<>();
+        TrustedDeviceManager.Issue active = null;
+        for (int day = 0; day < TrustedDeviceManager.MAX_DEVICES; day++) {
+            active = managerAt(NOW.plusSeconds(day * 86_400L), day * 7)
+                    .issue("realm", "user", "credentials", records);
+            records = new ArrayList<>(active.records());
+        }
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, records.size());
+
+        // Keycloak does not define the order of a multi-valued user attribute, and in production
+        // the stored order was not the order the records were issued in. Put the device that is
+        // about to sign in first, exactly where the cap used to look for its victim.
+        String newest = records.stream().max(Comparator.comparingLong(TrustedDeviceManagerTest::expiryOf)).orElseThrow();
+        List<String> asKeycloakReturnsThem = new ArrayList<>();
+        asKeycloakReturnsThem.add(newest);
+        records.stream().filter(record -> !record.equals(newest)).forEach(asKeycloakReturnsThem::add);
+
+        TrustedDeviceManager manager = managerAt(
+                NOW.plusSeconds(TrustedDeviceManager.MAX_DEVICES * 86_400L), TrustedDeviceManager.MAX_DEVICES * 7);
+        TrustedDeviceManager.Issue eleventh = manager.issue("realm", "user", "credentials", asKeycloakReturnsThem);
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, eleventh.records().size());
+
+        // The device at the front of the list keeps its trust ...
+        assertTrue(manager.validateAndRotate(
+                active.cookie(), "realm", "user", "credentials", eleventh.records()).trusted());
+
+        // ... and the record that went is the oldest one.
+        long oldest = records.stream().mapToLong(TrustedDeviceManagerTest::expiryOf).min().orElseThrow();
+        assertTrue(eleventh.records().stream().noneMatch(record -> expiryOf(record) == oldest));
+    }
+
+    @Test
     void recordsWrittenBeforeTheGraceWindowStillValidate() {
         TrustedDeviceManager manager = managerAt(NOW);
         TrustedDeviceManager.Issue issue = manager.issue("realm", "user", "credentials", List.of());
@@ -144,9 +179,23 @@ class TrustedDeviceManagerTest {
         assertTrue(TrustedDeviceManager.decodeSigningKey(encoded).length >= 32);
     }
 
+    /** When a record stops being a proof: issue time plus {@link TrustedDeviceManager#LIFETIME_SECONDS}. */
+    private static long expiryOf(String record) {
+        return Long.parseLong(record.split("\\|", -1)[1]);
+    }
+
     private static TrustedDeviceManager managerAt(Instant instant) {
+        return managerAt(instant, 0);
+    }
+
+    /**
+     * {@code nonceSeed} keeps the nonces distinct across managers. Each manager starts its own
+     * counter, so two managers built for two different moments would otherwise mint the same
+     * nonce, and the second issue would replace the first record instead of adding one.
+     */
+    private static TrustedDeviceManager managerAt(Instant instant, int nonceSeed) {
         SecureRandom deterministic = new SecureRandom() {
-            private int call;
+            private int call = nonceSeed;
 
             @Override
             public void nextBytes(byte[] bytes) {

@@ -147,16 +147,31 @@ final class TrustedDeviceManager {
     /**
      * Keeps an account within {@link #MAX_DEVICES}. Proofs inside their rotation grace are dropped
      * first: they are about to disappear anyway, and they must never push out a device that is
-     * still trusted. Otherwise the oldest record goes.
+     * still trusted. Otherwise the oldest record goes - the one whose expiry is nearest, since
+     * every record expires {@link #LIFETIME_SECONDS} after it was issued.
+     *
+     * <p>The position in the list says nothing about age. The records arrive from a multi-valued
+     * Keycloak user attribute, whose order the server does not define, and in production the
+     * stored order was not the order the records were issued in. Taking the first element
+     * therefore dropped an arbitrary device, which on a full account could be the one signing in
+     * - the account then presented a valid proof whose server record had just been removed.
      */
     private static List<String> cap(List<String> records) {
         List<String> result = new ArrayList<>(records);
         while (result.size() > MAX_DEVICES) {
-            int victim = 0;
+            int victim = -1;
             for (int index = 0; index < result.size(); index++) {
                 if (isWithinGrace(result.get(index))) {
                     victim = index;
                     break;
+                }
+            }
+            if (victim < 0) {
+                victim = 0;
+                for (int index = 1; index < result.size(); index++) {
+                    if (recordExpiry(result.get(index)) < recordExpiry(result.get(victim))) {
+                        victim = index;
+                    }
                 }
             }
             result.remove(victim);
