@@ -223,6 +223,8 @@ Mengikuti bentuk yang sudah dipakai aplikasi lain: port `WhatsAppSender` dengan 
 | `log` | bawaan, development, dan saat `KERJA_WA_ENABLED=false` |
 | `kirim` | memanggil Kirim SQ sebagai consumer `kerja` lewat kartu aplikasi (KIRIM-IMPL-003) |
 
+**Nomor pengirimnya kartu sendiri.** Keputusan owner 11 Desember 2026: Kerja SQ memakai kartu nomor sendiri di Kirim SQ, bukan menumpang **Nomor HCIS** seperti Karir SQ, Keluarga SQ, dan SPMB SQ. Pengingat tugas menyapa hampir seluruh pegawai; keluar dari nomor HCIS, ia terbaca sebagai pesan kepegawaian. Di registry: `kerja-sq` dengan `whatsapp_capable=true` dan `machine_client_id` **`kerja`** — bukan pola `<app>-api` yang dipakai aplikasi lain, karena Kerja SQ berjalan di dalam proses Hub dan tidak punya klien mesin Keycloak; nilainya harus sama dengan `KERJA_WA_CONSUMER`, yang bawaannya `kerja`. Nomornya sendiri dipasang owner lewat **Sambungkan nomor baru** di Kirim SQ dan pemindaian QR.
+
 Kerja SQ **tidak** menyimpan kredensial WhatsApp, tidak memilih nomor pengirim, dan tidak membaca balasan. Nomor penerima diambil dari Organization Directory saat kirim dan tidak pernah disimpan di tabel `kerja_`.
 
 **Nomornya datang dari Organization Directory.** Keputusan owner 10 Desember 2026: HCIS tetap pemilik nomor dan menerbitkannya lewat kontrak Directory, bukan tiap orang mengisi nomornya sendiri di Kerja SQ. Alasan yang dipilih owner: satu sumber, dan orang yang ganti nomor cukup mengubahnya sekali. Larangan §10 nomor 4 (nomor tidak disimpan di tabel `kerja_`) **tetap berlaku**.
@@ -617,6 +619,15 @@ Jawaban pencarian hanya memuat `items` dan `berikutnya`. Yang memberi tahu layar
 
 Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbarui_pada DESC, id DESC` di atas sekumpulan ruang, jadi kueri lintas ruang mengurutkan seluruh himpunan yang cocok. Ukur dulu dengan `EXPLAIN ANALYZE` pada data production saat gate dijalankan; bila p95 melewati 400 ms, tambahkan `kerja_kartu (ruang_id, diperbarui_pada DESC, id DESC)` lewat migration baru sebelum sakelarnya dinyalakan. Jangan menambahkan indeks itu lebih dulu tanpa angka. `DRAFT`
 
+### 23.6 Pembacaan gate §13 di production
+
+| Tanggal | Nomor 1 (RSS Hub API) | Nomor 2 (p95 lintas ruang) |
+| --- | --- | --- |
+| 2026-12-10 | 2 menit sesudah start: +8,5 MiB. **Tidak sah** — terlalu dini | belum diukur |
+| 2026-12-11 | Sesudah R2 berjalan 12,1 jam: **86,9 MiB**, di bawah setiap angka R1 yang tercatat (96,5 MiB sebelum start, 125,3 MiB 20 detik sesudah start). Tidak ada garis dasar masuk akal yang membuat kenaikannya melewati +25 MiB. Pengukuran ulang R1 setelah sehari tidak pernah diambil, jadi bandingannya tetap kasar | belum bisa diukur: production baru punya 1 ruang, 1 kartu, 3 komentar |
+
+Rilis `hub-47dd99cf-20261211` memulai ulang hitungan 24 jam; pembacaan penuh berikutnya 2026-12-12. `KERJA_CARI_LINTAS_ENABLED` tetap mati sampai itu.
+
 ## Riwayat
 
 | Tanggal | Perubahan |
@@ -643,3 +654,5 @@ Indeks `kerja_kartu` yang ada tidak punya jalan terurut untuk `ORDER BY diperbar
 | 2026-12-10 | WhatsApp, hasil review independen: §7.1 `waTersedia` di `/context` menutup layar yang menawarkan kiriman mustahil; §7.2 pengumuman mengirim baris pertama saja (sebelumnya 200 karakter dari seluruh isi) dan tiga jalur penugasan lain dinyatakan hanya in-app; §7.3 tabel kunci idempoten per orang dan batas `PER_KIRIM`; §11 dan §15 langkah 6 menyesuaikan sakelar; §14 nomor 10–12 ditandai terbuka; §19.1 `kirim_wa` kini diterima |
 | 2026-12-10 | Keputusan owner: nomor WhatsApp datang dari HCIS lewat kontrak Directory, bukan diisi sendiri di Kerja SQ. §7.1 ditulis ulang (`whatsappNumber` opsional, hanya orang aktif, tidak pernah masuk jawaban API); §14 nomor 10–12 dan §15 langkah 6 menyebut pemblokirnya yang baru: HCIS memancarkan nomornya |
 | 2026-12-10 | Hasil review independen atas §7.1: API baca mesin Directory ternyata mengembalikan orang apa adanya, jadi nomor akan sampai ke setiap consumer — ketiga rutenya kini membuangnya, dengan uji yang gagal bila penyaringnya dilepas. Bentuk nomor dipindah dari kontrak bersama ke pemakai (medan gagal menolak seluruh snapshot). Klaim "melindungi dari proyeksi basi" dicabut karena keliru; Directory mati saat kirim kini dicatat; HUB-IMPL-018 ikut diperbarui sebagai pemilik kontraknya |
+| 2026-12-11 | Keputusan owner: Kerja SQ memakai kartu nomor sendiri di Kirim SQ, bukan Nomor HCIS yang dipakai Karir, Keluarga, dan SPMB; §7.1 mencatat pemakainya `kerja` dan alasan namanya menyimpang dari pola `<app>-api` |
+| 2026-12-11 | Jalur nomor hidup di production: Hub `hub-47dd99cf-20261211` menerima `whatsappNumber`, lalu `HCIS_DIRECTORY_PUBLISH_WHATSAPP=1`. Sinkronisasi `APPLIED`, 92 dari 96 pegawai aktif bernomor, semuanya berbentuk E.164 Indonesia; jumlah unit/posisi/orang tidak berubah. §15 langkah 6 bagian HCIS selesai; `KERJA_WA_ENABLED` tetap mati. §23.6 baru mencatat pembacaan gate §13 |
