@@ -902,7 +902,10 @@ describe("Versi anggaran (KERJA-IMPL-006 tahap B)", () => {
     expect(html).toContain("PRG-2026-001 · Pesantren kilat");
     expect(html).toContain("Rp600.000");
     expect(renderToStaticMarkup(<PersetujuanPage preview={{ menunggu: [], diputus: [] }} />)).toContain("Tidak ada versi anggaran yang menunggu keputusan Anda");
-    expect(renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }} persetujuan={2}>x</KerjaShell>)).toContain("Persetujuan (2)");
+    const menunggu = renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }} persetujuan={2}>x</KerjaShell>);
+    expect(menunggu).toContain('href="/persetujuan"');
+    // The sidebar carries the count as a badge, and says it again for a screen reader.
+    expect(menunggu).toContain("2 menunggu");
     expect(renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }}>x</KerjaShell>)).not.toContain("Persetujuan");
   });
 });

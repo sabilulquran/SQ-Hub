@@ -25,7 +25,7 @@ Empat hal ini sudah menjadi milik Kerja SQ. Jangan diseragamkan dengan kebiasaan
 | **Ubin tanggal** seperti sobekan agenda: bulan di kepala, tanggal besar di badan, warna hanya saat lewat atau dekat | `ui.tsx` `DateTile` | Tidak ada padanannya di aplikasi papan lain. Ini tanda tangan Kerja SQ. |
 | **Label netral**: kotak bergaris tipis dengan titik warna kecil, bukan pil berwarna penuh | `ui.tsx` `LabelChip` | Warna disimpan untuk status dan aksen kategori, sesuai Desain C aturan warna kategori 2 dan 4. |
 | **Bilah aksi massal di bawah layar**, dekat ibu jari | `PapanPage.tsx` | Pesaing menaruhnya di atas sebagai pita berwarna penuh; posisi bawah juga lebih benar untuk HP. |
-| **Tanpa rel kiri tetap, tanpa tombol apung, tanpa nav bawah tetap** | seluruh Kerja SQ | Kerja SQ hidup di dalam shell SQ Hub, bukan aplikasi berdiri sendiri. |
+| **Tanpa tombol apung, tanpa pita aksi berwarna penuh di atas layar** | seluruh Kerja SQ | Dua kebiasaan aplikasi papan yang tidak dipakai di sini. |
 
 ## 3. Di mana masih bertemu
 
@@ -55,6 +55,7 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 
 | Langkah | Isi | Menjawab | Cara memeriksa |
 |---|---|---|---|
+| L0 | **Selesai 11 Desember 2026.** Kerja SQ memakai [shell SQ Suite](sq-core-app-shell.md) seperti HCIS, SQ Hub, dan Sekretariat: menu akun menggantikan tombol Tampilan, nama, dan Keluar yang berdiri sendiri di kepala; tab mendatar menjadi rel navigasi 248 px (rel ikon 56 px pada 768–1023 px) dan bilah bawah di HP | — | Kepala berurut Pemberitahuan → Peluncur → Akun; cek antarmuka 320/390/900/1440 px dan mode gelap |
 | L1 | Tambahkan token aksen *tasks* ke `styles.css` (terang dan gelap), lalu pakai pada ikon kepala layar, penanda hari ini di kalender, dan ikon kategori kolom | §4.1 | Kontras minimal 4.5:1 di kedua mode; tidak ada tombol yang berubah warna |
 | L2 | **Rombak kartu papan**: tenggat naik menjadi ubin tanggal kecil di kiri kartu, judul di kanannya; penghitung dan avatar turun menjadi satu baris kaki yang tenang | K1, §4.2 | Judul tetap terbaca penuh di kolom 288 px dan pada layar 320 px; nama aksesibel kartu tidak berubah |
 | L3 | **Ganti bilah kemajuan ceklis** dengan penghitung berbentuk `3/7` di baris kaki, atau cincin kecil pada ubin tanggal | K2 | Informasi yang sama tersampaikan; `aria-label` ceklis tetap ada |
@@ -77,7 +78,7 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 | D-2 | L2 menaikkan ubin tanggal ke kartu papan — perubahan rupa paling besar dalam daftar. Lanjut? | Asumsi `DRAFT`: **lanjut**, karena ia pegangan §4.2 sekaligus jawaban untuk K1. |
 | D-3 | Kapan L1–L6 dikerjakan? | Asumsi `DRAFT`: **setelah R2 rilis**, sebagai rangkaian PR kecil tersendiri, bukan disisipkan ke butir R2 yang tersisa. |
 
-D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya; sesuai D-3, belum ada langkah yang dimulai — L1 menunggu R2 rilis.
+D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya. R2 sudah rilis, dan L0 sudah dikerjakan; L1–L6 berikutnya menyusul satu PR per langkah.
 
 ## Riwayat
 
@@ -85,3 +86,4 @@ D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya
 |---|---|
 | 2026-12-04 | Dokumen dibuat atas permintaan owner, setelah tampilan kalender (KERJA-IMPL-002 §22) masuk. |
 | 2026-12-04 | Owner menjawab D-1: aksen kategori tugas dipakai. D-2 dan D-3 dicatat sebagai asumsi `DRAFT`. |
+| 2026-12-11 | Owner menanyakan kenapa tombol kepala berbeda antar aplikasi. L0 ditambahkan dan dikerjakan: Kerja SQ mengikuti shell SQ Suite yang sudah Accepted sejak 16 Oktober 2026. Baris §2 tentang "tanpa rel kiri" dicabut — premisnya keliru, Kerja SQ berdiri di host sendiri dan tidak pernah memakai shell SQ Hub. |
