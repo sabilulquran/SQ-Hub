@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, Bookmark, BookmarkPlus, Settings2, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, Bookmark, BookmarkPlus, ChevronDown, Settings2, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DetailDialog } from "@/components/DetailDialog";
+import { useDismiss } from "@/components/useDismiss";
 import { errorMessage, kerjaFetch, type DaftarTampilan, type Penyaring, type Tampilan } from "@/kerja/api";
 import { popupParam } from "@/kerja/popup";
 import { samaPenyaring } from "@/kerja/format";
@@ -11,14 +12,19 @@ const simpan = popupParam("simpan-tampilan");
 const kelola = popupParam("kelola-tampilan");
 
 /**
- * KERJA-IMPL-002 §8, §21 (D-16): the saved-view bar above Tugas Saya and above a board.
+ * KERJA-IMPL-002 §8, §21 (D-16): the saved-view picker on Tugas Saya and on a board.
  *
- * A tampilan is the person's own named filter. The bar shows what they saved, in their order;
- * pressing one puts its filter on the screen. Saving and managing open as pop-ups (`?simpan-tampilan=1`,
- * `?kelola-tampilan=1`), so the list underneath never moves (sq-core-app-shell.md).
+ * A tampilan is the person's own named filter. The picker names the one on screen, if any, and
+ * opens the rest; choosing one puts its filter on the screen. Saving and managing open as pop-ups
+ * (`?simpan-tampilan=1`, `?kelola-tampilan=1`), so the list underneath never moves
+ * (sq-core-app-shell.md).
  *
- * The filter itself lives in the page that owns the screen; this bar only reads it and gives it
- * back. A tampilan whose filter no longer resolves (`tersedia: false`) stays on the bar, marked,
+ * KERJA-DESIGN-001 L4: this was a row of chips above the list, which wrapped onto three lines on
+ * a phone and pushed the work down the screen. One button holds the same thing and sits in the
+ * head, beside the Papan / Kalender switch.
+ *
+ * The filter itself lives in the page that owns the screen; this picker only reads it and gives it
+ * back. A tampilan whose filter no longer resolves (`tersedia: false`) stays in the list, marked,
  * and can be saved again over the filter on screen or deleted.
  */
 export function BilahTampilan({ basis, penyaring, onPakai, preview }: {
@@ -32,6 +38,11 @@ export function BilahTampilan({ basis, penyaring, onPakai, preview }: {
   const path = basis ? `/ruang/${basis}/tampilan` : "/tampilan";
   const [daftar, setDaftar] = useState<DaftarTampilan | null>(preview ?? null);
   const [galat, setGalat] = useState<string | null>(null);
+  const [buka, setBuka] = useState(false);
+  const rootRef = useRef<HTMLDetailsElement>(null);
+  const triggerRef = useRef<HTMLElement>(null);
+  const tutup = useCallback(() => setBuka(false), []);
+  useDismiss(buka, tutup, rootRef, triggerRef);
   const simpanTerbuka = simpan.useOpen() !== null;
   const kelolaTerbuka = kelola.useOpen() !== null;
 
@@ -53,37 +64,44 @@ export function BilahTampilan({ basis, penyaring, onPakai, preview }: {
 
   if (daftar === null) return null;
 
+  const aktifNama = items.find((item) => item.id === aktif)?.nama;
+
+  // A native disclosure, not a hand-built menu: the list stays in the document whether it is open
+  // or shut, so a screen reader and the tests both see it, and Space/Enter work without handlers.
   return (
-    <div className="mb-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {items.length > 0 ? <Bookmark className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
-        <ul className="flex flex-wrap items-center gap-2" aria-label="Tampilan tersimpan">
+    <details className="relative" ref={rootRef} open={buka} onToggle={(event) => setBuka(event.currentTarget.open)}>
+      <summary ref={triggerRef} className={`${secondaryButton} min-h-9 max-w-56 list-none [&::-webkit-details-marker]:hidden`}>
+        <Bookmark className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 truncate">{aktifNama ?? "Tampilan"}</span>
+        <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${buka ? "rotate-180" : ""}`} aria-hidden="true" />
+      </summary>
+      <div className="absolute left-0 z-40 mt-1 w-72 rounded-2xl border border-border bg-surface-raised p-1.5 shadow-[var(--shadow-raised)]">
+        <ul aria-label="Tampilan tersimpan">
           {items.map((item) => (
             <li key={item.id}>
               <button
                 type="button"
                 aria-pressed={item.id === aktif}
-                className={`min-h-9 rounded-full px-3 py-1.5 text-sm font-semibold ${item.id === aktif
-                  ? "bg-brand-primary-pale text-brand-primary-deep"
-                  : "border border-border bg-surface-raised text-muted-foreground hover:bg-muted"}`}
-                onClick={() => onPakai(item.penyaring)}
+                className={`flex min-h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm ${item.id === aktif ? "bg-brand-primary-pale font-bold text-brand-primary-deep" : "font-semibold text-foreground hover:bg-muted"}`}
+                onClick={() => { setBuka(false); onPakai(item.penyaring); }}
               >
-                {item.nama}
-                {item.tersedia ? null : <span className="ml-1 text-xs font-normal">(perlu diperbarui)</span>}
+                <span className="min-w-0 flex-1 truncate">{item.nama}</span>
+                {item.tersedia ? null : <span className="shrink-0 text-xs font-normal text-muted-foreground">(perlu diperbarui)</span>}
               </button>
             </li>
           ))}
         </ul>
-        <button type="button" className={`${secondaryButton} min-h-9`} onClick={() => simpan.open("1")} disabled={penuh}>
-          <BookmarkPlus className="h-4 w-4" aria-hidden="true" />Simpan tampilan
+        {items.length > 0 ? <div className="my-1 h-px bg-border/70" aria-hidden="true" /> : null}
+        <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50" onClick={() => { setBuka(false); simpan.open("1"); }} disabled={penuh}>
+          <BookmarkPlus className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />Simpan tampilan
         </button>
         {items.length > 0 ? (
-          <button type="button" className={`${secondaryButton} min-h-9`} onClick={() => kelola.open("1")}>
-            <Settings2 className="h-4 w-4" aria-hidden="true" />Atur
+          <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-semibold text-foreground hover:bg-muted" onClick={() => { setBuka(false); kelola.open("1"); }}>
+            <Settings2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />Atur
           </button>
         ) : null}
+        {penuh ? <p className="px-3 py-2 text-xs text-muted-foreground">Sudah ada {daftar.batas} tampilan di sini. Hapus salah satu lewat Atur untuk menyimpan yang baru.</p> : null}
       </div>
-      {penuh ? <p className="mt-2 text-sm text-muted-foreground">Sudah ada {daftar.batas} tampilan di sini. Hapus salah satu lewat Atur untuk menyimpan yang baru.</p> : null}
       <ErrorNote message={galat} />
 
       {simpanTerbuka ? (
@@ -97,7 +115,7 @@ export function BilahTampilan({ basis, penyaring, onPakai, preview }: {
       {kelolaTerbuka && items.length > 0 ? (
         <KelolaDialog path={path} items={items} onUbah={setDaftar} onTutup={() => kelola.close()} />
       ) : null}
-    </div>
+    </details>
   );
 }
 
