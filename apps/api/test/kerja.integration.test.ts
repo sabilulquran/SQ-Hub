@@ -2530,7 +2530,8 @@ describe("KERJA-IMPL-006 versi anggaran (tahap B)", () => {
     // The database itself refuses changes to a version and its lines.
     await expect(pool.query("UPDATE kerja_anggaran_versi_baris SET volume = 1 WHERE versi_id = $1", [v1])).rejects.toThrow(/append-only/);
     await expect(pool.query("DELETE FROM kerja_anggaran_versi_baris WHERE versi_id = $1", [v1])).rejects.toThrow(/append-only/);
-    await expect(pool.query("UPDATE kerja_anggaran_versi SET total = 1 WHERE id = $1", [v1])).rejects.toThrow(/frozen/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET total = 1 WHERE id = $1", [v1])).rejects.toThrow(/decision or withdrawal/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET total = 1, status = 'ditarik', diputus_oleh = diajukan_oleh, diputus_pada = now() WHERE id = $1", [v1])).rejects.toThrow(/frozen/);
     await expect(pool.query("DELETE FROM kerja_anggaran_versi WHERE id = $1", [v1])).rejects.toThrow(/append-only/);
     const copy = (await pool.query("SELECT * FROM kerja_anggaran_versi_baris WHERE versi_id = $1 LIMIT 1", [v1])).rows[0];
     await expect(pool.query(
@@ -2579,6 +2580,38 @@ describe("KERJA-IMPL-006 versi anggaran (tahap B)", () => {
     expect((await call(KEPALA_SMP, "POST", `/anggaran-versi/${versi}/setujui`)).body.error).toBe("program_tidak_aktif");
     expect((await call(KEPALA_SMP, "POST", `/anggaran-versi/${versi}/tolak`, { alasan: "Program selesai" })).status).toBe(200);
     expect((await call(WAKASEK, "POST", `/program/${other}/versi`, {})).body.error).toBe("program_tidak_aktif");
+  });
+
+  it("review #285: only a decision moves a version, only a candidate decides, and approval needs a live room and access", async () => {
+    const { seed, prg } = await siapkan();
+    await kerja.rooms.adminCreate("operator:test", { jenis: "tetap", unit_id: U_BIDANG, pj: HCM, alasan: "Bidang" });
+    const versi = (await call(WAKASEK, "POST", `/program/${prg.id}/versi`, {})).body.id as string;
+    // A pending version cannot be edited in place, nor decided by someone outside the snapshot.
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET alasan = 'x' WHERE id = $1", [versi])).rejects.toThrow(/decision or withdrawal/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET status = 'disetujui', diputus_oleh = $2, diputus_pada = now() WHERE id = $1", [versi, KEUANGAN])).rejects.toThrow(/check constraint/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET status = 'ditarik', diputus_oleh = $2, diputus_pada = now(), alasan = 'x' WHERE id = $1", [versi, WAKASEK])).rejects.toThrow(/check constraint/);
+    const row = (await pool.query("SELECT * FROM kerja_anggaran_versi WHERE id = $1", [versi])).rows[0];
+    await expect(pool.query(
+      `INSERT INTO kerja_anggaran_versi (id, program_id, program_kode, unit_id, nomor, status, total, diajukan_oleh, penyetuju, penyetuju_dasar, directory_versi, katalog, diputus_oleh, diputus_pada)
+       VALUES (gen_random_uuid(), $1, $2, $3, 99, 'disetujui', 1, $4, $5, '{}', 'x', 'x', $6, now())`,
+      [row.program_id, row.program_kode, row.unit_id, WAKASEK, [HCM], HCM],
+    )).rejects.toThrow(/inserted as diajukan/);
+    expect(row.katalog).toBe("DIM-001 r0");
+
+    // A candidate whose Kerja access was revoked cannot decide.
+    allowed.delete(`sub-${HCM.slice(-4)}`);
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(403);
+    allowed.add(`sub-${HCM.slice(-4)}`);
+
+    // An archived room's version can be rejected, not approved.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`)).body.error).toBe("ruang_diarsipkan");
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/tolak`, { alasan: "Ruang ditutup" })).status).toBe(200);
+    const history = (await pool.query("SELECT baru FROM kerja_program_riwayat WHERE program_id = $1 AND aksi = 'versi_ditolak'", [prg.id])).rows[0].baru;
+    expect(history).toEqual({ versi_id: versi, nomor: 1, alasan_diisi: true });
+    const queue = (await call(HCM, "GET", "/persetujuan")).body;
+    expect(queue.menunggu).toEqual([]);
+    expect(queue.diputus).toMatchObject([{ id: versi, status: "ditolak" }]);
   });
 
   async function siapkanLagi(seed: Awaited<ReturnType<typeof seedRooms>>) {

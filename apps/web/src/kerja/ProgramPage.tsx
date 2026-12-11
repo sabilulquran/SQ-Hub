@@ -158,7 +158,8 @@ export function ProgramDetailPage({ programId, preview }: { programId: string; p
         </div>
         <div className="flex flex-col gap-4">
           <Ringkasan program={program} />
-          <VersiPanel key={program.total} programId={program.id} {...(preview?.versi ? { preview: preview.versi } : {})} />
+          {/* Remounts when the worksheet changes, so "Ajukan versi" follows it (empty → not empty). */}
+          <VersiPanel key={`${program.total}:${program.kegiatan.reduce((n, item) => n + item.baris.length, 0)}`} programId={program.id} {...(preview?.versi ? { preview: preview.versi } : {})} />
         </div>
       </div>
     </>

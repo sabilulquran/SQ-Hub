@@ -104,6 +104,7 @@ export function VersiPanel({ programId, preview }: { programId: string; preview?
 export function VersiPage({ versiId, preview }: { versiId: string; preview?: VersiDetail }) {
   const { state, reload } = useLoad<VersiDetail>(() => kerjaFetch<VersiDetail>(`/anggaran-versi/${versiId}`), versiId, preview);
   const [menolak, setMenolak] = useState(false);
+  const [konfirmasi, setKonfirmasi] = useState<"setujui" | "tarik" | null>(null);
   const [alasan, setAlasan] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +120,7 @@ export function VersiPage({ versiId, preview }: { versiId: string; preview?: Ver
     try {
       await kerjaFetch(`/anggaran-versi/${versi.id}/${path}`, { method: "POST", ...(body ? { body } : {}) });
       setMenolak(false);
+      setKonfirmasi(null);
       await reload();
     } catch (failure) {
       setError(errorMessage(failure));
@@ -161,11 +163,25 @@ export function VersiPage({ versiId, preview }: { versiId: string; preview?: Ver
             </div>
           ) : null}
         </dl>
-        {versi.dapatMemutus || versi.dapatMenarik ? (
+        {(versi.dapatMemutus || versi.dapatMenarik) && !konfirmasi && !menolak ? (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-border/70 pt-4">
-            {versi.dapatMemutus ? <button type="button" disabled={busy} className={primaryButton} onClick={() => void run("setujui")}><Check className="h-4 w-4" aria-hidden="true" />Setujui</button> : null}
-            {versi.dapatMemutus && !menolak ? <button type="button" disabled={busy} className={dangerButton} onClick={() => setMenolak(true)}><X className="h-4 w-4" aria-hidden="true" />Tolak</button> : null}
-            {versi.dapatMenarik ? <button type="button" disabled={busy} className={secondaryButton} onClick={() => void run("tarik")}><Undo2 className="h-4 w-4" aria-hidden="true" />Tarik</button> : null}
+            {versi.dapatMemutus ? <button type="button" disabled={busy} className={primaryButton} onClick={() => setKonfirmasi("setujui")}><Check className="h-4 w-4" aria-hidden="true" />Setujui</button> : null}
+            {versi.dapatMemutus ? <button type="button" disabled={busy} className={dangerButton} onClick={() => setMenolak(true)}><X className="h-4 w-4" aria-hidden="true" />Tolak</button> : null}
+            {versi.dapatMenarik ? <button type="button" disabled={busy} className={secondaryButton} onClick={() => setKonfirmasi("tarik")}><Undo2 className="h-4 w-4" aria-hidden="true" />Tarik</button> : null}
+          </div>
+        ) : null}
+        {konfirmasi ? (
+          // Both are final: an approved version applies from now on; a withdrawn one cannot be resubmitted as is.
+          <div className="mt-4 grid gap-2 border-t border-border/70 pt-4" role="group" aria-label="Konfirmasi">
+            <p className="text-sm">
+              {konfirmasi === "setujui"
+                ? `Setujui anggaran versi ${versi.nomor} senilai ${formatRupiah(versi.total)}? Versi ini lalu berlaku dan tidak bisa diubah.`
+                : `Tarik versi ${versi.nomor}? Penyetuju tidak bisa memutusnya lagi; ajukan versi baru bila perlu.`}
+            </p>
+            <div className="flex gap-2">
+              <button type="button" disabled={busy} className={konfirmasi === "setujui" ? primaryButton : secondaryButton} onClick={() => void run(konfirmasi)}>{konfirmasi === "setujui" ? "Ya, setujui" : "Ya, tarik"}</button>
+              <button type="button" className={secondaryButton} onClick={() => setKonfirmasi(null)}>Batal</button>
+            </div>
           </div>
         ) : null}
         {menolak ? (

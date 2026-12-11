@@ -887,6 +887,12 @@ describe("Versi anggaran (KERJA-IMPL-006 tahap B)", () => {
     expect(renderToStaticMarkup(<VersiPage versiId={VERSI} preview={versi({ status: "disetujui", berlaku: true })} />)).toContain("Berlaku");
   });
 
+  it("§7: version screens say they are loading before data arrives", () => {
+    expect(renderToStaticMarkup(<VersiPage versiId={VERSI} />)).toContain("Memuat versi anggaran");
+    expect(renderToStaticMarkup(<PersetujuanPage />)).toContain("Memuat persetujuan");
+    expect(renderToStaticMarkup(<VersiPanel programId={PRG} />)).toContain("Memuat versi anggaran");
+  });
+
   it("§2 /persetujuan: lists what waits for me, with an empty state; the tab shows only when something waits", () => {
     const item = { id: VERSI, nomor: 2, status: "diajukan" as const, total: 600000, program: { kode: "PRG-2026-001", nama: "Pesantren kilat" }, ruang: "SMPIT", unit: "SMPIT", diajukanOleh: orang("Wakasek"), diajukanPada: "2026-12-01T02:00:00Z", diputusPada: null };
     const penuh: DaftarPersetujuan = { menunggu: [item], diputus: [] };

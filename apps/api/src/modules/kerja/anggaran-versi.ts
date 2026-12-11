@@ -41,13 +41,14 @@ interface VersiRow {
   penyetuju: string[];
   penyetuju_dasar: Dasar;
   directory_versi: string;
+  katalog: string;
   diputus_oleh: string | null;
   diputus_pada: Date | null;
   alasan: string | null;
 }
 
 const VERSI_COLUMNS = `v.id, v.program_id, v.program_kode, v.unit_id, v.nomor, v.status, v.total::text AS total, v.catatan, v.diajukan_oleh,
-  v.diajukan_pada, v.penyetuju, v.penyetuju_dasar, v.directory_versi, v.diputus_oleh, v.diputus_pada, v.alasan`;
+  v.diajukan_pada, v.penyetuju, v.penyetuju_dasar, v.directory_versi, v.katalog, v.diputus_oleh, v.diputus_pada, v.alasan`;
 
 /**
  * §4.2 (A-01, DRAFT): walk the program unit's parents in the Directory, nearest first; the first
@@ -62,6 +63,10 @@ export async function resolvePenyetuju(db: Db, view: DirectoryView, program: Pro
      WHERE r.jenis = 'tetap' AND r.status = 'aktif' AND a.peran = 'pj' AND ${where} ORDER BY r.id, a.person_id`,
     [param],
   )).rows.filter((row) => eligible(row.person_id));
+  // A unit the Directory no longer knows would silently skip every parent: refuse instead.
+  if (!view.units.has(program.unit_id)) {
+    throw new KerjaError(409, "unit_tidak_dikenal", "Unit program ini tidak ada di Organization Directory, sehingga penyetujunya tidak bisa ditentukan. Hubungi HCM.");
+  }
   for (const unit of view.ancestry(program.unit_id).slice(1)) {
     const rows = await pjOf("r.unit_id = $1", unit.id);
     if (rows.length > 0) {
@@ -85,7 +90,7 @@ export class KerjaAnggaranVersi {
   /** For `/context`: how many versions wait for this person's decision. */
   async countMenunggu(personId: string): Promise<number> {
     const row = (await this.pool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM kerja_anggaran_versi WHERE status = 'diajukan' AND $1 = ANY (penyetuju) AND diajukan_oleh <> $1",
+      "SELECT count(*)::int AS n FROM kerja_anggaran_versi WHERE status = 'diajukan' AND penyetuju @> ARRAY[$1]::text[] AND diajukan_oleh <> $1",
       [personId],
     )).rows[0];
     return row?.n ?? 0;
@@ -130,16 +135,16 @@ export class KerjaAnggaranVersi {
         const nomor = (await client.query<{ n: number }>("SELECT COALESCE(max(nomor), 0)::int + 1 AS n FROM kerja_anggaran_versi WHERE program_id = $1", [program.id])).rows[0]!.n;
         const id = randomUUID();
         await client.query(
-          `INSERT INTO kerja_anggaran_versi (id, program_id, program_kode, unit_id, nomor, total, catatan, diajukan_oleh, penyetuju, penyetuju_dasar, directory_versi)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-          [id, program.id, program.kode, program.unit_id, nomor, sum.total ?? "0", input.catatan, viewer.actor, penyetuju, JSON.stringify(dasar), view.version],
+          `INSERT INTO kerja_anggaran_versi (id, program_id, program_kode, unit_id, nomor, total, catatan, diajukan_oleh, penyetuju, penyetuju_dasar, directory_versi, katalog)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [id, program.id, program.kode, program.unit_id, nomor, sum.total ?? "0", input.catatan, viewer.actor, penyetuju, JSON.stringify(dasar), view.version, KATALOG_DIMENSI],
         );
         // Exactly the worksheet as it stands now, kegiatan names included (§4.1).
         await client.query(
-          `INSERT INTO kerja_anggaran_versi_baris (versi_id, program_kode, unit_id, baris_id, kegiatan_id, kegiatan_nama, kegiatan_urutan, uraian, pos, sumber_dana,
+          `INSERT INTO kerja_anggaran_versi_baris (versi_id, program_kode, unit_id, baris_id, kegiatan_id, kegiatan_nama, kegiatan_urutan, uraian, pos, akun_eksternal, sumber_dana,
              volume, satuan, harga_satuan, jumlah, bulan, urutan)
-           SELECT $1, b.program_kode, b.unit_id, b.id, g.id, g.nama, g.urutan, b.uraian, b.pos, b.sumber_dana, b.volume, b.satuan, b.harga_satuan, b.jumlah, b.bulan, b.urutan
-           FROM kerja_anggaran_baris b JOIN kerja_kegiatan g ON g.id = b.kegiatan_id WHERE b.program_id = $2`,
+           SELECT $1, b.program_kode, b.unit_id, b.id, g.id, g.nama, g.urutan, b.uraian, b.pos, ps.akun_eksternal, b.sumber_dana, b.volume, b.satuan, b.harga_satuan, b.jumlah, b.bulan, b.urutan
+           FROM kerja_anggaran_baris b JOIN kerja_kegiatan g ON g.id = b.kegiatan_id JOIN kerja_pos ps ON ps.kode = b.pos WHERE b.program_id = $2`,
           [id, program.id],
         );
         await writeProgramHistory(client, { programId: program.id, aksi: "versi_diajukan", aktor: viewer.actor, baru: { versi_id: id, nomor, total: Number(sum.total ?? 0), penyetuju } });
@@ -234,7 +239,7 @@ export class KerjaAnggaranVersi {
       alasan: versi.alasan,
       dapatMemutus: menunggu && calon,
       dapatMenarik: bolehTarik,
-      katalog: KATALOG_DIMENSI,
+      katalog: versi.katalog,
       kegiatan,
       perPos: [...perPos.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([kode, rencana]) => ({ pos: kode, nama: posInfo.get(kode)?.nama ?? kode, jenis: posInfo.get(kode)?.jenis ?? "belanja", rencana })),
       perSumberDana: [...perSumber.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([kode, rencana]) => ({
@@ -255,12 +260,15 @@ export class KerjaAnggaranVersi {
         if (anggota) forbidden(versi.diajukan_oleh === viewer.personId ? "Pengaju tidak bisa memutus versinya sendiri." : "Anda bukan penyetuju versi ini.");
         notFound();
       }
-      if (status === "disetujui" && program.status !== "aktif") {
-        throw new KerjaError(409, "program_tidak_aktif", "Program ini sudah selesai atau batal; versinya tidak bisa disetujui, hanya ditolak.");
-      }
       if (status === "disetujui") {
-        const ruang = (await client.query<{ status: string }>("SELECT status FROM kerja_ruang WHERE id = $1", [program.ruang_id])).rows[0];
-        if (ruang?.status !== "aktif") throw new KerjaError(409, "ruang_diarsipkan", "Ruang program ini sudah diarsipkan; versinya tidak bisa disetujui, hanya ditolak.");
+        // Read under share locks: closing the program or archiving the room cannot slip in before
+        // this approval commits. Lock order version → program → room; nothing takes them reversed.
+        const now = (await client.query<{ program: string; ruang: string }>(
+          `SELECT p.status AS program, r.status AS ruang FROM kerja_program p JOIN kerja_ruang r ON r.id = p.ruang_id WHERE p.id = $1 FOR SHARE OF p, r`,
+          [program.id],
+        )).rows[0]!;
+        if (now.program !== "aktif") throw new KerjaError(409, "program_tidak_aktif", "Program ini sudah selesai atau batal; versinya tidak bisa disetujui, hanya ditolak.");
+        if (now.ruang !== "aktif") throw new KerjaError(409, "ruang_diarsipkan", "Ruang program ini sudah diarsipkan; versinya tidak bisa disetujui, hanya ditolak.");
       }
       await client.query(
         "UPDATE kerja_anggaran_versi SET status = $2, diputus_oleh = $3, diputus_pada = now(), alasan = $4 WHERE id = $1",
@@ -268,7 +276,8 @@ export class KerjaAnggaranVersi {
       );
       await writeProgramHistory(client, {
         programId: program.id, aksi: status === "disetujui" ? "versi_disetujui" : "versi_ditolak", aktor: viewer.actor,
-        baru: { versi_id: versi.id, nomor: versi.nomor, ...(alasan ? { alasan } : {}) },
+        // §6: the reason stays on the version row; history only marks that one was given.
+        baru: { versi_id: versi.id, nomor: versi.nomor, ...(alasan ? { alasan_diisi: true } : {}) },
       });
       return { id: versi.id, status };
     });
@@ -295,26 +304,22 @@ export class KerjaAnggaranVersi {
     });
   }
 
-  /** §2 `/persetujuan`: what waits for me, and what I decided lately. */
+  /** §2 `/persetujuan`: everything that waits for me, and the 20 I decided last. */
   async persetujuan(viewer: Viewer) {
     const view = await this.directory.view();
-    const rows = await this.pool.query<VersiRow & { program_nama: string; ruang_nama: string }>(
-      `SELECT ${VERSI_COLUMNS}, p.nama AS program_nama, r.nama AS ruang_nama
-       FROM kerja_anggaran_versi v JOIN kerja_program p ON p.id = v.program_id JOIN kerja_ruang r ON r.id = p.ruang_id
-       WHERE (v.status = 'diajukan' AND $1 = ANY (v.penyetuju) AND v.diajukan_oleh <> $1)
-          OR (v.diputus_oleh = $1 AND v.status IN ('disetujui', 'ditolak'))
-       ORDER BY v.diajukan_pada DESC LIMIT 100`,
-      [viewer.personId],
-    );
-    const item = (row: (typeof rows.rows)[number]) => ({
+    type Row = VersiRow & { program_nama: string; ruang_nama: string };
+    const select = `SELECT ${VERSI_COLUMNS}, p.nama AS program_nama, r.nama AS ruang_nama
+       FROM kerja_anggaran_versi v JOIN kerja_program p ON p.id = v.program_id JOIN kerja_ruang r ON r.id = p.ruang_id`;
+    const [menunggu, diputus] = await Promise.all([
+      this.pool.query<Row>(`${select} WHERE v.status = 'diajukan' AND v.penyetuju @> ARRAY[$1]::text[] AND v.diajukan_oleh <> $1 ORDER BY v.diajukan_pada, v.id`, [viewer.personId]),
+      this.pool.query<Row>(`${select} WHERE v.diputus_oleh = $1 AND v.status IN ('disetujui', 'ditolak') ORDER BY v.diputus_pada DESC, v.id LIMIT 20`, [viewer.personId]),
+    ]);
+    const item = (row: Row) => ({
       id: row.id, nomor: row.nomor, status: row.status, total: Number(row.total),
       program: { kode: row.program_kode, nama: row.program_nama }, ruang: row.ruang_nama, unit: view?.units.get(row.unit_id)?.nama ?? null,
       diajukanOleh: personRef(view, row.diajukan_oleh), diajukanPada: row.diajukan_pada.toISOString(), diputusPada: row.diputus_pada?.toISOString() ?? null,
     });
-    return {
-      menunggu: rows.rows.filter((row) => row.status === "diajukan").map(item),
-      diputus: rows.rows.filter((row) => row.status !== "diajukan").slice(0, 20).map(item),
-    };
+    return { menunggu: menunggu.rows.map(item), diputus: diputus.rows.map(item) };
   }
 
   /** §3.7 for a frozen version: what Keuangan would take as the approved budget. */
@@ -324,14 +329,14 @@ export class KerjaAnggaranVersi {
       kegiatan_nama: string; uraian: string; pos: string; akun_eksternal: string | null; sumber_dana: string; volume: string; satuan: string;
       harga_satuan: string; jumlah: string; bulan: string | null;
     }>(
-      `SELECT b.kegiatan_nama, b.uraian, b.pos, ps.akun_eksternal, b.sumber_dana, b.volume::text AS volume, b.satuan, b.harga_satuan::text AS harga_satuan,
+      `SELECT b.kegiatan_nama, b.uraian, b.pos, b.akun_eksternal, b.sumber_dana, b.volume::text AS volume, b.satuan, b.harga_satuan::text AS harga_satuan,
               b.jumlah::text AS jumlah, to_char(b.bulan, 'YYYY-MM') AS bulan
-       FROM kerja_anggaran_versi_baris b JOIN kerja_pos ps ON ps.kode = b.pos WHERE b.versi_id = $1 ORDER BY b.kegiatan_urutan, b.kegiatan_id, b.urutan, b.id`,
+       FROM kerja_anggaran_versi_baris b WHERE b.versi_id = $1 ORDER BY b.kegiatan_urutan, b.kegiatan_id, b.urutan, b.id`,
       [versi.id],
     );
     const header = ["program", "unit", "kegiatan", "uraian", "pos", "akunEksternal", "sumberDana", "volume", "satuan", "hargaSatuan", "jumlah", "bulan"];
     const lines = [
-      `# katalog=${KATALOG_DIMENSI}; program=${program.kode}; versi=${versi.nomor}; status=${versi.status}`,
+      `# katalog=${versi.katalog}; program=${program.kode}; versi=${versi.nomor}; status=${versi.status}`,
       header.join(";"),
       ...rows.rows.map((row) => [
         versi.program_kode, versi.unit_id, row.kegiatan_nama, row.uraian, row.pos, row.akun_eksternal ?? "", row.sumber_dana,

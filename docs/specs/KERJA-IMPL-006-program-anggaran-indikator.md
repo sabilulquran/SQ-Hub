@@ -188,9 +188,11 @@ Orang lain mendapat 404. Anggota ruang yang bukan calon penyetuju mendapat `403`
 
 `/context` membawa `persetujuanMenunggu`; tab **Persetujuan** muncul di navigasi Kerja hanya bila angkanya lebih dari nol (atau saat halamannya dibuka). Bagian Versi berada di bawah ringkasan pada halaman program.
 
-Penolakan: lembar kerja kosong `409 anggaran_kosong`; masih ada versi menunggu `409 versi_masih_diajukan`; tidak ada penyetuju `409 penyetuju_tidak_ada`; versi sudah diputus atau ditarik `409 versi_sudah_diputus`; menyetujui versi dari program yang tidak aktif `409 program_tidak_aktif` atau ruang yang diarsipkan `409 ruang_diarsipkan` (menolak tetap boleh, supaya versi tidak menggantung); alasan penolakan kosong `400`.
+Penolakan: unit program tidak dikenal Organization Directory `409 unit_tidak_dikenal` (gagal tertutup, bukan diam-diam jatuh ke pj ruang sendiri); lembar kerja kosong `409 anggaran_kosong`; masih ada versi menunggu `409 versi_masih_diajukan`; tidak ada penyetuju `409 penyetuju_tidak_ada`; versi sudah diputus atau ditarik `409 versi_sudah_diputus`; menyetujui versi dari program yang tidak aktif `409 program_tidak_aktif` atau ruang yang diarsipkan `409 ruang_diarsipkan` (menolak tetap boleh, supaya versi tidak menggantung); alasan penolakan kosong `400`.
 
-Perbedaan dari bentuk §4.1 yang dicatat: versi juga menyimpan `program_kode`, `unit_id`, dan `penyetuju_dasar` (aturan A-01 yang menghasilkan calon, unit, dan ruangnya), supaya baris versi membawa keempat dimensi lewat foreign key komposit seperti baris lembar kerja. Ekspor CSV per versi adalah tambahan kecil di luar §4.1: bentuknya sama dengan §3.7 dan memberi Keuangan anggaran yang disetujui tanpa membaca lembar kerja yang masih berubah.
+Database juga menegakkan: versi hanya dibuat berstatus `diajukan`; perubahan apa pun harus memindahkan status dari `diajukan`; hanya orang dalam `penyetuju` (dan bukan pengaju) yang bisa tercatat sebagai pemutus; `alasan` hanya ada pada versi `ditolak`. Revisi katalog (`katalog`) dan kode akun eksternal tiap baris dibekukan bersama versi, sehingga ekspor versi yang disetujui tidak berubah bila DIM-001 direvisi.
+
+Perbedaan dari bentuk §4.1 yang dicatat: versi juga menyimpan `program_kode`, `unit_id`, `penyetuju_dasar`, dan `katalog` (aturan A-01 yang menghasilkan calon, unit, dan ruangnya), supaya baris versi membawa keempat dimensi lewat foreign key komposit seperti baris lembar kerja. Ekspor CSV per versi adalah tambahan kecil di luar §4.1: bentuknya sama dengan §3.7 dan memberi Keuangan anggaran yang disetujui tanpa membaca lembar kerja yang masih berubah.
 
 ## 5. Tahap C — indikator
 
@@ -256,3 +258,4 @@ Tiap migration hanya menambah tabel dan kolom yang boleh kosong; tidak ada data 
 | Tanggal | Perubahan |
 | --- | --- |
 | 2026-12-10 | Ditulis bersama tahap A |
+| 2026-12-11 | Tahap B dibangun (§4.4); perbaikan review independen #285: pemutus dibatasi snapshot di database, katalog dan akun eksternal dibekukan per versi, unit tak dikenal gagal tertutup |
