@@ -100,7 +100,7 @@ bagi mereka, dan §6.1 ini berlaku realm-wide, termasuk akun yang memutus di Por
 | | Sebelum | Sesudah |
 | --- | --- | --- |
 | `KEYCLOAK_IDENTITY` (HttpOnly) | mati saat peramban ditutup | tersimpan di disk sampai 7 hari |
-| `KEYCLOAK_SESSION` (**bukan** HttpOnly, dibaca JavaScript di origin Keycloak) | 12 jam | 7 hari |
+| `KEYCLOAK_SESSION` (**bukan** HttpOnly, dibaca JavaScript di origin Keycloak; isinya hash id sesi untuk iframe sesi OIDC, bukan kredensial yang bisa dipakai masuk) | 12 jam | 7 hari |
 | `KEYCLOAK_REMEMBER_ME` | tidak ada | menyimpan username staf di disk **365 hari**; tidak dihapus oleh `rememberMe=false`, hanya oleh login berikutnya tanpa mencentang |
 | Refresh token pada sesi yang diingat | 12 jam | 7 hari |
 
@@ -118,9 +118,14 @@ internal `sq-trusted-device-otp` (HUB-IMPL-012) — yang justru bertugas **melew
 perangkat yang sudah dipercaya. Jadi tidak ada OTP bawaan sebagai jaring pengaman, dan dua
 mekanisme ini bertumpuk: cookie SSO tujuh hari di disk, di belakang mekanisme yang memang menekan
 faktor kedua. Yang menahannya hanyalah kode yang diminta provider itu pada login penuh di perangkat
-yang belum dipercaya, dan itu baru dapat diandalkan setelah perbaikan HUB-IMPL-012 Rev 3 terpasang:
-sebelum itu kepercayaan perangkat bisa hilang diam-diam dan, pada akun yang penuh, catatan yang sah
-bisa terbuang.
+yang belum dipercaya.
+
+Perlu ditegaskan arahnya, supaya tidak salah dibaca: kedua cacat HUB-IMPL-012 Rev 3 **membuang**
+catatan perangkat tepercaya, sehingga akibatnya kode **lebih sering** diminta, bukan lebih jarang.
+Tidak ada apa pun di Rev 2 atau Rev 3 yang membuat perangkat yang belum dipercaya bisa melewati
+faktor kedua. Jadi Rev 3 bukan prasyarat keamanan untuk Remember Me. Alasan mengurutkannya lebih
+dulu adalah: jangan mengubah dua perilaku masa hidup sesi sekaligus, dan daftar perangkat harus
+berarti lebih dulu sebelum sesi tujuh hari bersandar padanya.
 
 **Urutan penerapan.**
 
@@ -138,11 +143,15 @@ bisa terbuang.
 4. Baru **nyalakan Remember Me**.
 
 `sq-core-ops` `staff-session-policy.sh` menjalankan langkah 1 dan 4, dan menolak langkah 4 selama
-masih ada kondisi Level of Authentication di realm.
+rollback LoA belum tuntas — baik karena masih ada kondisi Level of Authentication yang hidup di
+flow mana pun, maupun karena masih ada client yang membawa `acr.loa.map`. Hari ini yang kedua yang
+berlaku: tidak ada kondisi yang hidup, tetapi `sq-organ` masih membawa map-nya.
 
 **Mencabut.** `rememberMe = false` **mengakhiri seketika setiap sesi yang diingat**:
 `AuthenticationManager.isSessionValid` menolak sesi yang dibuat dengan remember me ketika realm
-sudah mematikannya, jadi permintaan berikutnya dari sesi itu gagal. Sesi milik orang yang tidak
+sudah mematikannya, jadi permintaan berikutnya dari sesi itu gagal. Access token yang sudah
+diterbitkan tetap berlaku sampai habis, paling lama 5 menit — penting bila ini dipakai menanggapi
+perangkat yang hilang. Sesi milik orang yang tidak
 pernah mencentang kotaknya tidak tersentuh, dan tidak perlu menghapus sesi lewat konsol —
 menghapusnya justru akan mengeluarkan mereka juga. `KEYCLOAK_REMEMBER_ME` tetap ada sampai orang
 itu login lagi tanpa mencentang.
