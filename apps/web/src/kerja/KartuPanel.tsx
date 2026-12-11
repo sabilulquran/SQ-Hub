@@ -232,22 +232,25 @@ function KegiatanPicker({ card, canWork, act }: { card: KartuDetail; canWork: bo
     }
   }
 
+  function simpan(id: string | null) {
+    setPilihan(null);
+    void act(() => kerjaFetch(`/kartu/${card.id}/kegiatan`, { method: "PUT", body: { kegiatan_id: id } }));
+  }
+
   if (pilihan !== null) {
+    // The current kegiatan stays selectable even when its program is no longer active (§3.4).
+    const opsi = kegiatan && !pilihan.some((item) => item.id === kegiatan.id) ? [kegiatan, ...pilihan] : pilihan;
     return (
       <div className="grid gap-2">
-        {pilihan.length === 0 ? <p className="text-xs leading-5 text-muted-foreground">Belum ada program aktif di ruang ini.</p> : (
+        {opsi.length === 0 ? <p className="text-xs leading-5 text-muted-foreground">Belum ada program aktif di ruang ini.</p> : (
           <select
             aria-label="Kegiatan program"
             className="sq-admin-input"
             value={kegiatan?.id ?? ""}
-            onChange={(event) => {
-              const id = event.target.value || null;
-              setPilihan(null);
-              void act(() => kerjaFetch(`/kartu/${card.id}/kegiatan`, { method: "PUT", body: { kegiatan_id: id } }));
-            }}
+            onChange={(event) => simpan(event.target.value || null)}
           >
             <option value="">Tanpa kegiatan</option>
-            {pilihan.map((item) => <option key={item.id} value={item.id}>{item.program.kode} · {item.nama}</option>)}
+            {opsi.map((item) => <option key={item.id} value={item.id}>{item.program.kode} · {item.nama}</option>)}
           </select>
         )}
         <button type="button" className="justify-self-start text-xs font-semibold text-brand-primary-deep hover:underline" onClick={() => setPilihan(null)}>Batal</button>
@@ -262,7 +265,13 @@ function KegiatanPicker({ card, canWork, act }: { card: KartuDetail; canWork: bo
           <span className="block text-xs text-muted-foreground">{kegiatan.program.kode} · {kegiatan.program.nama}</span>
         </Link>
       ) : null}
-      {canWork ? <button type="button" disabled={memuat} className="justify-self-start text-xs font-semibold text-brand-primary-deep hover:underline disabled:opacity-60" onClick={() => void buka()}>{kegiatan ? "Ganti kegiatan" : "Hubungkan ke kegiatan"}</button> : null}
+      {canWork ? (
+        <div className="flex gap-3">
+          <button type="button" disabled={memuat} className="text-xs font-semibold text-brand-primary-deep hover:underline disabled:opacity-60" onClick={() => void buka()}>{kegiatan ? "Ganti kegiatan" : "Hubungkan ke kegiatan"}</button>
+          {/* §3.5: unlinking is always allowed, also when the program has ended. */}
+          {kegiatan ? <button type="button" className="text-xs font-semibold text-muted-foreground hover:underline" onClick={() => simpan(null)}>Lepas</button> : null}
+        </div>
+      ) : null}
       <ErrorNote message={galat} />
     </div>
   );

@@ -3,7 +3,9 @@
 --
 -- What the database itself enforces (ADR-0017 D4):
 --   * `program_kode` and `unit_id` on a budget line equal its program's, through a composite
---     foreign key to kerja_program (id, kode, unit_id): the `tetap` rule.
+--     foreign key to kerja_program (id, kode, unit_id): the `tetap` rule. Its kegiatan belongs to
+--     the same program, through a composite foreign key to kerja_kegiatan (id, program_id), so
+--     neither side can be moved away from the other.
 --   * `pos` and `sumber_dana` are required and must exist in the read-only catalog copies
 --     (DIM-001): an unknown code is refused, never mapped. Inactive codes are refused by the code
 --     on new and changed lines and stay valid on old ones (ADR-0017 D3).
@@ -16,15 +18,15 @@
 -- kerja_kartu; nothing is read, moved or dropped. The previous SQ Hub release does not read the
 -- new tables or the new column, so an application rollback needs no data change.
 --
--- Rollback (loses every program, kegiatan and budget line; cards keep everything else):
+-- Rollback (loses every program, kegiatan and budget line; cards keep everything else). The wider
+-- kerja_riwayat CHECK stays: card history is kept forever (KERJA-IMPL-001 D-5) and the previous
+-- release never writes 'ubah_kegiatan'. The schema_migrations row goes too, so a later redeploy
+-- applies this file again instead of skipping it:
 --   ALTER TABLE kerja_kartu DROP COLUMN IF EXISTS kegiatan_id;
---   DELETE FROM kerja_riwayat WHERE aksi = 'ubah_kegiatan';
---   ALTER TABLE kerja_riwayat DROP CONSTRAINT IF EXISTS kerja_riwayat_aksi_check,
---     ADD CONSTRAINT kerja_riwayat_aksi_check CHECK (aksi IN ('dibuat', 'disalin', 'pindah_kolom',
---     'tambah_orang', 'lepas_orang', 'ubah_tenggat', 'ubah_mulai', 'ubah_judul', 'ubah_uraian',
---     'ditutup', 'dibuka', 'diarsipkan', 'dipulihkan'));
 --   DROP TABLE kerja_program_riwayat, kerja_anggaran_realisasi, kerja_anggaran_baris,
 --     kerja_kegiatan, kerja_program, kerja_program_nomor, kerja_pos, kerja_sumber_dana;
+--   DROP FUNCTION IF EXISTS kerja_anggaran_baris_bulan();
+--   DELETE FROM schema_migrations WHERE filename = '0038_kerja_program.sql';
 
 -- ---- read-only catalog copies (ADR-0017 D8, DIM-001 r0) ----
 
@@ -116,7 +118,9 @@ CREATE TABLE IF NOT EXISTS kerja_kegiatan (
   selesai date NULL,
   urutan integer NOT NULL CHECK (urutan >= 0),
   dibuat_pada timestamptz NOT NULL DEFAULT now(),
-  CHECK (selesai IS NULL OR mulai IS NULL OR selesai >= mulai)
+  CHECK (selesai IS NULL OR mulai IS NULL OR selesai >= mulai),
+  -- Target of the composite foreign key that keeps a line's kegiatan in the line's program.
+  UNIQUE (id, program_id)
 );
 CREATE INDEX IF NOT EXISTS kerja_kegiatan_program_idx ON kerja_kegiatan (program_id, urutan);
 
@@ -127,11 +131,11 @@ CREATE TABLE IF NOT EXISTS kerja_anggaran_baris (
   program_id uuid NOT NULL,
   program_kode text NOT NULL,
   unit_id text NOT NULL,
-  kegiatan_id uuid NOT NULL REFERENCES kerja_kegiatan (id),
+  kegiatan_id uuid NOT NULL,
   uraian text NOT NULL CHECK (length(btrim(uraian)) BETWEEN 1 AND 300),
   pos text NOT NULL REFERENCES kerja_pos (kode),
   sumber_dana text NOT NULL REFERENCES kerja_sumber_dana (kode),
-  -- Bounds keep `jumlah` and every program total inside JavaScript's exact integers (2^53).
+  -- Bounds keep one line's `jumlah` (at most 10^15) inside JavaScript's exact integers (2^53).
   volume numeric(12, 2) NOT NULL CHECK (volume > 0 AND volume <= 100000),
   satuan text NOT NULL CHECK (length(btrim(satuan)) BETWEEN 1 AND 30),
   harga_satuan bigint NOT NULL CHECK (harga_satuan BETWEEN 0 AND 10000000000),
@@ -142,19 +146,16 @@ CREATE TABLE IF NOT EXISTS kerja_anggaran_baris (
   dibuat_pada timestamptz NOT NULL DEFAULT now(),
   diperbarui_oleh text NOT NULL CHECK (length(btrim(diperbarui_oleh)) BETWEEN 1 AND 300),
   diperbarui_pada timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (program_id, program_kode, unit_id) REFERENCES kerja_program (id, kode, unit_id)
+  FOREIGN KEY (program_id, program_kode, unit_id) REFERENCES kerja_program (id, kode, unit_id),
+  FOREIGN KEY (kegiatan_id, program_id) REFERENCES kerja_kegiatan (id, program_id)
 );
 CREATE INDEX IF NOT EXISTS kerja_anggaran_baris_program_idx ON kerja_anggaran_baris (program_id, kegiatan_id, urutan);
 
--- A line's kegiatan belongs to the line's program. A trigger, because the kegiatan's program is
--- one join away and a composite key would need program_id on every kegiatan reference.
-CREATE OR REPLACE FUNCTION kerja_anggaran_baris_kegiatan_sama() RETURNS trigger
+-- `bulan` lies inside the program's year. The year itself cannot change once lines exist: it is
+-- part of the program code, which the composite foreign key above pins.
+CREATE OR REPLACE FUNCTION kerja_anggaran_baris_bulan() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM kerja_kegiatan k WHERE k.id = NEW.kegiatan_id AND k.program_id = NEW.program_id) THEN
-    RAISE EXCEPTION 'kegiatan % is not in program %', NEW.kegiatan_id, NEW.program_id USING ERRCODE = '23514';
-  END IF;
-  -- `bulan` lies inside the program's year.
   IF NEW.bulan IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM kerja_program p WHERE p.id = NEW.program_id AND extract(year FROM NEW.bulan)::integer = p.tahun
   ) THEN
@@ -163,9 +164,9 @@ BEGIN
   RETURN NEW;
 END $$;
 
-DROP TRIGGER IF EXISTS kerja_anggaran_baris_kegiatan_sama ON kerja_anggaran_baris;
-CREATE TRIGGER kerja_anggaran_baris_kegiatan_sama BEFORE INSERT OR UPDATE ON kerja_anggaran_baris
-  FOR EACH ROW EXECUTE FUNCTION kerja_anggaran_baris_kegiatan_sama();
+DROP TRIGGER IF EXISTS kerja_anggaran_baris_bulan ON kerja_anggaran_baris;
+CREATE TRIGGER kerja_anggaran_baris_bulan BEFORE INSERT OR UPDATE ON kerja_anggaran_baris
+  FOR EACH ROW EXECUTE FUNCTION kerja_anggaran_baris_bulan();
 
 -- ---- actuals from Keuangan (§3.6): the place only, no writer yet ----
 

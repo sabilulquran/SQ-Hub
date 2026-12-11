@@ -23,13 +23,17 @@ import { jakartaDate } from "./ruang.js";
 export const KATALOG_DIMENSI = "DIM-001 r0";
 const MAX_NOMOR = 999;
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), "tanggal tidak sah");
+/** A real calendar day: `Date.parse` alone accepts 2026-02-30, which Postgres then refuses. */
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
+}, "tanggal tidak sah");
 const nama = z.string().trim().min(1).max(160);
 const uraian = z.string().max(5000);
 const kode = z.string().trim().regex(/^[A-Z][A-Z0-9-]{1,19}$/);
-/** Money in whole rupiah; bounds match the database CHECKs (0038) and stay inside 2^53. */
+/** Money in whole rupiah; bounds match the database CHECKs (0038): one line stays inside 2^53. */
 const rupiah = z.number().int().min(0).max(10_000_000_000);
-const volume = z.number().positive().max(100_000).refine((value) => Math.abs(Math.round(value * 100) - value * 100) < 1e-6, "paling banyak dua desimal");
+const volume = z.number().min(0.01).max(100_000).refine((value) => Math.abs(Math.round(value * 100) - value * 100) < 1e-6, "paling banyak dua desimal");
 const bulan = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 
 export const programCreateSchema = z.object({
@@ -154,6 +158,22 @@ function checkDates(mulai: string | null | undefined, selesai: string | null | u
 }
 
 /** Maps the database refusals this module provokes on purpose to stable answers. */
+/** §3.1 history: the old and new value of each field that changed; null when none did. */
+function changes<K extends string>(lama: Record<K, unknown>, baru: Record<K, unknown>, keys: K[]): { lama: Record<string, unknown>; baru: Record<string, unknown> } | null {
+  const diff: { lama: Record<string, unknown>; baru: Record<string, unknown> } = { lama: {}, baru: {} };
+  for (const key of keys) {
+    if (lama[key] !== baru[key]) {
+      diff.lama[key] = lama[key];
+      diff.baru[key] = baru[key];
+    }
+  }
+  return Object.keys(diff.lama).length > 0 ? diff : null;
+}
+
+function barisHistory(line: { uraian: string; pos: string; sumber_dana: string; volume: number; satuan: string; harga_satuan: number; bulan: string | null }) {
+  return { uraian: line.uraian, pos: line.pos, sumber_dana: line.sumber_dana, volume: line.volume, satuan: line.satuan, harga_satuan: line.harga_satuan, bulan: line.bulan };
+}
+
 function translate(error: unknown): never {
   const pg = error as { code?: unknown; constraint?: unknown; message?: unknown };
   if (pg.code === "23514" && pg.constraint === "kerja_program_nomor_terakhir_check") {
@@ -404,31 +424,45 @@ export class KerjaPrograms {
     });
   }
 
-  private async kegiatanProgram(db: Db, kegiatanId: string): Promise<{ program_id: string; nama: string; uraian: string; mulai: string | null; selesai: string | null }> {
+  private async kegiatanProgram(db: Db, kegiatanId: string, lock = false): Promise<{ program_id: string; nama: string; uraian: string; mulai: string | null; selesai: string | null }> {
     if (!isUuid(kegiatanId)) notFound();
     const row = (await db.query<{ program_id: string; nama: string; uraian: string; mulai: string | null; selesai: string | null }>(
-      "SELECT program_id, nama, uraian, to_char(mulai, 'YYYY-MM-DD') AS mulai, to_char(selesai, 'YYYY-MM-DD') AS selesai FROM kerja_kegiatan WHERE id = $1",
+      `SELECT program_id, nama, uraian, to_char(mulai, 'YYYY-MM-DD') AS mulai, to_char(selesai, 'YYYY-MM-DD') AS selesai FROM kerja_kegiatan WHERE id = $1${lock ? " FOR UPDATE" : ""}`,
       [kegiatanId],
     )).rows[0];
     if (!row) notFound();
     return row;
   }
 
+  /**
+   * Finds the program, takes its lock, then reads the kegiatan again under it: every write works
+   * from the row as it is now, and one deleted meanwhile is a 404.
+   */
+  private async lockKegiatan(db: Db, kegiatanId: string, viewer: Viewer) {
+    const { program } = await requireProgram(db, (await this.kegiatanProgram(db, kegiatanId)).program_id, viewer, "kerja", true);
+    return { program, kegiatan: await this.kegiatanProgram(db, kegiatanId, true) };
+  }
+
   async updateKegiatan(viewer: Viewer, kegiatanId: string, input: z.infer<typeof kegiatanUpdateSchema>) {
     return withTransaction(this.pool, async (client) => {
-      const kegiatan = await this.kegiatanProgram(client, kegiatanId);
-      const { program } = await requireProgram(client, kegiatan.program_id, viewer, "kerja", true);
+      const { program, kegiatan } = await this.lockKegiatan(client, kegiatanId, viewer);
       requireAktif(program);
-      const mulai = input.mulai !== undefined ? input.mulai : kegiatan.mulai;
-      const selesai = input.selesai !== undefined ? input.selesai : kegiatan.selesai;
-      checkDates(mulai, selesai);
-      await client.query(
-        "UPDATE kerja_kegiatan SET nama = $2, uraian = $3, mulai = $4, selesai = $5 WHERE id = $1",
-        [kegiatanId, input.nama ?? kegiatan.nama, input.uraian ?? kegiatan.uraian, mulai, selesai],
-      );
+      const next = {
+        nama: input.nama ?? kegiatan.nama,
+        uraian: input.uraian ?? kegiatan.uraian,
+        mulai: input.mulai !== undefined ? input.mulai : kegiatan.mulai,
+        selesai: input.selesai !== undefined ? input.selesai : kegiatan.selesai,
+      };
+      checkDates(next.mulai, next.selesai);
+      const changed = changes(kegiatan, next, ["nama", "mulai", "selesai"]);
+      const uraianChanged = next.uraian !== kegiatan.uraian;
+      if (!changed && !uraianChanged) return { id: kegiatanId };
+      await client.query("UPDATE kerja_kegiatan SET nama = $2, uraian = $3, mulai = $4, selesai = $5 WHERE id = $1", [kegiatanId, next.nama, next.uraian, next.mulai, next.selesai]);
+      // §6: long text is not copied into history, only the fact that it changed.
       await writeProgramHistory(client, {
         programId: program.id, aksi: "kegiatan_diubah", aktor: viewer.actor,
-        lama: { kegiatan_id: kegiatanId, nama: kegiatan.nama }, baru: { kegiatan_id: kegiatanId, nama: input.nama ?? kegiatan.nama },
+        lama: { kegiatan_id: kegiatanId, ...changed?.lama },
+        baru: { kegiatan_id: kegiatanId, ...changed?.baru, ...(uraianChanged ? { uraian_diubah: true } : {}) },
       });
       return { id: kegiatanId };
     });
@@ -437,8 +471,7 @@ export class KerjaPrograms {
   /** §3.3: only an empty kegiatan goes; its cards are released, each with a card history row. */
   async deleteKegiatan(viewer: Viewer, kegiatanId: string) {
     return withTransaction(this.pool, async (client) => {
-      const kegiatan = await this.kegiatanProgram(client, kegiatanId);
-      const { program } = await requireProgram(client, kegiatan.program_id, viewer, "kerja", true);
+      const { program, kegiatan } = await this.lockKegiatan(client, kegiatanId, viewer);
       requireAktif(program);
       const lines = (await client.query<{ n: number }>("SELECT count(*)::int AS n FROM kerja_anggaran_baris WHERE kegiatan_id = $1", [kegiatanId])).rows[0]!.n;
       if (lines > 0) throw new KerjaError(409, "kegiatan_punya_anggaran", "Kegiatan ini masih punya baris anggaran. Hapus atau pindahkan barisnya dulu.");
@@ -475,8 +508,7 @@ export class KerjaPrograms {
   async createBaris(viewer: Viewer, kegiatanId: string, input: z.infer<typeof barisCreateSchema>) {
     try {
       return await withTransaction(this.pool, async (client) => {
-        const kegiatan = await this.kegiatanProgram(client, kegiatanId);
-        const { program } = await requireProgram(client, kegiatan.program_id, viewer, "kerja", true);
+        const { program, kegiatan } = await this.lockKegiatan(client, kegiatanId, viewer);
         requireAktif(program);
         this.requireBulan(program, input.bulan);
         await this.requireCodes(client, { pos: input.pos, sumber_dana: input.sumber_dana });
@@ -499,23 +531,28 @@ export class KerjaPrograms {
     }
   }
 
-  private async barisProgram(db: Db, barisId: string) {
+  private async barisProgram(db: Db, barisId: string, lock = false) {
     if (!isUuid(barisId)) notFound();
     const row = (await db.query<BarisRow & { program_id: string }>(
       `SELECT id, program_id, kegiatan_id, uraian, pos, sumber_dana, volume::text AS volume, satuan, harga_satuan::text AS harga_satuan,
               jumlah::text AS jumlah, to_char(bulan, 'YYYY-MM') AS bulan, urutan
-       FROM kerja_anggaran_baris WHERE id = $1`,
+       FROM kerja_anggaran_baris WHERE id = $1${lock ? " FOR UPDATE" : ""}`,
       [barisId],
     )).rows[0];
     if (!row) notFound();
     return row;
   }
 
+  /** Same order as `lockKegiatan`: program lock first, then the line as it is now. */
+  private async lockBaris(db: Db, barisId: string, viewer: Viewer) {
+    const { program } = await requireProgram(db, (await this.barisProgram(db, barisId)).program_id, viewer, "kerja", true);
+    return { program, line: await this.barisProgram(db, barisId, true) };
+  }
+
   async updateBaris(viewer: Viewer, barisId: string, input: z.infer<typeof barisUpdateSchema>) {
     try {
       return await withTransaction(this.pool, async (client) => {
-        const line = await this.barisProgram(client, barisId);
-        const { program } = await requireProgram(client, line.program_id, viewer, "kerja", true);
+        const { program, line } = await this.lockBaris(client, barisId, viewer);
         requireAktif(program);
         if (input.bulan !== undefined) this.requireBulan(program, input.bulan);
         await this.requireCodes(client, {
@@ -539,8 +576,8 @@ export class KerjaPrograms {
         )).rows[0]!;
         await writeProgramHistory(client, {
           programId: program.id, aksi: "anggaran_diubah", aktor: viewer.actor,
-          lama: { baris_id: barisId, uraian: line.uraian, pos: line.pos, sumber_dana: line.sumber_dana, jumlah: money(line.jumlah) },
-          baru: { baris_id: barisId, uraian: next.uraian, pos: next.pos, sumber_dana: next.sumber_dana, jumlah: money(row.jumlah) },
+          lama: { baris_id: barisId, ...barisHistory({ ...line, volume: Number(line.volume), harga_satuan: money(line.harga_satuan) }), jumlah: money(line.jumlah) },
+          baru: { baris_id: barisId, ...barisHistory(next), jumlah: money(row.jumlah) },
         });
         return { id: barisId, jumlah: money(row.jumlah) };
       });
@@ -551,8 +588,7 @@ export class KerjaPrograms {
 
   async deleteBaris(viewer: Viewer, barisId: string) {
     return withTransaction(this.pool, async (client) => {
-      const line = await this.barisProgram(client, barisId);
-      const { program } = await requireProgram(client, line.program_id, viewer, "kerja", true);
+      const { program, line } = await this.lockBaris(client, barisId, viewer);
       requireAktif(program);
       await client.query("DELETE FROM kerja_anggaran_baris WHERE id = $1", [barisId]);
       await writeProgramHistory(client, {
@@ -581,21 +617,22 @@ export class KerjaPrograms {
     return withTransaction(this.pool, async (client: PoolClient) => {
       const akses = await requireVia(client, "kartu", kartuId, viewer, "kerja");
       await requireCardWritable(client, kartuId);
+      // Program first, then the card: the same lock order as deleting a kegiatan or closing a
+      // program, so neither can slip between the check and the write.
+      const row = input.kegiatan_id === null ? undefined : (await client.query<{ id: string; nama: string; program_id: string; kode: string; program_nama: string; status: string }>(
+        `SELECT g.id, g.nama, p.id AS program_id, p.kode, p.nama AS program_nama, p.status FROM kerja_kegiatan g JOIN kerja_program p ON p.id = g.program_id
+         WHERE g.id = $1 AND p.ruang_id = $2 FOR SHARE OF p, g`,
+        [input.kegiatan_id, akses.ruangId],
+      )).rows[0];
       const current = (await client.query<{ kegiatan_id: string | null; nama: string | null }>(
         "SELECT k.kegiatan_id, g.nama FROM kerja_kartu k LEFT JOIN kerja_kegiatan g ON g.id = k.kegiatan_id WHERE k.id = $1 FOR UPDATE OF k",
         [kartuId],
       )).rows[0]!;
       let target: { id: string; nama: string; program: { id: string; kode: string; nama: string } } | null = null;
       if (input.kegiatan_id !== null) {
-        // The current link answers as a no-op even when its program is no longer active.
-        const same = input.kegiatan_id === current.kegiatan_id;
-        const row = (await client.query<{ id: string; nama: string; program_id: string; kode: string; program_nama: string }>(
-          `SELECT g.id, g.nama, p.id AS program_id, p.kode, p.nama AS program_nama FROM kerja_kegiatan g JOIN kerja_program p ON p.id = g.program_id
-           WHERE g.id = $1 AND p.ruang_id = $2 AND (p.status = 'aktif' OR $3)`,
-          [input.kegiatan_id, akses.ruangId, same],
-        )).rows[0];
         // A kegiatan of another room is refused exactly like one that does not exist (§3.4, A-03).
-        if (!row) invalid("Kegiatan tidak tersedia untuk kartu di ruang ini.", "kegiatan_tidak_tersedia");
+        // The current link answers as a no-op even when its program is no longer active.
+        if (!row || (row.status !== "aktif" && row.id !== current.kegiatan_id)) invalid("Kegiatan tidak tersedia untuk kartu di ruang ini.", "kegiatan_tidak_tersedia");
         target = { id: row.id, nama: row.nama, program: { id: row.program_id, kode: row.kode, nama: row.program_nama } };
       }
       if ((target?.id ?? null) === current.kegiatan_id) return { kegiatan: target };

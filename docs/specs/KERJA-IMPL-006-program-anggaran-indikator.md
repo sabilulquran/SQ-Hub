@@ -119,7 +119,7 @@ Penolakan isian (semua `400` kecuali disebut lain):
 
 - Pos atau Sumber Dana yang tidak ada di katalog: `kode_tidak_dikenal`. Kode yang sudah nonaktif pada baris baru atau saat kode baris diganti: `kode_nonaktif`; baris lama yang memakainya tetap sah dan tetap bisa diubah volume atau harganya (ADR-0017 D3).
 - `bulan` di luar tahun program: `bulan_di_luar_tahun`. Tanggal selesai sebelum tanggal mulai: `tanggal_terbalik`.
-- Volume > 0, paling banyak 100.000, dua desimal; harga satuan rupiah bulat 0 sampai 10.000.000.000. Batas ini menjaga jumlah dan total tetap bilangan bulat yang tepat di JavaScript.
+- Volume 0,01 sampai 100.000, dua desimal; harga satuan rupiah bulat 0 sampai 10.000.000.000. Batas ini menjaga jumlah satu baris tetap bilangan bulat yang tepat di JavaScript; total program hanya tepat di bawah 2^53 rupiah, jauh di atas skala anggaran yayasan.
 - Nomor program tahun itu sudah 999: `409 nomor_program_habis`.
 - Menautkan ulang kartu ke kegiatan yang sudah tertaut adalah no-op walau programnya sudah tidak aktif; melepas tautan selalu boleh. `DELETE /kegiatan/:id` menjawab `{ ok, kartuDilepas }`, dan tiap kartu yang dilepas mendapat baris riwayat `ubah_kegiatan`.
 
