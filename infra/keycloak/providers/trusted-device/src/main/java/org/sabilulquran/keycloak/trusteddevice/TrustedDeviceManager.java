@@ -17,6 +17,12 @@ final class TrustedDeviceManager {
     static final int LIFETIME_SECONDS = 30 * 24 * 60 * 60;
     static final int MAX_DEVICES = 10;
     /**
+     * Records inside their rotation grace are kept beyond {@link #MAX_DEVICES}, because they are
+     * not devices and disappear on their own. This is their ceiling, so a burst of rotations
+     * cannot grow the stored attribute without bound.
+     */
+    static final int MAX_GRACE_RECORDS = 10;
+    /**
      * How long a just-rotated proof keeps working. One sign-in can reach the authenticator more
      * than once - a reload, a retried step, or two applications asking for authentication at the
      * same moment - and without this window the second request presents a copy consumed moments
@@ -120,7 +126,11 @@ final class TrustedDeviceManager {
         pruned.remove(matchedRecord);
         // Keep the proof just consumed alive briefly, so requests the same browser sent before the
         // rotation reached it still pass. After the window the copy fails closed exactly as before.
-        pruned.add(record(expiresAt, nonceHash, credentialFingerprint, now + ROTATION_GRACE_SECONDS));
+        // The window never reaches the proof's own expiry: a record whose window outlived its
+        // expiry would not read as a grace record at all, and the account would lose the grace in
+        // the last two minutes of every thirty days - the very refusal this exists to prevent.
+        pruned.add(record(expiresAt, nonceHash, credentialFingerprint,
+                Math.min(now + ROTATION_GRACE_SECONDS, expiresAt - 1)));
 
         Issue rotated = issue(realmId, userId, credentialFingerprint, pruned);
         return new Validation(true, rotated.cookie(), rotated.records(), rotated.expiresAt(), Reason.TRUSTED);
@@ -145,23 +155,66 @@ final class TrustedDeviceManager {
     }
 
     /**
-     * Keeps an account within {@link #MAX_DEVICES}. Proofs inside their rotation grace are dropped
-     * first: they are about to disappear anyway, and they must never push out a device that is
-     * still trusted. Otherwise the oldest record goes.
+     * Keeps an account within {@link #MAX_DEVICES} trusted devices.
+     *
+     * <p>A record inside its rotation grace is not a device: it is a copy that was just replaced
+     * and stops being accepted within {@link #ROTATION_GRACE_SECONDS}. It therefore does not count
+     * against the limit. Counting it meant that on a full account the grace record a rotation had
+     * only just written was itself the thing the cap removed, so the window Rev 2 added never
+     * existed for exactly the accounts that kept losing their trust.
+     *
+     * <p>When the devices pass the limit, the oldest goes - the one whose expiry is nearest, since
+     * a record issued or rotated by {@link #issue} expires {@link #LIFETIME_SECONDS} later and a
+     * rotation refreshes that expiry. Position in the list says nothing about age: the records
+     * arrive from a multi-valued Keycloak user attribute, whose order the server does not define,
+     * and in production the stored order was not the order they were issued in. Taking the first
+     * element therefore dropped an arbitrary device, which could be the one signing in.
+     *
+     * <p>Grace records keep a ceiling of their own, {@link #MAX_GRACE_RECORDS}, so a burst of
+     * rotations cannot grow the attribute without bound; the one that ends soonest goes first.
+     * {@link #countDevices} counts an unparseable record as a device, so every caller must prune
+     * first, as {@link #issue} does.
      */
     private static List<String> cap(List<String> records) {
         List<String> result = new ArrayList<>(records);
-        while (result.size() > MAX_DEVICES) {
-            int victim = 0;
-            for (int index = 0; index < result.size(); index++) {
-                if (isWithinGrace(result.get(index))) {
-                    victim = index;
-                    break;
-                }
-            }
-            result.remove(victim);
+        while (countDevices(result) > MAX_DEVICES) {
+            result.remove(pick(result, false));
+        }
+        while (result.size() - countDevices(result) > MAX_GRACE_RECORDS) {
+            result.remove(pick(result, true));
         }
         return result;
+    }
+
+    private static int countDevices(List<String> records) {
+        int devices = 0;
+        for (String value : records) {
+            if (!isWithinGrace(value)) {
+                devices++;
+            }
+        }
+        return devices;
+    }
+
+    /**
+     * The record to drop: among those inside their rotation grace when {@code withinGrace}, among
+     * the devices otherwise. The one that ends soonest goes - for a device that is its expiry, for
+     * a grace record the end of its window, which are the two different things "soonest" means for
+     * the two kinds. Both loops in {@link #cap} only call this when such a record exists.
+     */
+    private static int pick(List<String> records, boolean withinGrace) {
+        int chosen = -1;
+        for (int index = 0; index < records.size(); index++) {
+            if (isWithinGrace(records.get(index)) != withinGrace) {
+                continue;
+            }
+            long candidate = withinGrace ? recordValidUntil(records.get(index)) : recordExpiry(records.get(index));
+            long best = chosen < 0 ? 0L : (withinGrace ? recordValidUntil(records.get(chosen)) : recordExpiry(records.get(chosen)));
+            if (chosen < 0 || candidate < best) {
+                chosen = index;
+            }
+        }
+        return chosen;
     }
 
     private static String find(List<String> records, long expiresAt, String nonceHash, String fingerprint) {
