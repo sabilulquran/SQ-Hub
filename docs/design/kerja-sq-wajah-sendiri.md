@@ -61,7 +61,7 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 | L3 | **Selesai 11 Desember 2026.** Bilah kemajuan ceklis dihapus; penghitung `3/7` di baris kaki sudah menyampaikan hal yang sama, dan kini memikul `aria-label`-nya | K2 | Informasi yang sama tersampaikan; `aria-label` ceklis tetap ada |
 | L4 | **Selesai 11 Desember 2026.** Baris tampilan tersimpan menjadi satu tombol pemilih: di kepala papan sebaris dengan sakelar Papan/Kalender, dan di kepala Tugas saya | K3 | Semua tampilan tersimpan tetap terjangkau papan ketik; HP tidak menggulir mendatar |
 | L5 | **Selesai 11 Desember 2026.** Kepala kolom memakai garis pendek berwarna kategori dan jumlah kartu dalam keping; latar kolom turun dari `bg-muted/60` ke `bg-muted/25` bergaris tipis | K5 | Satu warna kategori per kartu (Desain C aturan 3) |
-| L6 | **Kalender**: hari ini ditandai ubin tanggal, bukan sekadar garis; batang memakai bentuk yang sama dengan kartu papan | K4 | Geser kartu tetap berfungsi di semua lebar; agenda HP ikut berubah |
+| L6 | **Selesai 11 Desember 2026.** Hari ini ditandai ubin tanggal kecil yang dibangun seperti `DateTile`; batang kalender memakai radius, garis, dan bayangan yang sama dengan kartu papan | K4 | Geser kartu tetap berfungsi di semua lebar; agenda HP ikut berubah |
 
 ## 6. Yang sengaja tidak dilakukan
 
@@ -78,7 +78,7 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 | D-2 | L2 menaikkan ubin tanggal ke kartu papan — perubahan rupa paling besar dalam daftar. Lanjut? | Asumsi `DRAFT`: **lanjut**, karena ia pegangan §4.2 sekaligus jawaban untuk K1. |
 | D-3 | Kapan L1–L6 dikerjakan? | Asumsi `DRAFT`: **setelah R2 rilis**, sebagai rangkaian PR kecil tersendiri, bukan disisipkan ke butir R2 yang tersisa. |
 
-D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya. R2 sudah rilis; L0 sampai L5 sudah dikerjakan. L6 menyusul.
+D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya. R2 sudah rilis. **L0 sampai L6 selesai seluruhnya** pada 11 Desember 2026.
 
 ## Riwayat
 
@@ -86,6 +86,7 @@ D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya
 |---|---|
 | 2026-12-04 | Dokumen dibuat atas permintaan owner, setelah tampilan kalender (KERJA-IMPL-002 §22) masuk. |
 | 2026-12-04 | Owner menjawab D-1: aksen kategori tugas dipakai. D-2 dan D-3 dicatat sebagai asumsi `DRAFT`. |
+| 2026-12-11 | L6 dikerjakan; rangkaian L0–L6 selesai. Ubin tanggal kini muncul di ketiga tempat orang membaca waktu: pop-up kartu, kartu papan, dan hari ini di kalender. |
 | 2026-12-11 | L5 dikerjakan. Titik kategori menjadi garis pendek di kepala kolom, dan kotak abu kolom dibuat jauh lebih tenang. Warna kategori tetap di kolom, tidak pernah turun ke kartu. |
 | 2026-12-11 | L4 dikerjakan. Pemilih dibuat dari `<details>`/`<summary>`, bukan menu buatan tangan: daftarnya tetap ada di dokumen saat tertutup, jadi pembaca layar dan tes sama-sama melihatnya, dan Spasi/Enter jalan tanpa penangan. |
 | 2026-12-11 | L3 dikerjakan. Bilah kemajuan ternyata mengulang penghitung yang sudah ada di baris kaki, jadi ia dihapus, bukan diganti. Penghitung ceklis, komentar, dan lampiran diberi nama aksesibel — selama ini angkanya telanjang. |
