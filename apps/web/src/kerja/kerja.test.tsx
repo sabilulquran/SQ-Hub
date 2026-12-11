@@ -7,7 +7,7 @@ import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, periksaKartu, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
-import { formatBulan, formatPeriode, formatRupiah, formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
+import { bacaAngka, formatBulan, formatPeriode, formatRupiah, formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { IndikatorPanel } from "@/kerja/IndikatorPanel";
 import { KalenderPage } from "@/kerja/KalenderPage";
 import { gantiBulan, geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
@@ -913,6 +913,17 @@ describe("Indikator program (KERJA-IMPL-006 tahap C)", () => {
     id: "i1", nama: "Santri hafal 1 juz", satuan: "santri", periodeJenis: "semester", arah: "naik", aktif: true,
     baseline: { periode: "2026-01-01", nilai: 10 }, target: { periode: "2026-07-01", nilai: 20 }, aktual: { periode: "2026-07-01", nilai: 25 }, capaian: 150, tercapai: true,
     ...extra,
+  });
+
+  it("review #288: reads numbers the Indonesian way and refuses what it cannot read", () => {
+    expect(bacaAngka("1.250")).toBe(1250);
+    expect(bacaAngka("1.250,5")).toBe(1250.5);
+    expect(bacaAngka("7,5")).toBe(7.5);
+    expect(bacaAngka("7.5")).toBe(7.5);
+    expect(bacaAngka("-3")).toBe(-3);
+    expect(bacaAngka(" 12 ")).toBe(12);
+    expect(bacaAngka("1.000.000")).toBe(1000000);
+    for (const text of ["", "1,2,3", "1.25.0", "abc", "1,250.5", "12.50,5"]) expect(bacaAngka(text), text).toBeNull();
   });
 
   it("names periods the way staff do", () => {

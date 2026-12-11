@@ -2653,7 +2653,7 @@ describe("KERJA-IMPL-006 indikator (tahap C)", () => {
     expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-07-01", nilai: 22 })).body.error).toBe("program_tidak_aktif");
     expect((await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, body)).body.error).toBe("program_tidak_aktif");
     expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
-    expect((await call(WAKASEK, "PATCH", `/indikator/${id}`, { nama: "x" })).status).toBe(409);
+    expect((await call(WAKASEK, "PATCH", `/indikator/${id}`, { nama: "x" })).body.error).toBe("ruang_diarsipkan");
     expect((await call(KABID, "GET", `/program/${prg.id}/indikator`)).status).toBe(200);
   });
 
@@ -2664,6 +2664,9 @@ describe("KERJA-IMPL-006 indikator (tahap C)", () => {
       const refused = await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode, nilai: 70 });
       expect(refused.status, periode).toBe(400);
     }
+    // Review #288: an actual for a period that has not started (today is 10 Nov 2026) is refused.
+    const future = await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2027-01-01", nilai: 70 });
+    expect([future.status, future.body.error]).toEqual([400, "periode_tidak_sah"]);
     expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-04-01", nilai: 70.25 })).status).toBe(201);
     expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-04-01", nilai: 71.5, catatan: "Koreksi rekap" })).status).toBe(201);
 

@@ -393,7 +393,7 @@ function indikatorRoute(path: string, method: string, body: Record<string, unkno
   if (!match) return undefined;
   const item = indikatorList.find((row) => row.id === match[1]);
   if (!item) return null;
-  if (match[2] && method === "GET") return { id: item.id, nama: item.nama, satuan: item.satuan, items: [...item.nilai].reverse() };
+  if (match[2] && method === "GET") return { id: item.id, nama: item.nama, satuan: item.satuan, terpotong: false, items: [...item.nilai].reverse() };
   if (match[2] && method === "POST") {
     item.nilai.push(nilaiDari(body.jenis as JenisNilai, String(body.periode), Number(body.nilai), typeof body.catatan === "string" ? body.catatan : ""));
     return { id: item.nilai.at(-1)!.id };

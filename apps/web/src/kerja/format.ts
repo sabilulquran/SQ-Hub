@@ -103,6 +103,29 @@ export function formatBulan(value: string | null): string {
   return `${BULAN[Number(bulan) - 1]?.slice(0, 3) ?? ""} ${tahun}`;
 }
 
+/**
+ * A number typed the Indonesian way: "." groups thousands and "," is the decimal point ("1.250,5").
+ * A lone "." with other than three digits after it ("7.5") is read as a decimal point. Anything
+ * else, such as "1,2,3" or "1.25.0", is refused (null) rather than guessed.
+ */
+export function bacaAngka(text: string): number | null {
+  const value = text.replace(/\s/g, "");
+  if (!/^-?\d[\d.,]*$/.test(value)) return null;
+  let normal: string;
+  if (value.includes(",")) {
+    if (value.split(",").length > 2 || !/^-?\d{1,3}(\.\d{3})*,\d+$|^-?\d+,\d+$/.test(value)) return null;
+    normal = value.replace(/\./g, "").replace(",", ".");
+  } else if (/^-?\d{1,3}(\.\d{3})+$/.test(value)) {
+    normal = value.replace(/\./g, "");
+  } else if (/^-?\d+(\.\d+)?$/.test(value)) {
+    normal = value;
+  } else {
+    return null;
+  }
+  const number = Number(normal);
+  return Number.isFinite(number) ? number : null;
+}
+
 const TRIWULAN = ["I", "II", "III", "IV"] as const;
 
 /** KERJA-IMPL-006 §5.1: a period start ("2026-07-01") named the way staff say it. */

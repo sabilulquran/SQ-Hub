@@ -29,8 +29,10 @@ export const indikatorUpdateSchema = z.object({ nama, satuan, periode_jenis: per
   .refine((value) => Object.keys(value).length > 0, "tidak ada yang diubah");
 export const nilaiCreateSchema = z.object({
   jenis: z.enum(["baseline", "target", "aktual"]),
-  periode: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-01$/, "periode adalah tanggal 1"),
-  nilai: z.number().finite().min(-1_000_000_000_000).max(1_000_000_000_000)
+  // Years match the database CHECK (2000–2100), so a stray year is a 400, not a 503.
+  periode: z.string().regex(/^(20\d{2}|2100)-(0[1-9]|1[0-2])-01$/, "periode adalah tanggal 1, tahun 2000–2100"),
+  // Up to 10^11 a JavaScript number still holds four decimals exactly, so the check below is real.
+  nilai: z.number().finite().min(-100_000_000_000).max(100_000_000_000)
     .refine((value) => Math.abs(Math.round(value * 10_000) - value * 10_000) < 1e-6, "paling banyak empat desimal"),
   catatan: z.string().trim().max(500).default(""),
 }).strict();
@@ -90,8 +92,10 @@ export interface Ringkasan {
  * - baseline: the latest recorded baseline;
  * - the latest period that has an actual, with that period's target; without any actual, the
  *   nearest target from the current period on (else the latest target);
- * - capaian = (aktual − baseline) ÷ (target − baseline), in percent, clamped to 0–999, empty when
- *   target equals baseline or one of the three is missing. The same formula serves `turun`.
+ * - capaian = (aktual − baseline) ÷ (target − baseline), in percent, clamped to 0–999 and rounded
+ *   down (so it never shows 100% before the target is reached), empty when target equals baseline,
+ *   when the target lies on the wrong side of the baseline for the direction, or when one of the
+ *   three is missing. The same formula serves `turun`.
  * - tercapai: the actual reached the target in the indicator's direction.
  */
 export function ringkas(arahIndikator: Arah, jenisPeriode: PeriodeJenis, values: Array<{ jenis: JenisNilai; periode: string; nilai: number }>, hariIni: string): Ringkasan {
@@ -112,14 +116,16 @@ export function ringkas(arahIndikator: Arah, jenisPeriode: PeriodeJenis, values:
     target = targets.find((titik) => titik.periode >= sekarang) ?? targets.at(-1) ?? null;
   }
   let capaian: number | null = null;
-  if (aktual && target && baseline && target.nilai !== baseline.nilai) {
+  const searah = target && baseline ? (arahIndikator === "naik" ? target.nilai > baseline.nilai : target.nilai < baseline.nilai) : false;
+  if (aktual && target && baseline && searah) {
     const raw = ((aktual.nilai - baseline.nilai) / (target.nilai - baseline.nilai)) * 100;
-    capaian = Math.round(Math.min(999, Math.max(0, raw)) * 10) / 10;
+    capaian = Math.floor(Math.min(999, Math.max(0, raw)) * 10 + 1e-9) / 10;
   }
   const tercapai = aktual !== null && target !== null && (arahIndikator === "naik" ? aktual.nilai >= target.nilai : aktual.nilai <= target.nilai);
   return { baseline, target, aktual, capaian, tercapai };
 }
 
+const RIWAYAT_MAKS = 500;
 const INDIKATOR_COLUMNS = "id, program_id, nama, satuan, periode_jenis, arah, urutan, aktif";
 const NILAI_COLUMNS = "id::text AS id, indikator_id, jenis, to_char(periode, 'YYYY-MM-DD') AS periode, nilai::text AS nilai, catatan, dicatat_oleh, dicatat_pada";
 
@@ -141,7 +147,7 @@ export async function ringkasProgram(db: Db, programIds: string[], hariIni: stri
 async function valuesOf(db: Db, ids: string[]): Promise<Map<string, Array<{ jenis: JenisNilai; periode: string; nilai: number }>>> {
   const map = new Map<string, Array<{ jenis: JenisNilai; periode: string; nilai: number }>>();
   if (ids.length === 0) return map;
-  const rows = await db.query<NilaiRow>(`SELECT ${NILAI_COLUMNS} FROM kerja_indikator_nilai WHERE indikator_id = ANY ($1::uuid[]) ORDER BY indikator_id, dicatat_pada, id`, [ids]);
+  const rows = await db.query<NilaiRow>(`SELECT ${NILAI_COLUMNS} FROM kerja_indikator_nilai WHERE indikator_id = ANY ($1::uuid[]) ORDER BY indikator_id, id`, [ids]);
   for (const row of rows.rows) {
     const list = map.get(row.indikator_id) ?? [];
     list.push({ jenis: row.jenis, periode: row.periode, nilai: Number(row.nilai) });
@@ -258,6 +264,11 @@ export class KerjaIndikator {
       if (!awalPeriode(indikator.periode_jenis, input.periode)) {
         invalid(`Periode ${input.periode} bukan awal ${indikator.periode_jenis}.`, "periode_tidak_sah");
       }
+      // §5.4 DRAFT: an actual cannot belong to a period that has not started. Values cannot be
+      // deleted, so a mistyped future year would otherwise take over the summary for good.
+      if (input.jenis === "aktual" && input.periode > periodeSaatIni(indikator.periode_jenis, this.hariIni())) {
+        invalid(`Nilai aktual untuk periode ${input.periode} belum bisa dicatat; periodenya belum berjalan.`, "periode_tidak_sah");
+      }
       const row = (await client.query<{ id: string }>(
         "INSERT INTO kerja_indikator_nilai (indikator_id, jenis, periode, nilai, catatan, dicatat_oleh) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text AS id",
         [indikator.id, input.jenis, input.periode, input.nilai, input.catatan, viewer.actor],
@@ -274,12 +285,15 @@ export class KerjaIndikator {
   async history(viewer: Viewer, indikatorId: string) {
     const { indikator } = await this.lock(this.pool, indikatorId, viewer, "baca");
     const view = await this.directory.view();
-    const rows = await this.pool.query<NilaiRow>(`SELECT ${NILAI_COLUMNS} FROM kerja_indikator_nilai WHERE indikator_id = $1 ORDER BY dicatat_pada DESC, id DESC LIMIT 500`, [indikator.id]);
+    // Ids follow commit order (writes are serialized by the program lock); dicatat_pada is the
+    // transaction start and can tie or invert.
+    const rows = await this.pool.query<NilaiRow>(`SELECT ${NILAI_COLUMNS} FROM kerja_indikator_nilai WHERE indikator_id = $1 ORDER BY id DESC LIMIT ${RIWAYAT_MAKS + 1}`, [indikator.id]);
     return {
       id: indikator.id,
       nama: indikator.nama,
       satuan: indikator.satuan,
-      items: rows.rows.map((row) => ({
+      terpotong: rows.rows.length > RIWAYAT_MAKS,
+      items: rows.rows.slice(0, RIWAYAT_MAKS).map((row) => ({
         id: row.id, jenis: row.jenis, periode: row.periode, nilai: Number(row.nilai), catatan: row.catatan,
         dicatatOleh: personRef(view, row.dicatat_oleh), dicatatPada: row.dicatat_pada.toISOString(),
       })),

@@ -2,7 +2,7 @@ import { History, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { errorMessage, kerjaFetch, type DaftarIndikator, type IndikatorRingkas, type JenisNilai, type PeriodeJenis, type RiwayatIndikator } from "@/kerja/api";
-import { formatPeriode, formatTanggal } from "@/kerja/format";
+import { bacaAngka, formatPeriode, formatTanggal } from "@/kerja/format";
 import { ErrorNote, Field, Panel, primaryButton, secondaryButton, useLoad } from "@/kerja/ui";
 
 /**
@@ -47,6 +47,8 @@ export function IndikatorPanel({ programId, tahun, preview }: { programId: strin
   const [menambah, setMenambah] = useState(false);
   const [mencatat, setMencatat] = useState<string | null>(null);
   const [riwayat, setRiwayat] = useState<string | null>(null);
+  // Bumped after every saved change, so an open history list reloads too.
+  const [muat, setMuat] = useState(0);
   const [error, setError] = useState<string | null>(null);
   if (state.status === "loading") return <Panel><p className="text-sm text-muted-foreground">Memuat indikator…</p></Panel>;
   if (state.status === "error") return <Panel><ErrorNote message={state.message} /></Panel>;
@@ -57,6 +59,7 @@ export function IndikatorPanel({ programId, tahun, preview }: { programId: strin
     try {
       await run();
       await reload();
+      setMuat((n) => n + 1);
       return true;
     } catch (failure) {
       setError(errorMessage(failure));
@@ -88,12 +91,12 @@ export function IndikatorPanel({ programId, tahun, preview }: { programId: strin
                     <span className="block font-semibold">{item.nama}</span>
                     <span className="block text-xs text-muted-foreground">{JENIS_PERIODE[item.periodeJenis]} · {item.arah === "naik" ? "makin tinggi makin baik" : "makin rendah makin baik"}{item.aktif ? "" : " · tidak dipakai"}</span>
                     <span className="mt-1 flex gap-3">
-                      {data.dapatKerja && item.aktif ? <button type="button" className="text-xs font-semibold text-brand-primary-deep hover:underline" onClick={() => setMencatat(mencatat === item.id ? null : item.id)}>Catat nilai</button> : null}
-                      <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:underline" onClick={() => setRiwayat(riwayat === item.id ? null : item.id)}><History className="h-3 w-3" aria-hidden="true" />Riwayat</button>
+                      {data.dapatKerja && item.aktif ? <button type="button" className="text-xs font-semibold text-brand-primary-deep hover:underline" aria-expanded={mencatat === item.id} onClick={() => setMencatat(mencatat === item.id ? null : item.id)}>Catat nilai</button> : null}
+                      <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:underline" aria-expanded={riwayat === item.id} onClick={() => setRiwayat(riwayat === item.id ? null : item.id)}><History className="h-3 w-3" aria-hidden="true" />Riwayat</button>
                       {data.dapatKerja ? <button type="button" className="text-xs font-semibold text-muted-foreground hover:underline" onClick={() => void act(() => kerjaFetch(`/indikator/${item.id}`, { method: "PATCH", body: { aktif: !item.aktif } }))}>{item.aktif ? "Nonaktifkan" : "Aktifkan"}</button> : null}
                     </span>
                     {mencatat === item.id ? <CatatNilai item={item} tahun={tahun} onCancel={() => setMencatat(null)} onSave={async (body) => { if (await act(() => kerjaFetch(`/indikator/${item.id}/nilai`, { method: "POST", body }))) setMencatat(null); }} /> : null}
-                    {riwayat === item.id ? <Riwayat indikatorId={item.id} jenis={item.periodeJenis} /> : null}
+                    {riwayat === item.id ? <Riwayat indikatorId={item.id} jenis={item.periodeJenis} muat={muat} /> : null}
                   </td>
                   <td className="py-2 pr-3 align-top"><Nilai titik={item.baseline} satuan={item.satuan} jenis={item.periodeJenis} /></td>
                   <td className="py-2 pr-3 align-top"><Nilai titik={item.target} satuan={item.satuan} jenis={item.periodeJenis} /></td>
@@ -150,16 +153,16 @@ function TambahIndikator({ onSave, onCancel }: { onSave: (body: Record<string, u
 function CatatNilai({ item, tahun, onSave, onCancel }: { item: IndikatorRingkas; tahun: number; onSave: (body: Record<string, unknown>) => Promise<void>; onCancel: () => void }) {
   const [jenis, setJenis] = useState<JenisNilai>(item.baseline ? (item.target ? "aktual" : "target") : "baseline");
   const [year, setYear] = useState(tahun);
-  // Start at the period running today when the program is this year's; otherwise its first period.
+  // Start at the period running today (WIB) when the program is this year's; otherwise its first period.
   const [month, setMonth] = useState(() => {
-    const today = new Date();
-    const bulan = today.getFullYear() === tahun ? today.getMonth() + 1 : 1;
+    const wib = new Date(Date.now() + 7 * 3_600_000);
+    const bulan = wib.getUTCFullYear() === tahun ? wib.getUTCMonth() + 1 : 1;
     return AWAL[item.periodeJenis].filter(([awal]) => awal <= bulan).at(-1)![0];
   });
   const [nilai, setNilai] = useState("");
   const [catatan, setCatatan] = useState("");
   const [busy, setBusy] = useState(false);
-  const parsed = Number(nilai.replace(",", "."));
+  const parsed = bacaAngka(nilai);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -183,19 +186,25 @@ function CatatNilai({ item, tahun, onSave, onCancel }: { item: IndikatorRingkas;
           <input aria-label="Tahun" type="number" min={2000} max={2100} className="sq-admin-input w-24" value={year} onChange={(event) => setYear(Number(event.target.value))} />
         </span>
       </Field>
-      <Field label={`Nilai (${item.satuan})`}><input required inputMode="decimal" className="sq-admin-input" value={nilai} onChange={(event) => setNilai(event.target.value)} /></Field>
+      <Field label={`Nilai (${item.satuan})`}>
+        <input required inputMode="decimal" className="sq-admin-input" value={nilai} onChange={(event) => setNilai(event.target.value)} aria-describedby={`nilai-${item.id}`} />
+        {/* Values cannot be deleted, so say exactly what will be recorded before it is. */}
+        <span id={`nilai-${item.id}`} className="mt-1 block text-xs text-muted-foreground" aria-live="polite">
+          {nilai.trim() === "" ? "Titik untuk ribuan, koma untuk desimal: 1.250 atau 7,5." : parsed === null ? "Angka belum terbaca; tulis misalnya 1.250 atau 7,5." : `Akan dicatat: ${angka(parsed)} ${item.satuan}`}
+        </span>
+      </Field>
       <Field label="Catatan (boleh kosong)"><input maxLength={500} className="sq-admin-input" value={catatan} onChange={(event) => setCatatan(event.target.value)} /></Field>
       <p className="text-xs text-muted-foreground sm:col-span-2">Mencatat lagi untuk jenis dan periode yang sama mengoreksi nilai sebelumnya; riwayatnya tetap tersimpan.</p>
       <div className="flex gap-2 sm:col-span-2">
-        <button type="submit" disabled={busy || nilai.trim() === "" || !Number.isFinite(parsed)} className={primaryButton}>Catat</button>
+        <button type="submit" disabled={busy || parsed === null} className={primaryButton}>Catat</button>
         <button type="button" className={secondaryButton} onClick={onCancel}>Batal</button>
       </div>
     </form>
   );
 }
 
-function Riwayat({ indikatorId, jenis }: { indikatorId: string; jenis: PeriodeJenis }) {
-  const { state } = useLoad<RiwayatIndikator>(() => kerjaFetch<RiwayatIndikator>(`/indikator/${indikatorId}/nilai`), `riwayat:${indikatorId}`);
+function Riwayat({ indikatorId, jenis, muat }: { indikatorId: string; jenis: PeriodeJenis; muat: number }) {
+  const { state } = useLoad<RiwayatIndikator>(() => kerjaFetch<RiwayatIndikator>(`/indikator/${indikatorId}/nilai`), `riwayat:${indikatorId}:${muat}`);
   if (state.status === "loading") return <p className="mt-2 text-xs text-muted-foreground">Memuat riwayat…</p>;
   if (state.status === "error") return <ErrorNote message={state.message} />;
   if (state.data.items.length === 0) return <p className="mt-2 text-xs text-muted-foreground">Belum ada nilai yang dicatat.</p>;
@@ -207,6 +216,7 @@ function Riwayat({ indikatorId, jenis }: { indikatorId: string; jenis: PeriodeJe
           {" "}· {row.dicatatOleh.nama}, {formatTanggal(row.dicatatPada)}{row.catatan ? ` · ${row.catatan}` : ""}
         </li>
       ))}
+      {state.data.terpotong ? <li className="text-muted-foreground">Hanya 500 nilai terbaru yang ditampilkan.</li> : null}
     </ul>
   );
 }

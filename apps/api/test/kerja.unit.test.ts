@@ -311,6 +311,11 @@ describe("KERJA-IMPL-006 §5: indicator periods and capaian", () => {
     expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 1.2345 }).success).toBe(true);
     expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 1.23456 }).success).toBe(false);
     expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-02", nilai: 1 }).success).toBe(false);
+    // Review #288: years outside the database CHECK are a 400; large values keep the decimal check real.
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "1999-01-01", nilai: 1 }).success).toBe(false);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2101-01-01", nilai: 1 }).success).toBe(false);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2100-01-01", nilai: 1 }).success).toBe(true);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 950000000000.12345 }).success).toBe(false);
   });
 
   it("takes the latest correction, clamps capaian, and leaves it empty when target equals baseline", () => {
@@ -319,6 +324,10 @@ describe("KERJA-IMPL-006 §5: indicator periods and capaian", () => {
     expect(ringkas("naik", "semester", [v("baseline", "2026-01-01", 10), v("target", "2026-01-01", 20), v("aktual", "2026-01-01", 2)], "2026-03-01").capaian).toBe(0);
     expect(ringkas("naik", "semester", [v("baseline", "2026-01-01", 0), v("target", "2026-01-01", 1), v("aktual", "2026-01-01", 50)], "2026-03-01").capaian).toBe(999);
     expect(ringkas("turun", "tahun", [v("baseline", "2026-01-01", 5), v("target", "2026-01-01", 5), v("aktual", "2026-01-01", 4)], "2026-03-01")).toMatchObject({ capaian: null, tercapai: true });
+    // Rounded down: just short of the target never reads as 100%.
+    expect(ringkas("naik", "tahun", [v("baseline", "2026-01-01", 0), v("target", "2026-01-01", 10000), v("aktual", "2026-01-01", 9999)], "2026-03-01")).toMatchObject({ capaian: 99.9, tercapai: false });
+    // A target on the wrong side of the baseline for the direction gives no capaian.
+    expect(ringkas("naik", "tahun", [v("baseline", "2026-01-01", 10), v("target", "2026-01-01", 5), v("aktual", "2026-01-01", 12)], "2026-03-01")).toMatchObject({ capaian: null, tercapai: true });
     // An actual without a target for its period has no capaian.
     expect(ringkas("naik", "semester", [v("baseline", "2026-01-01", 1), v("target", "2026-01-01", 5), v("aktual", "2026-07-01", 4)], "2026-08-01")).toMatchObject({ target: null, capaian: null, tercapai: false });
   });

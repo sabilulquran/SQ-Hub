@@ -507,6 +507,8 @@ export interface DaftarIndikator {
 
 export interface RiwayatIndikator {
   id: string; nama: string; satuan: string;
+  /** More values exist than the newest 500 shown. */
+  terpotong: boolean;
   items: Array<{ id: string; jenis: JenisNilai; periode: string; nilai: number; catatan: string; dicatatOleh: Orang; dicatatPada: string }>;
 }
 
