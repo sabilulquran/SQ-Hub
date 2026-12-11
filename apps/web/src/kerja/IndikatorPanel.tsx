@@ -150,7 +150,12 @@ function TambahIndikator({ onSave, onCancel }: { onSave: (body: Record<string, u
 function CatatNilai({ item, tahun, onSave, onCancel }: { item: IndikatorRingkas; tahun: number; onSave: (body: Record<string, unknown>) => Promise<void>; onCancel: () => void }) {
   const [jenis, setJenis] = useState<JenisNilai>(item.baseline ? (item.target ? "aktual" : "target") : "baseline");
   const [year, setYear] = useState(tahun);
-  const [month, setMonth] = useState(AWAL[item.periodeJenis][0]![0]);
+  // Start at the period running today when the program is this year's; otherwise its first period.
+  const [month, setMonth] = useState(() => {
+    const today = new Date();
+    const bulan = today.getFullYear() === tahun ? today.getMonth() + 1 : 1;
+    return AWAL[item.periodeJenis].filter(([awal]) => awal <= bulan).at(-1)![0];
+  });
   const [nilai, setNilai] = useState("");
   const [catatan, setCatatan] = useState("");
   const [busy, setBusy] = useState(false);
