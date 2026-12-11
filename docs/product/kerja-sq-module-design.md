@@ -488,7 +488,7 @@ KERJA-IMPL-001 §4 menambah empat tabel pendukung: `kerja_ruang_usulan` (usulan 
 
 ### 7.2 Entitas tahap berikutnya
 
-Rincian kolom dan migration ada di KERJA-IMPL-002 §4 (R2) dan KERJA-IMPL-003 (R2.1, belum ditulis).
+Rincian kolom dan migration ada di KERJA-IMPL-002 §4 (R2) dan [KERJA-IMPL-003](../specs/KERJA-IMPL-003-r21-permintaan-ruang-lain.md) §4 (R2.1).
 
 | Tabel | Tahap | Isi |
 | --- | --- | --- |
@@ -640,7 +640,7 @@ Prasyarat: Kirim SQ sudah lewat masa trial dan gate memorinya aman.
 
 ### R2.1 — Permintaan ke ruang lain
 
-**Spesifikasi: KERJA-IMPL-003 (belum ditulis).**
+**Spesifikasi: [KERJA-IMPL-003](../specs/KERJA-IMPL-003-r21-permintaan-ruang-lain.md)** (DRAFT 11 Desember 2026; review keamanan independen §11 nomor 4 sudah dijalankan).
 
 **Permintaan ke ruang lain** (§6.10) dan **isian khusus bertipe** yang menjadi fondasi "uraian baku" pintu.
 
@@ -849,7 +849,7 @@ Keempat pengaman di atas tetap berlaku, tetapi sebagai kebiasaan kerja, bukan se
 5. ~~Putuskan butir KERJA-IMPL-001 §16, lalu terima spesifikasinya.~~ **Selesai 2026-11-10.** Implementasi R1 di repository diizinkan; langkah production mengikuti KERJA-IMPL-001 §15.
 6. ~~Spesifikasi R2 ditulis setelah R1 dipakai sebulan (§13.1 nomor 2), dimulai dari pengingat WhatsApp lewat Kirim SQ.~~ **DRAFT ditulis 2026-12-03**: [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md).
 7. ~~Putuskan KERJA-IMPL-002 §16 (lima pertanyaan), lalu terima spesifikasinya.~~ **Selesai 2026-12-03.** Kelima saran diterima; implementasi R2 di repository diizinkan, langkah production mengikuti KERJA-IMPL-002 §15.
-8. Tulis KERJA-IMPL-003 untuk R2.1 setelah R2 dirilis, dan jadwalkan review keamanan independennya sejak awal, bukan di akhir (§11 nomor 4).
+8. ~~Tulis KERJA-IMPL-003 untuk R2.1 setelah R2 dirilis, dan jadwalkan review keamanan independennya sejak awal, bukan di akhir (§11 nomor 4).~~ Selesai 11 Desember 2026: spesifikasinya ditulis dan review keamanannya dijalankan atas spesifikasi, sebelum ada kode.
 
 ## Lampiran A — Apa yang diambil dari Cicle
 
