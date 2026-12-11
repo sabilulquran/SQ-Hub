@@ -218,17 +218,19 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
           data={data}
           tampilan="papan"
           actions={canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
-        />
-        <BilahTampilan
-          basis={data.ruang.id}
-          penyaring={{ papan: data.id, ...(labelFilter ? { label: labelFilter } : {}), ...(personFilter ? { orang: personFilter } : {}) }}
-          onPakai={(penyaring) => {
-            const dipakai = penyaring as { papan?: string; label?: string; orang?: string };
-            if (dipakai.papan && dipakai.papan !== data.id) { navigate(`/papan/${dipakai.papan}`); return; }
-            setLabelFilter(dipakai.label ?? "");
-            setPersonFilter(dipakai.orang ?? "");
-          }}
-          {...(tampilan ? { preview: tampilan } : {})}
+          pemilih={(
+            <BilahTampilan
+              basis={data.ruang.id}
+              penyaring={{ papan: data.id, ...(labelFilter ? { label: labelFilter } : {}), ...(personFilter ? { orang: personFilter } : {}) }}
+              onPakai={(penyaring) => {
+                const dipakai = penyaring as { papan?: string; label?: string; orang?: string };
+                if (dipakai.papan && dipakai.papan !== data.id) { navigate(`/papan/${dipakai.papan}`); return; }
+                setLabelFilter(dipakai.label ?? "");
+                setPersonFilter(dipakai.orang ?? "");
+              }}
+              {...(tampilan ? { preview: tampilan } : {})}
+            />
+          )}
         />
         <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:justify-start">
           <div className="w-full sm:w-44"><select aria-label="Saring label" className="sq-admin-input" value={labelFilter} onChange={(event) => setLabelFilter(event.target.value)}>
@@ -335,7 +337,7 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
  * The head both views of a board share: where it sits, what it is called, the room's other pages,
  * the room's other boards, and the Papan / Kalender switch (KERJA-IMPL-002 §8, §22.4).
  */
-export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan: "papan" | "kalender"; actions?: ReactNode }) {
+export function KepalaPapan({ data, tampilan, actions, pemilih }: { data: Papan; tampilan: "papan" | "kalender"; actions?: ReactNode; /** L4: the saved-view picker, beside the Papan / Kalender switch. */ pemilih?: ReactNode }) {
   const pengumumanBaru = data.ruang.pengumumanBaru ?? 0;
   return (
     <>
@@ -374,11 +376,14 @@ export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan
           ))}
         </nav>
       ) : null}
-      {/* §22.1: the calendar is a page of its own, so the link is a real link and Back works. */}
-      <nav aria-label="Tampilan papan" className="mb-3 inline-flex rounded-xl bg-muted p-0.5">
-        <Link href={`/papan/${data.id}`} ariaCurrent={tampilan === "papan"} className={tampilanTab(tampilan === "papan")}><Columns3 className="h-4 w-4" aria-hidden="true" />Papan</Link>
-        <Link href={`/papan/${data.id}/kalender`} ariaCurrent={tampilan === "kalender"} className={tampilanTab(tampilan === "kalender")}><CalendarDays className="h-4 w-4" aria-hidden="true" />Kalender</Link>
-      </nav>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {/* §22.1: the calendar is a page of its own, so the link is a real link and Back works. */}
+        <nav aria-label="Tampilan papan" className="inline-flex rounded-xl bg-muted p-0.5">
+          <Link href={`/papan/${data.id}`} ariaCurrent={tampilan === "papan"} className={tampilanTab(tampilan === "papan")}><Columns3 className="h-4 w-4" aria-hidden="true" />Papan</Link>
+          <Link href={`/papan/${data.id}/kalender`} ariaCurrent={tampilan === "kalender"} className={tampilanTab(tampilan === "kalender")}><CalendarDays className="h-4 w-4" aria-hidden="true" />Kalender</Link>
+        </nav>
+        {pemilih}
+      </div>
     </>
   );
 }
