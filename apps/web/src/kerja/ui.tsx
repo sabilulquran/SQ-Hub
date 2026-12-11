@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 
 import type { Label, Orang } from "@/kerja/api";
 import { tanggalTile, WARNA } from "@/kerja/format";
-import { CalendarDays, type LucideIcon } from "lucide-react";
+import { Clock, type LucideIcon } from "lucide-react";
 import { navigate } from "@/kerja/routes";
 
 // Shared SQ Core primitives already used by Kirim SQ; reused here rather than copied.
@@ -55,14 +55,17 @@ export function DateTile({ iso, nada, size = "md" }: { iso: string | null; nada?
   );
 }
 
-/** Quiet deadline text for dense places like board cards: colour only when it is late or close. */
-export function DueText({ iso, nada }: { iso: string; nada: "lewat" | "dekat" | "biasa" }) {
+/**
+ * KERJA-DESIGN-001 L2: on a board card the date now lives in the tile at the left, so the footer
+ * keeps only the clock — the part a tile of month and day cannot say.
+ */
+export function DueTime({ iso, nada }: { iso: string; nada: "lewat" | "dekat" | "biasa" }) {
   const t = tanggalTile(iso);
   const ink = nada === "lewat" ? "text-danger-ink" : nada === "dekat" ? "text-warning-ink" : "text-muted-foreground";
   return (
     <span className={`inline-flex items-center gap-1 text-xs tabular-nums ${ink}`}>
-      <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-      {nada === "lewat" ? "Lewat " : ""}{t.hari} {t.bulan}, {t.jam}
+      <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+      {nada === "lewat" ? "Lewat " : ""}{t.jam}
     </span>
   );
 }

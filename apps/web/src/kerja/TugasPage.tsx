@@ -189,9 +189,11 @@ function TaskList({ items, pilih }: { items: TugasSaya[]; pilih?: Pilihan }) {
 export function CardCounters({ ceklis, komentar, lampiran }: { ceklis: { selesai: number; total: number }; komentar: number; lampiran: number }) {
   return (
     <span className="inline-flex items-center gap-3 tabular-nums text-muted-foreground">
-      {ceklis.total > 0 ? <span className={`inline-flex items-center gap-1 ${ceklis.selesai === ceklis.total ? "text-success-ink" : ""}`}><CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />{ceklis.selesai}/{ceklis.total}</span> : null}
-      {komentar > 0 ? <span className="inline-flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />{komentar}</span> : null}
-      {lampiran > 0 ? <span className="inline-flex items-center gap-1"><Paperclip className="h-3.5 w-3.5" aria-hidden="true" />{lampiran}</span> : null}
+      {/* KERJA-DESIGN-001 L3: these numbers carry the checklist alone now, so each says what it
+          counts — the icons are decorative and a bare "1/3" tells a screen reader nothing. */}
+      {ceklis.total > 0 ? <span aria-label={`Ceklis ${ceklis.selesai} dari ${ceklis.total}`} className={`inline-flex items-center gap-1 ${ceklis.selesai === ceklis.total ? "text-success-ink" : ""}`}><CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />{ceklis.selesai}/{ceklis.total}</span> : null}
+      {komentar > 0 ? <span aria-label={`${komentar} komentar`} className="inline-flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />{komentar}</span> : null}
+      {lampiran > 0 ? <span aria-label={`${lampiran} lampiran`} className="inline-flex items-center gap-1"><Paperclip className="h-3.5 w-3.5" aria-hidden="true" />{lampiran}</span> : null}
     </span>
   );
 }

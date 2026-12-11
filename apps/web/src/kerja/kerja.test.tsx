@@ -90,6 +90,22 @@ describe("Kerja shell and pages", () => {
     expect(admin).toContain('href="/pengelola"');
   });
 
+  it("KERJA-DESIGN-001 L2: the board card leads with a date tile and keeps its accessible name", () => {
+    const html = renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />);
+    // The tile says month and day; the footer keeps the clock, which a tile cannot show.
+    expect(html).toContain('aria-label="Tenggat');
+    expect(html).not.toContain("Lewat 9 Des");
+    // §8: the card's own accessible name is still only its title.
+    expect(html).toContain('aria-label="Susun jadwal ujian"');
+  });
+
+  it("KERJA-DESIGN-001 L3: the checklist bar gives way to the counter, which keeps its name", () => {
+    const html = renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />);
+    expect(html).not.toContain('<div class="h-full rounded-full bg-brand-primary"');
+    expect(html).toContain('aria-label="Ceklis 1 dari 3"');
+    expect(html).toContain("1/3");
+  });
+
   it("KERJA-DESIGN-001 L1: every screen head carries the tasks accent icon, and no button changes colour", () => {
     const html = renderToStaticMarkup(<TugasPage preview={{ ruang: [], items: [] }} />);
     expect(html).toContain("bg-cat-task-soft text-cat-task");
