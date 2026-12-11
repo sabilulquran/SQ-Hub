@@ -223,7 +223,16 @@ Mengikuti bentuk yang sudah dipakai aplikasi lain: port `WhatsAppSender` dengan 
 | `log` | bawaan, development, dan saat `KERJA_WA_ENABLED=false` |
 | `kirim` | memanggil Kirim SQ sebagai consumer `kerja` lewat kartu aplikasi (KIRIM-IMPL-003) |
 
-**Nomor pengirimnya kartu sendiri.** Keputusan owner 11 Desember 2026: Kerja SQ memakai kartu nomor sendiri di Kirim SQ, bukan menumpang **Nomor HCIS** seperti Karir SQ, Keluarga SQ, dan SPMB SQ. Pengingat tugas menyapa hampir seluruh pegawai; keluar dari nomor HCIS, ia terbaca sebagai pesan kepegawaian. Di registry: `kerja-sq` dengan `whatsapp_capable=true` dan `machine_client_id` **`kerja`** — bukan pola `<app>-api` yang dipakai aplikasi lain, karena Kerja SQ berjalan di dalam proses Hub dan tidak punya klien mesin Keycloak; nilainya harus sama dengan `KERJA_WA_CONSUMER`, yang bawaannya `kerja`. Nomornya sendiri dipasang owner lewat **Sambungkan nomor baru** di Kirim SQ dan pemindaian QR.
+**Nomor pengirimnya Nomor HCIS.** Keputusan owner 11 Desember 2026: kartu Kerja SQ memakai **Nomor HCIS** yang sudah aktif, sama seperti Karir SQ, Keluarga SQ, dan SPMB SQ — bukan nomor sendiri. Owner sempat meminta kartu baru pagi itu, lalu memilih nomor yang ada saat kartunya muncul, dan menegaskan pilihan itu.
+
+Dua akibat yang perlu diketahui, bukan penolakan terhadap keputusannya:
+
+- Pengingat tugas sampai kepada pegawai dari nomor yang sama dengan pesan kepegawaian. Bagi penerima keduanya satu suara.
+- Kerja SQ **pemakai**, bukan pemilik nomor itu. Balasan pegawai masuk ke kotak **HCIS**, bukan ke Kerja SQ. Kerja SQ memang tidak membaca balasan (lihat paragraf berikutnya), jadi ini bukan fungsi yang hilang; yang bertambah adalah beban kotak masuk HCIS bila pegawai membalas pengingat.
+
+Pindah ke nomor sendiri tetap terbuka kapan saja: lepas kartunya lebih dulu, lalu **Sambungkan nomor baru** — selama masih tertaut, tombol itu ditolak `kartu_sudah_tersambung`. Tidak ada data yang perlu dipindahkan selama `KERJA_WA_ENABLED` belum pernah hidup.
+
+Di registry: `kerja-sq` dengan `whatsapp_capable=true` dan `machine_client_id` **`kerja`** — bukan pola `<app>-api` yang dipakai aplikasi lain, karena Kerja SQ berjalan di dalam proses Hub dan tidak punya klien mesin Keycloak; nilainya harus sama dengan `KERJA_WA_CONSUMER`, yang bawaannya `kerja`.
 
 Kerja SQ **tidak** menyimpan kredensial WhatsApp, tidak memilih nomor pengirim, dan tidak membaca balasan. Nomor penerima diambil dari Organization Directory saat kirim dan tidak pernah disimpan di tabel `kerja_`.
 
@@ -654,5 +663,5 @@ Rilis `hub-47dd99cf-20261211` memulai ulang hitungan 24 jam; pembacaan penuh ber
 | 2026-12-10 | WhatsApp, hasil review independen: §7.1 `waTersedia` di `/context` menutup layar yang menawarkan kiriman mustahil; §7.2 pengumuman mengirim baris pertama saja (sebelumnya 200 karakter dari seluruh isi) dan tiga jalur penugasan lain dinyatakan hanya in-app; §7.3 tabel kunci idempoten per orang dan batas `PER_KIRIM`; §11 dan §15 langkah 6 menyesuaikan sakelar; §14 nomor 10–12 ditandai terbuka; §19.1 `kirim_wa` kini diterima |
 | 2026-12-10 | Keputusan owner: nomor WhatsApp datang dari HCIS lewat kontrak Directory, bukan diisi sendiri di Kerja SQ. §7.1 ditulis ulang (`whatsappNumber` opsional, hanya orang aktif, tidak pernah masuk jawaban API); §14 nomor 10–12 dan §15 langkah 6 menyebut pemblokirnya yang baru: HCIS memancarkan nomornya |
 | 2026-12-10 | Hasil review independen atas §7.1: API baca mesin Directory ternyata mengembalikan orang apa adanya, jadi nomor akan sampai ke setiap consumer — ketiga rutenya kini membuangnya, dengan uji yang gagal bila penyaringnya dilepas. Bentuk nomor dipindah dari kontrak bersama ke pemakai (medan gagal menolak seluruh snapshot). Klaim "melindungi dari proyeksi basi" dicabut karena keliru; Directory mati saat kirim kini dicatat; HUB-IMPL-018 ikut diperbarui sebagai pemilik kontraknya |
-| 2026-12-11 | Keputusan owner: Kerja SQ memakai kartu nomor sendiri di Kirim SQ, bukan Nomor HCIS yang dipakai Karir, Keluarga, dan SPMB; §7.1 mencatat pemakainya `kerja` dan alasan namanya menyimpang dari pola `<app>-api` |
+| 2026-12-11 | Keputusan owner: kartu Kerja SQ memakai **Nomor HCIS** yang sudah aktif, sama seperti Karir, Keluarga, dan SPMB. §7.1 mencatat pemakainya `kerja`, alasan namanya menyimpang dari pola `<app>-api`, dua akibatnya (satu suara dengan pesan kepegawaian; balasan masuk ke kotak HCIS), dan jalan pindah ke nomor sendiri bila nanti dikehendaki |
 | 2026-12-11 | Jalur nomor hidup di production: Hub `hub-47dd99cf-20261211` menerima `whatsappNumber`, lalu `HCIS_DIRECTORY_PUBLISH_WHATSAPP=1`. Sinkronisasi `APPLIED`, 92 dari 96 pegawai aktif bernomor, semuanya berbentuk E.164 Indonesia; jumlah unit/posisi/orang tidak berubah. §15 langkah 6 bagian HCIS selesai; `KERJA_WA_ENABLED` tetap mati. §23.6 baru mencatat pembacaan gate §13 |
