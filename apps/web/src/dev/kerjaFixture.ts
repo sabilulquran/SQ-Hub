@@ -1,4 +1,4 @@
-import type { Apresiasi, BarisAnggaran, BarisBody, DaftarTampilan, KatalogDimensi, KegiatanRingkas, ProgramDetail, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, JalanBody, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
+import type { Apresiasi, BarisAnggaran, BarisBody, DaftarPersetujuan, DaftarTampilan, DaftarVersi, VersiDetail, KatalogDimensi, KegiatanRingkas, ProgramDetail, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, JalanBody, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -89,7 +89,7 @@ function detail(id: string): KartuDetail {
   };
 }
 
-const context: KerjaContext = { displayName: KEPALA.nama, orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, waTersedia: false, pengelola: true };
+const context: KerjaContext = { displayName: KEPALA.nama, orang: { id: KEPALA.id, nama: KEPALA.nama }, directoryTersedia: true, waTersedia: false, pengelola: true, persetujuanMenunggu: 1 };
 const rooms: RuangRingkas[] = [
   { id: RUANG, jenis: "tetap", nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", berakhirPada: null, akanBerakhir: false, peran: "pj", kartuTerbuka: 3, kartuLewatTenggat: 1 },
   { id: "11111111-1111-4111-8111-111111111112", jenis: "panitia", nama: "Panitia SPMB 2027", status: "aktif", berakhirPada: "2026-12-01", akanBerakhir: true, peran: "anggota", kartuTerbuka: 7, kartuLewatTenggat: 0 },
@@ -353,7 +353,75 @@ function programDetail(): ProgramDetail {
     realisasi: { tersambung: false, total: 0 },
   };
 }
+// KERJA-IMPL-006 tahap B: versions are snapshots of the worksheet; one of another room's program
+// waits for this viewer's decision, so the approval screen can be tried too.
+const VERSI_LAIN = "dddddddd-dddd-4ddd-8ddd-0000000000f1";
+const versiList: VersiDetail[] = [];
+function versiDari(detail: ProgramDetail, id: string, nomor: number, status: VersiDetail["status"], pengaju = KEPALA, penyetuju = KABID): VersiDetail {
+  return {
+    id, nomor, status, berlaku: false, total: detail.total, catatan: "",
+    program: { id: detail.id, kode: detail.kode, nama: detail.nama, tahun: detail.tahun, status: detail.status }, unit: detail.unit,
+    ruang: { id: detail.ruang.id, nama: detail.ruang.nama, anggota: pengaju.id === KEPALA.id },
+    diajukanOleh: pengaju, diajukanPada: day(-2, 9), penyetuju: [penyetuju], dasar: { aturan: "unit_induk", unit: "Bidang Pendidikan" },
+    diputusOleh: status === "disetujui" ? penyetuju : null, diputusPada: status === "disetujui" ? day(-1, 10) : null, alasan: null,
+    dapatMemutus: false, dapatMenarik: false, katalog: detail.katalog,
+    kegiatan: detail.kegiatan.map((item) => ({ id: item.id, nama: item.nama, total: item.total, baris: item.baris.map((line) => ({
+      uraian: line.uraian, pos: line.pos, posNama: line.posNama, sumberDana: line.sumberDana, sumberDanaNama: line.sumberDanaNama, volume: line.volume, satuan: line.satuan, hargaSatuan: line.hargaSatuan, jumlah: line.jumlah, bulan: line.bulan,
+    })) })),
+    perPos: detail.perPos.map((row) => ({ pos: row.pos, nama: row.nama, jenis: row.jenis, rencana: row.rencana })),
+    perSumberDana: detail.perSumberDana,
+  };
+}
+function versiLain(): VersiDetail {
+  const base = versiDari({ ...programDetail(), id: "dddddddd-dddd-4ddd-8ddd-000000000002", kode: `PRG-${tahunIni}-004`, nama: "Wisuda tahfizh PKBM", ruang: { id: RUANG, nama: "PKBM Sabilul Qur'an", peranSaya: "pj", status: "aktif" } }, VERSI_LAIN, 1, "diajukan", WAKA, KEPALA);
+  return { ...base, ruang: { ...base.ruang, anggota: false }, dasar: { aturan: "unit_induk", unit: "SMPIT Tahfizh Sabilul Qur'an" }, catatan: "Mohon dicek honor pemateri.", dapatMemutus: true };
+}
+let keputusanLain: { status: VersiDetail["status"]; alasan: string | null; pada: string } | null = null;
+function versiRoute(path: string, method: string, body: Record<string, unknown>): Record<string, unknown> | null | undefined {
+  const tampil = (versi: VersiDetail): VersiDetail => {
+    const berlaku = versiList.filter((item) => item.status === "disetujui").sort((a, b) => b.nomor - a.nomor)[0];
+    return { ...versi, berlaku: berlaku?.id === versi.id, dapatMenarik: versi.status === "diajukan" && versi.ruang.anggota };
+  };
+  const lain = (): VersiDetail => {
+    const base = versiLain();
+    return keputusanLain ? { ...base, status: keputusanLain.status, alasan: keputusanLain.alasan, diputusOleh: KEPALA, diputusPada: keputusanLain.pada, dapatMemutus: false } : base;
+  };
+  if (path === `/program/${PROGRAM}/versi` && method === "GET") {
+    const items = [...versiList].sort((a, b) => b.nomor - a.nomor).map(tampil);
+    const berlaku = items.find((item) => item.berlaku);
+    const answer: DaftarVersi = {
+      berlaku: berlaku ? { id: berlaku.id, nomor: berlaku.nomor, total: berlaku.total } : null,
+      dapatMengajukan: programInfo.status === "aktif" && !items.some((item) => item.status === "diajukan") && programDetail().total > 0,
+      items: items.map((item) => ({ id: item.id, nomor: item.nomor, status: item.status, total: item.total, diajukanOleh: item.diajukanOleh, diajukanPada: item.diajukanPada, diputusOleh: item.diputusOleh, diputusPada: item.diputusPada, penyetuju: item.penyetuju })),
+    };
+    return answer as unknown as Record<string, unknown>;
+  }
+  if (path === `/program/${PROGRAM}/versi` && method === "POST") {
+    const id = `dddddddd-dddd-4ddd-8ddd-0000000001${String(versiList.length + 1).padStart(2, "0")}`;
+    versiList.push({ ...versiDari(programDetail(), id, versiList.length + 1, "diajukan"), catatan: typeof body.catatan === "string" ? body.catatan : "", diajukanPada: new Date().toISOString() });
+    return { id, nomor: versiList.length, penyetuju: [KABID] };
+  }
+  if (path === "/persetujuan") {
+    const item = lain();
+    const ringkas = { id: item.id, nomor: item.nomor, status: item.status, total: item.total, program: { kode: item.program.kode, nama: item.program.nama }, ruang: item.ruang.nama, unit: item.unit.nama, diajukanOleh: item.diajukanOleh, diajukanPada: item.diajukanPada, diputusPada: item.diputusPada };
+    const answer: DaftarPersetujuan = item.status === "diajukan" ? { menunggu: [ringkas], diputus: [] } : { menunggu: [], diputus: [ringkas] };
+    return answer as unknown as Record<string, unknown>;
+  }
+  const match = /^\/anggaran-versi\/([0-9a-f-]{36})(?:\/(setujui|tolak|tarik))?$/.exec(path);
+  if (!match) return undefined;
+  if (match[1] === VERSI_LAIN) {
+    if (match[2] === "setujui" || match[2] === "tolak") keputusanLain = { status: match[2] === "setujui" ? "disetujui" : "ditolak", alasan: typeof body.alasan === "string" ? body.alasan : null, pada: new Date().toISOString() };
+    return lain() as unknown as Record<string, unknown>;
+  }
+  const versi = versiList.find((item) => item.id === match[1]);
+  if (!versi) return null;
+  if (match[2] === "tarik") Object.assign(versi, { status: "ditarik", diputusOleh: KEPALA, diputusPada: new Date().toISOString() });
+  return tampil(versi) as unknown as Record<string, unknown>;
+}
+
 function programRoute(path: string, method: string, body: Record<string, unknown>): Record<string, unknown> | null | undefined {
+  const versi = versiRoute(path, method, body);
+  if (versi !== undefined) return versi;
   const detailProgram = programDetail();
   if (path === "/dimensi") return DIMENSI as unknown as Record<string, unknown>;
   if (path === `/ruang/${RUANG}/program` && method === "GET") {
@@ -417,7 +485,7 @@ export function installKerjaPreview(): void {
     const path = url.pathname.replace(/^\/api(\/admin)?\/kerja/, "");
     const method = init?.method ?? "GET";
     if (path === "/context") return json(context);
-    if (path === "/dimensi" || path.includes("/program") || path.includes("/kegiatan") || path.startsWith("/anggaran/")) {
+    if (path === "/dimensi" || path.includes("/program") || path.includes("/kegiatan") || path.startsWith("/anggaran/") || path.startsWith("/anggaran-versi/") || path === "/persetujuan") {
       const answer = programRoute(path, method, JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
       if (answer === null) return json({ error: "tidak_ditemukan", message: "Tidak ditemukan." }, 404);
       if (answer !== undefined) return json(answer, method === "POST" ? 201 : 200);

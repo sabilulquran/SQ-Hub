@@ -20,6 +20,8 @@ export interface KerjaContext {
   /** KERJA-IMPL-002 §7.1: false while no source of WhatsApp numbers exists. */
   waTersedia: boolean;
   pengelola: boolean;
+  /** KERJA-IMPL-006 §4: budget versions waiting for this person's decision. */
+  persetujuanMenunggu?: number;
 }
 
 export interface Label {
@@ -477,4 +479,56 @@ export interface BarisBody {
   satuan: string;
   harga_satuan: number;
   bulan: string | null;
+}
+
+// ---- KERJA-IMPL-006 tahap B: budget versions ----
+
+export type StatusVersi = "diajukan" | "disetujui" | "ditolak" | "ditarik";
+
+export interface DaftarVersi {
+  berlaku: { id: string; nomor: number; total: number } | null;
+  dapatMengajukan: boolean;
+  items: Array<{
+    id: string; nomor: number; status: StatusVersi; total: number;
+    diajukanOleh: Orang; diajukanPada: string; diputusOleh: Orang | null; diputusPada: string | null; penyetuju: Orang[];
+  }>;
+}
+
+export interface VersiDetail {
+  id: string;
+  nomor: number;
+  status: StatusVersi;
+  berlaku: boolean;
+  total: number;
+  catatan: string;
+  program: { id: string; kode: string; nama: string; tahun: number; status: StatusProgram };
+  unit: { id: string; nama: string | null };
+  ruang: { id: string; nama: string; anggota: boolean };
+  diajukanOleh: Orang;
+  diajukanPada: string;
+  penyetuju: Orang[];
+  dasar: { aturan: "unit_induk" | "ruang_program"; unit: string | null };
+  diputusOleh: Orang | null;
+  diputusPada: string | null;
+  alasan: string | null;
+  dapatMemutus: boolean;
+  dapatMenarik: boolean;
+  katalog: string;
+  kegiatan: Array<{
+    id: string; nama: string; total: number;
+    baris: Array<{ uraian: string; pos: string; posNama: string; sumberDana: string; sumberDanaNama: string; volume: number; satuan: string; hargaSatuan: number; jumlah: number; bulan: string | null }>;
+  }>;
+  perPos: Array<{ pos: string; nama: string; jenis: string; rencana: number }>;
+  perSumberDana: Array<{ kode: string; nama: string; pembatasan: string; rencana: number }>;
+}
+
+export interface PersetujuanItem {
+  id: string; nomor: number; status: StatusVersi; total: number;
+  program: { kode: string; nama: string }; ruang: string; unit: string | null;
+  diajukanOleh: Orang; diajukanPada: string; diputusPada: string | null;
+}
+
+export interface DaftarPersetujuan {
+  menunggu: PersetujuanItem[];
+  diputus: PersetujuanItem[];
 }

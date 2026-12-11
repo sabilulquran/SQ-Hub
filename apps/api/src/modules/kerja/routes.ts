@@ -24,6 +24,7 @@ import {
   barisCreateSchema, barisUpdateSchema, kartuKegiatanSchema, kegiatanCreateSchema, kegiatanUpdateSchema, programCreateSchema, programListQuerySchema,
   programUpdateSchema, type KerjaPrograms,
 } from "./program.js";
+import { ajukanSchema, tolakSchema, type KerjaAnggaranVersi } from "./anggaran-versi.js";
 import { viewCreateSchema, viewOrderSchema, viewUpdateSchema, type KerjaViews } from "./tampilan.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
@@ -57,6 +58,7 @@ export interface KerjaRouteDeps {
   search: KerjaSearch;
   preferensi: KerjaPreferensi;
   programs: KerjaPrograms;
+  versi: KerjaAnggaranVersi;
   waTersedia: () => Promise<boolean>;
   publicOrigin: string;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
@@ -181,6 +183,8 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
         // cannot happen (AGENTS.md §2: prefer a missing feature over an invented one).
         waTersedia: await deps.waTersedia(),
         pengelola: await isKerjaAdmin(deps.pool, context.identity),
+        // KERJA-IMPL-006 §4: budget versions waiting for this person's decision.
+        persetujuanMenunggu: person && person.aktif ? await deps.versi.countMenunggu(person.id) : 0,
       });
     } catch (error) {
       return fail(reply, error);
@@ -328,10 +332,35 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("DELETE", "/anggaran/:id", (request, v) => deps.programs.deleteBaris(v, params(request).id!));
   write("PUT", "/kartu/:id/kegiatan", (request, v) => deps.programs.linkCard(v, params(request).id!, kartuKegiatanSchema.parse(body(request))));
 
+  // ---- versi anggaran (KERJA-IMPL-006 tahap B) ----
+  // The viewer guard already requires an active employee with Kerja access (§4.3).
+
+  get("/program/:id/versi", (request, v) => deps.versi.list(v, params(request).id!));
+  write("POST", "/program/:id/versi", (request, v) => deps.versi.ajukan(v, params(request).id!, ajukanSchema.parse(body(request))), 201);
+  get("/persetujuan", (_request, v) => deps.versi.persetujuan(v));
+  get("/anggaran-versi/:id", (request, v) => deps.versi.get(v, params(request).id!));
+  write("POST", "/anggaran-versi/:id/setujui", (request, v) => deps.versi.setujui(v, params(request).id!));
+  write("POST", "/anggaran-versi/:id/tolak", (request, v) => deps.versi.tolak(v, params(request).id!, tolakSchema.parse(body(request))));
+  write("POST", "/anggaran-versi/:id/tarik", (request, v) => deps.versi.tarik(v, params(request).id!));
+
   // §3.7: a download, not JSON. Every cell is quoted and formula-neutralized in program.ts.
   app.get(`${KERJA_PREFIX}/program/:id/ekspor.csv`, async (request, reply) => {
     try {
       const file = await deps.programs.exportCsv(await viewer(request, false), params(request).id!);
+      return reply
+        .header("Cache-Control", "private, no-store")
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Disposition", `attachment; filename="${file.filename}"`)
+        .send(file.body);
+    } catch (error) {
+      return fail(reply, error);
+    }
+  });
+
+  app.get(`${KERJA_PREFIX}/anggaran-versi/:id/ekspor.csv`, async (request, reply) => {
+    try {
+      const file = await deps.versi.exportCsv(await viewer(request, false), params(request).id!);
       return reply
         .header("Cache-Control", "private, no-store")
         .header("Content-Type", "text/csv; charset=utf-8")
