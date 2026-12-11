@@ -126,7 +126,11 @@ final class TrustedDeviceManager {
         pruned.remove(matchedRecord);
         // Keep the proof just consumed alive briefly, so requests the same browser sent before the
         // rotation reached it still pass. After the window the copy fails closed exactly as before.
-        pruned.add(record(expiresAt, nonceHash, credentialFingerprint, now + ROTATION_GRACE_SECONDS));
+        // The window never reaches the proof's own expiry: a record whose window outlived its
+        // expiry would not read as a grace record at all, and the account would lose the grace in
+        // the last two minutes of every thirty days - the very refusal this exists to prevent.
+        pruned.add(record(expiresAt, nonceHash, credentialFingerprint,
+                Math.min(now + ROTATION_GRACE_SECONDS, expiresAt - 1)));
 
         Issue rotated = issue(realmId, userId, credentialFingerprint, pruned);
         return new Validation(true, rotated.cookie(), rotated.records(), rotated.expiresAt(), Reason.TRUSTED);
@@ -195,10 +199,8 @@ final class TrustedDeviceManager {
     /**
      * The record to drop: among those inside their rotation grace when {@code withinGrace}, among
      * the devices otherwise. The one that ends soonest goes - for a device that is its expiry, for
-     * a grace record the end of its window. A device must not be ranked by the window, because a
-     * proof presented in the last {@link #ROTATION_GRACE_SECONDS} of its life is written with a
-     * window that outlasts its own expiry and would otherwise outrank a healthy device. Both loops
-     * in {@link #cap} only call this when such a record exists.
+     * a grace record the end of its window, which are the two different things "soonest" means for
+     * the two kinds. Both loops in {@link #cap} only call this when such a record exists.
      */
     private static int pick(List<String> records, boolean withinGrace) {
         int chosen = -1;

@@ -174,7 +174,7 @@ class TrustedDeviceManagerTest {
         // of their own the stored attribute would grow with the burst.
         int rotations = TrustedDeviceManager.MAX_GRACE_RECORDS + 5;
         for (int round = 0; round < rotations; round++) {
-            TrustedDeviceManager.Validation rotated = managerAt(moment, 500 + round * 7)
+            TrustedDeviceManager.Validation rotated = managerAt(moment.plusSeconds(round), 500 + round * 7)
                     .validateAndRotate(cookie, "realm", "user", "credentials", records);
             assertTrue(rotated.trusted());
             assertNotNull(rotated.rotatedCookie());
@@ -186,6 +186,33 @@ class TrustedDeviceManagerTest {
         assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(finalRecords));
         assertEquals(TrustedDeviceManager.MAX_DEVICES + TrustedDeviceManager.MAX_GRACE_RECORDS,
                 finalRecords.size(), () -> "rotations=" + rotations + " size=" + finalRecords.size());
+    }
+
+    @Test
+    void aProofRotatedInItsLastMinutesStillLeavesAGrace() {
+        // Ten devices trusted the same day, so the account is still full when they are all about
+        // to expire.
+        List<String> records = new ArrayList<>();
+        TrustedDeviceManager.Issue active = null;
+        for (int device = 0; device < TrustedDeviceManager.MAX_DEVICES; device++) {
+            active = managerAt(NOW, device * 7).issue("realm", "user", "credentials", records);
+            records = new ArrayList<>(active.records());
+        }
+        // The device signing in is sixty seconds from the end of its thirty days: less than the
+        // rotation grace. A window written past that expiry does not read as a grace record, so a
+        // full account used to drop it as its nearest-expiry device and refuse the in-flight copy.
+        Instant lastMinute = Instant.ofEpochSecond(active.expiresAt() - 60L);
+        TrustedDeviceManager manager = managerAt(lastMinute, 900);
+
+        TrustedDeviceManager.Validation rotated = manager.validateAndRotate(
+                active.cookie(), "realm", "user", "credentials", active.records());
+        assertTrue(rotated.trusted());
+
+        TrustedDeviceManager.Validation inFlight = manager.validateAndRotate(
+                active.cookie(), "realm", "user", "credentials", rotated.records());
+        assertTrue(inFlight.trusted());
+        assertNull(inFlight.rotatedCookie());
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(inFlight.records()));
     }
 
     @Test
