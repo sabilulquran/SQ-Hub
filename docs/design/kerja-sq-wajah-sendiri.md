@@ -59,9 +59,9 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 | L1 | **Selesai 11 Desember 2026.** Token aksen *tasks* sudah ada di `styles.css`; kini dipakai pada ikon kepala layar, penanda hari ini di kalender, dan titik kategori kolom `akan` | §4.1 | Kontras minimal 4.5:1 di kedua mode; tidak ada tombol yang berubah warna |
 | L2 | **Selesai 11 Desember 2026.** Kartu papan dirombak: tenggat naik menjadi ubin tanggal kecil di kiri kartu, judul dan label di kanannya; jam, penghitung, dan avatar turun ke satu baris kaki yang tenang | K1, §4.2 | Judul tetap terbaca penuh di kolom 288 px dan pada layar 320 px; nama aksesibel kartu tidak berubah |
 | L3 | **Selesai 11 Desember 2026.** Bilah kemajuan ceklis dihapus; penghitung `3/7` di baris kaki sudah menyampaikan hal yang sama, dan kini memikul `aria-label`-nya | K2 | Informasi yang sama tersampaikan; `aria-label` ceklis tetap ada |
-| L4 | **Pindahkan baris tampilan tersimpan** dari atas daftar menjadi satu tombol pemilih di kepala papan, sebaris dengan sakelar Papan/Kalender | K3 | Semua tampilan tersimpan tetap terjangkau papan ketik; HP tidak menggulir mendatar |
-| L5 | **Beri kolom papan wajah**: kepala kolom memakai aksen kategori dan jumlah kartu, latar kolom lebih tenang | K5 | Satu warna kategori per kartu (Desain C aturan 3) |
-| L6 | **Kalender**: hari ini ditandai ubin tanggal, bukan sekadar garis; batang memakai bentuk yang sama dengan kartu papan | K4 | Geser kartu tetap berfungsi di semua lebar; agenda HP ikut berubah |
+| L4 | **Selesai 11 Desember 2026.** Baris tampilan tersimpan menjadi satu tombol pemilih: di kepala papan sebaris dengan sakelar Papan/Kalender, dan di kepala Tugas saya | K3 | Semua tampilan tersimpan tetap terjangkau papan ketik; HP tidak menggulir mendatar |
+| L5 | **Selesai 11 Desember 2026.** Kepala kolom memakai garis pendek berwarna kategori dan jumlah kartu dalam keping; latar kolom turun dari `bg-muted/60` ke `bg-muted/25` bergaris tipis | K5 | Satu warna kategori per kartu (Desain C aturan 3) |
+| L6 | **Selesai 11 Desember 2026.** Hari ini ditandai ubin tanggal kecil yang dibangun seperti `DateTile`; batang kalender memakai radius, garis, dan bayangan yang sama dengan kartu papan | K4 | Geser kartu tetap berfungsi di semua lebar; agenda HP ikut berubah |
 
 ## 6. Yang sengaja tidak dilakukan
 
@@ -78,7 +78,7 @@ Dikerjakan **setelah R2 rilis**, satu PR per langkah, masing-masing dengan [cek 
 | D-2 | L2 menaikkan ubin tanggal ke kartu papan — perubahan rupa paling besar dalam daftar. Lanjut? | Asumsi `DRAFT`: **lanjut**, karena ia pegangan §4.2 sekaligus jawaban untuk K1. |
 | D-3 | Kapan L1–L6 dikerjakan? | Asumsi `DRAFT`: **setelah R2 rilis**, sebagai rangkaian PR kecil tersendiri, bukan disisipkan ke butir R2 yang tersisa. |
 
-D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya. R2 sudah rilis; L0 sampai L3 sudah dikerjakan. L4–L6 menyusul, satu PR per langkah.
+D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya. R2 sudah rilis. **L0 sampai L6 selesai seluruhnya** pada 11 Desember 2026.
 
 ## Riwayat
 
@@ -86,6 +86,9 @@ D-1 sudah terjawab. D-2 dan D-3 berjalan sebagai asumsi sampai owner mengubahnya
 |---|---|
 | 2026-12-04 | Dokumen dibuat atas permintaan owner, setelah tampilan kalender (KERJA-IMPL-002 §22) masuk. |
 | 2026-12-04 | Owner menjawab D-1: aksen kategori tugas dipakai. D-2 dan D-3 dicatat sebagai asumsi `DRAFT`. |
+| 2026-12-11 | L6 dikerjakan; rangkaian L0–L6 selesai. Ubin tanggal kini muncul di ketiga tempat orang membaca waktu: pop-up kartu, kartu papan, dan hari ini di kalender. |
+| 2026-12-11 | L5 dikerjakan. Titik kategori menjadi garis pendek di kepala kolom, dan kotak abu kolom dibuat jauh lebih tenang. Warna kategori tetap di kolom, tidak pernah turun ke kartu. |
+| 2026-12-11 | L4 dikerjakan. Pemilih dibuat dari `<details>`/`<summary>`, bukan menu buatan tangan: daftarnya tetap ada di dokumen saat tertutup, jadi pembaca layar dan tes sama-sama melihatnya, dan Spasi/Enter jalan tanpa penangan. |
 | 2026-12-11 | L3 dikerjakan. Bilah kemajuan ternyata mengulang penghitung yang sudah ada di baris kaki, jadi ia dihapus, bukan diganti. Penghitung ceklis, komentar, dan lampiran diberi nama aksesibel — selama ini angkanya telanjang. |
 | 2026-12-11 | L2 dikerjakan. Ubin tanggal pindah ke kartu papan. `DueText` diganti `DueTime`: tanggalnya sudah ada di ubin, jadi baris kaki menyimpan jamnya saja — bagian yang ubin bulan-dan-tanggal tidak bisa katakan. |
 | 2026-12-11 | L1 dikerjakan. Aksen dipakai pada ikon kepala layar, hari ini di kalender, dan titik kategori `akan` — satu-satunya kategori tanpa kemajuannya sendiri. Penanda hari ini duduk di `surface-raised`, bukan `cat-task-soft`: pasangan itu hanya 4,08:1 di mode terang dan tidak lolos 4,5:1. |

@@ -61,22 +61,23 @@ export function TugasPage({ preview, tampilan }: { preview?: TugasData; tampilan
                 <option value="semua">Semua</option>
               </select>
             </div>
+            {/* L4: the saved views are one picker in the head, not a chip row above the list. */}
+            <BilahTampilan
+              basis=""
+              penyaring={{ ...(ruang ? { ruang } : {}), status }}
+              onPakai={(penyaring) => {
+                const dipakai = penyaring as { ruang?: string; status?: "terbuka" | "selesai" | "semua" };
+                setRuang(dipakai.ruang ?? "");
+                setStatus(dipakai.status ?? "terbuka");
+              }}
+              {...(tampilan ? { preview: tampilan } : {})}
+            />
             {items.length > 0 ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
           </>
         )}
       >
         <p className="mt-1 text-sm text-muted-foreground">Kartu dan butir ceklis yang ditugaskan kepada Anda, dari semua ruang</p>
       </PageHeader>
-      <BilahTampilan
-        basis=""
-        penyaring={{ ...(ruang ? { ruang } : {}), status }}
-        onPakai={(penyaring) => {
-          const dipakai = penyaring as { ruang?: string; status?: "terbuka" | "selesai" | "semua" };
-          setRuang(dipakai.ruang ?? "");
-          setStatus(dipakai.status ?? "terbuka");
-        }}
-        {...(tampilan ? { preview: tampilan } : {})}
-      />
       <FlashNote message={flash} />
       {data && items.length > 0 && status === "terbuka" ? (
         <dl className="mb-8 grid grid-cols-3 gap-3 sm:max-w-xl">

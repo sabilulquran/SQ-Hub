@@ -218,17 +218,19 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
           data={data}
           tampilan="papan"
           actions={canWork ? <PilihToggle mode={pilih.mode} onToggle={() => (pilih.mode ? pilih.keluar() : pilih.masuk())} /> : null}
-        />
-        <BilahTampilan
-          basis={data.ruang.id}
-          penyaring={{ papan: data.id, ...(labelFilter ? { label: labelFilter } : {}), ...(personFilter ? { orang: personFilter } : {}) }}
-          onPakai={(penyaring) => {
-            const dipakai = penyaring as { papan?: string; label?: string; orang?: string };
-            if (dipakai.papan && dipakai.papan !== data.id) { navigate(`/papan/${dipakai.papan}`); return; }
-            setLabelFilter(dipakai.label ?? "");
-            setPersonFilter(dipakai.orang ?? "");
-          }}
-          {...(tampilan ? { preview: tampilan } : {})}
+          pemilih={(
+            <BilahTampilan
+              basis={data.ruang.id}
+              penyaring={{ papan: data.id, ...(labelFilter ? { label: labelFilter } : {}), ...(personFilter ? { orang: personFilter } : {}) }}
+              onPakai={(penyaring) => {
+                const dipakai = penyaring as { papan?: string; label?: string; orang?: string };
+                if (dipakai.papan && dipakai.papan !== data.id) { navigate(`/papan/${dipakai.papan}`); return; }
+                setLabelFilter(dipakai.label ?? "");
+                setPersonFilter(dipakai.orang ?? "");
+              }}
+              {...(tampilan ? { preview: tampilan } : {})}
+            />
+          )}
         />
         <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:justify-start">
           <div className="w-full sm:w-44"><select aria-label="Saring label" className="sq-admin-input" value={labelFilter} onChange={(event) => setLabelFilter(event.target.value)}>
@@ -272,16 +274,19 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
                 key={column.id}
                 data-kolom-id={column.id}
                 aria-label={`Kolom ${column.nama}`}
-                className={`w-full shrink-0 rounded-[20px] bg-muted/60 p-2 sm:w-72 ${index === mobileColumn ? "block" : "hidden sm:block"} ${isTarget ? "ring-2 ring-brand-primary" : ""}`}
+                className={`w-full shrink-0 rounded-[20px] border border-border/50 bg-muted/25 p-2 sm:w-72 ${index === mobileColumn ? "block" : "hidden sm:block"} ${isTarget ? "ring-2 ring-brand-primary" : ""}`}
               >
-                <h2 className="flex items-center gap-2 px-2 pb-2 pt-1 text-sm font-semibold text-brand-heading">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${KATEGORI[column.kategori].titik}`} title={`Kategori: ${KATEGORI[column.kategori].nama}`} aria-hidden="true" />
+                {/* L5: a column's face is a short rule in its category colour over a quieter box,
+                    not a grey tray with a dot. The colour stays on the column, never on the cards
+                    (Desain C rule 3: one category colour per card). */}
+                <span className={`mx-2 mb-2 block h-1 w-10 rounded-full ${KATEGORI[column.kategori].titik}`} title={`Kategori: ${KATEGORI[column.kategori].nama}`} aria-hidden="true" />
+                <h2 className="flex items-center gap-2 px-2 pb-2 text-sm font-semibold text-brand-heading">
                   <span className="min-w-0 flex-1 truncate">{column.nama}</span>
-                  {/* The dot carries the category; the chip appears only when the name does not say it. */}
+                  {/* The rule carries the category; the chip appears only when the name does not say it. */}
                   {column.kategori !== "akan" && !namaMenyebutKategori(column.nama, column.kategori)
                     ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${KATEGORI[column.kategori].kelas}`}>{KATEGORI[column.kategori].nama}</span>
                     : <span className="sr-only">, kategori {KATEGORI[column.kategori].nama}</span>}
-                  <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
+                  <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
                 </h2>
                 <ul className="flex min-h-12 flex-col gap-2">
                   {cards.map((card, cardIndex) => (
@@ -335,7 +340,7 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
  * The head both views of a board share: where it sits, what it is called, the room's other pages,
  * the room's other boards, and the Papan / Kalender switch (KERJA-IMPL-002 §8, §22.4).
  */
-export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan: "papan" | "kalender"; actions?: ReactNode }) {
+export function KepalaPapan({ data, tampilan, actions, pemilih }: { data: Papan; tampilan: "papan" | "kalender"; actions?: ReactNode; /** L4: the saved-view picker, beside the Papan / Kalender switch. */ pemilih?: ReactNode }) {
   const pengumumanBaru = data.ruang.pengumumanBaru ?? 0;
   return (
     <>
@@ -374,11 +379,14 @@ export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan
           ))}
         </nav>
       ) : null}
-      {/* §22.1: the calendar is a page of its own, so the link is a real link and Back works. */}
-      <nav aria-label="Tampilan papan" className="mb-3 inline-flex rounded-xl bg-muted p-0.5">
-        <Link href={`/papan/${data.id}`} ariaCurrent={tampilan === "papan"} className={tampilanTab(tampilan === "papan")}><Columns3 className="h-4 w-4" aria-hidden="true" />Papan</Link>
-        <Link href={`/papan/${data.id}/kalender`} ariaCurrent={tampilan === "kalender"} className={tampilanTab(tampilan === "kalender")}><CalendarDays className="h-4 w-4" aria-hidden="true" />Kalender</Link>
-      </nav>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {/* §22.1: the calendar is a page of its own, so the link is a real link and Back works. */}
+        <nav aria-label="Tampilan papan" className="inline-flex rounded-xl bg-muted p-0.5">
+          <Link href={`/papan/${data.id}`} ariaCurrent={tampilan === "papan"} className={tampilanTab(tampilan === "papan")}><Columns3 className="h-4 w-4" aria-hidden="true" />Papan</Link>
+          <Link href={`/papan/${data.id}/kalender`} ariaCurrent={tampilan === "kalender"} className={tampilanTab(tampilan === "kalender")}><CalendarDays className="h-4 w-4" aria-hidden="true" />Kalender</Link>
+        </nav>
+        {pemilih}
+      </div>
     </>
   );
 }

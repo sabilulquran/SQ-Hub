@@ -722,7 +722,19 @@ describe("Kalender (KERJA-IMPL-002 §22)", () => {
     // `cat-task` on `cat-task-soft` is only 4.08:1 in light mode; on surface-raised it is 4.61:1.
     expect(html).toContain("border-cat-task bg-surface-raised");
     expect(html).not.toContain("bg-cat-task-soft/60");
-    expect(html).toContain("font-bold text-cat-task");
+    expect(html).toContain("text-cat-task");
+  });
+
+  it("KERJA-DESIGN-001 L6: today is a date tile, and the bars take the board card's shape", () => {
+    const html = render(papanKalender());
+    // The tile is built like ui.tsx DateTile: a quiet month strip over a large day.
+    expect(html).toContain("border-cat-task bg-surface-raised leading-none");
+    expect(html).toContain("font-bold tabular-nums text-cat-task");
+    // The bar's radius now matches the card's, not the old smaller one.
+    expect(html).not.toContain("overflow-hidden rounded-lg border px-2 py-1");
+    expect(html).toContain("overflow-hidden rounded-xl border px-2 py-1");
+    // §22.3: dragging a card onto a day still works at every width.
+    expect(html).toContain("Geser kartu ke sebuah tanggal");
   });
 });
 
