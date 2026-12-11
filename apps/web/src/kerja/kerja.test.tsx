@@ -99,6 +99,13 @@ describe("Kerja shell and pages", () => {
     expect(html).toContain('aria-label="Susun jadwal ujian"');
   });
 
+  it("KERJA-DESIGN-001 L3: the checklist bar gives way to the counter, which keeps its name", () => {
+    const html = renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />);
+    expect(html).not.toContain('<div class="h-full rounded-full bg-brand-primary"');
+    expect(html).toContain('aria-label="Ceklis 1 dari 3"');
+    expect(html).toContain("1/3");
+  });
+
   it("KERJA-DESIGN-001 L1: every screen head carries the tasks accent icon, and no button changes colour", () => {
     const html = renderToStaticMarkup(<TugasPage preview={{ ruang: [], items: [] }} />);
     expect(html).toContain("bg-cat-task-soft text-cat-task");

@@ -444,11 +444,6 @@ function CardTile({
           {card.label.length > 0 ? <div className="mt-1.5 flex flex-wrap gap-1">{card.label.map((label) => <LabelChip key={label.id} label={label} />)}</div> : null}
         </div>
       </div>
-      {card.ceklis.total > 0 ? (
-        <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted" aria-label={`Ceklis ${card.ceklis.selesai} dari ${card.ceklis.total}`}>
-          <div className="h-full rounded-full bg-brand-primary" style={{ width: `${(card.ceklis.selesai / card.ceklis.total) * 100}%` }} />
-        </div>
-      ) : null}
       <div className="mt-2 flex min-h-6 flex-wrap items-center gap-3">
         {card.selesaiJenis ? <span className="inline-flex items-center gap-1 text-xs font-medium text-success-ink"><CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />{JENIS_SELESAI[card.selesaiJenis]}</span> : null}
         {due && !card.selesaiJenis && card.tenggatPada ? <DueTime iso={card.tenggatPada} nada={due.nada} /> : null}
