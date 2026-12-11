@@ -23,6 +23,7 @@ import { KerjaBoards } from "./papan.js";
 import { KerjaReminders } from "./pengingat.js";
 import { KerjaPreferensi } from "./preferensi.js";
 import { KerjaAnggaranVersi } from "./anggaran-versi.js";
+import { KerjaIndikator } from "./indikator.js";
 import { KerjaPrograms } from "./program.js";
 import { jakartaDate, jakartaHour, KerjaRooms } from "./ruang.js";
 import { KERJA_OIDC_TRANSACTION_COOKIE_NAME, KERJA_SESSION_COOKIE_NAME, registerKerjaAuthRoutes, registerKerjaRoutes } from "./routes.js";
@@ -48,6 +49,7 @@ export interface KerjaModule {
   preferensi: KerjaPreferensi;
   programs: KerjaPrograms;
   versi: KerjaAnggaranVersi;
+  indikator: KerjaIndikator;
   attachments: KerjaAttachments;
   search: KerjaSearch;
   reminders: KerjaReminders;
@@ -127,6 +129,7 @@ export function createKerjaModule(input: {
   const preferensi = new KerjaPreferensi(pool);
   const programs = new KerjaPrograms(pool, directory, input.now ? { now: input.now } : {});
   const versi = new KerjaAnggaranVersi(pool, directory);
+  const indikator = new KerjaIndikator(pool, directory, input.now ? { now: input.now } : {});
   const workspaceApplications = input.workspaceApplications ?? new PgHubWorkspaceRepository(pool);
 
   const auth = input.auth ?? new HubAuthService(
@@ -179,6 +182,7 @@ export function createKerjaModule(input: {
     preferensi,
     programs,
     versi,
+    indikator,
     attachments,
     search,
     reminders,
@@ -202,6 +206,7 @@ export function createKerjaModule(input: {
         preferensi,
         programs,
         versi,
+        indikator,
         // A Directory that has never synced, or one with no number in it, answers false: the
         // screens then say so plainly rather than offer a switch that cannot change anything.
         // This path does not log: /context is called constantly and the send path owns that line.

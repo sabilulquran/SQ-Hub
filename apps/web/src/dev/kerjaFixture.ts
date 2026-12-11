@@ -1,4 +1,4 @@
-import type { Apresiasi, BarisAnggaran, BarisBody, DaftarPersetujuan, DaftarTampilan, DaftarVersi, VersiDetail, KatalogDimensi, KegiatanRingkas, ProgramDetail, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, JalanBody, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
+import type { Apresiasi, BarisAnggaran, BarisBody, DaftarIndikator, IndikatorRingkas, JenisNilai, PeriodeJenis, RiwayatIndikator, DaftarPersetujuan, DaftarTampilan, DaftarVersi, VersiDetail, KatalogDimensi, KegiatanRingkas, ProgramDetail, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, JalanBody, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -353,6 +353,58 @@ function programDetail(): ProgramDetail {
     realisasi: { tersambung: false, total: 0 },
   };
 }
+// KERJA-IMPL-006 tahap C: two indicators with values, so the compact table and its forms can be
+// tried. The summary follows §5.2 in a shortened form (the API is the reference).
+interface IndikatorFixture {
+  id: string; nama: string; satuan: string; periodeJenis: PeriodeJenis; arah: "naik" | "turun"; aktif: boolean;
+  nilai: RiwayatIndikator["items"];
+}
+const nilaiDari = (jenis: JenisNilai, periode: string, nilai: number, catatan = ""): RiwayatIndikator["items"][number] =>
+  ({ id: fakeId(), jenis, periode, nilai, catatan, dicatatOleh: WAKA, dicatatPada: new Date().toISOString() });
+const indikatorList: IndikatorFixture[] = [
+  { id: "eeeeeeee-eeee-4eee-8eee-000000000001", nama: "Santri hafal 1 juz", satuan: "santri", periodeJenis: "semester", arah: "naik", aktif: true,
+    nilai: [nilaiDari("baseline", `${tahunIni}-01-01`, 12), nilaiDari("target", `${tahunIni}-07-01`, 30), nilaiDari("aktual", `${tahunIni}-07-01`, 24, "Rekap musyrif")] },
+  { id: "eeeeeeee-eeee-4eee-8eee-000000000002", nama: "Santri absen lebih dari 3 hari", satuan: "%", periodeJenis: "triwulan", arah: "turun", aktif: true,
+    nilai: [nilaiDari("baseline", `${tahunIni}-01-01`, 9), nilaiDari("target", `${tahunIni}-10-01`, 4)] },
+];
+function ringkasFixture(item: IndikatorFixture): IndikatorRingkas {
+  const terakhir = (jenis: JenisNilai, periode?: string) => [...item.nilai].reverse().find((row) => row.jenis === jenis && (periode === undefined || row.periode === periode));
+  const baseline = terakhir("baseline");
+  const aktual = [...item.nilai].filter((row) => row.jenis === "aktual").sort((a, b) => a.periode.localeCompare(b.periode)).at(-1);
+  const target = aktual ? terakhir("target", aktual.periode) : [...item.nilai].filter((row) => row.jenis === "target").sort((a, b) => a.periode.localeCompare(b.periode)).at(-1);
+  const titik = (row: typeof aktual) => (row ? { periode: row.periode, nilai: row.nilai } : null);
+  const actualNow = aktual ? (terakhir("aktual", aktual.periode) ?? aktual) : undefined;
+  const capaian = actualNow && target && baseline && target.nilai !== baseline.nilai
+    ? Math.round(Math.min(999, Math.max(0, ((actualNow.nilai - baseline.nilai) / (target.nilai - baseline.nilai)) * 100)) * 10) / 10 : null;
+  const tercapai = Boolean(actualNow && target && (item.arah === "naik" ? actualNow.nilai >= target.nilai : actualNow.nilai <= target.nilai));
+  return { id: item.id, nama: item.nama, satuan: item.satuan, periodeJenis: item.periodeJenis, arah: item.arah, aktif: item.aktif, baseline: titik(baseline), target: titik(target), aktual: titik(actualNow), capaian, tercapai };
+}
+function indikatorRoute(path: string, method: string, body: Record<string, unknown>): Record<string, unknown> | null | undefined {
+  if (path === `/program/${PROGRAM}/indikator` && method === "GET") {
+    const daftar: DaftarIndikator = { dapatKerja: true, items: indikatorList.map(ringkasFixture) };
+    return daftar as unknown as Record<string, unknown>;
+  }
+  if (path === `/program/${PROGRAM}/indikator` && method === "POST") {
+    const id = fakeId();
+    indikatorList.push({ id, nama: String(body.nama), satuan: String(body.satuan), periodeJenis: body.periode_jenis as PeriodeJenis, arah: body.arah as "naik" | "turun", aktif: true, nilai: [] });
+    return { id };
+  }
+  const match = /^\/indikator\/([^/]+)(\/nilai)?$/.exec(path);
+  if (!match) return undefined;
+  const item = indikatorList.find((row) => row.id === match[1]);
+  if (!item) return null;
+  if (match[2] && method === "GET") return { id: item.id, nama: item.nama, satuan: item.satuan, items: [...item.nilai].reverse() };
+  if (match[2] && method === "POST") {
+    item.nilai.push(nilaiDari(body.jenis as JenisNilai, String(body.periode), Number(body.nilai), typeof body.catatan === "string" ? body.catatan : ""));
+    return { id: item.nilai.at(-1)!.id };
+  }
+  if (!match[2] && method === "PATCH") {
+    if (typeof body.aktif === "boolean") item.aktif = body.aktif;
+    return { id: item.id };
+  }
+  return undefined;
+}
+
 // KERJA-IMPL-006 tahap B: versions are snapshots of the worksheet; one of another room's program
 // waits for this viewer's decision, so the approval screen can be tried too.
 const VERSI_LAIN = "dddddddd-dddd-4ddd-8ddd-0000000000f1";
@@ -422,13 +474,16 @@ function versiRoute(path: string, method: string, body: Record<string, unknown>)
 function programRoute(path: string, method: string, body: Record<string, unknown>): Record<string, unknown> | null | undefined {
   const versi = versiRoute(path, method, body);
   if (versi !== undefined) return versi;
+  const indikator = indikatorRoute(path, method, body);
+  if (indikator !== undefined) return indikator;
   const detailProgram = programDetail();
   if (path === "/dimensi") return DIMENSI as unknown as Record<string, unknown>;
   if (path === `/ruang/${RUANG}/program` && method === "GET") {
     return {
       ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", jenis: "tetap", status: "aktif", peranSaya: "pj" }, tahun: [tahunIni], dapatMembuat: true,
       items: [{ id: PROGRAM, kode: detailProgram.kode, tahun: tahunIni, nama: detailProgram.nama, status: detailProgram.status, mulai: detailProgram.mulai, selesai: detailProgram.selesai,
-        rencana: detailProgram.total, kegiatan: kegiatan.length, kemajuan: detailProgram.kegiatan.reduce((acc, item) => ({ terbuka: acc.terbuka + item.kemajuan.terbuka, tuntas: acc.tuntas + item.kemajuan.tuntas, batal: 0, ditunda: 0 }), { terbuka: 0, tuntas: 0, batal: 0, ditunda: 0 }) }],
+        rencana: detailProgram.total, kegiatan: kegiatan.length, kemajuan: detailProgram.kegiatan.reduce((acc, item) => ({ terbuka: acc.terbuka + item.kemajuan.terbuka, tuntas: acc.tuntas + item.kemajuan.tuntas, batal: 0, ditunda: 0 }), { terbuka: 0, tuntas: 0, batal: 0, ditunda: 0 }),
+        indikator: { total: indikatorList.filter((item) => item.aktif).length, tercapai: indikatorList.filter((item) => item.aktif && ringkasFixture(item).tercapai).length } }],
     };
   }
   if (path === `/ruang/${RUANG}/program` && method === "POST") return { id: PROGRAM, kode: detailProgram.kode };
@@ -485,7 +540,7 @@ export function installKerjaPreview(): void {
     const path = url.pathname.replace(/^\/api(\/admin)?\/kerja/, "");
     const method = init?.method ?? "GET";
     if (path === "/context") return json(context);
-    if (path === "/dimensi" || path.includes("/program") || path.includes("/kegiatan") || path.startsWith("/anggaran/") || path.startsWith("/anggaran-versi/") || path === "/persetujuan") {
+    if (path === "/dimensi" || path.includes("/program") || path.includes("/kegiatan") || path.startsWith("/anggaran/") || path.startsWith("/anggaran-versi/") || path.startsWith("/indikator/") || path === "/persetujuan") {
       const answer = programRoute(path, method, JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
       if (answer === null) return json({ error: "tidak_ditemukan", message: "Tidak ditemukan." }, 404);
       if (answer !== undefined) return json(answer, method === "POST" ? 201 : 200);

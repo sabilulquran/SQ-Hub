@@ -424,6 +424,8 @@ export interface DaftarProgram {
   items: Array<{
     id: string; kode: string; tahun: number; nama: string; status: StatusProgram; mulai: string | null; selesai: string | null;
     rencana: number; kegiatan: number; kemajuan: KemajuanKartu;
+    /** KERJA-IMPL-006 §5.2: active indicators and how many reached their target. */
+    indikator: { total: number; tercapai: number };
   }>;
 }
 
@@ -484,6 +486,29 @@ export interface BarisBody {
 // ---- KERJA-IMPL-006 tahap B: budget versions ----
 
 export type StatusVersi = "diajukan" | "disetujui" | "ditolak" | "ditarik";
+
+/** KERJA-IMPL-006 tahap C (§5). */
+export type PeriodeJenis = "bulan" | "triwulan" | "semester" | "tahun";
+export type JenisNilai = "baseline" | "target" | "aktual";
+
+export interface IndikatorRingkas {
+  id: string; nama: string; satuan: string; periodeJenis: PeriodeJenis; arah: "naik" | "turun"; aktif: boolean;
+  baseline: { periode: string; nilai: number } | null;
+  target: { periode: string; nilai: number } | null;
+  aktual: { periode: string; nilai: number } | null;
+  capaian: number | null;
+  tercapai: boolean;
+}
+
+export interface DaftarIndikator {
+  dapatKerja: boolean;
+  items: IndikatorRingkas[];
+}
+
+export interface RiwayatIndikator {
+  id: string; nama: string; satuan: string;
+  items: Array<{ id: string; jenis: JenisNilai; periode: string; nilai: number; catatan: string; dicatatOleh: Orang; dicatatPada: string }>;
+}
 
 export interface DaftarVersi {
   berlaku: { id: string; nomor: number; total: number } | null;

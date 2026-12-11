@@ -103,6 +103,18 @@ export function formatBulan(value: string | null): string {
   return `${BULAN[Number(bulan) - 1]?.slice(0, 3) ?? ""} ${tahun}`;
 }
 
+const TRIWULAN = ["I", "II", "III", "IV"] as const;
+
+/** KERJA-IMPL-006 §5.1: a period start ("2026-07-01") named the way staff say it. */
+export function formatPeriode(jenis: "bulan" | "triwulan" | "semester" | "tahun", periode: string): string {
+  const tahun = periode.slice(0, 4);
+  const bulan = Number(periode.slice(5, 7));
+  if (jenis === "tahun") return tahun;
+  if (jenis === "semester") return `Semester ${bulan < 7 ? 1 : 2} ${tahun}`;
+  if (jenis === "triwulan") return `Triwulan ${TRIWULAN[Math.floor((bulan - 1) / 3)] ?? ""} ${tahun}`;
+  return formatBulan(periode.slice(0, 7));
+}
+
 /** Label colours as token pairs that read in both themes. */
 /** Label colours live in a small dot; the chip itself stays neutral so a card is not a row of coloured pills. */
 export const WARNA: Record<Warna, { nama: string; titik: string }> = {

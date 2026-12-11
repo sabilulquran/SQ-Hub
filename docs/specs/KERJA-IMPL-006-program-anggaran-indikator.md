@@ -215,6 +215,26 @@ Untuk tiap indikator aktif: baseline, target dan aktual periode terakhir yang pu
 
 Membuat dan mengubah indikator serta mencatat nilai: pj dan anggota ruang program, program aktif. Peninjau membaca. Bukan anggota 404.
 
+### 5.4 API dan layar (dibangun 2026-12-11)
+
+| Metode dan rute | Isi |
+| --- | --- |
+| `GET /program/:id/indikator` | Ringkasan §5.2 per indikator (aktif dulu): baseline, target, aktual (masing-masing `{ periode, nilai }` atau kosong), `capaian`, `tercapai`; `dapatKerja` |
+| `POST /program/:id/indikator` | `{ nama, satuan, periode_jenis, arah }` |
+| `PATCH /indikator/:id` | Sebagian dari `{ nama, satuan, periode_jenis, arah, aktif }` |
+| `POST /indikator/:id/nilai` | `{ jenis, periode: "YYYY-MM-01", nilai (≤ 4 desimal), catatan? }` |
+| `GET /indikator/:id/nilai` | Semua nilai yang pernah dicatat, terbaru dulu, dengan pencatat dan waktunya |
+
+`GET /ruang/:id/program` membawa `indikator: { total, tercapai }` per program (indikator aktif saja). Layar: tabel ringkas di kolom utama halaman program, di atas kegiatan, dengan "Catat nilai", "Riwayat", dan "Nonaktifkan" per baris; daftar program menulis "x/y indikator mencapai target".
+
+Penolakan: periode bukan awal periode jenisnya `400 periode_tidak_sah` (juga ditolak trigger); program selesai/batal `409 program_tidak_aktif`; ruang arsip `409 ruang_diarsipkan`; indikator nonaktif `409 indikator_nonaktif`; mengganti `periode_jenis` indikator yang sudah punya nilai `409 periode_tetap` (juga ditolak trigger, agar nilai lama tetap selaras). Riwayat program: `indikator_dibuat`, `indikator_diubah` (hanya kolom yang berubah), `nilai_dicatat`.
+
+Tafsiran yang dicatat (`DRAFT`, bisa diubah tanpa migration):
+- "Target terdekat" bila belum ada aktual = target periode berjalan atau sesudahnya yang paling awal; bila tidak ada, target terakhir. Periode berjalan dihitung menurut tanggal WIB.
+- Aktual yang periodenya tidak punya target: target dan capaian kosong, belum dianggap tercapai.
+- Bila target sama dengan baseline, capaian kosong tetapi `tercapai` tetap dinilai menurut arah.
+- Indikator nonaktif tidak dihitung di daftar program dan tidak menerima nilai baru; riwayatnya tetap terbaca. Indikator tidak dihapus.
+
 ## 6. Riwayat dan audit
 
 Setiap perubahan program, kegiatan, baris anggaran, pengajuan, keputusan versi, dan pencatatan indikator menulis `kerja_program_riwayat` dengan aktor dan waktu. Riwayat disimpan selamanya, seperti riwayat kartu (KERJA-IMPL-001 D-5). Isi uraian panjang tidak disalin ke riwayat, hanya tanda bahwa ia berubah.
@@ -259,3 +279,4 @@ Tiap migration hanya menambah tabel dan kolom yang boleh kosong; tidak ada data 
 | --- | --- |
 | 2026-12-10 | Ditulis bersama tahap A |
 | 2026-12-11 | Tahap B dibangun (§4.4); perbaikan review independen #285: pemutus dibatasi snapshot di database, katalog dan akun eksternal dibekukan per versi, unit tak dikenal gagal tertutup |
+| 2026-12-11 | Tahap C dibangun (§5.4) |

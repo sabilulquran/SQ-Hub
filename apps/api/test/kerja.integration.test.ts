@@ -2621,3 +2621,102 @@ describe("KERJA-IMPL-006 versi anggaran (tahap B)", () => {
     return { prg };
   }
 });
+
+describe("KERJA-IMPL-006 indikator (tahap C)", () => {
+  async function siapkan() {
+    const seed = await seedRooms();
+    const prg = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/program`, { nama: "Tahfizh intensif" })).body as { id: string; kode: string };
+    return { seed, prg };
+  }
+
+  it("§5.3: members define indicators and record values; reviewers read; outsiders get 404; closed programs read only", async () => {
+    const { seed, prg } = await siapkan();
+    const body = { nama: "Santri hafal 1 juz", satuan: "santri", periode_jenis: "semester", arah: "naik" };
+    expect((await call(KEUANGAN, "POST", `/program/${prg.id}/indikator`, body)).status).toBe(404);
+    expect((await call(KABID, "POST", `/program/${prg.id}/indikator`, body)).status).toBe(403);
+    const created = await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, body);
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+    for (const [method, path, payload] of [
+      ["PATCH", `/indikator/${id}`, { nama: "x" }],
+      ["POST", `/indikator/${id}/nilai`, { jenis: "target", periode: "2026-07-01", nilai: 20 }],
+    ] as Array<["PATCH" | "POST", string, Record<string, unknown>]>) {
+      expect((await call(KEUANGAN, method, path, payload)).status, path).toBe(404);
+      expect((await call(KABID, method, path, payload)).status, path).toBe(403);
+    }
+    expect((await call(KEUANGAN, "GET", `/program/${prg.id}/indikator`)).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/indikator/${id}/nilai`)).status).toBe(404);
+    expect((await call(KABID, "GET", `/program/${prg.id}/indikator`)).body).toMatchObject({ dapatKerja: false, items: [{ id, nama: "Santri hafal 1 juz" }] });
+    expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "target", periode: "2026-07-01", nilai: 20 })).status).toBe(201);
+
+    expect((await call(KEPALA_SMP, "PATCH", `/program/${prg.id}`, { status: "selesai" })).status).toBe(200);
+    expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-07-01", nilai: 22 })).body.error).toBe("program_tidak_aktif");
+    expect((await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, body)).body.error).toBe("program_tidak_aktif");
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await call(WAKASEK, "PATCH", `/indikator/${id}`, { nama: "x" })).status).toBe(409);
+    expect((await call(KABID, "GET", `/program/${prg.id}/indikator`)).status).toBe(200);
+  });
+
+  it("§5.1: values are only added, periods start where their kind starts, and the kind is fixed once values exist", async () => {
+    const { prg } = await siapkan();
+    const id = (await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, { nama: "Rata-rata nilai ujian", satuan: "nilai", periode_jenis: "triwulan", arah: "naik" })).body.id as string;
+    for (const periode of ["2026-02-01", "2026-04-15"]) {
+      const refused = await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode, nilai: 70 });
+      expect(refused.status, periode).toBe(400);
+    }
+    expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-04-01", nilai: 70.25 })).status).toBe(201);
+    expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-04-01", nilai: 71.5, catatan: "Koreksi rekap" })).status).toBe(201);
+
+    const rows = (await pool.query("SELECT id FROM kerja_indikator_nilai WHERE indikator_id = $1 ORDER BY id", [id])).rows;
+    expect(rows).toHaveLength(2);
+    await expect(pool.query("UPDATE kerja_indikator_nilai SET nilai = 1 WHERE id = $1", [rows[0].id])).rejects.toThrow(/append-only/);
+    await expect(pool.query("DELETE FROM kerja_indikator_nilai WHERE id = $1", [rows[0].id])).rejects.toThrow(/append-only/);
+    await expect(pool.query("INSERT INTO kerja_indikator_nilai (indikator_id, jenis, periode, nilai, dicatat_oleh) VALUES ($1, 'aktual', '2026-05-01', 1, 'x')", [id])).rejects.toThrow(/not the start/);
+    await expect(pool.query("UPDATE kerja_indikator SET periode_jenis = 'bulan' WHERE id = $1", [id])).rejects.toThrow(/period kind is fixed/);
+    const fixed = await call(WAKASEK, "PATCH", `/indikator/${id}`, { periode_jenis: "bulan" });
+    expect(fixed.status).toBe(409);
+    expect(fixed.body.error).toBe("periode_tetap");
+
+    const history = (await call(KABID, "GET", `/indikator/${id}/nilai`)).body;
+    expect(history.items.map((item: { nilai: number; catatan: string }) => [item.nilai, item.catatan])).toEqual([[71.5, "Koreksi rekap"], [70.25, ""]]);
+    expect(history.items[0].dicatatOleh).toMatchObject({ id: WAKASEK, nama: "Wakasek Bersama" });
+    const aksi = (await pool.query<{ aksi: string }>("SELECT aksi FROM kerja_program_riwayat WHERE program_id = $1 ORDER BY id", [prg.id])).rows.map((row) => row.aksi);
+    expect(aksi).toEqual(["dibuat", "indikator_dibuat", "nilai_dicatat", "nilai_dicatat"]);
+
+    // An inactive indicator takes no new values but keeps its history.
+    expect((await call(WAKASEK, "PATCH", `/indikator/${id}`, { aktif: false })).status).toBe(200);
+    expect((await call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis: "aktual", periode: "2026-07-01", nilai: 72 })).body.error).toBe("indikator_nonaktif");
+  });
+
+  it("§5.2: capaian for rising and falling indicators, the nearest target without actuals, and the count on the program list", async () => {
+    const { seed, prg } = await siapkan();
+    const naik = (await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, { nama: "Santri hafal 1 juz", satuan: "santri", periode_jenis: "semester", arah: "naik" })).body.id as string;
+    const turun = (await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, { nama: "Santri absen", satuan: "%", periode_jenis: "semester", arah: "turun" })).body.id as string;
+    const kosong = (await call(WAKASEK, "POST", `/program/${prg.id}/indikator`, { nama: "Wisudawan", satuan: "santri", periode_jenis: "tahun", arah: "naik" })).body.id as string;
+    const catat = (id: string, jenis: string, periode: string, nilai: number) => call(WAKASEK, "POST", `/indikator/${id}/nilai`, { jenis, periode, nilai });
+    await catat(naik, "baseline", "2026-01-01", 10);
+    await catat(naik, "target", "2026-01-01", 20);
+    await catat(naik, "target", "2026-07-01", 30);
+    await catat(naik, "aktual", "2026-01-01", 25);
+    await catat(turun, "baseline", "2026-01-01", 12);
+    await catat(turun, "target", "2026-07-01", 4);
+    await catat(turun, "aktual", "2026-07-01", 6);
+    await catat(kosong, "target", "2026-01-01", 40);
+
+    const list = (await call(KABID, "GET", `/program/${prg.id}/indikator`)).body.items as Array<Record<string, unknown>>;
+    const byId = new Map(list.map((item) => [item.id, item]));
+    // Rising: (25 − 10) ÷ (20 − 10) = 150%, reached.
+    expect(byId.get(naik)).toMatchObject({ baseline: { periode: "2026-01-01", nilai: 10 }, target: { periode: "2026-01-01", nilai: 20 }, aktual: { periode: "2026-01-01", nilai: 25 }, capaian: 150, tercapai: true });
+    // Falling: (6 − 12) ÷ (4 − 12) = 75%, not reached.
+    expect(byId.get(turun)).toMatchObject({ capaian: 75, tercapai: false });
+    // No actual yet: the nearest target, no capaian.
+    expect(byId.get(kosong)).toMatchObject({ aktual: null, target: { periode: "2026-01-01", nilai: 40 }, capaian: null, tercapai: false });
+
+    // A correction replaces the period's value in the summary.
+    await catat(turun, "aktual", "2026-07-01", 3);
+    expect(((await call(KABID, "GET", `/program/${prg.id}/indikator`)).body.items as Array<Record<string, unknown>>).find((item) => item.id === turun)).toMatchObject({ capaian: 112.5, tercapai: true });
+
+    const program = (await call(KABID, "GET", `/ruang/${seed.smp}/program`)).body.items.find((item: { id: string }) => item.id === prg.id);
+    expect(program.indikator).toEqual({ total: 3, tercapai: 2 });
+  });
+});
