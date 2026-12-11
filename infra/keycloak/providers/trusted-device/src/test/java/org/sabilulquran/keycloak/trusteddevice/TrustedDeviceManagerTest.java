@@ -3,6 +3,7 @@ package org.sabilulquran.keycloak.trusteddevice;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -94,21 +95,25 @@ class TrustedDeviceManagerTest {
         List<String> finalRecords = List.copyOf(crowded);
         String report = trace + " | max=" + TrustedDeviceManager.MAX_DEVICES
                 + " | distinct=" + Set.copyOf(finalRecords).size();
-        assertEquals(TrustedDeviceManager.MAX_DEVICES, finalRecords.size(), () -> report);
+        // Ten devices, and the grace record is still there: it is not a device and is not
+        // counted as one, so it is never the price of trusting a tenth device.
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(finalRecords), () -> report);
+        assertTrue(finalRecords.size() <= TrustedDeviceManager.MAX_DEVICES + TrustedDeviceManager.MAX_GRACE_RECORDS,
+                () -> report);
         assertTrue(manager.validateAndRotate(
                 latest.cookie(), "realm", "user", "credentials", crowded).trusted());
+
+        // The grace record goes on its own once its window closes; nothing had to evict it.
+        TrustedDeviceManager afterGrace =
+                managerAt(NOW.plusSeconds(TrustedDeviceManager.ROTATION_GRACE_SECONDS + 1L));
+        List<String> pruned = afterGrace.issue("realm", "user", "credentials", crowded).records();
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, pruned.size(), () -> report);
     }
 
     @Test
     void aFullAccountDropsItsOldestRecordWhateverOrderKeycloakReturnsThemIn() {
-        // Ten devices trusted on ten different days. The last one is the device about to sign in.
-        List<String> records = new ArrayList<>();
-        TrustedDeviceManager.Issue active = null;
-        for (int day = 0; day < TrustedDeviceManager.MAX_DEVICES; day++) {
-            active = managerAt(NOW.plusSeconds(day * 86_400L), day * 7)
-                    .issue("realm", "user", "credentials", records);
-            records = new ArrayList<>(active.records());
-        }
+        TrustedDeviceManager.Issue active = tenDevicesTrustedOnTenDifferentDays();
+        List<String> records = active.records();
         assertEquals(TrustedDeviceManager.MAX_DEVICES, records.size());
 
         // Keycloak does not define the order of a multi-valued user attribute, and in production
@@ -131,6 +136,32 @@ class TrustedDeviceManagerTest {
         // ... and the record that went is the oldest one.
         long oldest = records.stream().mapToLong(TrustedDeviceManagerTest::expiryOf).min().orElseThrow();
         assertTrue(eleventh.records().stream().noneMatch(record -> expiryOf(record) == oldest));
+    }
+
+    @Test
+    void aFullAccountKeepsTheRotationGraceOfTheDeviceSigningIn() {
+        TrustedDeviceManager.Issue active = tenDevicesTrustedOnTenDifferentDays();
+        TrustedDeviceManager manager = managerAt(
+                NOW.plusSeconds(TrustedDeviceManager.MAX_DEVICES * 86_400L), TrustedDeviceManager.MAX_DEVICES * 7);
+
+        TrustedDeviceManager.Validation rotated = manager.validateAndRotate(
+                active.cookie(), "realm", "user", "credentials", active.records());
+        assertTrue(rotated.trusted());
+        assertNotNull(rotated.rotatedCookie());
+
+        // The copy the browser still had in flight when the rotation happened - a reload, a retried
+        // step, two applications authenticating at once. A full account used to refuse it, because
+        // the grace record was the first thing the cap dropped.
+        TrustedDeviceManager.Validation inFlight = manager.validateAndRotate(
+                active.cookie(), "realm", "user", "credentials", rotated.records());
+        assertTrue(inFlight.trusted());
+        assertNull(inFlight.rotatedCookie());
+
+        // The rotated proof keeps working, and the account still holds ten devices, no more.
+        assertTrue(manager.validateAndRotate(
+                rotated.rotatedCookie(), "realm", "user", "credentials", inFlight.records()).trusted());
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(rotated.records()));
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(inFlight.records()));
     }
 
     @Test
@@ -177,6 +208,28 @@ class TrustedDeviceManagerTest {
         assertThrows(IllegalArgumentException.class, () -> new TrustedDeviceManager(new byte[31]));
         String encoded = Base64.getEncoder().encodeToString(KEY);
         assertTrue(TrustedDeviceManager.decodeSigningKey(encoded).length >= 32);
+    }
+
+    /** Ten devices trusted on ten different days; the issue returned is the last, the one signing in. */
+    private static TrustedDeviceManager.Issue tenDevicesTrustedOnTenDifferentDays() {
+        List<String> records = new ArrayList<>();
+        TrustedDeviceManager.Issue latest = null;
+        for (int day = 0; day < TrustedDeviceManager.MAX_DEVICES; day++) {
+            latest = managerAt(NOW.plusSeconds(day * 86_400L), day * 7)
+                    .issue("realm", "user", "credentials", records);
+            records = new ArrayList<>(latest.records());
+        }
+        return latest;
+    }
+
+    /** Records that are devices: a record inside its rotation grace stops being accepted long before it expires. */
+    private static long devicesIn(List<String> records) {
+        return records.stream().filter(record -> validUntilOf(record) >= expiryOf(record)).count();
+    }
+
+    private static long validUntilOf(String record) {
+        String[] fields = record.split("\\|", -1);
+        return Long.parseLong(fields[fields.length == 5 ? 4 : 1]);
     }
 
     /** When a record stops being a proof: issue time plus {@link TrustedDeviceManager#LIFETIME_SECONDS}. */

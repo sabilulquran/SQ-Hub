@@ -27,8 +27,8 @@ Allow a user who has successfully completed local TOTP to trust that browser for
 - Attributes: `HttpOnly`, `Secure`, `SameSite=Lax`, maximum age 2,592,000 seconds.
 - Payload contains version, expiry, random nonce, opaque user/realm digest, and password+OTP credential fingerprint. It contains no password, OTP secret/value, Keycloak access/refresh/ID token, or Google token.
 - The payload is authenticated with HMAC-SHA-256 using a runtime-only random key of at least 256 bits.
-- The server retains only a SHA-256 nonce digest plus expiry, credential fingerprint, and the moment the record stops being accepted, in an internal multi-valued user attribute. A proof is rotated after every accepted use. The replaced copy keeps working for a rotation grace of 120 seconds and fails closed after that. A request accepted through that window issues nothing: no further cookie and no further record, so repeated stale copies cannot grow the device list. The grace exists because one sign-in can reach the authenticator more than once - a reload, a retried step, or two applications authenticating at the same moment - and without the grace that second request would silently end a 30-day trust. Records inside their grace window are dropped first when an account passes the device limit, so they never push out a device that is still trusted.
-- At most ten active device records are retained per user; expired/stale records are pruned during use. When the limit is passed, the record dropped is one inside its rotation grace, and otherwise the oldest - the record whose expiry is nearest, since every record expires thirty days after it was issued. Position in the list carries no meaning: the records come from a multi-valued Keycloak user attribute, whose order the server does not define.
+- The server retains only a SHA-256 nonce digest plus expiry, credential fingerprint, and the moment the record stops being accepted, in an internal multi-valued user attribute. A proof is rotated after every accepted use. The replaced copy keeps working for a rotation grace of 120 seconds and fails closed after that. A request accepted through that window issues nothing: no further cookie and no further record, so repeated stale copies cannot grow the device list. The grace exists because one sign-in can reach the authenticator more than once - a reload, a retried step, or two applications authenticating at the same moment - and without the grace that second request would silently end a 30-day trust. A record inside its grace window is not a device: it is not counted against the device limit and it is never dropped to make room for one, so a full account keeps the same grace as any other. It disappears on its own when the window closes.
+- At most ten trusted devices are retained per user; expired/stale records are pruned during use. When the limit is passed, the record dropped is the oldest - the record whose expiry is nearest, since every record expires thirty days after it was issued. Position in the list carries no meaning: the records come from a multi-valued Keycloak user attribute, whose order the server does not define. Records inside their rotation grace are not counted against that limit, and a separate ceiling of ten of them bounds the stored attribute so a burst of rotations cannot grow it without end; above that ceiling the grace record nearest its own end goes first.
 - The signing key is never committed. Missing/invalid runtime key makes the provider require TOTP and never issue trust.
 
 ## Deployment boundary
@@ -37,7 +37,7 @@ The repository builds an internally maintained provider into the pinned Keycloak
 
 ## Acceptance
 
-Automated tests prove unchecked/invalid OTP cannot issue, valid checked OTP can issue, same user/browser proof validates and rotates, a second request inside the rotation grace keeps the trust while a copy replayed after the grace fails, records written before the grace window still validate, another browser does not, expiration/tampering/replay fail, credential replacement invalidates, and user/realm mismatch fails. Image build must compile/test the provider and Keycloak must discover its factory. Flow reconciliation must replace the built-in OTP execution in a copied non-built-in browser flow and in the Google post-broker flow when configured.
+Automated tests prove unchecked/invalid OTP cannot issue, valid checked OTP can issue, same user/browser proof validates and rotates, a second request inside the rotation grace keeps the trust while a copy replayed after the grace fails, records written before the grace window still validate, a full account drops its oldest device whatever order Keycloak returns the records in and still keeps the rotation grace of the device signing in, another browser does not, expiration/tampering/replay fail, credential replacement invalidates, and user/realm mismatch fails. Image build must compile/test the provider and Keycloak must discover its factory. Flow reconciliation must replace the built-in OTP execution in a copied non-built-in browser flow and in the Google post-broker flow when configured.
 
 ## Revisions
 
@@ -56,23 +56,34 @@ grace. The window is bound to the same user, realm, and credential fingerprint a
 widens nothing else. `DRAFT` assumption: 120 seconds, chosen to cover a redirect chain and a retry without leaving a
 usable copy around; it needs no owner decision and can be shortened if a shorter window proves enough.
 
-### Rev 3 - 11 December 2026: the cap dropped an arbitrary device, not the oldest
+### Rev 3 - 11 December 2026: a full account lost trust it should have kept
 
-Production evidence: on 11 December the owner's account held exactly ten records, the limit. On
-9 December at 14:16:33 the authenticator logged `proof=present records=10 decision=NO_SERVER_RECORD`
-- a proof that passed signature, expiry, subject and credential checks, whose server record had
-been removed. Reading the account's records straight from `user_attribute` showed the stored order
-is not the order they were issued in (11-18, 12-03, 12-04, 12-03, 12-09, 11-13, 12-11, 12-03,
-12-09, 12-03).
+Production evidence: on 9 December at 14:16:33 the authenticator logged
+`proof=present records=10 decision=NO_SERVER_RECORD` - a proof that passed signature, expiry,
+subject and credential checks, whose server record had been removed. On 11 December the owner's
+account still held exactly ten records, the limit, and reading them straight from `user_attribute`
+showed the stored order is not the order they were issued in (11-18, 12-03, 12-04, 12-03, 12-09,
+11-13, 12-11, 12-03, 12-09, 12-03). That reading is from two days after the refusal and includes
+records issued since, so it establishes the order is arbitrary and the account sits at the limit;
+it is not a record of the exact ten present on 9 December.
 
-`cap` took `records.get(0)` once no record was inside its rotation grace, which Rev 2 described as
-"the oldest record goes". It is not: a multi-valued Keycloak user attribute has no defined order,
-so the element at the front is arbitrary and can belong to the device that is about to sign in.
-Rev 3 picks the record with the nearest expiry instead, which is the oldest because every record
-expires a fixed thirty days after it was issued. Nothing else changes: grace records are still
-dropped first, and the limit is still ten.
+Two faults in `cap` can each produce that refusal at ten records, and both are fixed here.
 
-This revision is a provider change only. It needs the jar rebuilt into the pinned Keycloak image
+1. `cap` took `records.get(0)` once no record was inside its rotation grace, which Rev 2 described
+   as "the oldest record goes". It is not: a multi-valued Keycloak user attribute has no defined
+   order, so the element at the front is arbitrary and can belong to the device that is about to
+   sign in. Rev 3 picks the record with the nearest expiry instead, which is the oldest because
+   every record expires a fixed thirty days after it was issued.
+2. Rev 2's grace never existed on a full account. Validating a proof there prunes to ten, removes
+   the consumed record, adds the grace record, and issues the new one - eleven records - and the
+   old rule dropped a grace record first, which at that moment is the one just created. Rev 3 stops
+   counting grace records as devices, so the limit of ten applies to devices only. A separate
+   ceiling of ten grace records keeps the stored attribute bounded.
+
+The limit on trusted devices is still ten.
+
+Both faults were reproduced as unit tests that fail against the previous `cap` and pass against
+this one. This revision is a provider change only. It needs the jar rebuilt into the pinned Keycloak image
 and deployed, which stays the separate owner-authorized operation described under Deployment
 boundary.
 
