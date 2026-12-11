@@ -1,8 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
+import { Clock, type LucideIcon } from "lucide-react";
+
+import { initials } from "@/components/initials";
 import type { Label, Orang } from "@/kerja/api";
 import { tanggalTile, WARNA } from "@/kerja/format";
-import { Clock, type LucideIcon } from "lucide-react";
 import { navigate } from "@/kerja/routes";
 
 // Shared SQ Core primitives already used by Kirim SQ; reused here rather than copied.
@@ -70,10 +72,7 @@ export function DueTime({ iso, nada }: { iso: string; nada: "lewat" | "dekat" | 
   );
 }
 
-export function initials(nama: string): string {
-  const words = nama.replace(/[^\p{L}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
-  return ((words[0]?.[0] ?? "?") + (words.length > 1 ? words[words.length - 1]![0] : "")).toUpperCase();
-}
+export { initials };
 
 export function Avatar({ orang, size = "sm" }: { orang: Orang; size?: "sm" | "md" }) {
   return (

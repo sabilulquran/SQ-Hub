@@ -338,7 +338,16 @@ Skrip `infra/keycloak/scripts/reconcile-kirim-clients.sh` idempoten, mengikuti p
 
 ## 8. Layar
 
-Shell SQ Core dengan lockup "Kirim SQ", SQ Design System yang sama dengan Hub, tema terang dan gelap, lebar 390 px tanpa gulir horizontal.
+Shell SQ Suite dengan lockup "Kirim SQ", SQ Design System yang sama dengan Hub, tema terang dan gelap, lebar 320 px tanpa gulir horizontal.
+
+Sejak 11 Desember 2026 Kirim SQ memakai shell yang sama dengan HCIS, SQ Hub, Sekretariat, dan Kerja SQ, menurut [sq-core-app-shell.md](../design/sq-core-app-shell.md) (Accepted 16 Oktober 2026):
+
+- kepala memuat lockup, peluncur aplikasi, dan menu akun — **satu-satunya** tempat akun, peran, tema, dan Keluar. Kirim SQ tidak punya pemberitahuan, jadi slot pertama kosong;
+- navigasi pindah dari baris tab di kepala ke **rel kiri 248 px** (rel ikon 56 px pada 768–1023 px), dua kelompok: *Pengiriman* (Aplikasi, Antrean, Aktivitas) dan *Rujukan* (Jangan hubungi, Dokumentasi API);
+- di ponsel navigasinya **bilah bawah**: tiga tujuan harian ditambah **Lainnya**, yang memuat kelompok Rujukan. Lima label tidak muat di 320 px;
+- peran yang ditampilkan menu akun adalah **Pengelola Kirim**: setiap orang yang sampai ke shell ini memegang baris `kirim_admins`, karena API menolak yang lain dengan `kirim_admin_required`.
+
+Tidak ada perubahan perilaku, rute, atau izin.
 
 **Nomor**
 
