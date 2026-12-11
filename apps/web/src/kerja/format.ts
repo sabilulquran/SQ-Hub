@@ -88,7 +88,20 @@ export const RIWAYAT: Record<string, string> = {
   dibuka: "membuka kembali kartu",
   diarsipkan: "mengarsipkan kartu",
   dipulihkan: "memulihkan kartu",
+  ubah_kegiatan: "mengubah kegiatan program",
 };
+
+/** KERJA-IMPL-006: whole rupiah, the way staff write it: "Rp1.250.000". */
+export function formatRupiah(value: number): string {
+  return `Rp${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 }).format(value)}`;
+}
+
+/** "2026-12" as "Des 2026". */
+export function formatBulan(value: string | null): string {
+  if (!value) return "—";
+  const [tahun, bulan] = value.split("-");
+  return `${BULAN[Number(bulan) - 1]?.slice(0, 3) ?? ""} ${tahun}`;
+}
 
 /** Label colours as token pairs that read in both themes. */
 /** Label colours live in a small dot; the chip itself stays neutral so a card is not a row of coloured pills. */

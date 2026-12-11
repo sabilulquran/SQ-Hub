@@ -1,4 +1,4 @@
-import type { Apresiasi, DaftarTampilan, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, JalanBody, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
+import type { Apresiasi, BarisAnggaran, BarisBody, DaftarTampilan, KatalogDimensi, KegiatanRingkas, ProgramDetail, Tampilan, CetakanBody, CetakanDetail, CetakanKartu, JalanBody, Kategori, KartuDetail, KartuRingkas, KerjaContext, Notifikasi, Papan, RuangDetail, RuangRingkas, TindakanMassal, TugasSaya } from "@/kerja/api";
 
 /**
  * Development preview only (`?preview=kerja` with VITE preview on): an in-memory `/api/kerja`
@@ -51,7 +51,7 @@ let cards: KartuRingkas[] = [
 
 function board(): Papan {
   return {
-    id: PAPAN, nama: "Papan kerja", ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj", pengumumanBaru: pengumumanBaru() },
+    id: PAPAN, nama: "Papan kerja", ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", status: "aktif", peranSaya: "pj", jenis: "tetap", pengumumanBaru: pengumumanBaru() },
     papanRuang: [{ id: PAPAN, nama: "Papan kerja" }], label: [LABEL_AKADEMIK, LABEL_PENTING],
     anggota: [{ ...KEPALA, peran: "pj" }, { ...WAKA, peran: "anggota" }, { ...TU, peran: "anggota" }, { ...KABID, peran: "peninjau" }],
     kategoriPerluTinjau: false,
@@ -62,7 +62,8 @@ function board(): Papan {
 function detail(id: string): KartuDetail {
   const summary = cards.find((item) => item.id === id) ?? cards[0]!;
   return {
-    id: summary.id, ruang: { id: RUANG, nama: summary.ruangNama, peranSaya: "pj", status: "aktif" }, papan: { id: PAPAN, nama: "Papan kerja" },
+    id: summary.id, ruang: { id: RUANG, nama: summary.ruangNama, peranSaya: "pj", status: "aktif", jenis: "tetap" }, papan: { id: PAPAN, nama: "Papan kerja" },
+    kegiatan: kegiatanKartu[summary.id] ?? null,
     kolom: { id: summary.kolomId, nama: summary.kolomNama }, judul: summary.judul,
     uraian: `<p>Jadwal disusun per jenjang. Mohon <span data-sebut="${TU.id}">@${TU.nama}</span> menyiapkan daftar ruang.</p><ul><li>Kelas 7</li><li>Kelas 8 dan 9</li></ul>`,
     mulaiPada: summary.mulaiPada, tenggatPada: summary.tenggatPada,
@@ -296,6 +297,117 @@ function apresiasi(jenis: string, id: string, pemilik: string[]): Apresiasi {
 
 let preferensi = { waPengingat: true, waPenugasan: true };
 
+// KERJA-IMPL-006 tahap A: one program with two kegiatan, priced in DIM-001 r0 codes.
+const PROGRAM = "dddddddd-dddd-4ddd-8ddd-000000000001";
+const DIMENSI: KatalogDimensi = {
+  katalog: "DIM-001 r0",
+  sumberDana: [
+    { kode: "UMUM", nama: "Dana umum yayasan", pembatasan: "tanpa", aktif: true }, { kode: "SPP", nama: "SPP murid", pembatasan: "tanpa", aktif: true },
+    { kode: "BOS", nama: "Bantuan operasional pemerintah (BOS / BOP)", pembatasan: "dengan", aktif: true },
+  ],
+  pos: [
+    { kode: "PDP-PROGRAM", nama: "Pendapatan kegiatan (kontribusi peserta, penjualan)", jenis: "pendapatan", akunEksternal: null, aktif: true },
+    { kode: "HONOR", nama: "Honor dan insentif kegiatan", jenis: "belanja", akunEksternal: null, aktif: true },
+    { kode: "KONSUMSI", nama: "Konsumsi", jenis: "belanja", akunEksternal: null, aktif: true },
+    { kode: "CETAK", nama: "Cetak dan publikasi", jenis: "belanja", akunEksternal: null, aktif: true },
+  ],
+};
+let nextId = 1;
+const fakeId = () => `eeeeeeee-eeee-4eee-8eee-${String(nextId++).padStart(12, "0")}`;
+type KegiatanFixture = { id: string; nama: string; baris: BarisAnggaran[] };
+const programInfo = { nama: "Pesantren kilat Ramadan", status: "aktif" as ProgramDetail["status"], uraian: "Tiga hari pembinaan untuk kelas 7 sampai 9." };
+const barisDari = (body: BarisBody, id = fakeId()): BarisAnggaran => {
+  const pos = DIMENSI.pos.find((item) => item.kode === body.pos)!;
+  const sumber = DIMENSI.sumberDana.find((item) => item.kode === body.sumber_dana)!;
+  return { id, uraian: body.uraian, pos: body.pos, posNama: pos.nama, posAktif: true, sumberDana: body.sumber_dana, sumberDanaNama: sumber.nama, sumberDanaAktif: true,
+    volume: body.volume, satuan: body.satuan, hargaSatuan: body.harga_satuan, jumlah: Math.round(body.volume * body.harga_satuan), bulan: body.bulan };
+};
+const tahunIni = HARI_INI[0];
+let kegiatan: KegiatanFixture[] = [
+  { id: fakeId(), nama: "Persiapan", baris: [barisDari({ uraian: "Spanduk dan buku panduan", pos: "CETAK", sumber_dana: "UMUM", volume: 1, satuan: "paket", harga_satuan: 450000, bulan: `${tahunIni}-12` })] },
+  { id: fakeId(), nama: "Pelaksanaan", baris: [
+    barisDari({ uraian: "Snack peserta", pos: "KONSUMSI", sumber_dana: "SPP", volume: 240, satuan: "kotak", harga_satuan: 12500, bulan: `${tahunIni}-12` }),
+    barisDari({ uraian: "Honor pemateri tamu", pos: "HONOR", sumber_dana: "BOS", volume: 3, satuan: "sesi", harga_satuan: 500000, bulan: `${tahunIni}-12` }),
+  ] },
+];
+const kegiatanKartu: Record<string, KegiatanRingkas | null> = {};
+function programDetail(): ProgramDetail {
+  const lines = kegiatan.flatMap((item) => item.baris);
+  const sum = (items: BarisAnggaran[]) => items.reduce((total, line) => total + line.jumlah, 0);
+  const kemajuan = (id: string) => {
+    const linked = cards.filter((card) => kegiatanKartu[card.id]?.id === id);
+    return { terbuka: linked.filter((card) => !card.selesaiJenis).length, tuntas: linked.filter((card) => card.selesaiJenis === "tuntas").length, batal: 0, ditunda: 0 };
+  };
+  const by = <K extends string>(key: (line: BarisAnggaran) => K) => [...new Set(lines.map(key))].sort();
+  return {
+    id: PROGRAM, kode: `PRG-${tahunIni}-001`, tahun: tahunIni, nama: programInfo.nama, uraian: programInfo.uraian, mulai: `${tahunIni}-12-01`, selesai: `${tahunIni}-12-20`,
+    status: programInfo.status, unit: { id: "hcis:org-node:00000000-0000-4000-8000-000000000002", nama: "SMPIT Tahfizh Sabilul Qur'an" },
+    ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", peranSaya: "pj", status: "aktif" }, dapatKelola: true, dapatKerja: programInfo.status === "aktif", katalog: DIMENSI.katalog,
+    kegiatan: kegiatan.map((item) => ({ id: item.id, nama: item.nama, uraian: "", mulai: null, selesai: null, total: sum(item.baris), kemajuan: kemajuan(item.id), baris: item.baris })),
+    total: sum(lines),
+    perPos: by((line) => line.pos).map((pos) => ({ pos, nama: DIMENSI.pos.find((item) => item.kode === pos)!.nama, jenis: DIMENSI.pos.find((item) => item.kode === pos)!.jenis, rencana: sum(lines.filter((line) => line.pos === pos)), realisasi: 0 })),
+    perSumberDana: by((line) => line.sumberDana).map((kode) => {
+      const sumber = DIMENSI.sumberDana.find((item) => item.kode === kode)!;
+      return { kode, nama: sumber.nama, pembatasan: sumber.pembatasan, rencana: sum(lines.filter((line) => line.sumberDana === kode)) };
+    }),
+    realisasi: { tersambung: false, total: 0 },
+  };
+}
+function programRoute(path: string, method: string, body: Record<string, unknown>): Record<string, unknown> | null | undefined {
+  const detailProgram = programDetail();
+  if (path === "/dimensi") return DIMENSI as unknown as Record<string, unknown>;
+  if (path === `/ruang/${RUANG}/program` && method === "GET") {
+    return {
+      ruang: { id: RUANG, nama: "SMPIT Tahfizh Sabilul Qur'an", jenis: "tetap", status: "aktif", peranSaya: "pj" }, tahun: [tahunIni], dapatMembuat: true,
+      items: [{ id: PROGRAM, kode: detailProgram.kode, tahun: tahunIni, nama: detailProgram.nama, status: detailProgram.status, mulai: detailProgram.mulai, selesai: detailProgram.selesai,
+        rencana: detailProgram.total, kegiatan: kegiatan.length, kemajuan: detailProgram.kegiatan.reduce((acc, item) => ({ terbuka: acc.terbuka + item.kemajuan.terbuka, tuntas: acc.tuntas + item.kemajuan.tuntas, batal: 0, ditunda: 0 }), { terbuka: 0, tuntas: 0, batal: 0, ditunda: 0 }) }],
+    };
+  }
+  if (path === `/ruang/${RUANG}/program` && method === "POST") return { id: PROGRAM, kode: detailProgram.kode };
+  if (path === `/ruang/${RUANG}/kegiatan`) return { items: kegiatan.map((item) => ({ id: item.id, nama: item.nama, program: { id: PROGRAM, kode: detailProgram.kode, nama: detailProgram.nama } })) };
+  if (path === `/program/${PROGRAM}` && method === "GET") return detailProgram as unknown as Record<string, unknown>;
+  if (path === `/program/${PROGRAM}` && method === "PATCH") {
+    Object.assign(programInfo, Object.fromEntries(Object.entries(body).filter(([key]) => ["nama", "status", "uraian"].includes(key))));
+    return programDetail() as unknown as Record<string, unknown>;
+  }
+  if (path === `/program/${PROGRAM}/kegiatan` && method === "POST") {
+    const made = { id: fakeId(), nama: String(body.nama), baris: [] };
+    kegiatan = [...kegiatan, made];
+    return { id: made.id };
+  }
+  const satuKegiatan = /^\/kegiatan\/([0-9a-f-]{36})(\/anggaran)?$/.exec(path);
+  if (satuKegiatan) {
+    const found = kegiatan.find((item) => item.id === satuKegiatan[1]);
+    if (!found) return null;
+    if (satuKegiatan[2] && method === "POST") {
+      const line = barisDari(body as unknown as BarisBody);
+      found.baris = [...found.baris, line];
+      return { id: line.id, jumlah: line.jumlah };
+    }
+    if (method === "PATCH") { found.nama = String(body.nama ?? found.nama); return { id: found.id }; }
+    if (method === "DELETE") { kegiatan = kegiatan.filter((item) => item !== found); return { ok: true, kartuDilepas: 0 }; }
+  }
+  const satuBaris = /^\/anggaran\/([0-9a-f-]{36})$/.exec(path);
+  if (satuBaris) {
+    const owner = kegiatan.find((item) => item.baris.some((line) => line.id === satuBaris[1]));
+    if (!owner) return null;
+    const line = owner.baris.find((item) => item.id === satuBaris[1])!;
+    if (method === "DELETE") { owner.baris = owner.baris.filter((item) => item !== line); return { ok: true }; }
+    if (method === "PATCH") {
+      const next = barisDari({ uraian: line.uraian, pos: line.pos, sumber_dana: line.sumberDana, volume: line.volume, satuan: line.satuan, harga_satuan: line.hargaSatuan, bulan: line.bulan, ...(body as Partial<BarisBody>) }, line.id);
+      owner.baris = owner.baris.map((item) => (item === line ? next : item));
+      return { id: line.id, jumlah: next.jumlah };
+    }
+  }
+  const tautan = /^\/kartu\/([0-9a-f-]{36})\/kegiatan$/.exec(path);
+  if (tautan && method === "PUT") {
+    const found = kegiatan.find((item) => item.id === body.kegiatan_id);
+    kegiatanKartu[tautan[1]!] = found ? { id: found.id, nama: found.nama, program: { id: PROGRAM, kode: detailProgram.kode, nama: detailProgram.nama } } : null;
+    return { kegiatan: kegiatanKartu[tautan[1]!] };
+  }
+  return undefined;
+}
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -305,6 +417,11 @@ export function installKerjaPreview(): void {
     const path = url.pathname.replace(/^\/api(\/admin)?\/kerja/, "");
     const method = init?.method ?? "GET";
     if (path === "/context") return json(context);
+    if (path === "/dimensi" || path.includes("/program") || path.includes("/kegiatan") || path.startsWith("/anggaran/")) {
+      const answer = programRoute(path, method, JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      if (answer === null) return json({ error: "tidak_ditemukan", message: "Tidak ditemukan." }, 404);
+      if (answer !== undefined) return json(answer, method === "POST" ? 201 : 200);
+    }
     if (path === "/launcher") return json({ applications: [{ key: "kerja-sq", name: "Kerja", canonicalUrl: "/" }, { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id" }] });
     if (path === "/tugas-saya") return json(tasks());
     // §23: both scopes of search, so the screen can be tried with the sample data.

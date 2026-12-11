@@ -1,13 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Apresiasi, CetakanDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, Papan, PembacaPengumuman, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, CetakanDetail, DaftarProgram, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
 import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, periksaKartu, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
-import { formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
+import { formatBulan, formatRupiah, formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { KalenderPage } from "@/kerja/KalenderPage";
 import { gantiBulan, geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
 import { KartuPanel } from "@/kerja/KartuPanel";
@@ -17,6 +17,7 @@ import { PapanPage } from "@/kerja/PapanPage";
 import { PembacaDialog, PengumumanPage } from "@/kerja/PengumumanPage";
 import { isKerjaHost, resolveKerjaRoute } from "@/kerja/routes";
 import { PreferensiPage } from "@/kerja/PreferensiPage";
+import { ProgramDetailPage, ProgramListPage } from "@/kerja/ProgramPage";
 import { CardRows } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 
@@ -734,5 +735,91 @@ describe("Preferensi saya (KERJA-IMPL-002 \u00a78)", () => {
     const html = renderToStaticMarkup(<PreferensiPage preview={{ waPengingat: true, waPenugasan: true }} />);
     expect(html).not.toMatch(/\+?62\d/u);
     expect(html).toContain("hanya judul, tenggat, dan tautannya");
+  });
+});
+
+describe("Program dan anggaran (KERJA-IMPL-006 tahap A)", () => {
+  const PRG = "33333333-3333-4333-8333-333333333333";
+  const kemajuan = { terbuka: 1, tuntas: 2, batal: 0, ditunda: 0 };
+  const program = (peranSaya: "pj" | "anggota" | "peninjau", status: ProgramDetail["status"] = "aktif"): ProgramDetail => ({
+    id: PRG, kode: "PRG-2026-001", tahun: 2026, nama: "Pesantren kilat", uraian: "", mulai: "2026-12-01", selesai: "2026-12-20", status,
+    unit: { id: "hcis:org-node:x", nama: "SMPIT" }, ruang: { id: ID, nama: "SMPIT", peranSaya, status: "aktif" },
+    dapatKelola: peranSaya === "pj", dapatKerja: peranSaya !== "peninjau" && status === "aktif", katalog: "DIM-001 r0",
+    kegiatan: [{
+      id: "g1", nama: "Pelaksanaan", uraian: "", mulai: null, selesai: null, total: 600000, kemajuan,
+      baris: [{ id: "b1", uraian: "Snack peserta", pos: "KONSUMSI", posNama: "Konsumsi", posAktif: true, sumberDana: "SPP", sumberDanaNama: "SPP murid", sumberDanaAktif: false, volume: 40, satuan: "kotak", hargaSatuan: 15000, jumlah: 600000, bulan: "2026-12" }],
+    }],
+    total: 600000,
+    perPos: [{ pos: "KONSUMSI", nama: "Konsumsi", jenis: "belanja", rencana: 600000, realisasi: 0 }],
+    perSumberDana: [{ kode: "SPP", nama: "SPP murid", pembatasan: "tanpa", rencana: 600000 }],
+    realisasi: { tersambung: false, total: 0 },
+  });
+  const dimensi: KatalogDimensi = {
+    katalog: "DIM-001 r0",
+    sumberDana: [{ kode: "SPP", nama: "SPP murid", pembatasan: "tanpa", aktif: false }, { kode: "BOS", nama: "BOS", pembatasan: "dengan", aktif: true }],
+    pos: [{ kode: "KONSUMSI", nama: "Konsumsi", jenis: "belanja", akunEksternal: null, aktif: true }],
+  };
+  const daftar = (peranSaya: "pj" | "anggota", jenis: "tetap" | "panitia" = "tetap"): DaftarProgram => ({
+    ruang: { id: ID, nama: "SMPIT", jenis, status: "aktif", peranSaya }, tahun: [2026], dapatMembuat: peranSaya === "pj" && jenis === "tetap",
+    items: [{ id: PRG, kode: "PRG-2026-001", tahun: 2026, nama: "Pesantren kilat", status: "aktif", mulai: null, selesai: null, rencana: 1250000, kegiatan: 2, kemajuan }],
+  });
+
+  it("writes money and months the way staff do", () => {
+    expect(formatRupiah(1250000)).toBe("Rp1.250.000");
+    expect(formatBulan("2026-12")).toBe("Des 2026");
+    expect(formatBulan(null)).toBe("—");
+    expect(resolveKerjaRoute(`/ruang/${ID}/program`)).toEqual({ name: "program-daftar", ruangId: ID });
+    expect(resolveKerjaRoute(`/program/${PRG}`)).toEqual({ name: "program", programId: PRG });
+  });
+
+  it("§3.3: lists a room's programs with total and progress; only the pj of a permanent room creates one", () => {
+    const pj = renderToStaticMarkup(<ProgramListPage ruangId={ID} preview={daftar("pj")} />);
+    expect(pj).toContain("PRG-2026-001");
+    expect(pj).toContain("Rp1.250.000");
+    expect(pj).toContain("2 dari 3 kartu tuntas");
+    expect(pj).toContain("Program baru");
+    expect(renderToStaticMarkup(<ProgramListPage ruangId={ID} preview={daftar("anggota")} />)).not.toContain("Program baru");
+    expect(renderToStaticMarkup(<ProgramListPage ruangId={ID} preview={{ ...daftar("pj", "panitia"), items: [] }} />)).toContain("Program hanya ada di ruang tetap");
+  });
+
+  it("§3.3: shows the worksheet with every dimension by name; members edit lines, only the pj edits the program, a reviewer reads", () => {
+    const page = (peran: "pj" | "anggota" | "peninjau", status: ProgramDetail["status"] = "aktif") => renderToStaticMarkup(<ProgramDetailPage programId={PRG} preview={{ program: program(peran, status), dimensi }} />);
+    const pj = page("pj");
+    expect(pj).toContain("PRG-2026-001");
+    expect(pj).toContain("Konsumsi");
+    expect(pj).toContain("SPP murid");
+    expect(pj).toContain("(tidak dipakai lagi)");
+    expect(pj).toContain("Rp600.000");
+    expect(pj).toContain("Des 2026");
+    expect(pj).toContain("Tambah baris");
+    expect(pj).toContain(">Ubah</button>");
+    expect(pj).toContain(`href="/api/kerja/program/${PRG}/ekspor.csv"`);
+    expect(pj).toContain("Realisasi akan datang dari Keuangan");
+    const anggota = page("anggota");
+    expect(anggota).toContain("Tambah baris");
+    expect(anggota).not.toContain(">Ubah</button>");
+    const peninjau = page("peninjau");
+    expect(peninjau).toContain("Snack peserta");
+    expect(peninjau).not.toContain("Tambah baris");
+    expect(peninjau).not.toContain("Hapus Snack peserta");
+    const selesai = page("pj", "selesai");
+    expect(selesai).toContain("hanya bisa dibaca");
+    expect(selesai).not.toContain("Tambah baris");
+  });
+
+  it("§3.4: the card names its kegiatan, offers the picker to who may work, and the board links Program only in a permanent room", () => {
+    const linked: KartuDetail = { ...detail("pj"), ruang: { ...detail("pj").ruang, jenis: "tetap" }, kegiatan: { id: "g1", nama: "Pelaksanaan", program: { id: PRG, kode: "PRG-2026-001", nama: "Pesantren kilat" } } };
+    const html = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: linked, papan: board("pj") }} />);
+    expect(html).toContain("Kegiatan program");
+    expect(html).toContain(`href="/program/${PRG}"`);
+    expect(html).toContain("Ganti kegiatan");
+    const reviewer = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: { ...linked, ruang: { ...linked.ruang, peranSaya: "peninjau" } }, papan: board("peninjau") }} />);
+    expect(reviewer).toContain("Pelaksanaan");
+    expect(reviewer).not.toContain("Ganti kegiatan");
+    const panitia = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: { ...detail("pj"), ruang: { ...detail("pj").ruang, jenis: "panitia" }, kegiatan: null }, papan: board("pj") }} />);
+    expect(panitia).not.toContain("Kegiatan program");
+    const tetap = board("pj");
+    expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={{ ...tetap, ruang: { ...tetap.ruang, jenis: "tetap" } }} />)).toContain(`href="/ruang/${ID}/program"`);
+    expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />)).not.toContain(`href="/ruang/${ID}/program"`);
   });
 });

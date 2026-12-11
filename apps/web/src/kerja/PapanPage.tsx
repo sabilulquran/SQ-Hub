@@ -1,4 +1,4 @@
-import { CalendarDays, CheckSquare, Columns3, CopyPlus, FolderOpen, Megaphone, Plus, Search, Settings2 } from "lucide-react";
+import { CalendarDays, CheckSquare, Columns3, CopyPlus, FolderOpen, Megaphone, Plus, Search, Settings2, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { errorMessage, KerjaRequestError, kerjaFetch, type DaftarTampilan, type KartuRingkas, type Papan } from "@/kerja/api";
@@ -358,6 +358,7 @@ export function KepalaPapan({ data, tampilan, actions }: { data: Papan; tampilan
           <Link href={`/ruang/${data.ruang.id}/cari`} className={secondaryButton}><Search className="h-4 w-4" aria-hidden="true" />Cari</Link>
           <Link href={`/ruang/${data.ruang.id}/berkas`} className={secondaryButton}><FolderOpen className="h-4 w-4" aria-hidden="true" />Berkas</Link>
           <Link href={`/ruang/${data.ruang.id}/cetakan`} className={secondaryButton}><CopyPlus className="h-4 w-4" aria-hidden="true" />Cetakan</Link>
+          {data.ruang.jenis === "tetap" ? <Link href={`/ruang/${data.ruang.id}/program`} className={secondaryButton}><Target className="h-4 w-4" aria-hidden="true" />Program</Link> : null}
           {data.ruang.peranSaya === "pj" ? <Link href={`/ruang/${data.ruang.id}/pengaturan`} className={secondaryButton}><Settings2 className="h-4 w-4" aria-hidden="true" />Pengaturan</Link> : null}
         </div>
       </div>

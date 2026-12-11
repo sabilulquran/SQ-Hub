@@ -87,7 +87,8 @@ export interface RuangDetail {
 export interface Papan {
   id: string;
   nama: string;
-  ruang: { id: string; nama: string; status: "aktif" | "arsip"; peranSaya: Peran; pengumumanBaru?: number };
+  /** `jenis` is absent from an older API (KERJA-IMPL-006 §2). */
+  ruang: { id: string; nama: string; status: "aktif" | "arsip"; peranSaya: Peran; pengumumanBaru?: number; jenis?: "tetap" | "panitia" };
   papanRuang: Array<{ id: string; nama: string }>;
   label: Label[];
   anggota: Array<Orang & { peran: Peran }>;
@@ -133,7 +134,8 @@ export interface Komentar {
 
 export interface KartuDetail {
   id: string;
-  ruang: { id: string; nama: string; peranSaya: Peran; status: "aktif" | "arsip" };
+  /** `jenis` is absent from an older API. */
+  ruang: { id: string; nama: string; peranSaya: Peran; status: "aktif" | "arsip"; jenis?: "tetap" | "panitia" };
   papan: { id: string; nama: string };
   kolom: { id: string; nama: string };
   judul: string;
@@ -146,6 +148,8 @@ export interface KartuDetail {
   dibuatPada: string;
   label: Label[];
   orang: Orang[];
+  /** KERJA-IMPL-006 §3.4: the kegiatan this card works on; absent from an older API. */
+  kegiatan?: KegiatanRingkas | null;
   apresiasi?: Apresiasi;
   ceklis: Array<{
     id: string;
@@ -394,3 +398,83 @@ export interface PembacaPengumuman {
 
 /** Someone who opened a card, with the first time they did. */
 export type Pembaca = Orang & { pada: string };
+
+/** KERJA-IMPL-006: program, kegiatan, baris anggaran rencana (ADR-0017 dimensions). */
+export interface KegiatanRingkas {
+  id: string;
+  nama: string;
+  program: { id: string; kode: string; nama: string };
+}
+
+export type StatusProgram = "aktif" | "selesai" | "batal";
+
+export interface KemajuanKartu {
+  terbuka: number;
+  tuntas: number;
+  batal: number;
+  ditunda: number;
+}
+
+export interface DaftarProgram {
+  ruang: { id: string; nama: string; jenis: "tetap" | "panitia"; status: "aktif" | "arsip"; peranSaya: Peran };
+  tahun: number[];
+  dapatMembuat: boolean;
+  items: Array<{
+    id: string; kode: string; tahun: number; nama: string; status: StatusProgram; mulai: string | null; selesai: string | null;
+    rencana: number; kegiatan: number; kemajuan: KemajuanKartu;
+  }>;
+}
+
+export interface BarisAnggaran {
+  id: string;
+  uraian: string;
+  pos: string;
+  posNama: string;
+  posAktif: boolean;
+  sumberDana: string;
+  sumberDanaNama: string;
+  sumberDanaAktif: boolean;
+  volume: number;
+  satuan: string;
+  hargaSatuan: number;
+  jumlah: number;
+  /** "YYYY-MM" or null. */
+  bulan: string | null;
+}
+
+export interface ProgramDetail {
+  id: string;
+  kode: string;
+  tahun: number;
+  nama: string;
+  uraian: string;
+  mulai: string | null;
+  selesai: string | null;
+  status: StatusProgram;
+  unit: { id: string; nama: string | null };
+  ruang: { id: string; nama: string; peranSaya: Peran; status: "aktif" | "arsip" };
+  dapatKelola: boolean;
+  dapatKerja: boolean;
+  katalog: string;
+  kegiatan: Array<{ id: string; nama: string; uraian: string; mulai: string | null; selesai: string | null; total: number; kemajuan: KemajuanKartu; baris: BarisAnggaran[] }>;
+  total: number;
+  perPos: Array<{ pos: string; nama: string; jenis: "pendapatan" | "belanja"; rencana: number; realisasi: number }>;
+  perSumberDana: Array<{ kode: string; nama: string; pembatasan: "tanpa" | "dengan"; rencana: number }>;
+  realisasi: { tersambung: boolean; total: number };
+}
+
+export interface KatalogDimensi {
+  katalog: string;
+  sumberDana: Array<{ kode: string; nama: string; pembatasan: "tanpa" | "dengan"; aktif: boolean }>;
+  pos: Array<{ kode: string; nama: string; jenis: "pendapatan" | "belanja"; akunEksternal: string | null; aktif: boolean }>;
+}
+
+export interface BarisBody {
+  uraian: string;
+  pos: string;
+  sumber_dana: string;
+  volume: number;
+  satuan: string;
+  harga_satuan: number;
+  bulan: string | null;
+}

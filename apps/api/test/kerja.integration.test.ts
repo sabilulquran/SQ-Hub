@@ -181,7 +181,7 @@ beforeEach(async () => {
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
     kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
     kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi, kerja_tampilan,
-    kerja_preferensi CASCADE`);
+    kerja_preferensi, kerja_program_nomor CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -2193,5 +2193,249 @@ describe("WhatsApp lewat Kirim SQ (KERJA-IMPL-002 §7)", () => {
     expect(waDikirim).toEqual([]);
     // The in-app reminder is still written: leaving the Directory is not a reason to lose it.
     expect(Number((await pool.query<{ c: string }>("SELECT count(*) AS c FROM kerja_notifikasi WHERE kartu_id = $1", [kartu])).rows[0]!.c)).toBe(2);
+  });
+});
+
+describe("KERJA-IMPL-006 program, kegiatan, baris anggaran (tahap A)", () => {
+  const baris = (extra: Record<string, unknown> = {}) => ({ uraian: "Snack peserta", pos: "KONSUMSI", sumber_dana: "SPP", volume: 40, satuan: "kotak", harga_satuan: 15000, bulan: "2026-12", ...extra });
+
+  async function program(seed: Awaited<ReturnType<typeof seedRooms>>, nama = "Pesantren kilat") {
+    const created = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/program`, { nama });
+    expect(created.status).toBe(201);
+    return created.body as { id: string; kode: string };
+  }
+
+  it("§3.2: numbers programs per year, takes the room's unit, and only in a permanent room by its pj", async () => {
+    const seed = await seedRooms();
+    const first = await program(seed);
+    const second = await program(seed, "Wisuda tahfizh");
+    expect(first.kode).toBe("PRG-2026-001");
+    expect(second.kode).toBe("PRG-2026-002");
+    const next = await call(KEPALA_PKBM, "POST", `/ruang/${seed.pkbm}/program`, { nama: "Paket C", tahun: 2027 });
+    expect(next.body.kode).toBe("PRG-2027-001");
+    const row = (await pool.query("SELECT unit_id, ruang_id FROM kerja_program WHERE id = $1", [first.id])).rows[0];
+    expect(row).toEqual({ unit_id: U_SMPIT, ruang_id: seed.smp });
+
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/program`, { nama: "x" })).status).toBe(403);
+    expect((await call(KABID, "POST", `/ruang/${seed.smp}/program`, { nama: "x" })).status).toBe(403);
+    expect((await call(KEUANGAN, "POST", `/ruang/${seed.smp}/program`, { nama: "x" })).status).toBe(404);
+    const panitia = await kerja.rooms.adminCreate("operator:test", { jenis: "panitia", nama: "Panitia", berakhir_pada: "2027-03-31", pj: KEPALA_SMP, alasan: "x" });
+    const refused = await call(KEPALA_SMP, "POST", `/ruang/${panitia.id}/program`, { nama: "x" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("program_hanya_ruang_tetap");
+
+    await pool.query("UPDATE kerja_program_nomor SET terakhir = 999 WHERE tahun = 2026");
+    const full = await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/program`, { nama: "Seribu" });
+    expect(full.status).toBe(409);
+    expect(full.body.error).toBe("nomor_program_habis");
+  });
+
+  it("§3.3: a program is the same 404 as its room; reviewers read, members work, only the pj manages", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    for (const path of [`/program/${prg.id}`, `/program/${prg.id}/ekspor.csv`, `/ruang/${seed.smp}/program`, `/ruang/${seed.smp}/kegiatan`]) {
+      expect((await call(KEUANGAN, "GET", path)).status, path).toBe(404);
+      expect((await call(KABID, "GET", path)).status, path).toBe(200);
+    }
+    expect((await call(KEUANGAN, "POST", `/program/${prg.id}/kegiatan`, { nama: "x" })).status).toBe(404);
+    expect((await call(KABID, "POST", `/program/${prg.id}/kegiatan`, { nama: "x" })).status).toBe(403);
+    const kegiatan = await call(WAKASEK, "POST", `/program/${prg.id}/kegiatan`, { nama: "Persiapan" });
+    expect(kegiatan.status).toBe(201);
+    expect((await call(WAKASEK, "POST", `/kegiatan/${kegiatan.body.id}/anggaran`, baris())).status).toBe(201);
+    expect((await call(KABID, "POST", `/kegiatan/${kegiatan.body.id}/anggaran`, baris())).status).toBe(403);
+    expect((await call(WAKASEK, "PATCH", `/program/${prg.id}`, { nama: "x" })).status).toBe(403);
+    expect((await call(KEPALA_SMP, "PATCH", `/program/${prg.id}`, { nama: "Pesantren kilat Ramadan" })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "GET", "/program/not-a-uuid")).status).toBe(404);
+    const detail = (await call(WAKASEK, "GET", `/program/${prg.id}`)).body;
+    expect(detail).toMatchObject({ dapatKelola: false, dapatKerja: true, unit: { id: U_SMPIT, nama: "SMPIT Tahfizh Sabilul Qur'an" }, katalog: "DIM-001 r0" });
+    expect((await call(KABID, "GET", `/program/${prg.id}`)).body).toMatchObject({ dapatKelola: false, dapatKerja: false });
+  });
+
+  it("ADR-0017 D4: every line carries all four dimensions; Program and Unit cannot drift from the program", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    const kegiatan = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/kegiatan`, { nama: "Pelaksanaan" })).body.id as string;
+    const line = await call(KEPALA_SMP, "POST", `/kegiatan/${kegiatan}/anggaran`, baris({ volume: 2.5, harga_satuan: 333 }));
+    expect(line.status).toBe(201);
+    expect(line.body.jumlah).toBe(833);
+    const row = (await pool.query("SELECT program_kode, unit_id, pos, sumber_dana, jumlah::text AS jumlah, bulan::text AS bulan FROM kerja_anggaran_baris WHERE id = $1", [line.body.id])).rows[0];
+    expect(row).toEqual({ program_kode: prg.kode, unit_id: U_SMPIT, pos: "KONSUMSI", sumber_dana: "SPP", jumlah: "833", bulan: "2026-12-01" });
+
+    // `tetap`: the database refuses a line whose Program or Unit differs from its program.
+    await expect(pool.query("UPDATE kerja_anggaran_baris SET unit_id = $2 WHERE id = $1", [line.body.id, U_PKBM])).rejects.toThrow(/foreign key/i);
+    await expect(pool.query("UPDATE kerja_anggaran_baris SET program_kode = 'PRG-2026-999' WHERE id = $1", [line.body.id])).rejects.toThrow(/foreign key/i);
+    await expect(pool.query("UPDATE kerja_anggaran_baris SET jumlah = 1 WHERE id = $1", [line.body.id])).rejects.toThrow(/DEFAULT|generated/i);
+
+    for (const [payload, code] of [
+      [baris({ pos: "TIDAK-ADA" }), "kode_tidak_dikenal"],
+      [baris({ sumber_dana: "TIDAK-ADA" }), "kode_tidak_dikenal"],
+      [baris({ bulan: "2027-01" }), "bulan_di_luar_tahun"],
+    ] as const) {
+      const refused = await call(KEPALA_SMP, "POST", `/kegiatan/${kegiatan}/anggaran`, payload);
+      expect(refused.status, JSON.stringify(payload)).toBe(400);
+      expect(refused.body.error).toBe(code);
+    }
+    for (const payload of [baris({ pos: undefined }), baris({ volume: 0 }), baris({ volume: 1.234 }), baris({ harga_satuan: 1.5 }), baris({ harga_satuan: -1 }), baris({ harga_satuan: 10_000_000_001 })]) {
+      expect((await call(KEPALA_SMP, "POST", `/kegiatan/${kegiatan}/anggaran`, payload)).status, JSON.stringify(payload)).toBe(400);
+    }
+
+    // D3: an inactive code stays on the old line and is refused on new or changed ones.
+    await pool.query("UPDATE kerja_pos SET aktif = false WHERE kode = 'KONSUMSI'");
+    const inactive = await call(KEPALA_SMP, "POST", `/kegiatan/${kegiatan}/anggaran`, baris());
+    expect(inactive.body.error).toBe("kode_nonaktif");
+    expect((await call(KEPALA_SMP, "PATCH", `/anggaran/${line.body.id}`, { volume: 3 })).body.jumlah).toBe(999);
+    expect((await call(KEPALA_SMP, "PATCH", `/anggaran/${line.body.id}`, { pos: "ATK" })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "PATCH", `/anggaran/${line.body.id}`, { pos: "KONSUMSI" })).body.error).toBe("kode_nonaktif");
+    await pool.query("UPDATE kerja_pos SET aktif = true WHERE kode = 'KONSUMSI'");
+  });
+
+  it("§3.5: totals per Pos and Sumber Dana, progress from linked cards, and history for every change", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    const persiapan = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/kegiatan`, { nama: "Persiapan" })).body.id as string;
+    const pelaksanaan = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/kegiatan`, { nama: "Pelaksanaan" })).body.id as string;
+    await call(KEPALA_SMP, "POST", `/kegiatan/${persiapan}/anggaran`, baris({ pos: "CETAK", volume: 1, harga_satuan: 250000 }));
+    await call(KEPALA_SMP, "POST", `/kegiatan/${pelaksanaan}/anggaran`, baris());
+    await call(KEPALA_SMP, "POST", `/kegiatan/${pelaksanaan}/anggaran`, baris({ sumber_dana: "BOS", volume: 2, harga_satuan: 100000 }));
+
+    const a = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Cetak spanduk" });
+    const b = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Pesan konsumsi" });
+    expect((await call(WAKASEK, "PUT", `/kartu/${a}/kegiatan`, { kegiatan_id: persiapan })).status).toBe(200);
+    expect((await call(WAKASEK, "PUT", `/kartu/${b}/kegiatan`, { kegiatan_id: persiapan })).status).toBe(200);
+    await call(KEPALA_SMP, "POST", `/kartu/${a}/tutup`, { jenis: "tuntas" });
+
+    const detail = (await call(KEPALA_SMP, "GET", `/program/${prg.id}`)).body;
+    expect(detail.total).toBe(250000 + 600000 + 200000);
+    expect(detail.kegiatan.map((k: { nama: string; total: number }) => [k.nama, k.total])).toEqual([["Persiapan", 250000], ["Pelaksanaan", 800000]]);
+    expect(detail.kegiatan[0].kemajuan).toEqual({ terbuka: 1, tuntas: 1, batal: 0, ditunda: 0 });
+    expect(detail.perPos).toEqual([
+      { pos: "CETAK", nama: "Cetak dan publikasi", jenis: "belanja", rencana: 250000, realisasi: 0 },
+      { pos: "KONSUMSI", nama: "Konsumsi", jenis: "belanja", rencana: 800000, realisasi: 0 },
+    ]);
+    expect(detail.perSumberDana.map((row: { kode: string; rencana: number }) => [row.kode, row.rencana])).toEqual([["BOS", 200000], ["SPP", 850000]]);
+    expect(detail.realisasi).toEqual({ tersambung: false, total: 0 });
+    const list = (await call(KABID, "GET", `/ruang/${seed.smp}/program`)).body;
+    expect(list).toMatchObject({ dapatMembuat: false, tahun: [2026] });
+    expect(list.items[0]).toMatchObject({ kode: prg.kode, rencana: 1050000, kegiatan: 2, kemajuan: { terbuka: 1, tuntas: 1 } });
+    expect((await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}/program`)).body.dapatMembuat).toBe(true);
+
+    const aksi = (await pool.query<{ aksi: string }>("SELECT aksi FROM kerja_program_riwayat WHERE program_id = $1 ORDER BY id", [prg.id])).rows.map((row) => row.aksi);
+    expect(aksi).toEqual(["dibuat", "kegiatan_dibuat", "kegiatan_dibuat", "anggaran_ditambah", "anggaran_ditambah", "anggaran_ditambah"]);
+  });
+
+  it("§3.4: a card links only to a kegiatan of its own room's active programs, with card history", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    const kegiatan = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/kegiatan`, { nama: "Persiapan" })).body.id as string;
+    const other = (await call(KEPALA_PKBM, "POST", `/ruang/${seed.pkbm}/program`, { nama: "Paket C" })).body.id as string;
+    const otherKegiatan = (await call(KEPALA_PKBM, "POST", `/program/${other}/kegiatan`, { nama: "Ujian" })).body.id as string;
+    const kartu = await card(WAKASEK, seed.smpBoard.kolom[0].id, { judul: "Daftar peserta" });
+
+    // WAKASEK is a member of both rooms, yet a PKBM kegiatan never attaches to an SMPIT card.
+    const crossed = await call(WAKASEK, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: otherKegiatan });
+    expect(crossed.status).toBe(400);
+    expect(crossed.body.error).toBe("kegiatan_tidak_tersedia");
+    expect((await call(KABID, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: kegiatan })).status).toBe(403);
+    expect((await call(WAKASEK, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: kegiatan })).body.kegiatan).toMatchObject({ id: kegiatan, program: { kode: prg.kode } });
+    const detail = (await call(TU_SMP, "GET", `/kartu/${kartu}`)).body;
+    expect(detail.kegiatan).toMatchObject({ nama: "Persiapan", program: { id: prg.id, kode: prg.kode } });
+    expect(detail.riwayat[0]).toMatchObject({ aksi: "ubah_kegiatan", lama: { kegiatan: null }, baru: { kegiatan: "Persiapan" } });
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/kegiatan`)).body.items.map((k: { id: string }) => k.id)).toEqual([kegiatan]);
+
+    // An inactive program locks its worksheet and disappears from the picker.
+    expect((await call(KEPALA_SMP, "PATCH", `/program/${prg.id}`, { status: "selesai" })).status).toBe(200);
+    expect((await call(WAKASEK, "GET", `/ruang/${seed.smp}/kegiatan`)).body.items).toEqual([]);
+    const locked = await call(WAKASEK, "POST", `/program/${prg.id}/kegiatan`, { nama: "x" });
+    expect(locked.status).toBe(409);
+    expect(locked.body.error).toBe("program_tidak_aktif");
+    // Repeating the current link is a no-op even then; unlinking is always allowed.
+    expect((await call(WAKASEK, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: kegiatan })).status).toBe(200);
+    expect((await call(WAKASEK, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: null })).body.kegiatan).toBeNull();
+    expect((await call(WAKASEK, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: kegiatan })).body.error).toBe("kegiatan_tidak_tersedia");
+    expect((await call(KEPALA_SMP, "PATCH", `/program/${prg.id}`, { status: "aktif" })).status).toBe(200);
+    const status = (await pool.query<{ aksi: string }>("SELECT aksi FROM kerja_program_riwayat WHERE program_id = $1 AND aksi = 'ubah_status'", [prg.id])).rows;
+    expect(status).toHaveLength(2);
+  });
+
+  it("§3.3: a kegiatan with lines cannot go; an empty one releases its cards with history", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    const kegiatan = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/kegiatan`, { nama: "Persiapan" })).body.id as string;
+    const line = (await call(KEPALA_SMP, "POST", `/kegiatan/${kegiatan}/anggaran`, baris())).body.id as string;
+    const kartu = await card(KEPALA_SMP, seed.smpBoard.kolom[0].id, { judul: "Rapat" });
+    await call(KEPALA_SMP, "PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: kegiatan });
+    const refused = await call(KEPALA_SMP, "DELETE", `/kegiatan/${kegiatan}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("kegiatan_punya_anggaran");
+    expect((await call(KEPALA_SMP, "DELETE", `/anggaran/${line}`)).status).toBe(200);
+    expect((await call(KEPALA_SMP, "DELETE", `/kegiatan/${kegiatan}`)).body).toEqual({ ok: true, kartuDilepas: 1 });
+    const detail = (await call(KEPALA_SMP, "GET", `/kartu/${kartu}`)).body;
+    expect(detail.kegiatan).toBeNull();
+    expect(detail.riwayat[0]).toMatchObject({ aksi: "ubah_kegiatan", lama: { kegiatan: "Persiapan" }, baru: { kegiatan: null } });
+  });
+
+  it("§3.7: exports the worksheet as CSV with the catalog revision and neutralized formulas", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    const kegiatan = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/kegiatan`, { nama: "=Persiapan" })).body.id as string;
+    await call(KEPALA_SMP, "POST", `/kegiatan/${kegiatan}/anggaran`, baris({ uraian: "Snack \"spesial\"" }));
+    await pool.query("UPDATE kerja_pos SET akun_eksternal = '5-1100' WHERE kode = 'KONSUMSI'");
+    const response = await call(KABID, "GET", `/program/${prg.id}/ekspor.csv`);
+    await pool.query("UPDATE kerja_pos SET akun_eksternal = NULL WHERE kode = 'KONSUMSI'");
+    expect(response.status).toBe(200);
+    expect(response.raw.headers["content-type"]).toContain("text/csv");
+    expect(response.raw.headers["content-disposition"]).toBe(`attachment; filename="anggaran-${prg.kode}.csv"`);
+    const lines = (response.body as string).replace(/^\uFEFF/, "").trim().split("\r\n");
+    expect(lines[0]).toContain("katalog=DIM-001 r0");
+    expect(lines[1]).toBe("program;unit;kegiatan;uraian;pos;akunEksternal;sumberDana;volume;satuan;hargaSatuan;jumlah;bulan");
+    expect(lines[2]).toBe(`"${prg.kode}";"${U_SMPIT}";"'=Persiapan";"Snack ""spesial""";"KONSUMSI";"5-1100";"SPP";"40.00";"kotak";"15000";"600000";"2026-12"`);
+  });
+
+  it("§7: every write path keeps the room's 404/403/409; kegiatan and lines cannot drift apart in SQL", async () => {
+    const seed = await seedRooms();
+    const prg = await program(seed);
+    const kegiatan = (await call(WAKASEK, "POST", `/program/${prg.id}/kegiatan`, { nama: "Persiapan" })).body.id as string;
+    const line = (await call(WAKASEK, "POST", `/kegiatan/${kegiatan}/anggaran`, baris())).body.id as string;
+    const kartu = await card(WAKASEK, seed.smpBoard.kolom[0].id, { judul: "Undangan wali" });
+    const writes: Array<["PATCH" | "DELETE" | "PUT" | "POST", string, Record<string, unknown> | undefined]> = [
+      ["PATCH", `/kegiatan/${kegiatan}`, { nama: "x" }],
+      ["DELETE", `/kegiatan/${kegiatan}`, undefined],
+      ["PATCH", `/anggaran/${line}`, { volume: 3 }],
+      ["DELETE", `/anggaran/${line}`, undefined],
+      ["PUT", `/kartu/${kartu}/kegiatan`, { kegiatan_id: kegiatan }],
+    ];
+    for (const [method, path, body] of writes) {
+      expect((await call(KEUANGAN, method, path, body)).status, `${method} ${path}`).toBe(404);
+      expect((await call(KABID, method, path, body)).status, `${method} ${path}`).toBe(403);
+    }
+    expect((await call(KABID, "PATCH", `/program/${prg.id}`, { nama: "x" })).status).toBe(403);
+
+    // Real calendar days and a volume that survives two decimals, or 400 (not a database error).
+    expect((await call(KEPALA_SMP, "PATCH", `/kegiatan/${kegiatan}`, { mulai: "2026-02-30" })).status).toBe(400);
+    expect((await call(WAKASEK, "PATCH", `/anggaran/${line}`, { volume: 0.001 })).status).toBe(400);
+
+    // History keeps the old and new value of what changed, and nothing when nothing did.
+    expect((await call(WAKASEK, "PATCH", `/kegiatan/${kegiatan}`, { mulai: "2026-12-01", uraian: "Rincian panjang" })).status).toBe(200);
+    expect((await call(WAKASEK, "PATCH", `/kegiatan/${kegiatan}`, { mulai: "2026-12-01" })).status).toBe(200);
+    const kegiatanHistory = (await pool.query("SELECT lama, baru FROM kerja_program_riwayat WHERE program_id = $1 AND aksi = 'kegiatan_diubah'", [prg.id])).rows;
+    expect(kegiatanHistory).toEqual([{ lama: { kegiatan_id: kegiatan, mulai: null }, baru: { kegiatan_id: kegiatan, mulai: "2026-12-01", uraian_diubah: true } }]);
+    expect((await call(WAKASEK, "PATCH", `/anggaran/${line}`, { volume: 2 })).status).toBe(200);
+    const lineHistory = (await pool.query("SELECT lama, baru FROM kerja_program_riwayat WHERE program_id = $1 AND aksi = 'anggaran_diubah'", [prg.id])).rows[0];
+    expect(lineHistory.lama).toMatchObject({ volume: 40, harga_satuan: 15000, satuan: "kotak", bulan: "2026-12", jumlah: 600000 });
+    expect(lineHistory.baru).toMatchObject({ volume: 2, jumlah: 30000 });
+
+    // ADR-0017 D4 in the database: a kegiatan with lines cannot move to another program.
+    const other = await program(seed, "Wisuda");
+    await expect(pool.query("UPDATE kerja_kegiatan SET program_id = $2 WHERE id = $1", [kegiatan, other.id])).rejects.toThrow(/foreign key/i);
+    const otherKegiatan = (await call(KEPALA_SMP, "POST", `/program/${other.id}/kegiatan`, { nama: "Gladi" })).body.id as string;
+    await expect(pool.query("UPDATE kerja_anggaran_baris SET kegiatan_id = $2 WHERE id = $1", [line, otherKegiatan])).rejects.toThrow(/foreign key/i);
+
+    // An archived room refuses every write with 409, reads stay open.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    for (const [method, path, body] of [...writes, ["POST", `/program/${prg.id}/kegiatan`, { nama: "x" }], ["POST", `/kegiatan/${kegiatan}/anggaran`, baris()]] as typeof writes) {
+      expect((await call(KEPALA_SMP, method, path, body)).status, `${method} ${path}`).toBe(409);
+    }
+    expect((await call(KEPALA_SMP, "PATCH", `/program/${prg.id}`, { nama: "x" })).status).toBe(409);
+    expect((await call(KABID, "GET", `/program/${prg.id}`)).status).toBe(200);
   });
 });

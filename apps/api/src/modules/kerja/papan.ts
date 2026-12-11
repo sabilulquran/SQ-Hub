@@ -241,6 +241,8 @@ export class KerjaBoards {
       nama: papan.nama,
       ruang: {
         id: papan.ruang_id, nama: papan.ruang_nama, status: papan.ruang_status, peranSaya: akses.peran,
+        // KERJA-IMPL-006 §2: the Program button shows only in a permanent room.
+        jenis: akses.jenis,
         // §19.1: the board header shows how many pengumuman are waiting.
         pengumumanBaru: await countPengumumanBaru(this.pool, papan.ruang_id, viewer.personId, papan.ruang_status),
       },
