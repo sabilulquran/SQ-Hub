@@ -315,7 +315,7 @@ describe("KERJA-IMPL-006 §5: indicator periods and capaian", () => {
     expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "1999-01-01", nilai: 1 }).success).toBe(false);
     expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2101-01-01", nilai: 1 }).success).toBe(false);
     expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2100-01-01", nilai: 1 }).success).toBe(true);
-    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 950000000000.12345 }).success).toBe(false);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 100_000_000_001 }).success).toBe(false);
   });
 
   it("takes the latest correction, clamps capaian, and leaves it empty when target equals baseline", () => {
