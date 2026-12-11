@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { addDays, diffDays, duePeriod, maxLahirHMinus, periodAfter, periodOnOrBefore, upcomingPeriod } from "../src/modules/kerja/cetakan.js";
 import { loadKerjaConfig } from "../src/modules/kerja/config.js";
 import { sanitizeHtml, safeHref } from "../src/modules/kerja/html.js";
+import { awalPeriode, nilaiCreateSchema, periodeSaatIni, ringkas } from "../src/modules/kerja/indikator.js";
 import { detectKind, safeFilename } from "../src/modules/kerja/lampiran.js";
 import { jakartaDate, jakartaHour } from "../src/modules/kerja/ruang.js";
 import { KerjaWaKeluar, logSender, nomorBelumAda, nomorDariDirectory, satuBaris, teksPengingat, teksPengumuman, teksPenugasan, waktuWib, type NomorWa, type WaPesan, type WhatsAppSender } from "../src/modules/kerja/wa.js";
@@ -290,5 +291,50 @@ describe("KERJA-IMPL-002 \u00a77: what leaves for WhatsApp, and who gets it", ()
     const hasil = await logSender((_line, fields) => lines.push(fields)).kirim([{ to: "628123456789", text: "rahasia", ref: "a" }]);
     expect(hasil).toEqual({ terkirim: 1, galat: null });
     expect(lines).toEqual([{ ref: "a", panjang: 7 }]);
+  });
+});
+
+describe("KERJA-IMPL-006 §5: indicator periods and capaian", () => {
+  const v = (jenis: "baseline" | "target" | "aktual", periode: string, nilai: number) => ({ jenis, periode, nilai });
+
+  it("knows where each kind of period starts", () => {
+    expect(awalPeriode("triwulan", "2026-10-01")).toBe(true);
+    expect(awalPeriode("triwulan", "2026-11-01")).toBe(false);
+    expect(awalPeriode("semester", "2026-07-01")).toBe(true);
+    expect(awalPeriode("tahun", "2026-07-01")).toBe(false);
+    expect(periodeSaatIni("triwulan", "2026-11-10")).toBe("2026-10-01");
+    expect(periodeSaatIni("semester", "2026-06-30")).toBe("2026-01-01");
+    expect(periodeSaatIni("bulan", "2026-11-10")).toBe("2026-11-01");
+  });
+
+  it("refuses values with more than four decimals and periods that are not a first day", () => {
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 1.2345 }).success).toBe(true);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 1.23456 }).success).toBe(false);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-02", nilai: 1 }).success).toBe(false);
+    // Review #288: years outside the database CHECK are a 400; large values keep the decimal check real.
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "1999-01-01", nilai: 1 }).success).toBe(false);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2101-01-01", nilai: 1 }).success).toBe(false);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2100-01-01", nilai: 1 }).success).toBe(true);
+    expect(nilaiCreateSchema.safeParse({ jenis: "aktual", periode: "2026-07-01", nilai: 100_000_000_001 }).success).toBe(false);
+  });
+
+  it("takes the latest correction, clamps capaian, and leaves it empty when target equals baseline", () => {
+    const corrected = ringkas("naik", "semester", [v("baseline", "2026-01-01", 10), v("target", "2026-01-01", 20), v("aktual", "2026-01-01", 5), v("aktual", "2026-01-01", 15)], "2026-03-01");
+    expect(corrected).toMatchObject({ aktual: { nilai: 15 }, capaian: 50, tercapai: false });
+    expect(ringkas("naik", "semester", [v("baseline", "2026-01-01", 10), v("target", "2026-01-01", 20), v("aktual", "2026-01-01", 2)], "2026-03-01").capaian).toBe(0);
+    expect(ringkas("naik", "semester", [v("baseline", "2026-01-01", 0), v("target", "2026-01-01", 1), v("aktual", "2026-01-01", 50)], "2026-03-01").capaian).toBe(999);
+    expect(ringkas("turun", "tahun", [v("baseline", "2026-01-01", 5), v("target", "2026-01-01", 5), v("aktual", "2026-01-01", 4)], "2026-03-01")).toMatchObject({ capaian: null, tercapai: true });
+    // Rounded down: just short of the target never reads as 100%.
+    expect(ringkas("naik", "tahun", [v("baseline", "2026-01-01", 0), v("target", "2026-01-01", 10000), v("aktual", "2026-01-01", 9999)], "2026-03-01")).toMatchObject({ capaian: 99.9, tercapai: false });
+    // A target on the wrong side of the baseline for the direction gives no capaian.
+    expect(ringkas("naik", "tahun", [v("baseline", "2026-01-01", 10), v("target", "2026-01-01", 5), v("aktual", "2026-01-01", 12)], "2026-03-01")).toMatchObject({ capaian: null, tercapai: true });
+    // An actual without a target for its period has no capaian.
+    expect(ringkas("naik", "semester", [v("baseline", "2026-01-01", 1), v("target", "2026-01-01", 5), v("aktual", "2026-07-01", 4)], "2026-08-01")).toMatchObject({ target: null, capaian: null, tercapai: false });
+  });
+
+  it("without actuals shows the target of the current or next period, else the last one", () => {
+    const values = [v("target", "2026-01-01", 10), v("target", "2026-07-01", 20), v("target", "2027-01-01", 30)];
+    expect(ringkas("naik", "semester", values, "2026-08-15").target).toEqual({ periode: "2026-07-01", nilai: 20 });
+    expect(ringkas("naik", "semester", values, "2027-09-01").target).toEqual({ periode: "2027-01-01", nilai: 30 });
   });
 });

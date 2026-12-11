@@ -2,11 +2,12 @@ import { ArrowLeft, Download, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
-  errorMessage, kerjaFetch, type BarisAnggaran, type BarisBody, type DaftarProgram, type DaftarVersi, type KatalogDimensi, type KemajuanKartu, type ProgramDetail, type StatusProgram,
+  errorMessage, kerjaFetch, type BarisAnggaran, type BarisBody, type DaftarProgram, type DaftarIndikator, type DaftarVersi, type KatalogDimensi, type KemajuanKartu, type ProgramDetail, type StatusProgram,
 } from "@/kerja/api";
 import { formatBulan, formatHari, formatRupiah } from "@/kerja/format";
 import { navigate } from "@/kerja/routes";
 import { ErrorNote, Field, Link, PageHeader, Panel, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
+import { IndikatorPanel } from "@/kerja/IndikatorPanel";
 import { VersiPanel } from "@/kerja/VersiPage";
 
 /**
@@ -89,6 +90,7 @@ export function ProgramListPage({ ruangId, preview }: { ruangId: string; preview
                 <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                   <span>{item.kegiatan} kegiatan</span>
                   <Kemajuan nilai={item.kemajuan} />
+                  {item.indikator.total > 0 ? <span>{item.indikator.tercapai}/{item.indikator.total} indikator mencapai target</span> : null}
                 </div>
               </Link>
             </li>
@@ -100,7 +102,7 @@ export function ProgramListPage({ ruangId, preview }: { ruangId: string; preview
 }
 
 /** §2 `/program/:id`. */
-export function ProgramDetailPage({ programId, preview }: { programId: string; preview?: { program: ProgramDetail; dimensi: KatalogDimensi; versi?: DaftarVersi } }) {
+export function ProgramDetailPage({ programId, preview }: { programId: string; preview?: { program: ProgramDetail; dimensi: KatalogDimensi; versi?: DaftarVersi; indikator?: DaftarIndikator } }) {
   const { state, reload } = useLoad<ProgramDetail>(() => kerjaFetch<ProgramDetail>(`/program/${programId}`), programId, preview?.program);
   const katalog = useLoad<KatalogDimensi>(() => kerjaFetch<KatalogDimensi>("/dimensi"), "dimensi", preview?.dimensi);
   const [error, setError] = useState<string | null>(null);
@@ -150,6 +152,8 @@ export function ProgramDetailPage({ programId, preview }: { programId: string; p
 
       <div className="mt-4 flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4">
+          {/* Remounts when the program closes, so recording follows its status. */}
+          <IndikatorPanel key={program.status} programId={program.id} tahun={program.tahun} {...(preview?.indikator ? { preview: preview.indikator } : {})} />
           {program.kegiatan.length === 0 ? <p className="rounded-xl bg-muted px-3 py-6 text-center text-sm text-muted-foreground">Belum ada kegiatan. Tambahkan kegiatan, lalu isi rencana anggarannya.</p> : null}
           {program.kegiatan.map((kegiatan) => (
             <KegiatanPanel key={kegiatan.id} kegiatan={kegiatan} dapatKerja={program.dapatKerja} dimensi={dimensi} act={act} />

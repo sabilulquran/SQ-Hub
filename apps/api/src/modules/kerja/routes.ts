@@ -25,6 +25,7 @@ import {
   programUpdateSchema, type KerjaPrograms,
 } from "./program.js";
 import { ajukanSchema, tolakSchema, type KerjaAnggaranVersi } from "./anggaran-versi.js";
+import { indikatorCreateSchema, indikatorUpdateSchema, nilaiCreateSchema, type KerjaIndikator } from "./indikator.js";
 import { viewCreateSchema, viewOrderSchema, viewUpdateSchema, type KerjaViews } from "./tampilan.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
@@ -59,6 +60,7 @@ export interface KerjaRouteDeps {
   preferensi: KerjaPreferensi;
   programs: KerjaPrograms;
   versi: KerjaAnggaranVersi;
+  indikator: KerjaIndikator;
   waTersedia: () => Promise<boolean>;
   publicOrigin: string;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
@@ -319,7 +321,12 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   // ---- program, kegiatan, baris anggaran (KERJA-IMPL-006 tahap A) ----
 
   get("/dimensi", () => deps.programs.dimensi());
-  get("/ruang/:id/program", (request, v) => deps.programs.list(v, params(request).id!, programListQuerySchema.parse(request.query)));
+  get("/ruang/:id/program", async (request, v) => {
+    const daftar = await deps.programs.list(v, params(request).id!, programListQuerySchema.parse(request.query));
+    // §5.2: the list shows how many active indicators reached their target.
+    const indikator = await deps.indikator.ringkasDaftar(daftar.items.map((item) => item.id));
+    return { ...daftar, items: daftar.items.map((item) => ({ ...item, indikator: indikator.get(item.id) ?? { total: 0, tercapai: 0 } })) };
+  });
   write("POST", "/ruang/:id/program", (request, v) => deps.programs.create(v, params(request).id!, programCreateSchema.parse(body(request))), 201);
   get("/ruang/:id/kegiatan", (request, v) => deps.programs.roomKegiatan(v, params(request).id!));
   get("/program/:id", (request, v) => deps.programs.get(v, params(request).id!));
@@ -331,6 +338,13 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("PATCH", "/anggaran/:id", (request, v) => deps.programs.updateBaris(v, params(request).id!, barisUpdateSchema.parse(body(request))));
   write("DELETE", "/anggaran/:id", (request, v) => deps.programs.deleteBaris(v, params(request).id!));
   write("PUT", "/kartu/:id/kegiatan", (request, v) => deps.programs.linkCard(v, params(request).id!, kartuKegiatanSchema.parse(body(request))));
+
+  // ---- indikator (KERJA-IMPL-006 tahap C) ----
+  get("/program/:id/indikator", (request, v) => deps.indikator.list(v, params(request).id!));
+  write("POST", "/program/:id/indikator", (request, v) => deps.indikator.create(v, params(request).id!, indikatorCreateSchema.parse(body(request))), 201);
+  write("PATCH", "/indikator/:id", (request, v) => deps.indikator.update(v, params(request).id!, indikatorUpdateSchema.parse(body(request))));
+  get("/indikator/:id/nilai", (request, v) => deps.indikator.history(v, params(request).id!));
+  write("POST", "/indikator/:id/nilai", (request, v) => deps.indikator.record(v, params(request).id!, nilaiCreateSchema.parse(body(request))), 201);
 
   // ---- versi anggaran (KERJA-IMPL-006 tahap B) ----
   // The viewer guard already requires an active employee with Kerja access (§4.3).

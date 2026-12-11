@@ -512,6 +512,7 @@ Rincian kolom dan migration ada di KERJA-IMPL-002 §4 (R2) dan KERJA-IMPL-003 (R
 | `kerja_sumber_dana` + `kerja_pos` | **dibangun 2026-12-10** | salinan baca-saja katalog DIM-001 (ADR-0017 D8) |
 | `kerja_anggaran_realisasi` | **dibangun 2026-12-10, belum diisi** | tempat realisasi dari Keuangan (KERJA-IMPL-006 §3.6) |
 | `kerja_anggaran_versi` + `kerja_anggaran_versi_baris` | **dibangun 2026-12-11** | versi anggaran beku: diajukan → disetujui/ditolak/ditarik, snapshot calon penyetuju dan versi Directory, isi tidak bisa diubah atau dihapus (KERJA-IMPL-006 tahap B, `0039`) |
+| `kerja_indikator` + `kerja_indikator_nilai` | **dibangun 2026-12-11** | indikator program dengan baseline, target, dan aktual per periode; nilai hanya ditambah (koreksi = baris baru), periode harus awal periode jenisnya (KERJA-IMPL-006 tahap C, `0040`) |
 
 ### 7.3 Aturan lintas tabel
 

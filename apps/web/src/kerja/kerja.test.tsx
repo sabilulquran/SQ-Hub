@@ -1,13 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Apresiasi, CetakanDetail, DaftarPersetujuan, DaftarProgram, DaftarVersi, VersiDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, CetakanDetail, DaftarIndikator, IndikatorRingkas, DaftarPersetujuan, DaftarProgram, DaftarVersi, VersiDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
 import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
 import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, periksaKartu, teksBerikutnya, teksLahir } from "@/kerja/cetakanDraf";
 import { CetakanPage } from "@/kerja/CetakanPage";
-import { formatBulan, formatRupiah, formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
+import { bacaAngka, formatBulan, formatPeriode, formatRupiah, formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
+import { IndikatorPanel } from "@/kerja/IndikatorPanel";
 import { KalenderPage } from "@/kerja/KalenderPage";
 import { gantiBulan, geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
 import { KartuPanel } from "@/kerja/KartuPanel";
@@ -763,7 +764,7 @@ describe("Program dan anggaran (KERJA-IMPL-006 tahap A)", () => {
   };
   const daftar = (peranSaya: "pj" | "anggota", jenis: "tetap" | "panitia" = "tetap"): DaftarProgram => ({
     ruang: { id: ID, nama: "SMPIT", jenis, status: "aktif", peranSaya }, tahun: [2026], dapatMembuat: peranSaya === "pj" && jenis === "tetap",
-    items: [{ id: PRG, kode: "PRG-2026-001", tahun: 2026, nama: "Pesantren kilat", status: "aktif", mulai: null, selesai: null, rencana: 1250000, kegiatan: 2, kemajuan }],
+    items: [{ id: PRG, kode: "PRG-2026-001", tahun: 2026, nama: "Pesantren kilat", status: "aktif", mulai: null, selesai: null, rencana: 1250000, kegiatan: 2, kemajuan, indikator: { total: 3, tercapai: 2 } }],
   });
 
   it("writes money and months the way staff do", () => {
@@ -779,6 +780,7 @@ describe("Program dan anggaran (KERJA-IMPL-006 tahap A)", () => {
     expect(pj).toContain("PRG-2026-001");
     expect(pj).toContain("Rp1.250.000");
     expect(pj).toContain("2 dari 3 kartu tuntas");
+    expect(pj).toContain("2/3 indikator mencapai target");
     expect(pj).toContain("Program baru");
     expect(renderToStaticMarkup(<ProgramListPage ruangId={ID} preview={daftar("anggota")} />)).not.toContain("Program baru");
     expect(renderToStaticMarkup(<ProgramListPage ruangId={ID} preview={{ ...daftar("pj", "panitia"), items: [] }} />)).toContain("Program hanya ada di ruang tetap");
@@ -902,5 +904,54 @@ describe("Versi anggaran (KERJA-IMPL-006 tahap B)", () => {
     expect(renderToStaticMarkup(<PersetujuanPage preview={{ menunggu: [], diputus: [] }} />)).toContain("Tidak ada versi anggaran yang menunggu keputusan Anda");
     expect(renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }} persetujuan={2}>x</KerjaShell>)).toContain("Persetujuan (2)");
     expect(renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }}>x</KerjaShell>)).not.toContain("Persetujuan");
+  });
+});
+
+describe("Indikator program (KERJA-IMPL-006 tahap C)", () => {
+  const PRG = "33333333-3333-4333-8333-333333333333";
+  const item = (extra: Partial<IndikatorRingkas> = {}): IndikatorRingkas => ({
+    id: "i1", nama: "Santri hafal 1 juz", satuan: "santri", periodeJenis: "semester", arah: "naik", aktif: true,
+    baseline: { periode: "2026-01-01", nilai: 10 }, target: { periode: "2026-07-01", nilai: 20 }, aktual: { periode: "2026-07-01", nilai: 25 }, capaian: 150, tercapai: true,
+    ...extra,
+  });
+
+  it("review #288: reads numbers the Indonesian way and refuses what it cannot read", () => {
+    expect(bacaAngka("1.250")).toBe(1250);
+    expect(bacaAngka("1.250,5")).toBe(1250.5);
+    expect(bacaAngka("7,5")).toBe(7.5);
+    expect(bacaAngka("7.5")).toBe(7.5);
+    expect(bacaAngka("-3")).toBe(-3);
+    expect(bacaAngka(" 12 ")).toBe(12);
+    expect(bacaAngka("1.000.000")).toBe(1000000);
+    for (const text of ["", "1,2,3", "1.25.0", "abc", "1,250.5", "12.50,5"]) expect(bacaAngka(text), text).toBeNull();
+  });
+
+  it("names periods the way staff do", () => {
+    expect(formatPeriode("bulan", "2026-12-01")).toBe("Des 2026");
+    expect(formatPeriode("triwulan", "2026-10-01")).toBe("Triwulan IV 2026");
+    expect(formatPeriode("semester", "2026-07-01")).toBe("Semester 2 2026");
+    expect(formatPeriode("tahun", "2026-01-01")).toBe("2026");
+  });
+
+  it("§5.2: one compact table with baseline, target, aktual and capaian; members record, reviewers read", () => {
+    const daftar = (dapatKerja: boolean): DaftarIndikator => ({
+      dapatKerja,
+      items: [item(), item({ id: "i2", nama: "Santri absen", satuan: "%", arah: "turun", capaian: 75, tercapai: false }), item({ id: "i3", nama: "Wisudawan", aktual: null, capaian: null, tercapai: false })],
+    });
+    const html = renderToStaticMarkup(<IndikatorPanel programId={PRG} tahun={2026} preview={daftar(true)} />);
+    expect(html).toContain("1 dari 3 mencapai target");
+    expect(html).toContain("Santri hafal 1 juz");
+    expect(html).toContain("Semester 2 2026");
+    expect(html).toContain("150%");
+    expect(html).toContain("makin rendah makin baik");
+    expect(html).toContain("Belum ada aktual");
+    expect(html).toContain("Catat nilai");
+    expect(html).toContain("Tambah indikator");
+    const peninjau = renderToStaticMarkup(<IndikatorPanel programId={PRG} tahun={2026} preview={daftar(false)} />);
+    expect(peninjau).toContain("Riwayat");
+    expect(peninjau).not.toContain("Catat nilai");
+    expect(peninjau).not.toContain("Tambah indikator");
+    expect(renderToStaticMarkup(<IndikatorPanel programId={PRG} tahun={2026} preview={{ dapatKerja: true, items: [] }} />)).toContain("Belum ada indikator");
+    expect(renderToStaticMarkup(<IndikatorPanel programId={PRG} tahun={2026} />)).toContain("Memuat indikator");
   });
 });
