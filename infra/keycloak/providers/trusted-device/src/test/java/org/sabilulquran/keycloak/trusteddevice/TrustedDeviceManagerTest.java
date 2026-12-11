@@ -190,13 +190,14 @@ class TrustedDeviceManagerTest {
 
     @Test
     void aProofRotatedInItsLastMinutesStillLeavesAGrace() {
-        // Ten devices trusted the same day, so the account is still full when they are all about
-        // to expire.
-        List<String> records = new ArrayList<>();
-        TrustedDeviceManager.Issue active = null;
-        for (int device = 0; device < TrustedDeviceManager.MAX_DEVICES; device++) {
-            active = managerAt(NOW, device * 7).issue("realm", "user", "credentials", records);
-            records = new ArrayList<>(active.records());
+        // The device that signs in was trusted first, so its expiry is the nearest of the ten and
+        // the cap would reach for it. The other nine are trusted an hour apart after it and are
+        // all still live when it reaches its last minute.
+        TrustedDeviceManager.Issue active = managerAt(NOW, 0).issue("realm", "user", "credentials", List.of());
+        List<String> records = new ArrayList<>(active.records());
+        for (int device = 1; device < TrustedDeviceManager.MAX_DEVICES; device++) {
+            records = new ArrayList<>(managerAt(NOW.plusSeconds(device * 3600L), device * 7)
+                    .issue("realm", "user", "credentials", records).records());
         }
         // The device signing in is sixty seconds from the end of its thirty days: less than the
         // rotation grace. A window written past that expiry does not read as a grace record, so a
@@ -205,8 +206,9 @@ class TrustedDeviceManagerTest {
         TrustedDeviceManager manager = managerAt(lastMinute, 900);
 
         TrustedDeviceManager.Validation rotated = manager.validateAndRotate(
-                active.cookie(), "realm", "user", "credentials", active.records());
+                active.cookie(), "realm", "user", "credentials", records);
         assertTrue(rotated.trusted());
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(rotated.records()));
 
         TrustedDeviceManager.Validation inFlight = manager.validateAndRotate(
                 active.cookie(), "realm", "user", "credentials", rotated.records());
