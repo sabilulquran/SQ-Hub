@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 
 import { errorMessage, kerjaFetch, type KartuRingkas, type Papan } from "@/kerja/api";
 import { CardDialog, openCard, useOpenCard } from "@/kerja/CardDialog";
-import { formatHari, JENIS_SELESAI, WARNA } from "@/kerja/format";
+import { BULAN, formatHari, JENIS_SELESAI, WARNA } from "@/kerja/format";
 import {
   gantiBulan, geserKeHari, hariDalamPekan, hariIniWib, HARI_PENDEK, kartuPadaHari, pekanDari, periode,
   susunBatang, tambahHari, type Hari, type Mode,
@@ -361,8 +361,8 @@ function Pekan({ hari, kartu, hariIni, dalamPeriode, tinggi, sasaran, sedangDise
       </div>
       <div className="relative grid grid-cols-7 gap-1 pb-1">
         {hari.map((item) => (
-          <div key={item} className={`px-2 pt-1 text-xs tabular-nums ${item === hariIni ? "font-bold text-cat-task" : dalamPeriode(item) ? "text-muted-foreground" : "text-muted-foreground/50"}`}>
-            <span aria-hidden="true">{Number(item.slice(8, 10))}</span>
+          <div key={item} className={`px-2 pt-1 text-xs tabular-nums ${dalamPeriode(item) ? "text-muted-foreground" : "text-muted-foreground/50"}`}>
+            {item === hariIni ? <UbinHariIni hari={item} /> : <span aria-hidden="true">{Number(item.slice(8, 10))}</span>}
             <span className="sr-only">{formatHari(item)}{item === hariIni ? ", hari ini" : ""}</span>
           </div>
         ))}
@@ -421,6 +421,19 @@ function Agenda({ hari, kartu, hariIni, sasaran, sedangDiseret, openCardId, drag
 }
 
 /** A card on the calendar: a button that opens the card pop-up, and the handle a drag starts from. */
+/**
+ * KERJA-DESIGN-001 L6: today is a date tile, not a coloured number — the same construction as
+ * `DateTile` in ui.tsx, shrunk to fit a grid cell: a quiet month strip over a large day.
+ */
+function UbinHariIni({ hari }: { hari: Hari }) {
+  return (
+    <span className="inline-flex flex-col items-center overflow-hidden rounded-lg border border-cat-task bg-surface-raised leading-none" aria-hidden="true">
+      <span className="w-full bg-muted/70 px-1.5 text-center text-[9px] font-medium leading-[14px] text-muted-foreground">{BULAN[Number(hari.slice(5, 7)) - 1]?.slice(0, 3)}</span>
+      <span className="px-1.5 py-0.5 text-xs font-bold tabular-nums text-cat-task">{Number(hari.slice(8, 10))}</span>
+    </span>
+  );
+}
+
 function KartuKalender({ card, selected, dragging, draggable, rentang, orang = true, props }: {
   card: KartuRingkas;
   selected: boolean;
@@ -439,7 +452,8 @@ function KartuKalender({ card, selected, dragging, draggable, rentang, orang = t
       data-kartu-id={card.id}
       aria-label={`${card.judul}${card.selesaiJenis ? `, ${JENIS_SELESAI[card.selesaiJenis]}` : ""}`}
       {...props}
-      className={`w-full cursor-pointer select-none overflow-hidden rounded-lg border px-2 py-1 text-left text-xs shadow-[0_1px_2px_rgba(0,0,0,0.06)] outline-none transition-colors hover:border-brand-primary/50 focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-brand-primary" : "border-border/70"} ${card.selesaiJenis ? "bg-muted text-muted-foreground" : "bg-surface-raised"} ${dragging ? "opacity-40" : ""}`}
+      // L6: the same shape as a board card — radius, border tone, shadow and hover alike.
+      className={`w-full cursor-pointer select-none overflow-hidden rounded-xl border px-2 py-1 text-left text-xs shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none transition-colors hover:border-brand-primary/40 focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-brand-primary" : "border-border/70"} ${card.selesaiJenis ? "bg-muted text-muted-foreground" : "bg-surface-raised"} ${dragging ? "opacity-40" : ""}`}
       style={{ touchAction: draggable ? "manipulation" : "auto" }}
     >
       <div className="flex items-center gap-1.5">
