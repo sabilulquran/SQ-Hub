@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Download, Send, Undo2, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Send, Stamp, Undo2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -271,7 +271,7 @@ export function PersetujuanPage({ preview }: { preview?: DaftarPersetujuan }) {
   const { menunggu, diputus } = state.data;
   return (
     <>
-      <PageHeader title="Persetujuan anggaran" />
+      <PageHeader icon={Stamp} title="Persetujuan anggaran" />
       <Panel className="mb-4">
         <h2 className="mb-1 text-sm font-semibold text-brand-heading">Menunggu keputusan Anda</h2>
         {menunggu.length === 0 ? <p className="py-4 text-sm text-muted-foreground">Tidak ada versi anggaran yang menunggu keputusan Anda.</p> : (

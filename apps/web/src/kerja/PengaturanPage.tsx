@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Trash2, UserPlus } from "lucide-react";
+import { ArrowDown, ArrowUp, Settings, Trash2, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
@@ -43,7 +43,7 @@ export function PengaturanPage({ ruangId }: { ruangId: string }) {
 
   return (
     <>
-      <PageHeader eyebrow={<Link href={data.papan[0] ? `/papan/${data.papan[0].id}` : "/ruang"} className="hover:underline">{data.nama}</Link>} title="Pengaturan ruang" />
+      <PageHeader icon={Settings} eyebrow={<Link href={data.papan[0] ? `/papan/${data.papan[0].id}` : "/ruang"} className="hover:underline">{data.nama}</Link>} title="Pengaturan ruang" />
       <ErrorNote message={error} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel>

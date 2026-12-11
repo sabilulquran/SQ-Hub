@@ -1,4 +1,4 @@
-import { CheckSquare, Megaphone, MessageSquare, Paperclip, Users } from "lucide-react";
+import { CheckSquare, FolderKanban, ListChecks, Megaphone, MessageSquare, Paperclip, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
@@ -44,6 +44,7 @@ export function TugasPage({ preview, tampilan }: { preview?: TugasData; tampilan
   return (
     <>
       <PageHeader
+        icon={ListChecks}
         title="Tugas saya"
         actions={(
           <>
@@ -210,7 +211,7 @@ export function RuangListPage({ preview }: { preview?: RuangData }) {
   ];
   return (
     <>
-      <PageHeader title="Ruang" />
+      <PageHeader icon={FolderKanban} title="Ruang" />
       {state.data.items.length === 0 ? (
         <StateCard kind="empty" title="Anda belum menjadi anggota ruang mana pun" body="Ruang unit dibuat oleh Kepala HCM, lalu penanggung jawab ruang menambahkan anggotanya. Hubungi kepala unit Anda bila seharusnya Anda sudah ada di sebuah ruang." />
       ) : null}

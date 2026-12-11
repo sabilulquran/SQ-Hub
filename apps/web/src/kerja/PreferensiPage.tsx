@@ -1,3 +1,4 @@
+import { SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 
 import { errorMessage, kerjaFetch } from "@/kerja/api";
@@ -57,7 +58,7 @@ export function PreferensiPage({ preview }: { preview?: Preferensi }) {
 
   return (
     <>
-      <PageHeader title="Preferensi saya" />
+      <PageHeader icon={SlidersHorizontal} title="Preferensi saya" />
       <p className="mb-4 max-w-prose text-sm leading-6 text-muted-foreground">
         Sakelar ini hanya mengatur WhatsApp. Pemberitahuan di dalam Kerja SQ tetap datang seperti biasa, dan isi kartu tidak pernah dikirim lewat WhatsApp — hanya judul, tenggat, dan tautannya.
       </p>

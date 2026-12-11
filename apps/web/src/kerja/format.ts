@@ -50,7 +50,7 @@ export const JENIS_SELESAI: Record<JenisSelesai, string> = { tuntas: "Tuntas", b
 
 /** §5.1 column categories: the label and dot shown on the board and the chip colour in Pengaturan. */
 export const KATEGORI: Record<Kategori, { nama: string; kelas: string; titik: string }> = {
-  akan: { nama: "Akan", kelas: "bg-muted text-muted-foreground", titik: "bg-muted-foreground" },
+  akan: { nama: "Akan", kelas: "bg-cat-task-soft text-cat-task", titik: "bg-cat-task" },
   dikerjakan: { nama: "Dikerjakan", kelas: "bg-info-soft text-info-ink", titik: "bg-info-ink" },
   selesai: { nama: "Selesai", kelas: "bg-success-soft text-success-ink", titik: "bg-success-ink" },
   batal: { nama: "Batal", kelas: "bg-warning-soft text-warning-ink", titik: "bg-warning-ink" },

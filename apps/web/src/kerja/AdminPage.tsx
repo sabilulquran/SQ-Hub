@@ -1,3 +1,4 @@
+import { Settings2 } from "lucide-react";
 import { useState } from "react";
 
 import { errorMessage, kerjaAdminFetch, type Orang } from "@/kerja/api";
@@ -45,7 +46,7 @@ export function AdminPage() {
 
   return (
     <>
-      <PageHeader title="Pengelola Kerja">
+      <PageHeader icon={Settings2} title="Pengelola Kerja">
         <p className="mt-1 text-sm text-muted-foreground">Buat ruang dan tunjuk penanggung jawabnya. Penanggung jawab ruang yang kemudian menambahkan anggota.</p>
       </PageHeader>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">

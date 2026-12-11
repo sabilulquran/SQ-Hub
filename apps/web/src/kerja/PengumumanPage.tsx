@@ -1,4 +1,4 @@
-import { ArrowLeft, Eye, Plus } from "lucide-react";
+import { ArrowLeft, Eye, Megaphone, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DetailDialog } from "@/components/DetailDialog";
@@ -102,6 +102,7 @@ export function PengumumanPage({ ruangId, preview }: { ruangId: string; preview?
     <>
       <PageHeader
         eyebrow={<Link href={papanPertama ? `/papan/${papanPertama.id}` : "/ruang"} className="inline-flex items-center gap-1 hover:underline"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{room.nama}</Link>}
+        icon={Megaphone}
         title="Pengumuman"
         actions={tombolTulis}
       >

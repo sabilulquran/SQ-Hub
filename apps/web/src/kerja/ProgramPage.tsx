@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Pencil, Plus, Target, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -56,6 +56,7 @@ export function ProgramListPage({ ruangId, preview }: { ruangId: string; preview
     <>
       <PageHeader
         eyebrow={<Link href={`/ruang/${ruangId}`} className="inline-flex items-center gap-1 hover:underline"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{data.ruang.nama}</Link>}
+        icon={Target}
         title="Program"
         actions={data.dapatMembuat && !membuat ? <button type="button" className={primaryButton} onClick={() => setMembuat(true)}><Plus className="h-4 w-4" aria-hidden="true" />Program baru</button> : undefined}
       >
