@@ -166,15 +166,17 @@ final class TrustedDeviceManager {
      * and in production the stored order was not the order they were issued in. Taking the first
      * element therefore dropped an arbitrary device, which could be the one signing in.
      *
-     * <p>Grace records keep a ceiling of their own, so a burst of rotations cannot grow the
-     * attribute without bound; the one that ends soonest goes first.
+     * <p>Grace records keep a ceiling of their own, {@link #MAX_GRACE_RECORDS}, so a burst of
+     * rotations cannot grow the attribute without bound; the one that ends soonest goes first.
+     * {@link #countDevices} counts an unparseable record as a device, so every caller must prune
+     * first, as {@link #issue} does.
      */
     private static List<String> cap(List<String> records) {
         List<String> result = new ArrayList<>(records);
         while (countDevices(result) > MAX_DEVICES) {
             result.remove(pick(result, false));
         }
-        while (result.size() > MAX_DEVICES + MAX_GRACE_RECORDS) {
+        while (result.size() - countDevices(result) > MAX_GRACE_RECORDS) {
             result.remove(pick(result, true));
         }
         return result;
@@ -192,8 +194,11 @@ final class TrustedDeviceManager {
 
     /**
      * The record to drop: among those inside their rotation grace when {@code withinGrace}, among
-     * the devices otherwise. The one that stops being accepted soonest goes. Both loops in
-     * {@link #cap} only call this when such a record exists.
+     * the devices otherwise. The one that ends soonest goes - for a device that is its expiry, for
+     * a grace record the end of its window. A device must not be ranked by the window, because a
+     * proof presented in the last {@link #ROTATION_GRACE_SECONDS} of its life is written with a
+     * window that outlasts its own expiry and would otherwise outrank a healthy device. Both loops
+     * in {@link #cap} only call this when such a record exists.
      */
     private static int pick(List<String> records, boolean withinGrace) {
         int chosen = -1;
@@ -201,7 +206,9 @@ final class TrustedDeviceManager {
             if (isWithinGrace(records.get(index)) != withinGrace) {
                 continue;
             }
-            if (chosen < 0 || recordValidUntil(records.get(index)) < recordValidUntil(records.get(chosen))) {
+            long candidate = withinGrace ? recordValidUntil(records.get(index)) : recordExpiry(records.get(index));
+            long best = chosen < 0 ? 0L : (withinGrace ? recordValidUntil(records.get(chosen)) : recordExpiry(records.get(chosen)));
+            if (chosen < 0 || candidate < best) {
                 chosen = index;
             }
         }

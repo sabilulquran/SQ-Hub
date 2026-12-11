@@ -98,8 +98,7 @@ class TrustedDeviceManagerTest {
         // Ten devices, and the grace record is still there: it is not a device and is not
         // counted as one, so it is never the price of trusting a tenth device.
         assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(finalRecords), () -> report);
-        assertTrue(finalRecords.size() <= TrustedDeviceManager.MAX_DEVICES + TrustedDeviceManager.MAX_GRACE_RECORDS,
-                () -> report);
+        assertEquals(TrustedDeviceManager.MAX_DEVICES + 1, finalRecords.size(), () -> report);
         assertTrue(manager.validateAndRotate(
                 latest.cookie(), "realm", "user", "credentials", crowded).trusted());
 
@@ -162,6 +161,31 @@ class TrustedDeviceManagerTest {
                 rotated.rotatedCookie(), "realm", "user", "credentials", inFlight.records()).trusted());
         assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(rotated.records()));
         assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(inFlight.records()));
+    }
+
+    @Test
+    void aBurstOfRotationsInOneWindowStopsAtTheGraceCeiling() {
+        TrustedDeviceManager.Issue active = tenDevicesTrustedOnTenDifferentDays();
+        Instant moment = NOW.plusSeconds(TrustedDeviceManager.MAX_DEVICES * 86_400L);
+        List<String> records = active.records();
+        String cookie = active.cookie();
+
+        // Every rotation inside one grace window leaves a grace record behind. Without a ceiling
+        // of their own the stored attribute would grow with the burst.
+        int rotations = TrustedDeviceManager.MAX_GRACE_RECORDS + 5;
+        for (int round = 0; round < rotations; round++) {
+            TrustedDeviceManager.Validation rotated = managerAt(moment, 500 + round * 7)
+                    .validateAndRotate(cookie, "realm", "user", "credentials", records);
+            assertTrue(rotated.trusted());
+            assertNotNull(rotated.rotatedCookie());
+            cookie = rotated.rotatedCookie();
+            records = rotated.records();
+        }
+
+        List<String> finalRecords = List.copyOf(records);
+        assertEquals(TrustedDeviceManager.MAX_DEVICES, devicesIn(finalRecords));
+        assertEquals(TrustedDeviceManager.MAX_DEVICES + TrustedDeviceManager.MAX_GRACE_RECORDS,
+                finalRecords.size(), () -> "rotations=" + rotations + " size=" + finalRecords.size());
     }
 
     @Test
