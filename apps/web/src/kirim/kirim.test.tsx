@@ -448,17 +448,36 @@ describe("Kirim SQ header launcher (HUB-IMPL-022)", () => {
     expect(html).toContain('href="https://hub.sabilulquran.or.id/apps"');
     expect(html).toContain("Lihat semua aplikasi");
     // Only Kirim SQ is the current page; SQ Hub is not.
-    expect(html.match(/aria-current="page"/g)?.length).toBe(2); // nav tab + launcher tile
+    expect(html.match(/aria-current="page"/g)?.length).toBe(3); // sidebar + phone bar + launcher tile
     const dialog = html.slice(html.indexOf('role="dialog"'));
     const currentTile = dialog.slice(dialog.indexOf('aria-current="page"'));
     expect(currentTile.slice(0, currentTile.indexOf("</a>"))).toMatch(/Kirim SQ.*Di sini/);
     expect(html.match(/Di sini/g)?.length).toBe(1);
   });
 
-  it("puts the launcher between the theme toggle and the account controls", () => {
+  it("follows the app shell: launcher, then the account menu, and nothing else in the header", () => {
     const html = shell(applications);
+    // sq-core-app-shell.md: Notifications → Launcher → Account. Kirim SQ has no notifications.
     expect(html.indexOf("Buka peluncur aplikasi")).toBeLessThan(html.indexOf("Kepala HCM"));
-    expect(html.indexOf("Buka peluncur aplikasi")).toBeLessThan(html.indexOf("Keluar"));
+    expect(html).toContain("Menu akun Kepala HCM");
+    expect(html).toContain("Pengelola Kirim");
+    // Theme and sign-out live inside that menu now, not as controls of their own in the header:
+    // with the menu shut they are not in the document at all.
+    expect(html).not.toContain("Keluar");
+    expect(html).not.toContain('aria-label="Tampilan"');
+  });
+
+  it("navigates from a sidebar and a phone bar, not a row of tabs in the header", () => {
+    const html = shell(applications);
+    expect(html).toContain('aria-label="Navigasi Kirim SQ"');
+    expect(html).toContain('aria-label="Navigasi Kirim SQ di ponsel"');
+    expect(html).toContain("lg:w-[248px]");
+    // The daily group is in the bar; the reference lists fold into Lainnya (rule of five).
+    expect(html).toContain("Lainnya");
+    const bar = html.slice(html.indexOf('aria-label="Navigasi Kirim SQ di ponsel"'));
+    const sheetAt = bar.indexOf('aria-label="Lainnya"');
+    expect(bar.slice(0, sheetAt)).not.toContain("Dokumentasi API");
+    expect(bar.slice(0, sheetAt)).not.toContain("Jangan hubungi");
   });
 
   it("falls back to the Kirim SQ tile only when the list is unavailable", () => {
