@@ -3,7 +3,7 @@
 # SQ Hub Staff Authentication Policy
 
 **Status:** ACCEPTED
-**Date:** 2026-08-27
+**Date:** 2026-08-27, amended 11 December 2026 (§6.1)
 **Applies to:** internal Staff identities using Akun SQ / Keycloak
 
 ## Goal
@@ -72,11 +72,89 @@ Untuk Staff tanpa akses sensitif/privileged, MFA boleh diaktifkan secara sukarel
 Baseline Foundation v1:
 - **SSO Session Idle:** 8 jam.
 - **SSO Session Max:** 12 jam.
-- **Remember Me:** nonaktif pada rollout awal.
+- **Remember Me:** menyala untuk realm staf `sq-staff` atas keputusan owner 11 Desember 2026, dengan idle 12 jam dan masa maksimal 7 hari (`ssoSessionIdleTimeoutRememberMe` 43.200 detik, `ssoSessionMaxLifespanRememberMe` 604.800 detik). Hanya berlaku bagi yang mencentang "Ingat saya"; yang tidak mencentang tetap pada 8 jam/12 jam di atas. Setelan realmnya diterapkan menurut urutan di §6.1, bukan seketika keputusan dibuat.
 - **Access token lifespan:** 5 menit sebagai baseline; aplikasi tidak menggunakan access-token lifetime sebagai UX session lifetime.
 - Aplikasi boleh mempunyai server-side application session, tetapi lifetime absolutnya tidak boleh melampaui SSO max tanpa reauthentication.
 
-Tujuannya adalah satu login untuk satu hari kerja normal, bukan login permanen lintas hari.
+Tujuannya adalah satu login untuk satu hari kerja normal, bukan login permanen lintas hari. Remember Me adalah pengecualian yang dipilih sadar, atas keputusan owner 11 Desember 2026, dan alasannya ada di §6.1.
+
+### 6.1 Remember Me pada realm staf — keputusan owner 11 Desember 2026
+
+Bagian ini berlaku sekarang. Spanduk di kepala dokumen menyangkut rujukan staging yang sudah
+dipensiunkan, bukan kebijakan di bawahnya.
+
+**Sebab.** Dengan Remember Me nonaktif, `AuthenticationManager.createLoginCookie` memakai
+`maxAge = NewCookie.DEFAULT_MAX_AGE` (-1) dan hanya menggantinya bila `session.isRememberMe()`.
+RESTEasy tidak menulis `Max-Age` untuk -1 dan tidak menulis `Expires` bila expiry null, jadi
+`KEYCLOAK_IDENTITY` adalah cookie sesi peramban: ia mati begitu proses peramban ditutup. Cookie
+sesi aplikasi SQ Suite justru bertahan 8–12 jam. Akibatnya peramban ditutup sebentar lalu dibuka
+lagi: aplikasi yang sudah terbuka tetap "masuk", tetapi SSO sudah hilang, sehingga aplikasi
+berikutnya meminta login penuh. Itulah keluhan "pindah aplikasi diminta login lagi".
+
+**Nilai dan ruang lingkup.** `rememberMe = true`, idle 12 jam, maksimal 7 hari, hanya pada realm
+`sq-staff`. Realm lain tidak berubah. Tidak ada pengecualian untuk akun istimewa: §4 mewajibkan MFA
+bagi mereka, dan §6.1 ini berlaku realm-wide, termasuk akun yang memutus di Portal Organ.
+
+**Yang ikut memanjang, bukan hanya `KEYCLOAK_IDENTITY`.**
+
+| | Sebelum | Sesudah |
+| --- | --- | --- |
+| `KEYCLOAK_IDENTITY` (HttpOnly) | mati saat peramban ditutup | tersimpan di disk sampai 7 hari |
+| `KEYCLOAK_SESSION` (**bukan** HttpOnly, dibaca JavaScript di origin Keycloak; isinya hash id sesi untuk iframe sesi OIDC, bukan kredensial yang bisa dipakai masuk) | 12 jam | 7 hari |
+| `KEYCLOAK_REMEMBER_ME` | tidak ada | menyimpan username staf di disk **365 hari**; tidak dihapus oleh `rememberMe=false`, hanya oleh login berikutnya tanpa mencentang |
+| Refresh token pada sesi yang diingat | 12 jam | 7 hari |
+
+Offline session tidak diubah oleh keputusan ini, tetapi perlu diketahui saat menimbang risiko:
+`offlineSessionIdleTimeout` 30 hari tanpa batas maksimal.
+
+**Risiko yang diterima.** Sesi bertahan melewati penutupan peramban, hingga tujuh hari, dan
+cookienya ada di disk. Perangkat yang hilang atau dipinjam bisa dipakai masuk jauh lebih lama
+daripada sebelumnya.
+
+**Perlindungan yang tersisa, apa adanya.** Di browser flow terikat `akun-sq-browser-trusted-device`,
+sub-flow 2FA bersyarat berisi `OTP Form`, `WebAuthn Authenticator`, dan `Recovery Authentication
+Code Form` yang **semuanya DISABLED**. Satu-satunya faktor kedua yang aktif adalah provider
+internal `sq-trusted-device-otp` (HUB-IMPL-012) — yang justru bertugas **melewatkan** kode pada
+perangkat yang sudah dipercaya. Jadi tidak ada OTP bawaan sebagai jaring pengaman, dan dua
+mekanisme ini bertumpuk: cookie SSO tujuh hari di disk, di belakang mekanisme yang memang menekan
+faktor kedua. Yang menahannya hanyalah kode yang diminta provider itu pada login penuh di perangkat
+yang belum dipercaya.
+
+Perlu ditegaskan arahnya, supaya tidak salah dibaca: kedua cacat HUB-IMPL-012 Rev 3 **membuang**
+catatan perangkat tepercaya, sehingga akibatnya kode **lebih sering** diminta, bukan lebih jarang.
+Tidak ada apa pun di Rev 2 atau Rev 3 yang membuat perangkat yang belum dipercaya bisa melewati
+faktor kedua. Jadi Rev 3 bukan prasyarat keamanan untuk Remember Me. Alasan mengurutkannya lebih
+dulu adalah: jangan mengubah dua perilaku masa hidup sesi sekaligus, dan daftar perangkat harus
+berarti lebih dulu sebelum sesi tujuh hari bersandar padanya.
+
+**Urutan penerapan.**
+
+1. **Log kejadian realm lebih dulu.** `sq-staff` tidak pernah mencatat event sama sekali
+   (`eventsEnabled=false`), sehingga §5 tidak terpenuhi dan tidak ada apa pun untuk mengawasi
+   paparan yang lebih panjang ini — termasuk tidak ada cara memastikan ulang diagnosis di atas dari
+   log. Nyalakan dulu.
+2. **Pastikan step-up LoA sudah bersih.** Sub-flow `organ-stepup-loa2` sudah dicabut pada 11
+   Desember 2026, tetapi `acr.loa.map` masih menempel di client `sq-organ`; lihat
+   `docs/operations/ORGAN-IMPL-001-r2-keycloak.md` §1. Perlu diketahui: mencabut step-up itu juga
+   **mematikan gerbang level 2 Portal Organ**, yang bergantung pada kesegaran `acr=2`. Jadi ini
+   bukan sekadar pengurangan risiko, dan R2 tidak boleh dinyalakan sampai struktur yang benar
+   dipasang.
+3. **Rilis perbaikan perangkat tepercaya** (HUB-IMPL-012 Rev 3) ke image Keycloak.
+4. Baru **nyalakan Remember Me**.
+
+`sq-core-ops` `staff-session-policy.sh` menjalankan langkah 1 dan 4, dan menolak langkah 4 selama
+rollback LoA belum tuntas — baik karena masih ada kondisi Level of Authentication yang hidup di
+flow mana pun, maupun karena masih ada client yang membawa `acr.loa.map`. Hari ini yang kedua yang
+berlaku: tidak ada kondisi yang hidup, tetapi `sq-organ` masih membawa map-nya.
+
+**Mencabut.** `rememberMe = false` **mengakhiri seketika setiap sesi yang diingat**:
+`AuthenticationManager.isSessionValid` menolak sesi yang dibuat dengan remember me ketika realm
+sudah mematikannya, jadi permintaan berikutnya dari sesi itu gagal. Access token yang sudah
+diterbitkan tetap berlaku sampai habis, paling lama 5 menit — penting bila ini dipakai menanggapi
+perangkat yang hilang. Sesi milik orang yang tidak
+pernah mencentang kotaknya tidak tersentuh, dan tidak perlu menghapus sesi lewat konsol —
+menghapusnya justru akan mengeluarkan mereka juga. `KEYCLOAK_REMEMBER_ME` tetap ada sampai orang
+itu login lagi tanpa mencentang.
 
 ## 7. Browser/OIDC session handling
 Internal web application menggunakan standard OIDC Authorization Code flow. Untuk aplikasi yang memiliki backend:
