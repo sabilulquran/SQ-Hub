@@ -16,7 +16,7 @@
 
 The third is not a blocker for switching R2 on: an empty list is correct and harmless. It is a blocker for seeing anything happen.
 
-## 1. Level of Authentication in the realm — WRONG AS APPLIED, NOT IN THE REALM NOW
+## 1. Level of Authentication in the realm — WRONG AS APPLIED, SUB-FLOW REMOVED, ROLLBACK UNFINISHED
 
 `organ-r2-keycloak.sh stepup` in `sq-core-ops` does this, and `stepup-off` undoes it. Since
 sq-core-ops#122, `stepup` refuses to run against a flow that has no Level of Authentication below
@@ -69,7 +69,7 @@ else — but it is still to be confirmed with a real sign-in, in §4.
 
 ### What was wrong
 
-That structure asks everyone who signs in with a password to any application for a TOTP code, not
+That structure asked everyone who signs in with a password to any application for a TOTP code, not
 only members of the Portal Organ. `ConditionalLoaAuthenticator.matchCondition()` returns `true` outright while
 the authentication in progress has no level yet:
 
@@ -92,9 +92,10 @@ form either way; the step-up only appears after the password is submitted, which
 Production evidence, and what remains of it. A session created on 2026-12-11 at 07:50:45 WIB from
 client `hcis` carried the user-session note `loa-map={"2":1796950245}`, and 1796950245 is that same
 second. The user-session note is written in one place in Keycloak 26.7.2,
-`ConditionalLoaAuthenticator.onTopFlowSuccess`, through `AcrStore.setLevelAuthenticated`;
-`CookieAuthenticator` sets the level for the request alone and copies any map it finds with its
-timestamps unchanged, so a copied map could not carry that second. A level 2 condition therefore
+`ConditionalLoaAuthenticator.onTopFlowSuccess`, which copies the authentication-session map that
+`AcrStore.setLevelAuthenticated` built when the level 2 sub-flow succeeded. `CookieAuthenticator`
+sets the level for the request alone and copies any map it finds with its timestamps unchanged, so
+a copied map could not carry that second. A level 2 condition therefore
 ran and succeeded in an ordinary `hcis` sign-in.
 
 That reading cannot be taken again: the condition is gone, the owner has signed in since, and this
@@ -133,9 +134,9 @@ already have them.
 ### Who it reached
 
 Counted in the realm database on 11 December: `sq-staff` holds 18 enabled users, 14 of them service
-accounts. Three accounts hold a password credential, and the same three hold an OTP credential. No
-account has a pending `CONFIGURE_TOTP` action, so nobody was pushed into enrolling and nobody was
-shut out. The fault was real and ran for three weeks, but at most three people met it.
+accounts. Three accounts hold a password credential, and the same three hold an OTP credential. All three OTP credentials were created before the fault began - on 7
+September, 18 October and 30 October - and no account is sitting on a pending `CONFIGURE_TOTP`
+action, so nobody was pushed into enrolling and nobody was shut out. The fault was real and ran for three weeks, but at most three people met it.
 
 ### The structure R2 needs before §1 is applied again
 
