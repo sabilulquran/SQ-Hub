@@ -274,16 +274,19 @@ export function PapanPage({ papanId, preview, tampilan }: { papanId: string; pre
                 key={column.id}
                 data-kolom-id={column.id}
                 aria-label={`Kolom ${column.nama}`}
-                className={`w-full shrink-0 rounded-[20px] bg-muted/60 p-2 sm:w-72 ${index === mobileColumn ? "block" : "hidden sm:block"} ${isTarget ? "ring-2 ring-brand-primary" : ""}`}
+                className={`w-full shrink-0 rounded-[20px] border border-border/50 bg-muted/25 p-2 sm:w-72 ${index === mobileColumn ? "block" : "hidden sm:block"} ${isTarget ? "ring-2 ring-brand-primary" : ""}`}
               >
-                <h2 className="flex items-center gap-2 px-2 pb-2 pt-1 text-sm font-semibold text-brand-heading">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${KATEGORI[column.kategori].titik}`} title={`Kategori: ${KATEGORI[column.kategori].nama}`} aria-hidden="true" />
+                {/* L5: a column's face is a short rule in its category colour over a quieter box,
+                    not a grey tray with a dot. The colour stays on the column, never on the cards
+                    (Desain C rule 3: one category colour per card). */}
+                <span className={`mx-2 mb-2 block h-1 w-10 rounded-full ${KATEGORI[column.kategori].titik}`} title={`Kategori: ${KATEGORI[column.kategori].nama}`} aria-hidden="true" />
+                <h2 className="flex items-center gap-2 px-2 pb-2 text-sm font-semibold text-brand-heading">
                   <span className="min-w-0 flex-1 truncate">{column.nama}</span>
-                  {/* The dot carries the category; the chip appears only when the name does not say it. */}
+                  {/* The rule carries the category; the chip appears only when the name does not say it. */}
                   {column.kategori !== "akan" && !namaMenyebutKategori(column.nama, column.kategori)
                     ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${KATEGORI[column.kategori].kelas}`}>{KATEGORI[column.kategori].nama}</span>
                     : <span className="sr-only">, kategori {KATEGORI[column.kategori].nama}</span>}
-                  <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
+                  <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs font-normal tabular-nums text-muted-foreground">{cards.length}</span>
                 </h2>
                 <ul className="flex min-h-12 flex-col gap-2">
                   {cards.map((card, cardIndex) => (
