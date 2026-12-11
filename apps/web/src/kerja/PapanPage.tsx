@@ -8,7 +8,7 @@ import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan, type Tauta
 import { navigate } from "@/kerja/routes";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { CardCounters } from "@/kerja/TugasPage";
-import { AvatarStack, DueText, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
+import { AvatarStack, DateTile, DueTime, ErrorNote, LabelChip, Link, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
 
 interface DragState {
   kartuId: string;
@@ -434,19 +434,24 @@ function CardTile({
       className={`cursor-pointer select-none rounded-xl border p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] outline-none transition-colors hover:border-brand-primary/40 focus-visible:ring-2 focus-visible:ring-ring ${selectMode && checked ? "border-brand-primary bg-brand-primary-pale/50 ring-2 ring-brand-primary" : `bg-surface-raised ${selected ? "border-brand-primary" : "border-border/70"}`} ${dragging ? "opacity-40" : ""}`}
       style={{ touchAction: "manipulation", WebkitTouchCallout: "none" }}
     >
-      <div className="flex items-start gap-2">
+      {/* L2: the deadline rises to a date tile at the left — the signature shape of Kerja SQ —
+          and the title sits beside it. Counters and faces drop to a quiet footer row. */}
+      <div className="flex items-start gap-3">
         {selectMode ? <span className="mt-0.5"><PilihKotak checked={checked} /></span> : null}
-        <p className={`min-w-0 flex-1 text-sm font-medium leading-snug ${card.selesaiJenis ? "text-muted-foreground" : "text-foreground"} ${card.selesaiJenis === "tuntas" || card.selesaiJenis === "batal" ? "line-through" : ""}`}>{card.judul}</p>
+        <DateTile iso={card.tenggatPada} nada={card.selesaiJenis ? "selesai" : due?.nada} size="sm" />
+        <div className="min-w-0 flex-1">
+          <p className={`text-sm font-medium leading-snug ${card.selesaiJenis ? "text-muted-foreground" : "text-foreground"} ${card.selesaiJenis === "tuntas" || card.selesaiJenis === "batal" ? "line-through" : ""}`}>{card.judul}</p>
+          {card.label.length > 0 ? <div className="mt-1.5 flex flex-wrap gap-1">{card.label.map((label) => <LabelChip key={label.id} label={label} />)}</div> : null}
+        </div>
       </div>
-      {card.label.length > 0 ? <div className="mt-2 flex flex-wrap gap-1">{card.label.map((label) => <LabelChip key={label.id} label={label} />)}</div> : null}
       {card.ceklis.total > 0 ? (
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted" aria-label={`Ceklis ${card.ceklis.selesai} dari ${card.ceklis.total}`}>
           <div className="h-full rounded-full bg-brand-primary" style={{ width: `${(card.ceklis.selesai / card.ceklis.total) * 100}%` }} />
         </div>
       ) : null}
-      <div className="mt-3 flex min-h-6 flex-wrap items-center gap-3">
+      <div className="mt-2 flex min-h-6 flex-wrap items-center gap-3">
         {card.selesaiJenis ? <span className="inline-flex items-center gap-1 text-xs font-medium text-success-ink"><CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />{JENIS_SELESAI[card.selesaiJenis]}</span> : null}
-        {due && !card.selesaiJenis && card.tenggatPada ? <DueText iso={card.tenggatPada} nada={due.nada} /> : null}
+        {due && !card.selesaiJenis && card.tenggatPada ? <DueTime iso={card.tenggatPada} nada={due.nada} /> : null}
         <CardCounters ceklis={card.ceklis} komentar={card.komentar} lampiran={card.lampiran} />
         <span className="ml-auto"><AvatarStack people={card.orang} /></span>
       </div>
