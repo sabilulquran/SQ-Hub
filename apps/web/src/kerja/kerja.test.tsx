@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Apresiasi, CetakanDetail, DaftarProgram, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, CetakanDetail, DaftarPersetujuan, DaftarProgram, DaftarVersi, VersiDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
 import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
@@ -18,6 +18,8 @@ import { PembacaDialog, PengumumanPage } from "@/kerja/PengumumanPage";
 import { isKerjaHost, resolveKerjaRoute } from "@/kerja/routes";
 import { PreferensiPage } from "@/kerja/PreferensiPage";
 import { ProgramDetailPage, ProgramListPage } from "@/kerja/ProgramPage";
+import { KerjaShell } from "@/kerja/KerjaShell";
+import { PersetujuanPage, VersiPage, VersiPanel } from "@/kerja/VersiPage";
 import { CardRows } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 
@@ -821,5 +823,84 @@ describe("Program dan anggaran (KERJA-IMPL-006 tahap A)", () => {
     const tetap = board("pj");
     expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={{ ...tetap, ruang: { ...tetap.ruang, jenis: "tetap" } }} />)).toContain(`href="/ruang/${ID}/program"`);
     expect(renderToStaticMarkup(<PapanPage papanId={ID} preview={board("pj")} />)).not.toContain(`href="/ruang/${ID}/program"`);
+  });
+});
+
+describe("Versi anggaran (KERJA-IMPL-006 tahap B)", () => {
+  const VERSI = "44444444-4444-4444-8444-444444444444";
+  const PRG = "33333333-3333-4333-8333-333333333333";
+  const orang = (nama: string) => ({ id: `hcis:employee:${nama}`, nama, aktif: true });
+  const versi = (extra: Partial<VersiDetail> = {}): VersiDetail => ({
+    id: VERSI, nomor: 2, status: "diajukan", berlaku: false, total: 600000, catatan: "Mohon cek honor",
+    program: { id: PRG, kode: "PRG-2026-001", nama: "Pesantren kilat", tahun: 2026, status: "aktif" },
+    unit: { id: "hcis:org-node:x", nama: "SMPIT" }, ruang: { id: ID, nama: "SMPIT", anggota: true },
+    diajukanOleh: orang("Wakasek"), diajukanPada: "2026-12-01T02:00:00Z", penyetuju: [orang("Kepala Bidang")], dasar: { aturan: "unit_induk", unit: "Bidang Pendidikan" },
+    diputusOleh: null, diputusPada: null, alasan: null, dapatMemutus: false, dapatMenarik: false, katalog: "DIM-001 r0",
+    kegiatan: [{ id: "g1", nama: "Pelaksanaan", total: 600000, baris: [{ uraian: "Snack peserta", pos: "KONSUMSI", posNama: "Konsumsi", sumberDana: "SPP", sumberDanaNama: "SPP murid", volume: 40, satuan: "kotak", hargaSatuan: 15000, jumlah: 600000, bulan: "2026-12" }] }],
+    perPos: [{ pos: "KONSUMSI", nama: "Konsumsi", jenis: "belanja", rencana: 600000 }],
+    perSumberDana: [{ kode: "SPP", nama: "SPP murid", pembatasan: "tanpa", rencana: 600000 }],
+    ...extra,
+  });
+
+  it("resolves the version and approval pages", () => {
+    expect(resolveKerjaRoute(`/anggaran-versi/${VERSI}`)).toEqual({ name: "versi", versiId: VERSI });
+    expect(resolveKerjaRoute("/persetujuan")).toEqual({ name: "persetujuan" });
+  });
+
+  it("§4.1: the program shows the version that applies, the history, and Ajukan only when allowed", () => {
+    const daftar = (dapatMengajukan: boolean): DaftarVersi => ({
+      berlaku: { id: "v1", nomor: 1, total: 500000 }, dapatMengajukan,
+      items: [
+        { id: VERSI, nomor: 2, status: "diajukan", total: 600000, diajukanOleh: orang("Wakasek"), diajukanPada: "2026-12-01T02:00:00Z", diputusOleh: null, diputusPada: null, penyetuju: [orang("Kepala Bidang")] },
+        { id: "v1", nomor: 1, status: "disetujui", total: 500000, diajukanOleh: orang("Wakasek"), diajukanPada: "2026-11-01T02:00:00Z", diputusOleh: orang("Kepala Bidang"), diputusPada: "2026-11-02T02:00:00Z", penyetuju: [orang("Kepala Bidang")] },
+      ],
+    });
+    const html = renderToStaticMarkup(<VersiPanel programId={PRG} preview={daftar(false)} />);
+    expect(html).toContain("Anggaran yang berlaku");
+    expect(html).toContain("Rp500.000");
+    expect(html).toContain("Versi 1, disetujui");
+    expect(html).toContain("Menunggu Kepala Bidang");
+    expect(html).toContain(`href="/anggaran-versi/${VERSI}"`);
+    expect(html).not.toContain("Ajukan versi");
+    expect(renderToStaticMarkup(<VersiPanel programId={PRG} preview={daftar(true)} />)).toContain("Ajukan versi");
+    expect(renderToStaticMarkup(<VersiPanel programId={PRG} preview={{ berlaku: null, dapatMengajukan: false, items: [] }} />)).toContain("Belum ada versi yang disetujui");
+  });
+
+  it("§4.3: only the candidate sees Setujui and Tolak; the submitter or pj sees Tarik; a frozen version reads only", () => {
+    const calon = renderToStaticMarkup(<VersiPage versiId={VERSI} preview={versi({ dapatMemutus: true, ruang: { id: ID, nama: "SMPIT", anggota: false } })} />);
+    expect(calon).toContain("Setujui");
+    expect(calon).toContain("Tolak");
+    expect(calon).not.toContain("Tarik");
+    expect(calon).toContain('href="/persetujuan"');
+    expect(calon).toContain("Penanggung jawab ruang Bidang Pendidikan");
+    expect(calon).toContain("Snack peserta");
+    expect(calon).toContain("Mohon cek honor");
+    expect(calon).toContain(`href="/api/kerja/anggaran-versi/${VERSI}/ekspor.csv"`);
+    const pengaju = renderToStaticMarkup(<VersiPage versiId={VERSI} preview={versi({ dapatMenarik: true })} />);
+    expect(pengaju).toContain("Tarik");
+    expect(pengaju).not.toContain("Setujui");
+    expect(pengaju).toContain(`href="/program/${PRG}"`);
+    const ditolak = renderToStaticMarkup(<VersiPage versiId={VERSI} preview={versi({ status: "ditolak", diputusOleh: orang("Kepala Bidang"), diputusPada: "2026-12-02T02:00:00Z", alasan: "Honor terlalu besar" })} />);
+    expect(ditolak).toContain("Ditolak");
+    expect(ditolak).toContain("Honor terlalu besar");
+    expect(ditolak).not.toContain("Setujui");
+    expect(renderToStaticMarkup(<VersiPage versiId={VERSI} preview={versi({ status: "disetujui", berlaku: true })} />)).toContain("Berlaku");
+  });
+
+  it("§7: version screens say they are loading before data arrives", () => {
+    expect(renderToStaticMarkup(<VersiPage versiId={VERSI} />)).toContain("Memuat versi anggaran");
+    expect(renderToStaticMarkup(<PersetujuanPage />)).toContain("Memuat persetujuan");
+    expect(renderToStaticMarkup(<VersiPanel programId={PRG} />)).toContain("Memuat versi anggaran");
+  });
+
+  it("§2 /persetujuan: lists what waits for me, with an empty state; the tab shows only when something waits", () => {
+    const item = { id: VERSI, nomor: 2, status: "diajukan" as const, total: 600000, program: { kode: "PRG-2026-001", nama: "Pesantren kilat" }, ruang: "SMPIT", unit: "SMPIT", diajukanOleh: orang("Wakasek"), diajukanPada: "2026-12-01T02:00:00Z", diputusPada: null };
+    const penuh: DaftarPersetujuan = { menunggu: [item], diputus: [] };
+    const html = renderToStaticMarkup(<PersetujuanPage preview={penuh} />);
+    expect(html).toContain("PRG-2026-001 · Pesantren kilat");
+    expect(html).toContain("Rp600.000");
+    expect(renderToStaticMarkup(<PersetujuanPage preview={{ menunggu: [], diputus: [] }} />)).toContain("Tidak ada versi anggaran yang menunggu keputusan Anda");
+    expect(renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }} persetujuan={2}>x</KerjaShell>)).toContain("Persetujuan (2)");
+    expect(renderToStaticMarkup(<KerjaShell route={{ name: "tugas" }}>x</KerjaShell>)).not.toContain("Persetujuan");
   });
 });

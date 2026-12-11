@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, FolderKanban, ListChecks, LogOut, Settings2, SlidersHorizontal } from "lucide-react";
+import { Bell, CheckCheck, FolderKanban, ListChecks, LogOut, Settings2, SlidersHorizontal, Stamp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AppLauncher } from "@/components/AppLauncher";
@@ -14,11 +14,12 @@ import type { WorkspaceApplication } from "@/types";
 /** Kerja's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const KERJA_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "kerja-sq", name: "Kerja", canonicalUrl: "/" };
 
-type NavKey = "tugas" | "ruang" | "preferensi" | "admin";
+type NavKey = "tugas" | "ruang" | "persetujuan" | "preferensi" | "admin";
 
 function navKey(route: KerjaRoute): NavKey | null {
   if (route.name === "tugas") return "tugas";
   if (route.name === "preferensi") return "preferensi";
+  if (route.name === "persetujuan") return "persetujuan";
   if (route.name === "admin") return "admin";
   if (route.name === "not-found") return null;
   return "ruang";
@@ -32,6 +33,7 @@ export function KerjaShell({
   route,
   displayName,
   pengelola = false,
+  persetujuan = 0,
   launcherApplications,
   onLogout,
   showNotifications = false,
@@ -40,6 +42,8 @@ export function KerjaShell({
   route: KerjaRoute;
   displayName?: string;
   pengelola?: boolean;
+  /** KERJA-IMPL-006 §4: versions waiting for my decision; the tab shows only when there are some. */
+  persetujuan?: number;
   launcherApplications?: WorkspaceApplication[] | null;
   onLogout?: () => void | Promise<void>;
   showNotifications?: boolean;
@@ -50,6 +54,7 @@ export function KerjaShell({
   const items: Array<{ key: NavKey; label: string; href: string; icon: typeof ListChecks }> = [
     { key: "tugas", label: "Tugas saya", href: "/", icon: ListChecks },
     { key: "ruang", label: "Ruang", href: "/ruang", icon: FolderKanban },
+    ...(persetujuan > 0 || active === "persetujuan" ? [{ key: "persetujuan" as const, label: persetujuan > 0 ? `Persetujuan (${persetujuan})` : "Persetujuan", href: "/persetujuan", icon: Stamp }] : []),
     { key: "preferensi", label: "Preferensi", href: "/preferensi", icon: SlidersHorizontal },
     ...(pengelola ? [{ key: "admin" as const, label: "Pengelola", href: "/pengelola", icon: Settings2 }] : []),
   ];

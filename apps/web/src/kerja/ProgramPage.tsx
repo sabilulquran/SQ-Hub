@@ -2,11 +2,12 @@ import { ArrowLeft, Download, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
-  errorMessage, kerjaFetch, type BarisAnggaran, type BarisBody, type DaftarProgram, type KatalogDimensi, type KemajuanKartu, type ProgramDetail, type StatusProgram,
+  errorMessage, kerjaFetch, type BarisAnggaran, type BarisBody, type DaftarProgram, type DaftarVersi, type KatalogDimensi, type KemajuanKartu, type ProgramDetail, type StatusProgram,
 } from "@/kerja/api";
 import { formatBulan, formatHari, formatRupiah } from "@/kerja/format";
 import { navigate } from "@/kerja/routes";
 import { ErrorNote, Field, Link, PageHeader, Panel, primaryButton, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
+import { VersiPanel } from "@/kerja/VersiPage";
 
 /**
  * KERJA-IMPL-006 tahap A: a room's programs and one program's kegiatan and budget worksheet. Every
@@ -99,7 +100,7 @@ export function ProgramListPage({ ruangId, preview }: { ruangId: string; preview
 }
 
 /** §2 `/program/:id`. */
-export function ProgramDetailPage({ programId, preview }: { programId: string; preview?: { program: ProgramDetail; dimensi: KatalogDimensi } }) {
+export function ProgramDetailPage({ programId, preview }: { programId: string; preview?: { program: ProgramDetail; dimensi: KatalogDimensi; versi?: DaftarVersi } }) {
   const { state, reload } = useLoad<ProgramDetail>(() => kerjaFetch<ProgramDetail>(`/program/${programId}`), programId, preview?.program);
   const katalog = useLoad<KatalogDimensi>(() => kerjaFetch<KatalogDimensi>("/dimensi"), "dimensi", preview?.dimensi);
   const [error, setError] = useState<string | null>(null);
@@ -155,7 +156,11 @@ export function ProgramDetailPage({ programId, preview }: { programId: string; p
           ))}
           {program.dapatKerja ? <TambahKegiatan onAdd={(nama) => act(() => kerjaFetch(`/program/${program.id}/kegiatan`, { method: "POST", body: { nama } }))} /> : null}
         </div>
-        <Ringkasan program={program} />
+        <div className="flex flex-col gap-4">
+          <Ringkasan program={program} />
+          {/* Remounts when the worksheet changes, so "Ajukan versi" follows it (empty → not empty). */}
+          <VersiPanel key={`${program.total}:${program.kegiatan.reduce((n, item) => n + item.baris.length, 0)}`} programId={program.id} {...(preview?.versi ? { preview: preview.versi } : {})} />
+        </div>
       </div>
     </>
   );

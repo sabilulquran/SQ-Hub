@@ -2439,3 +2439,185 @@ describe("KERJA-IMPL-006 program, kegiatan, baris anggaran (tahap A)", () => {
     expect((await call(KABID, "GET", `/program/${prg.id}`)).status).toBe(200);
   });
 });
+
+describe("KERJA-IMPL-006 versi anggaran (tahap B)", () => {
+  async function siapkan() {
+    const seed = await seedRooms();
+    const prg = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/program`, { nama: "Pesantren kilat" })).body as { id: string; kode: string };
+    const kegiatan = (await call(WAKASEK, "POST", `/program/${prg.id}/kegiatan`, { nama: "Persiapan" })).body.id as string;
+    const baris = (extra: Record<string, unknown> = {}) => ({ uraian: "Snack peserta", pos: "KONSUMSI", sumber_dana: "SPP", volume: 40, satuan: "kotak", harga_satuan: 15000, ...extra });
+    const line = (await call(WAKASEK, "POST", `/kegiatan/${kegiatan}/anggaran`, baris())).body.id as string;
+    return { seed, prg, kegiatan, line, baris };
+  }
+
+  it("§4.2 A-01: approvers come from the nearest parent unit's room, else the room's own pj, never the submitter", async () => {
+    const { seed, prg } = await siapkan();
+    // No room for Bidang Pendidikan yet: the program room's own pj approves a member's submission.
+    const first = await call(WAKASEK, "POST", `/program/${prg.id}/versi`, { catatan: "Usulan awal" });
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ nomor: 1, penyetuju: [{ id: KEPALA_SMP }] });
+    expect((await pool.query("SELECT penyetuju_dasar, directory_versi FROM kerja_anggaran_versi WHERE id = $1", [first.body.id])).rows[0])
+      .toEqual({ penyetuju_dasar: { aturan: "ruang_program", unit_id: U_SMPIT, ruang_id: seed.smp }, directory_versi: "sha256:" + "a".repeat(64) });
+    expect((await call(WAKASEK, "POST", `/anggaran-versi/${first.body.id}/tarik`)).status).toBe(200);
+
+    // The pj alone cannot be both submitter and approver.
+    const refused = await call(KEPALA_SMP, "POST", `/program/${prg.id}/versi`, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("penyetuju_tidak_ada");
+
+    // A permanent room for the parent unit: its pj approves, even without being a member here.
+    await kerja.rooms.adminCreate("operator:test", { jenis: "tetap", unit_id: U_BIDANG, pj: HCM, alasan: "Bidang" });
+    const second = await call(KEPALA_SMP, "POST", `/program/${prg.id}/versi`, {});
+    expect(second.status).toBe(201);
+    expect(second.body).toMatchObject({ nomor: 2, penyetuju: [{ id: HCM }] });
+    expect((await pool.query("SELECT penyetuju_dasar->>'aturan' AS aturan FROM kerja_anggaran_versi WHERE id = $1", [second.body.id])).rows[0].aturan).toBe("unit_induk");
+  });
+
+  it("§4.3: who sees and decides a version; the snapshot wins over later changes", async () => {
+    const { prg } = await siapkan();
+    const bidang = await kerja.rooms.adminCreate("operator:test", { jenis: "tetap", unit_id: U_BIDANG, pj: HCM, alasan: "Bidang" });
+    const versi = (await call(KEPALA_SMP, "POST", `/program/${prg.id}/versi`, {})).body.id as string;
+    expect((await call(KEPALA_SMP, "POST", `/program/${prg.id}/versi`, {})).body.error).toBe("versi_masih_diajukan");
+
+    // Members see it; the candidate sees the version and its queue but not the program itself.
+    for (const who of [KEPALA_SMP, WAKASEK, KABID, HCM]) expect((await call(who, "GET", `/anggaran-versi/${versi}`)).status, who).toBe(200);
+    expect((await call(HCM, "GET", `/program/${prg.id}`)).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/anggaran-versi/${versi}`)).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/anggaran-versi/${versi}/ekspor.csv`)).status).toBe(404);
+    expect((await call(HCM, "GET", "/persetujuan")).body.menunggu).toMatchObject([{ id: versi, nomor: 1, program: { kode: prg.kode } }]);
+    expect((await call(HCM, "GET", "/context")).body.persetujuanMenunggu).toBe(1);
+    expect((await call(HCM, "GET", `/anggaran-versi/${versi}`)).body).toMatchObject({ dapatMemutus: true, dapatMenarik: false, ruang: { anggota: false } });
+
+    // Nobody else decides: the submitter (403), other members (403), outsiders (404).
+    expect((await call(KEPALA_SMP, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(403);
+    expect((await call(WAKASEK, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(403);
+    expect((await call(KEUANGAN, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(404);
+    expect((await call(KABID, "POST", `/anggaran-versi/${versi}/tarik`)).status).toBe(403);
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/tarik`)).status).toBe(404);
+
+    // The structure changes after submission: a new pj of the parent room is not in the snapshot,
+    // so for this version they are an outsider like anyone else.
+    expect((await call(HCM, "POST", `/ruang/${bidang.id}/anggota`, { person_id: KEUANGAN, peran: "pj", alasan: "Tambah pj" })).status).toBe(201);
+    expect((await call(KEUANGAN, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(404);
+    // A candidate who is no longer an active employee cannot decide.
+    directoryState.inactive.add(HCM);
+    kerja.directory.invalidate();
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(403);
+    directoryState.inactive.delete(HCM);
+    kerja.directory.invalidate();
+
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/tolak`, {})).status).toBe(400);
+    const approved = await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`);
+    expect(approved.status).toBe(200);
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`)).body.error).toBe("versi_sudah_diputus");
+    expect((await call(HCM, "GET", `/anggaran-versi/${versi}`)).status).toBe(200);
+    const list = (await call(KABID, "GET", `/program/${prg.id}/versi`)).body;
+    expect(list).toMatchObject({ berlaku: { id: versi, nomor: 1, total: 600000 }, dapatMengajukan: false, items: [{ status: "disetujui" }] });
+    const aksi = (await pool.query<{ aksi: string }>("SELECT aksi FROM kerja_program_riwayat WHERE program_id = $1 AND aksi LIKE 'versi_%' ORDER BY id", [prg.id])).rows.map((row) => row.aksi);
+    expect(aksi).toEqual(["versi_diajukan", "versi_disetujui"]);
+  });
+
+  it("§4.1: a version is frozen; revisions are new versions; the newest approved one applies", async () => {
+    const { prg, kegiatan, line, baris } = await siapkan();
+    await kerja.rooms.adminCreate("operator:test", { jenis: "tetap", unit_id: U_BIDANG, pj: HCM, alasan: "Bidang" });
+    const v1 = (await call(WAKASEK, "POST", `/program/${prg.id}/versi`, {})).body.id as string;
+    // The worksheet keeps changing; the version does not.
+    expect((await call(WAKASEK, "PATCH", `/anggaran/${line}`, { volume: 50 })).status).toBe(200);
+    expect((await call(WAKASEK, "POST", `/kegiatan/${kegiatan}/anggaran`, baris({ uraian: "Spanduk", pos: "CETAK", volume: 1, satuan: "lembar", harga_satuan: 250000 }))).status).toBe(201);
+    const frozen = (await call(HCM, "GET", `/anggaran-versi/${v1}`)).body;
+    expect(frozen).toMatchObject({ total: 600000, kegiatan: [{ nama: "Persiapan", total: 600000, baris: [{ uraian: "Snack peserta", volume: 40, jumlah: 600000 }] }] });
+
+    // The database itself refuses changes to a version and its lines.
+    await expect(pool.query("UPDATE kerja_anggaran_versi_baris SET volume = 1 WHERE versi_id = $1", [v1])).rejects.toThrow(/append-only/);
+    await expect(pool.query("DELETE FROM kerja_anggaran_versi_baris WHERE versi_id = $1", [v1])).rejects.toThrow(/append-only/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET total = 1 WHERE id = $1", [v1])).rejects.toThrow(/decision or withdrawal/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET total = 1, status = 'ditarik', diputus_oleh = diajukan_oleh, diputus_pada = now() WHERE id = $1", [v1])).rejects.toThrow(/frozen/);
+    await expect(pool.query("DELETE FROM kerja_anggaran_versi WHERE id = $1", [v1])).rejects.toThrow(/append-only/);
+    const copy = (await pool.query("SELECT * FROM kerja_anggaran_versi_baris WHERE versi_id = $1 LIMIT 1", [v1])).rows[0];
+    await expect(pool.query(
+      `INSERT INTO kerja_anggaran_versi_baris (versi_id, program_kode, unit_id, baris_id, kegiatan_id, kegiatan_nama, kegiatan_urutan, uraian, pos, sumber_dana, volume, satuan, harga_satuan, jumlah, urutan)
+       VALUES ($1, $2, $3, gen_random_uuid(), $4, 'x', 0, 'x', 'LAIN', 'UMUM', 1, 'x', 1, 1, 9)`,
+      [v1, copy.program_kode, copy.unit_id, copy.kegiatan_id],
+    )).rejects.toThrow(/frozen/);
+    // Self-approval is refused by the database too, whatever the code does.
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET status = 'disetujui', diputus_oleh = diajukan_oleh, diputus_pada = now() WHERE id = $1", [v1])).rejects.toThrow(/check constraint/);
+
+    expect((await call(HCM, "POST", `/anggaran-versi/${v1}/setujui`)).status).toBe(200);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET status = 'ditolak', alasan = 'x' WHERE id = $1", [v1])).rejects.toThrow(/already decided/);
+
+    // Revision: version 2 snapshots today's worksheet; rejected, then version 3 is approved.
+    const v2 = (await call(WAKASEK, "POST", `/program/${prg.id}/versi`, {})).body;
+    expect(v2.nomor).toBe(2);
+    const rejected = await call(HCM, "POST", `/anggaran-versi/${v2.id}/tolak`, { alasan: "Spanduk dipinjam dari yayasan" });
+    expect(rejected.body.status).toBe("ditolak");
+    expect((await call(WAKASEK, "GET", `/program/${prg.id}/versi`)).body.berlaku).toMatchObject({ id: v1, nomor: 1 });
+    const v3 = (await call(WAKASEK, "POST", `/program/${prg.id}/versi`, {})).body;
+    expect((await call(HCM, "POST", `/anggaran-versi/${v3.id}/setujui`)).status).toBe(200);
+    const list = (await call(WAKASEK, "GET", `/program/${prg.id}/versi`)).body;
+    expect(list.berlaku).toMatchObject({ id: v3.id, nomor: 3, total: 1000000 });
+    expect(list.items.map((item: { status: string }) => item.status)).toEqual(["disetujui", "ditolak", "disetujui"]);
+    expect((await call(WAKASEK, "GET", `/anggaran-versi/${v1}`)).body.berlaku).toBe(false);
+
+    const csv = await call(WAKASEK, "GET", `/anggaran-versi/${v3.id}/ekspor.csv`);
+    expect(csv.status).toBe(200);
+    expect(csv.raw.headers["content-disposition"]).toBe(`attachment; filename="anggaran-${prg.kode}-v3.csv"`);
+    expect(csv.body).toContain("versi=3; status=disetujui");
+    expect(csv.body).toContain(`"${prg.kode}";"${U_SMPIT}";"Persiapan";"Spanduk";"CETAK"`);
+  });
+
+  it("§4.1: only a non-empty worksheet of an active program in an active room is submitted", async () => {
+    const seed = await seedRooms();
+    const prg = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/program`, { nama: "Kosong" })).body.id as string;
+    const empty = await call(WAKASEK, "POST", `/program/${prg}/versi`, {});
+    expect(empty.status).toBe(409);
+    expect(empty.body.error).toBe("anggaran_kosong");
+    expect((await call(KABID, "POST", `/program/${prg}/versi`, {})).status).toBe(403);
+    expect((await call(KEUANGAN, "POST", `/program/${prg}/versi`, {})).status).toBe(404);
+
+    const { prg: other } = await siapkanLagi(seed);
+    const versi = (await call(WAKASEK, "POST", `/program/${other}/versi`, {})).body.id as string;
+    expect((await call(KEPALA_SMP, "PATCH", `/program/${other}`, { status: "selesai" })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "POST", `/anggaran-versi/${versi}/setujui`)).body.error).toBe("program_tidak_aktif");
+    expect((await call(KEPALA_SMP, "POST", `/anggaran-versi/${versi}/tolak`, { alasan: "Program selesai" })).status).toBe(200);
+    expect((await call(WAKASEK, "POST", `/program/${other}/versi`, {})).body.error).toBe("program_tidak_aktif");
+  });
+
+  it("review #285: only a decision moves a version, only a candidate decides, and approval needs a live room and access", async () => {
+    const { seed, prg } = await siapkan();
+    await kerja.rooms.adminCreate("operator:test", { jenis: "tetap", unit_id: U_BIDANG, pj: HCM, alasan: "Bidang" });
+    const versi = (await call(WAKASEK, "POST", `/program/${prg.id}/versi`, {})).body.id as string;
+    // A pending version cannot be edited in place, nor decided by someone outside the snapshot.
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET alasan = 'x' WHERE id = $1", [versi])).rejects.toThrow(/decision or withdrawal/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET status = 'disetujui', diputus_oleh = $2, diputus_pada = now() WHERE id = $1", [versi, KEUANGAN])).rejects.toThrow(/check constraint/);
+    await expect(pool.query("UPDATE kerja_anggaran_versi SET status = 'ditarik', diputus_oleh = $2, diputus_pada = now(), alasan = 'x' WHERE id = $1", [versi, WAKASEK])).rejects.toThrow(/check constraint/);
+    const row = (await pool.query("SELECT * FROM kerja_anggaran_versi WHERE id = $1", [versi])).rows[0];
+    await expect(pool.query(
+      `INSERT INTO kerja_anggaran_versi (id, program_id, program_kode, unit_id, nomor, status, total, diajukan_oleh, penyetuju, penyetuju_dasar, directory_versi, katalog, diputus_oleh, diputus_pada)
+       VALUES (gen_random_uuid(), $1, $2, $3, 99, 'disetujui', 1, $4, $5, '{}', 'x', 'x', $6, now())`,
+      [row.program_id, row.program_kode, row.unit_id, WAKASEK, [HCM], HCM],
+    )).rejects.toThrow(/inserted as diajukan/);
+    expect(row.katalog).toBe("DIM-001 r0");
+
+    // A candidate whose Kerja access was revoked cannot decide.
+    allowed.delete(`sub-${HCM.slice(-4)}`);
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`)).status).toBe(403);
+    allowed.add(`sub-${HCM.slice(-4)}`);
+
+    // An archived room's version can be rejected, not approved.
+    expect((await call(KEPALA_SMP, "PATCH", `/ruang/${seed.smp}`, { status: "arsip", alasan: "Tutup tahun" })).status).toBe(200);
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/setujui`)).body.error).toBe("ruang_diarsipkan");
+    expect((await call(HCM, "POST", `/anggaran-versi/${versi}/tolak`, { alasan: "Ruang ditutup" })).status).toBe(200);
+    const history = (await pool.query("SELECT baru FROM kerja_program_riwayat WHERE program_id = $1 AND aksi = 'versi_ditolak'", [prg.id])).rows[0].baru;
+    expect(history).toEqual({ versi_id: versi, nomor: 1, alasan_diisi: true });
+    const queue = (await call(HCM, "GET", "/persetujuan")).body;
+    expect(queue.menunggu).toEqual([]);
+    expect(queue.diputus).toMatchObject([{ id: versi, status: "ditolak" }]);
+  });
+
+  async function siapkanLagi(seed: Awaited<ReturnType<typeof seedRooms>>) {
+    const prg = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/program`, { nama: "Wisuda" })).body.id as string;
+    const kegiatan = (await call(WAKASEK, "POST", `/program/${prg}/kegiatan`, { nama: "Gladi" })).body.id as string;
+    await call(WAKASEK, "POST", `/kegiatan/${kegiatan}/anggaran`, { uraian: "Sewa tenda", pos: "SEWA", sumber_dana: "UMUM", volume: 1, satuan: "paket", harga_satuan: 2000000 });
+    return { prg };
+  }
+});

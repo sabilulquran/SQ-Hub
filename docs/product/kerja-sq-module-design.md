@@ -511,6 +511,7 @@ Rincian kolom dan migration ada di KERJA-IMPL-002 §4 (R2) dan KERJA-IMPL-003 (R
 | `kerja_program` + `kerja_kegiatan` + `kerja_anggaran_baris` | **dibangun 2026-12-10** | program kerja per ruang tetap, kegiatan, dan baris anggaran rencana bertanda dimensi ADR-0017; kartu ditautkan ke kegiatan lewat `kerja_kartu.kegiatan_id` (KERJA-IMPL-006 tahap A, `0038`) |
 | `kerja_sumber_dana` + `kerja_pos` | **dibangun 2026-12-10** | salinan baca-saja katalog DIM-001 (ADR-0017 D8) |
 | `kerja_anggaran_realisasi` | **dibangun 2026-12-10, belum diisi** | tempat realisasi dari Keuangan (KERJA-IMPL-006 §3.6) |
+| `kerja_anggaran_versi` + `kerja_anggaran_versi_baris` | **dibangun 2026-12-11** | versi anggaran beku: diajukan → disetujui/ditolak/ditarik, snapshot calon penyetuju dan versi Directory, isi tidak bisa diubah atau dihapus (KERJA-IMPL-006 tahap B, `0039`) |
 
 ### 7.3 Aturan lintas tabel
 

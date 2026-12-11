@@ -171,9 +171,28 @@ Penyetuju harus orang yang berbeda dari pengaju (dibandingkan per orang). Ia bol
 | Mengajukan versi | pj atau anggota ruang program; program aktif |
 | Menyetujui / menolak | Calon penyetuju dalam snapshot, masih pegawai aktif dan masih punya akses Kerja, bukan pengaju |
 | Menarik | Pengaju atau pj ruang program |
-| Melihat versi | Anggota ruang program; calon penyetuju versi itu |
+| Melihat versi | Anggota ruang program; calon penyetuju versi itu selama menunggu; orang yang menyetujui atau menolaknya |
 
-Orang lain mendapat 404.
+Orang lain mendapat 404. Anggota ruang yang bukan calon penyetuju mendapat `403` saat mencoba memutus; orang yang struktur barunya menjadikan dia pj unit induk sesudah versi diajukan tetap orang luar untuk versi itu (404).
+
+### 4.4 API dan layar (dibangun 2026-12-11)
+
+| Metode dan rute | Isi |
+| --- | --- |
+| `GET /program/:id/versi` | Versi program, terbaru dulu; `berlaku` (versi disetujui bernomor terbesar); `dapatMengajukan` |
+| `POST /program/:id/versi` | Ajukan `{ catatan? }` → `{ id, nomor, penyetuju }` |
+| `GET /anggaran-versi/:id` | Satu versi beku: baris per kegiatan, ringkasan per Pos dan Sumber Dana, penyetuju dan dasarnya, `dapatMemutus`, `dapatMenarik` |
+| `POST /anggaran-versi/:id/setujui` · `/tolak { alasan }` · `/tarik` | Keputusan dan penarikan |
+| `GET /anggaran-versi/:id/ekspor.csv` | Kolom sama dengan §3.7, kepala berkas memuat nomor dan status versi |
+| `GET /persetujuan` | Versi yang menunggu keputusan saya, dan 20 yang terakhir saya putuskan |
+
+`/context` membawa `persetujuanMenunggu`; tab **Persetujuan** muncul di navigasi Kerja hanya bila angkanya lebih dari nol (atau saat halamannya dibuka). Bagian Versi berada di bawah ringkasan pada halaman program.
+
+Penolakan: unit program tidak dikenal Organization Directory `409 unit_tidak_dikenal` (gagal tertutup, bukan diam-diam jatuh ke pj ruang sendiri); lembar kerja kosong `409 anggaran_kosong`; masih ada versi menunggu `409 versi_masih_diajukan`; tidak ada penyetuju `409 penyetuju_tidak_ada`; versi sudah diputus atau ditarik `409 versi_sudah_diputus`; menyetujui versi dari program yang tidak aktif `409 program_tidak_aktif` atau ruang yang diarsipkan `409 ruang_diarsipkan` (menolak tetap boleh, supaya versi tidak menggantung); alasan penolakan kosong `400`.
+
+Database juga menegakkan: versi hanya dibuat berstatus `diajukan`; perubahan apa pun harus memindahkan status dari `diajukan`; hanya orang dalam `penyetuju` (dan bukan pengaju) yang bisa tercatat sebagai pemutus; `alasan` hanya ada pada versi `ditolak`. Revisi katalog (`katalog`) dan kode akun eksternal tiap baris dibekukan bersama versi, sehingga ekspor versi yang disetujui tidak berubah bila DIM-001 direvisi.
+
+Perbedaan dari bentuk §4.1 yang dicatat: versi juga menyimpan `program_kode`, `unit_id`, `penyetuju_dasar`, dan `katalog` (aturan A-01 yang menghasilkan calon, unit, dan ruangnya), supaya baris versi membawa keempat dimensi lewat foreign key komposit seperti baris lembar kerja. Ekspor CSV per versi adalah tambahan kecil di luar §4.1: bentuknya sama dengan §3.7 dan memberi Keuangan anggaran yang disetujui tanpa membaca lembar kerja yang masih berubah.
 
 ## 5. Tahap C — indikator
 
@@ -239,3 +258,4 @@ Tiap migration hanya menambah tabel dan kolom yang boleh kosong; tidak ada data 
 | Tanggal | Perubahan |
 | --- | --- |
 | 2026-12-10 | Ditulis bersama tahap A |
+| 2026-12-11 | Tahap B dibangun (§4.4); perbaikan review independen #285: pemutus dibatasi snapshot di database, katalog dan akun eksternal dibekukan per versi, unit tak dikenal gagal tertutup |
