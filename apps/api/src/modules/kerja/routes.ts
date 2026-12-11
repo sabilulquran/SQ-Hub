@@ -20,6 +20,10 @@ import type { KerjaAttachments, OwnerKind } from "./lampiran.js";
 import { bulkSchema, type KerjaBulk } from "./massal.js";
 import { announcementQuerySchema, announcementSchema, readSchema, type KerjaAnnouncements } from "./pengumuman.js";
 import { preferensiSchema, type KerjaPreferensi } from "./preferensi.js";
+import {
+  barisCreateSchema, barisUpdateSchema, kartuKegiatanSchema, kegiatanCreateSchema, kegiatanUpdateSchema, programCreateSchema, programListQuerySchema,
+  programUpdateSchema, type KerjaPrograms,
+} from "./program.js";
 import { viewCreateSchema, viewOrderSchema, viewUpdateSchema, type KerjaViews } from "./tampilan.js";
 import {
   boardSchema, cardCreateSchema, cardUpdateSchema, closeSchema, columnSchema, columnUpdateSchema, copySchema, labelSchema,
@@ -52,6 +56,7 @@ export interface KerjaRouteDeps {
   attachments: KerjaAttachments;
   search: KerjaSearch;
   preferensi: KerjaPreferensi;
+  programs: KerjaPrograms;
   waTersedia: () => Promise<boolean>;
   publicOrigin: string;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
@@ -306,6 +311,37 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("PUT", "/ruang/:id/tampilan/urutan", (request, v) => deps.views.reorder(v, params(request).id!, viewOrderSchema.parse(body(request))));
   write("PATCH", "/tampilan/:id", (request, v) => deps.views.update(v, params(request).id!, viewUpdateSchema.parse(body(request))));
   write("DELETE", "/tampilan/:id", (request, v) => deps.views.remove(v, params(request).id!));
+
+  // ---- program, kegiatan, baris anggaran (KERJA-IMPL-006 tahap A) ----
+
+  get("/dimensi", () => deps.programs.dimensi());
+  get("/ruang/:id/program", (request, v) => deps.programs.list(v, params(request).id!, programListQuerySchema.parse(request.query)));
+  write("POST", "/ruang/:id/program", (request, v) => deps.programs.create(v, params(request).id!, programCreateSchema.parse(body(request))), 201);
+  get("/ruang/:id/kegiatan", (request, v) => deps.programs.roomKegiatan(v, params(request).id!));
+  get("/program/:id", (request, v) => deps.programs.get(v, params(request).id!));
+  write("PATCH", "/program/:id", (request, v) => deps.programs.update(v, params(request).id!, programUpdateSchema.parse(body(request))));
+  write("POST", "/program/:id/kegiatan", (request, v) => deps.programs.createKegiatan(v, params(request).id!, kegiatanCreateSchema.parse(body(request))), 201);
+  write("PATCH", "/kegiatan/:id", (request, v) => deps.programs.updateKegiatan(v, params(request).id!, kegiatanUpdateSchema.parse(body(request))));
+  write("DELETE", "/kegiatan/:id", (request, v) => deps.programs.deleteKegiatan(v, params(request).id!));
+  write("POST", "/kegiatan/:id/anggaran", (request, v) => deps.programs.createBaris(v, params(request).id!, barisCreateSchema.parse(body(request))), 201);
+  write("PATCH", "/anggaran/:id", (request, v) => deps.programs.updateBaris(v, params(request).id!, barisUpdateSchema.parse(body(request))));
+  write("DELETE", "/anggaran/:id", (request, v) => deps.programs.deleteBaris(v, params(request).id!));
+  write("PUT", "/kartu/:id/kegiatan", (request, v) => deps.programs.linkCard(v, params(request).id!, kartuKegiatanSchema.parse(body(request))));
+
+  // §3.7: a download, not JSON. Every cell is quoted and formula-neutralized in program.ts.
+  app.get(`${KERJA_PREFIX}/program/:id/ekspor.csv`, async (request, reply) => {
+    try {
+      const file = await deps.programs.exportCsv(await viewer(request, false), params(request).id!);
+      return reply
+        .header("Cache-Control", "private, no-store")
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Disposition", `attachment; filename="${file.filename}"`)
+        .send(file.body);
+    } catch (error) {
+      return fail(reply, error);
+    }
+  });
 
   // ---- attachments (§9) ----
 

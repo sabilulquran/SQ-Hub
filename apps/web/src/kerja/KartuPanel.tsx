@@ -5,7 +5,7 @@ import { DetailDialog } from "@/components/DetailDialog";
 import { useDismiss } from "@/components/useDismiss";
 
 import { TombolApresiasi } from "@/kerja/Apresiasi";
-import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type Lampiran, type Orang, type Papan, type Pembaca, type PeranJenis } from "@/kerja/api";
+import { errorMessage, kerjaFetch, kerjaUpload, lampiranUrl, type JenisSelesai, type KartuDetail, type KegiatanRingkas, type Lampiran, type Orang, type Papan, type Pembaca, type PeranJenis } from "@/kerja/api";
 import { ALASAN_LABEL, PERAN_LABEL } from "@/kerja/cetakanDraf";
 import { Composer, RichText } from "@/kerja/Composer";
 import { formatTanggal, fromWibInput, JENIS_SELESAI, RIWAYAT, toWibInput, ukuranBerkas } from "@/kerja/format";
@@ -142,6 +142,12 @@ export function KartuPanel({ kartuId, papan: boardFromParent, onClose, onChanged
             </div>
           </Section>
 
+          {card.ruang.jenis === "tetap" && card.kegiatan !== undefined && (card.kegiatan || canWork) ? (
+            <Section title="Kegiatan program">
+              <KegiatanPicker card={card} canWork={canWork} act={act} />
+            </Section>
+          ) : null}
+
           {card.apresiasi && (card.apresiasi.bisaSaya || card.apresiasi.jumlah > 0) ? (
             <Section title="Apresiasi">
               <TombolApresiasi jenis="kartu" id={card.id} nilai={card.apresiasi} untuk={penerima} />
@@ -201,6 +207,64 @@ function DibacaOleh({ kartuId, preview }: { kartuId: string; preview?: Pembaca[]
         </>
       ) : null}
     </Section>
+  );
+}
+
+/**
+ * KERJA-IMPL-006 §3.4: which kegiatan of this room's active programs the card works on. The list is
+ * fetched only when the reader opens the picker, so a card that never links costs no request.
+ */
+function KegiatanPicker({ card, canWork, act }: { card: KartuDetail; canWork: boolean; act: (run: () => Promise<unknown>) => Promise<void> }) {
+  const [pilihan, setPilihan] = useState<KegiatanRingkas[] | null>(null);
+  const [memuat, setMemuat] = useState(false);
+  const [galat, setGalat] = useState<string | null>(null);
+  const kegiatan = card.kegiatan ?? null;
+
+  async function buka() {
+    setMemuat(true);
+    setGalat(null);
+    try {
+      setPilihan((await kerjaFetch<{ items: KegiatanRingkas[] }>(`/ruang/${card.ruang.id}/kegiatan`)).items);
+    } catch (failure) {
+      setGalat(errorMessage(failure));
+    } finally {
+      setMemuat(false);
+    }
+  }
+
+  if (pilihan !== null) {
+    return (
+      <div className="grid gap-2">
+        {pilihan.length === 0 ? <p className="text-xs leading-5 text-muted-foreground">Belum ada program aktif di ruang ini.</p> : (
+          <select
+            aria-label="Kegiatan program"
+            className="sq-admin-input"
+            value={kegiatan?.id ?? ""}
+            onChange={(event) => {
+              const id = event.target.value || null;
+              setPilihan(null);
+              void act(() => kerjaFetch(`/kartu/${card.id}/kegiatan`, { method: "PUT", body: { kegiatan_id: id } }));
+            }}
+          >
+            <option value="">Tanpa kegiatan</option>
+            {pilihan.map((item) => <option key={item.id} value={item.id}>{item.program.kode} · {item.nama}</option>)}
+          </select>
+        )}
+        <button type="button" className="justify-self-start text-xs font-semibold text-brand-primary-deep hover:underline" onClick={() => setPilihan(null)}>Batal</button>
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-1.5">
+      {kegiatan ? (
+        <Link href={`/program/${kegiatan.program.id}`} className="block text-sm hover:underline">
+          <span className="block font-semibold">{kegiatan.nama}</span>
+          <span className="block text-xs text-muted-foreground">{kegiatan.program.kode} · {kegiatan.program.nama}</span>
+        </Link>
+      ) : null}
+      {canWork ? <button type="button" disabled={memuat} className="justify-self-start text-xs font-semibold text-brand-primary-deep hover:underline disabled:opacity-60" onClick={() => void buka()}>{kegiatan ? "Ganti kegiatan" : "Hubungkan ke kegiatan"}</button> : null}
+      <ErrorNote message={galat} />
+    </div>
   );
 }
 
@@ -679,5 +743,6 @@ function describeChange(item: KartuDetail["riwayat"][number]): string {
   if (item.aksi === "ubah_tenggat") return `menjadi ${formatTanggal((baru.tenggat_pada as string | null) ?? null)}`;
   if (item.aksi === "ubah_mulai") return `menjadi ${formatTanggal((baru.mulai_pada as string | null) ?? null)}`;
   if (item.aksi === "ubah_judul") return `menjadi "${String(baru.judul ?? "")}"`;
+  if (item.aksi === "ubah_kegiatan") return baru.kegiatan ? `menjadi ${String(baru.kegiatan)}` : `dari ${String(lama.kegiatan ?? "")} menjadi tanpa kegiatan`;
   return "";
 }

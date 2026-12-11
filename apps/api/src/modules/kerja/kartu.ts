@@ -45,10 +45,13 @@ export class KerjaCards {
       id: string; ruang_id: string; ruang_nama: string; papan_id: string; papan_nama: string; kolom_id: string; kolom_nama: string;
       judul: string; uraian: string; mulai_pada: Date | null; tenggat_pada: Date | null; selesai_jenis: string | null; selesai_pada: Date | null;
       selesai_oleh: string | null; arsip: boolean; dibuat_oleh: string; dibuat_pada: Date;
+      kegiatan_id: string | null; kegiatan_nama: string | null; program_id: string | null; program_kode: string | null; program_nama: string | null;
     }>(
       `SELECT k.id, k.ruang_id, r.nama AS ruang_nama, p.id AS papan_id, p.nama AS papan_nama, k.kolom_id, c.nama AS kolom_nama,
-              k.judul, k.uraian, k.mulai_pada, k.tenggat_pada, k.selesai_jenis, k.selesai_pada, k.selesai_oleh, k.arsip, k.dibuat_oleh, k.dibuat_pada
+              k.judul, k.uraian, k.mulai_pada, k.tenggat_pada, k.selesai_jenis, k.selesai_pada, k.selesai_oleh, k.arsip, k.dibuat_oleh, k.dibuat_pada,
+              k.kegiatan_id, g.nama AS kegiatan_nama, pg.id AS program_id, pg.kode AS program_kode, pg.nama AS program_nama
        FROM kerja_kartu k JOIN kerja_kolom c ON c.id = k.kolom_id JOIN kerja_papan p ON p.id = c.papan_id JOIN kerja_ruang r ON r.id = k.ruang_id
+       LEFT JOIN kerja_kegiatan g ON g.id = k.kegiatan_id LEFT JOIN kerja_program pg ON pg.id = g.program_id
        WHERE k.id = $1`,
       [kartuId],
     )).rows[0]!;
@@ -116,7 +119,7 @@ export class KerjaCards {
     });
     return {
       id: card.id,
-      ruang: { id: card.ruang_id, nama: card.ruang_nama, peranSaya: akses.peran, status: akses.status },
+      ruang: { id: card.ruang_id, nama: card.ruang_nama, peranSaya: akses.peran, status: akses.status, jenis: akses.jenis },
       papan: { id: card.papan_id, nama: card.papan_nama },
       kolom: { id: card.kolom_id, nama: card.kolom_nama },
       judul: card.judul,
@@ -129,6 +132,10 @@ export class KerjaCards {
       dibuatPada: card.dibuat_pada.toISOString(),
       label: labels.rows,
       orang: people.rows.map((row) => personRef(view, row.person_id)),
+      // KERJA-IMPL-006 §3.4: the kegiatan this card works on, if any.
+      kegiatan: card.kegiatan_id
+        ? { id: card.kegiatan_id, nama: card.kegiatan_nama!, program: { id: card.program_id!, kode: card.program_kode!, nama: card.program_nama! } }
+        : null,
       apresiasi: apresiasi("kartu", card.id),
       ceklis: lists.rows.map((list) => {
         const own = items.rows.filter((item) => item.ceklis_id === list.id);
