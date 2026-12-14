@@ -79,8 +79,8 @@ export class KerjaCards {
          WHERE c.kartu_id = $1`,
         [kartuId],
       ),
-      this.pool.query<{ id: string; induk_id: string | null; penulis: string; isi: string; dibuat_pada: Date; disunting_pada: Date | null; dihapus: boolean }>(
-        "SELECT id, induk_id, penulis, isi, dibuat_pada, disunting_pada, dihapus FROM kerja_komentar WHERE kartu_id = $1 ORDER BY dibuat_pada, id",
+      this.pool.query<{ id: string; induk_id: string | null; penulis: string; isi: string; dibuat_pada: Date; disunting_pada: Date | null; dihapus: boolean; untuk_pengaju: boolean }>(
+        "SELECT id, induk_id, penulis, isi, dibuat_pada, disunting_pada, dihapus, untuk_pengaju FROM kerja_komentar WHERE kartu_id = $1 ORDER BY dibuat_pada, id",
         [kartuId],
       ),
       this.pool.query<{ id: string; pemilik_jenis: string; pemilik_id: string; nama: string; mime: string; ukuran: string; diunggah_oleh: string; diunggah_pada: Date; di_arsip: boolean }>(
@@ -117,6 +117,10 @@ export class KerjaCards {
     const comment = (row: (typeof comments.rows)[number]) => ({
       id: row.id,
       penulis: actorRef(row.penulis),
+      // §11: a member must see the lane at a glance. D-6 makes a lane permanent once written, so
+      // a comment on the wrong one can only be deleted — which means the lane has to be visible
+      // before and after, not only in the composer.
+      untukPengaju: row.untuk_pengaju,
       isi: row.dihapus ? "" : sanitizeForDisplay(row.isi),
       dihapus: row.dihapus,
       dibuatPada: row.dibuat_pada.toISOString(),
@@ -267,12 +271,24 @@ export class KerjaCards {
     const akses = await requireVia(this.pool, "kartu", kartuId, viewer, "kerja");
     await requireCardWritable(this.pool, kartuId);
     if (input.induk_id) {
-      const parent = (await this.pool.query<{ kartu_id: string; induk_id: string | null; dihapus: boolean }>(
-        "SELECT kartu_id, induk_id, dihapus FROM kerja_komentar WHERE id = $1",
+      const parent = (await this.pool.query<{ kartu_id: string; induk_id: string | null; dihapus: boolean; untuk_pengaju: boolean }>(
+        "SELECT kartu_id, induk_id, dihapus, untuk_pengaju FROM kerja_komentar WHERE id = $1",
         [input.induk_id],
       )).rows[0];
       if (!parent || parent.kartu_id !== kartuId) invalid("Komentar induk tidak ditemukan pada kartu ini.", "induk_tidak_sah");
       if (parent.induk_id !== null) invalid("Balasan tidak bisa dibalas lagi; balas komentar induknya.", "balasan_bersarang");
+      // KERJA-IMPL-003 D-6. A reply inherits its parent's lane, which the 0041 trigger enforces.
+      // Silently overriding the caller's choice would mean a member who meant to write an internal
+      // note under a requester-lane comment gets 201 and publishes it to the requester — "a leak
+      // that cannot be taken back", in the spec's own words. Refusing is the only safe answer.
+      if (input.untuk_pengaju !== parent.untuk_pengaju) {
+        invalid(
+          parent.untuk_pengaju
+            ? "Balasan di percakapan dengan pengaju ikut terbaca pengaju. Tulis catatan internal sebagai komentar baru."
+            : "Balasan pada catatan internal tidak terbaca pengaju. Tulis pesan untuk pengaju sebagai komentar baru.",
+          "jalur_balasan",
+        );
+      }
     }
     const kartu = (await this.pool.query<{ pengaju: string | null }>("SELECT pengaju FROM kerja_kartu WHERE id = $1", [kartuId])).rows[0]!;
     // KERJA-IMPL-003 §7.2. A lane asked for on a card with no requester is a client bug, not a

@@ -3084,6 +3084,152 @@ describe("KERJA-IMPL-003 — pintu permintaan", () => {
     expect((await upload(KEUANGAN, `/permintaan/${punyaHcm}/lampiran`, "nyelonong.txt", Buffer.from("x"))).status).toBe(404);
   });
 
+  /**
+   * §10 nomor 2 again, on a CLOSED card. The open-card check above never compares `selesai`,
+   * because it is null there — so adding `selesai.oleh: actorRef(...)`, the shape `kartu.detail`
+   * already uses and the likeliest copy-paste, would pass that test and ship a Directory person
+   * id to the requester.
+   */
+  it("respons pengaju yang sudah ditutup juga persis sesuai daftar izin", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/tutup`, { jenis: "batal", alasan: "Tidak ada desainer." })).status).toBe(200);
+    const body = (await call(KEUANGAN, "GET", `/permintaan/${id}`)).body;
+    expect(body.selesai).not.toBeNull();
+    expect(Object.keys(body.selesai).sort()).toEqual(["alasan", "jenis", "pada"]);
+    expect(JSON.stringify(body)).not.toContain("hcis:employee:");
+  });
+
+  /**
+   * §10 nomor 10 / D-8. The sequential test above passes with the advisory lock deleted: under
+   * READ COMMITTED two transactions both see the last slot free. This one does not.
+   */
+  it("dua pengajuan serentak pada batas terakhir: tepat satu lolos", async () => {
+    const seed = await seedPintu();
+    activeConfig.pintuBatasHarian = 1;
+    const dua = await Promise.all([
+      call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "serentak A", isian: { [seed.isian]: ["A3"] } }),
+      call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "serentak B", isian: { [seed.isian]: ["A3"] } }),
+    ]);
+    expect(dua.filter((response) => response.status === 201)).toHaveLength(1);
+    expect(dua.filter((response) => response.status === 429)).toHaveLength(1);
+    expect((await pool.query("SELECT 1 FROM kerja_kartu WHERE pengaju = $1", [KEUANGAN])).rowCount).toBe(1);
+  });
+
+  it("komentar pengaju: hanya di kartunya, hanya selagi terbuka, dan tidak pernah membalas jalur internal", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    const punyaHcm = await ajukan(HCM, seed.pintu, seed.isian, "Poster HCM");
+
+    expect((await call(KEUANGAN, "POST", `/permintaan/${punyaHcm}/komentar`, { isi: "<p>bukan punya saya</p>" })).status).toBe(404);
+
+    const internal = (await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>catatan internal</p>" })).body.id;
+    const untukPengaju = (await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>sudah kami terima</p>", untuk_pengaju: true })).body.id;
+
+    // Replying onto the internal thread is 404, not 403: that thread does not exist for them.
+    expect((await call(KEUANGAN, "POST", `/permintaan/${id}/komentar`, { isi: "<p>x</p>", induk_id: internal })).status).toBe(404);
+    expect((await call(KEUANGAN, "POST", `/permintaan/${id}/komentar`, { isi: "<p>baik</p>", induk_id: untukPengaju })).status).toBe(201);
+
+    // Whatever the requester sends, the lane is the server's to set.
+    const balasan = (await pool.query<{ untuk_pengaju: boolean }>("SELECT untuk_pengaju FROM kerja_komentar WHERE induk_id = $1", [untukPengaju])).rows[0]!;
+    expect(balasan.untuk_pengaju).toBe(true);
+
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/tutup`, { jenis: "tuntas" })).status).toBe(200);
+    expect((await call(KEUANGAN, "POST", `/permintaan/${id}/komentar`, { isi: "<p>telat</p>" })).status).toBe(409);
+  });
+
+  /**
+   * §11: a member who picks the wrong lane is a leak that cannot be taken back. The database
+   * forces a reply onto its parent's lane, so the API must refuse a mismatch rather than let the
+   * caller believe their choice was honoured.
+   */
+  it("balasan anggota tidak bisa berpindah jalur, dan jalurnya terlihat di kartu", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    const untukPengaju = (await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>halo</p>", untuk_pengaju: true })).body.id;
+    const internal = (await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>catatan</p>" })).body.id;
+
+    const salah = await call(WAKASEK, "POST", `/kartu/${id}/komentar`, { isi: "<p>catatan internal</p>", induk_id: untukPengaju });
+    expect(salah.status).toBe(400);
+    expect(salah.body.error).toBe("jalur_balasan");
+    expect((await call(WAKASEK, "POST", `/kartu/${id}/komentar`, { isi: "<p>x</p>", induk_id: internal, untuk_pengaju: true })).status).toBe(400);
+
+    const kartu = (await call(KEPALA_SMP, "GET", `/kartu/${id}`)).body;
+    const lanes = Object.fromEntries(kartu.komentar.map((row: { id: string; untukPengaju: boolean }) => [row.id, row.untukPengaju]));
+    expect(lanes[untukPengaju]).toBe(true);
+    expect(lanes[internal]).toBe(false);
+  });
+
+  /** §10 nomor 18: the widest-audience rich text in the system. */
+  it("uraian baku pintu disucikan dan sebutannya diratakan", async () => {
+    const seed = await seedPintu();
+    expect((await call(KEPALA_SMP, "PATCH", `/pintu/${seed.pintu}`, {
+      uraian_baku: `<p onclick="alert(1)">Tulis <span data-sebut="${WAKASEK}">Wakasek</span><script>alert(1)</script></p>`,
+    })).status).toBe(200);
+    const baku = (await call(KEUANGAN, "GET", "/permintaan/pintu")).body.pintu[0].uraianBaku;
+    expect(baku).toContain("Wakasek");
+    expect(baku).not.toContain("onclick");
+    expect(baku).not.toContain("script");
+    expect(baku).not.toContain(WAKASEK);
+  });
+
+  /** §8: the request's words are the requester's, and they would never see a rewrite. */
+  it("keterangan permintaan tidak bisa ditulis ulang anggota", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    const tolak = await call(KEPALA_SMP, "PATCH", `/kartu/${id}`, { uraian: "<p>ditulis ulang</p>" });
+    expect(tolak.status).toBe(409);
+    expect(tolak.body.error).toBe("uraian_pengaju_beku");
+    // The title and the dates are the room's to manage; only the requester's words are frozen.
+    expect((await call(KEPALA_SMP, "PATCH", `/kartu/${id}`, { judul: "Poster SPP (revisi)" })).status).toBe(200);
+  });
+
+  /** §6.4: the two kinds nothing wrote before. */
+  it("pengaju diberi tahu saat status dan tanggal berubah", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/pindah`, { kolom_id: seed.kolomJalan, indeks: 0 })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "PATCH", `/kartu/${id}`, { tenggat_pada: "2026-12-31T09:00:00.000Z" })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/tutup`, { jenis: "tuntas" })).status).toBe(200);
+
+    const jenis = (await call(KEUANGAN, "GET", "/permintaan/notifikasi")).body.items.map((row: { jenis: string }) => row.jenis);
+    expect(jenis).toContain("pengaju_status");
+    expect(jenis).toContain("pengaju_tenggat");
+    // And the member route still shows the requester nothing, nor clears their unread count.
+    expect((await call(KEUANGAN, "GET", "/notifikasi")).body.items).toHaveLength(0);
+    expect((await call(KEUANGAN, "POST", "/notifikasi/dibaca")).status).toBe(200);
+    expect((await call(KEUANGAN, "GET", "/permintaan/notifikasi")).body.belumDibaca).toBeGreaterThan(0);
+  });
+
+  /** A request is a card; its assignees must get reminders like anyone else's. */
+  it("kartu permintaan punya baris pengingat seperti kartu lain", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await pool.query("SELECT 1 FROM kerja_pengingat WHERE kartu_id = $1", [id])).rowCount).toBe(1);
+  });
+
+  /**
+   * The intake column is where a door's requests land. Deleting it would leave the door listed
+   * and accepting requests into a column no board shows.
+   */
+  it("kolom masuk pintu tidak bisa dihapus, dan pintu tidak bisa menunjuk kolom penutup", async () => {
+    const seed = await seedPintu();
+    const hapus = await call(KEPALA_SMP, "DELETE", `/kolom/${seed.kolomMasuk}`);
+    expect(hapus.status).toBe(409);
+    expect(hapus.body.error).toBe("kolom_pintu_masuk");
+
+    const selesai = seed.smpBoard.kolom.find((kolom: { kategori: string }) => kolom.kategori === "selesai");
+    const tolak = await call(KEPALA_SMP, "PATCH", `/pintu/${seed.pintu}`, { kolom_masuk_id: selesai.id });
+    expect(tolak.status).toBe(400);
+    expect(tolak.body.error).toBe("kolom_masuk_menutup");
+
+    // Pointing it elsewhere first frees the old column.
+    expect((await call(KEPALA_SMP, "PATCH", `/pintu/${seed.pintu}`, { kolom_masuk_id: seed.kolomJalan })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "DELETE", `/kolom/${seed.kolomMasuk}`)).status).toBe(200);
+    // And the door still answers: switching it off must not depend on a column that is gone.
+    expect((await call(KEPALA_SMP, "PATCH", `/pintu/${seed.pintu}`, { aktif: false })).status).toBe(200);
+  });
+
   it("pintu hanya bisa dibuat penanggung jawab, dan tidak boleh menunjuk papan ruang lain", async () => {
     const seed = await seedPintu();
     expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/pintu`, {

@@ -273,6 +273,78 @@ export function lampiranUrl(id: string, unduh = false): string {
   return `/api/kerja/lampiran/${encodeURIComponent(id)}${unduh ? "?unduh=1" : ""}`;
 }
 
+// ---- KERJA-IMPL-003 (R2.1): permintaan ke ruang lain ----
+
+export type JenisIsian = "teks" | "angka" | "uang" | "tanggal" | "pilihan" | "pilihan_ganda";
+export type StatusPengaju = "diajukan" | "diterima" | "dikerjakan" | "ditunda" | "selesai";
+
+export interface IsianPintu {
+  id: string;
+  nama: string;
+  jenis: JenisIsian;
+  wajib: boolean;
+  pilihan: string[] | null;
+}
+
+export interface PintuTerbuka {
+  id: string;
+  nama: string;
+  ruangNama: string;
+  uraianBaku: string;
+  isian: IsianPintu[];
+}
+
+export interface PermintaanRingkas {
+  id: string;
+  judul: string;
+  uraian: string;
+  dimintaPada: string | null;
+  tenggatPada: string | null;
+  diarsipkan: boolean;
+  bolehBatal: boolean;
+  status: StatusPengaju;
+  pintu: { id: string; nama: string; ruangNama: string };
+  selesai: { jenis: JenisSelesai; alasan: string | null; pada: string | null } | null;
+}
+
+export interface Permintaan extends PermintaanRingkas {
+  penanggungJawab: Array<{ nama: string }>;
+  isian: Array<{ nama: string; jenis: JenisIsian; nilai: string | string[] | null }>;
+  komentar: Array<{ id: string; penulisNama: string; isi: string; dibuatPada: string; indukId: string | null }>;
+  lampiran: Array<{ id: string; nama: string; mime: string; ukuran: number; diunggahPada: string; milikSaya: boolean }>;
+}
+
+export interface NotifikasiPengaju {
+  belumDibaca: number;
+  items: Array<{
+    id: string;
+    jenis: string;
+    permintaanId: string;
+    judul: string;
+    pintuNama: string;
+    status: StatusPengaju;
+    dibuatPada: string;
+    dibacaPada: string | null;
+  }>;
+}
+
+/** The requester's own download route: a member's `/lampiran/:id` answers 404 to them. */
+export function permintaanLampiranUrl(id: string, unduh = false): string {
+  return `/api/kerja/permintaan/lampiran/${encodeURIComponent(id)}${unduh ? "?unduh=1" : ""}`;
+}
+
+/** §5.1: a door a penanggung jawab opens, as its own room sees it. */
+export interface PintuKelola {
+  id: string;
+  nama: string;
+  uraianBaku: string;
+  papanId: string;
+  kolomMasukId: string;
+  aktif: boolean;
+  permintaan: number;
+  isian: Array<IsianPintu & { urutan: number }>;
+}
+
 /** HUB-IMPL-022: any failure returns null and the launcher shows the Kerja tile only. */
 export async function loadKerjaLauncher(): Promise<WorkspaceApplication[] | null> {
   try {

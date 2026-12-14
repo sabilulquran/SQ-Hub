@@ -180,12 +180,18 @@ export class KerjaPintuKelola {
   }
 
   private async assertPapanKolom(ruangId: string, papanId: string, kolomId: string) {
-    const ok = await this.pool.query(
-      `SELECT 1 FROM kerja_kolom k JOIN kerja_papan p ON p.id = k.papan_id
+    const kolom = (await this.pool.query<{ kategori: string }>(
+      `SELECT k.kategori FROM kerja_kolom k JOIN kerja_papan p ON p.id = k.papan_id
         WHERE k.id = $1 AND p.id = $2 AND p.ruang_id = $3 AND NOT k.dihapus`,
       [kolomId, papanId, ruangId],
-    );
-    if (ok.rowCount === 0) notFound();
+    )).rows[0];
+    if (!kolom) notFound();
+    // A closing column closes every card that enters it, so a door pointed at one would reject
+    // every request the moment it arrived. `createCard` refuses the same thing for the same
+    // reason; this is 400, not 404, because the column is this room's own and nothing is hidden.
+    if (kolom.kategori === "selesai" || kolom.kategori === "batal") {
+      invalid("Kolom masuk tidak boleh kolom Selesai atau Batal; permintaan yang masuk akan langsung tertutup.", "kolom_masuk_menutup");
+    }
   }
 }
 

@@ -192,6 +192,13 @@ export class KerjaBoards {
         const otherSelesai = await client.query("SELECT 1 FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND id <> $2 AND kategori = 'selesai' LIMIT 1", [column.papan_id, kolomId]);
         if (!otherSelesai.rowCount) throw new KerjaError(409, "kolom_selesai_terakhir", "Papan harus punya setidaknya satu kolom berkategori Selesai.");
       }
+      // KERJA-IMPL-003: a door's intake column is where its requests land. Deleting it would
+      // leave the door listed and accepting requests into a column no board shows, and the
+      // requester would read "diajukan" for ever.
+      const pintu = await client.query<{ nama: string }>("SELECT nama FROM kerja_pintu WHERE kolom_masuk_id = $1 AND NOT dihapus", [kolomId]);
+      if (pintu.rowCount) {
+        throw new KerjaError(409, "kolom_pintu_masuk", `Kolom ini menampung permintaan dari pintu "${pintu.rows[0]!.nama}". Arahkan pintunya ke kolom lain dulu.`);
+      }
       const others = await client.query<{ id: string }>("SELECT id FROM kerja_kolom WHERE papan_id = $1 AND NOT dihapus AND id <> $2 ORDER BY urutan LIMIT 1", [column.papan_id, kolomId]);
       if (!others.rows[0]) throw new KerjaError(409, "kolom_terakhir", "Papan harus punya setidaknya satu kolom.");
       await client.query("UPDATE kerja_kartu SET kolom_id = $2 WHERE kolom_id = $1", [kolomId, others.rows[0].id]);
@@ -377,10 +384,17 @@ export class KerjaBoards {
     await requireCardWritable(this.pool, kartuId);
     const members = await roomMembers(this.pool, akses.ruangId);
     await withTransaction(this.pool, async (client) => {
-      const current = (await client.query<{ judul: string; uraian: string; mulai_pada: Date | null; tenggat_pada: Date | null }>(
-        "SELECT judul, uraian, mulai_pada, tenggat_pada FROM kerja_kartu WHERE id = $1 FOR UPDATE",
+      const current = (await client.query<{ judul: string; uraian: string; mulai_pada: Date | null; tenggat_pada: Date | null; pengaju: string | null }>(
+        "SELECT judul, uraian, mulai_pada, tenggat_pada, pengaju FROM kerja_kartu WHERE id = $1 FOR UPDATE",
         [kartuId],
       )).rows[0]!;
+      // KERJA-IMPL-003 §8, KERJA-001 §6.10 nomor 7: a request's description is the requester's
+      // own words. The requester's response carries no history, so a rewrite would reach them with
+      // nothing to show it had happened — their own words changed under them, invisibly. Members
+      // add to the request in comments instead.
+      if (current.pengaju !== null && input.uraian !== undefined) {
+        throw new KerjaError(409, "uraian_pengaju_beku", "Keterangan permintaan ditulis pengaju dan tidak bisa diubah. Tambahkan catatan lewat komentar.");
+      }
       const mulai = input.mulai_pada === undefined ? current.mulai_pada : input.mulai_pada === null ? null : new Date(input.mulai_pada);
       const tenggat = input.tenggat_pada === undefined ? current.tenggat_pada : input.tenggat_pada === null ? null : new Date(input.tenggat_pada);
       checkDates(mulai?.toISOString() ?? null, tenggat?.toISOString() ?? null);
@@ -408,6 +422,7 @@ export class KerjaBoards {
         await client.query("UPDATE kerja_kartu SET tenggat_pada = $2 WHERE id = $1", [kartuId, tenggat]);
         await client.query("UPDATE kerja_pengingat SET tenggat_h1hari_pada = NULL, tenggat_h1jam_pada = NULL WHERE kartu_id = $1", [kartuId]);
         await writeHistory(client, { kartuId, aksi: "ubah_tenggat", aktor: viewer.actor, lama: { tenggat_pada: current.tenggat_pada?.toISOString() ?? null }, baru: { tenggat_pada: tenggat?.toISOString() ?? null } });
+        await notifyPengaju(client, kartuId, "pengaju_tenggat", viewer.actor);
       }
       await client.query("UPDATE kerja_kartu SET diperbarui_pada = now() WHERE id = $1", [kartuId]);
     });
@@ -445,6 +460,9 @@ export class KerjaBoards {
       );
       if (card.kolom_id !== input.kolom_id) {
         await writeHistory(client, { kartuId, aksi: "pindah_kolom", aktor: viewer.actor, lama: { kolom_id: card.kolom_id }, baru: { kolom_id: input.kolom_id } });
+        // §6.2: the requester's status is read from the column's category, so a move is the
+        // change they were waiting to hear about.
+        await notifyPengaju(client, kartuId, "pengaju_status", viewer.actor);
       }
       const jenis = kategoriJenis(target.kategori);
       if (jenis && card.selesai_jenis === null) {
@@ -657,7 +675,15 @@ export class KerjaBoards {
   }
 
   async markRead(viewer: Viewer, id: string | "semua") {
-    if (id === "semua") await this.pool.query("UPDATE kerja_notifikasi SET dibaca_pada = now() WHERE person_id = $1 AND dibaca_pada IS NULL", [viewer.personId]);
+    // KERJA-IMPL-003 D-12: "semua" means everything this route SHOWS, and it shows nothing of the
+    // requester's. Marking their rows read from here would let a member's screen quietly clear a
+    // notification they never saw, across the separation D-12 exists to keep.
+    if (id === "semua") {
+      await this.pool.query(
+        "UPDATE kerja_notifikasi SET dibaca_pada = now() WHERE person_id = $1 AND dibaca_pada IS NULL AND jenis NOT LIKE 'pengaju\\_%'",
+        [viewer.personId],
+      );
+    }
     else await this.pool.query("UPDATE kerja_notifikasi SET dibaca_pada = now() WHERE id = $1 AND person_id = $2 AND dibaca_pada IS NULL", [id, viewer.personId]);
     return this.notifications(viewer);
   }
@@ -773,6 +799,22 @@ export async function closeCard(client: PoolClient, kartuId: string, jenis: stri
     [kartuId, jenis, actor, alasan ?? null],
   );
   await writeHistory(client, { kartuId, aksi: "ditutup", aktor: actor, baru: { jenis } });
+  await notifyPengaju(client, kartuId, "pengaju_status", actor);
+}
+
+/**
+ * KERJA-IMPL-003 §6.4. A requester is not a member, so none of the member notification paths can
+ * ever reach them — `notify` writes rows the member route then filters out by room. This is the
+ * only kind the 0041 trigger lets address them, and it carries nothing: the client reads the
+ * request itself, which is already filtered.
+ */
+export async function notifyPengaju(client: PoolClient, kartuId: string, jenis: "pengaju_status" | "pengaju_tenggat", actor: string) {
+  await client.query(
+    `INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id)
+     SELECT gen_random_uuid(), k.pengaju, $2, k.id FROM kerja_kartu k
+      WHERE k.id = $1 AND k.pengaju IS NOT NULL AND k.pengaju IS DISTINCT FROM $3`,
+    [kartuId, jenis, actor],
+  );
 }
 
 /**

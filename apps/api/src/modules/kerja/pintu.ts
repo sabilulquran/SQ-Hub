@@ -211,6 +211,10 @@ export class KerjaPintu {
           [kartuId, value.isianId, value.teks, value.angka, value.tanggal, value.pilihan],
         );
       }
+      // Every other card-creating path writes this row, and `pengingat.ts` drives off it: without
+      // it the people assigned to a request would be the only assignees in Kerja SQ who never get
+      // a deadline reminder, and `updateCard`'s marker reset would silently touch nothing.
+      await client.query("INSERT INTO kerja_pengingat (kartu_id) VALUES ($1)", [kartuId]);
       await client.query(
         "INSERT INTO kerja_riwayat (kartu_id, aktor, aksi, baru) VALUES ($1, $2, 'diajukan', $3)",
         [kartuId, viewer.actor, JSON.stringify({ pintu: pintuId })],
@@ -353,23 +357,35 @@ export class KerjaPintu {
     if (kartu.selesai_jenis !== null) {
       throw new KerjaError(409, "permintaan_ditutup", "Permintaan ini sudah ditutup.");
     }
+    if (kartu.arsip) {
+      throw new KerjaError(409, "permintaan_ditutup", "Permintaan ini sudah diarsipkan; isinya hanya bisa dibaca.");
+    }
     if (kartu.diterima_pada !== null) {
       throw new KerjaError(409, "permintaan_sudah_diterima", "Permintaan ini sudah mulai ditangani; mintalah pembatalan lewat komentar.");
     }
-    await withTransaction(this.pool, async (client) => {
+    const dibatalkan = await withTransaction(this.pool, async (client) => {
+      // The conditions are repeated in the WHERE, not only read above: the check and the write are
+      // two statements, and in between a member can move the card out of intake. Without them a
+      // cancel racing that move would close work already accepted.
+      //
       // Closed, not archived and not deleted: the room keeps the trace of what was asked.
-      await client.query(
+      const hasil = await client.query(
         `UPDATE kerja_kartu SET selesai_jenis = 'batal', selesai_pada = now(), selesai_oleh = $2,
                                 selesai_alasan = 'Dibatalkan pengaju.', diperbarui_pada = now()
-          WHERE id = $1`,
+          WHERE id = $1 AND selesai_jenis IS NULL AND diterima_pada IS NULL AND NOT arsip`,
         [kartuId, viewer.actor],
       );
+      if (hasil.rowCount === 0) return false;
       await client.query(
         "INSERT INTO kerja_riwayat (kartu_id, aktor, aksi, baru) VALUES ($1, $2, 'dibatalkan_pengaju', $3)",
         [kartuId, viewer.actor, JSON.stringify({ oleh: "pengaju" })],
       );
       await notifyAnggota(client, kartuId, viewer.personId);
+      return true;
     });
+    if (!dibatalkan) {
+      throw new KerjaError(409, "permintaan_sudah_diterima", "Permintaan ini sudah mulai ditangani; mintalah pembatalan lewat komentar.");
+    }
     return { id: kartuId };
   }
 

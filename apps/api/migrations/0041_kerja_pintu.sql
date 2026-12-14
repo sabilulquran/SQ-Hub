@@ -76,7 +76,12 @@ BEGIN
   IF papan_ruang IS DISTINCT FROM NEW.ruang_id THEN
     RAISE EXCEPTION 'door % points at a board of another room', NEW.id USING ERRCODE = '23514';
   END IF;
-  SELECT papan_id INTO kolom_papan FROM kerja_kolom WHERE id = NEW.kolom_masuk_id AND NOT dihapus;
+  -- Deliberately WITHOUT `AND NOT dihapus`. This trigger answers "is this column on this board",
+  -- which a soft delete does not change. With the liveness test in it, a door whose intake column
+  -- was later deleted could no longer be switched off or deleted either: every UPDATE would raise,
+  -- and the penanggung jawab would be locked out of the door they opened. `deleteColumn` refuses
+  -- to delete a column a live door points at, which is where liveness belongs.
+  SELECT papan_id INTO kolom_papan FROM kerja_kolom WHERE id = NEW.kolom_masuk_id;
   IF kolom_papan IS DISTINCT FROM NEW.papan_id THEN
     RAISE EXCEPTION 'door % points at a column of another board', NEW.id USING ERRCODE = '23514';
   END IF;
@@ -127,7 +132,13 @@ DECLARE
   f record;
   terisi integer;
 BEGIN
-  SELECT jenis, pilihan INTO f FROM kerja_isian WHERE id = NEW.isian_id FOR SHARE;
+  SELECT i.jenis, i.pilihan, i.pintu_id INTO f FROM kerja_isian i WHERE i.id = NEW.isian_id FOR SHARE;
+  -- The field must belong to the door this card came through. Without this, a value row pointing
+  -- at another room's field would print that field's NAME into the requester's response, which
+  -- joins by id alone.
+  IF NOT EXISTS (SELECT 1 FROM kerja_kartu k WHERE k.id = NEW.kartu_id AND k.pintu_id = f.pintu_id) THEN
+    RAISE EXCEPTION 'field % does not belong to this card''s door', NEW.isian_id USING ERRCODE = '23514';
+  END IF;
   terisi := (NEW.nilai_teks IS NOT NULL)::integer + (NEW.nilai_angka IS NOT NULL)::integer
           + (NEW.nilai_tanggal IS NOT NULL)::integer + (NEW.nilai_pilihan IS NOT NULL)::integer;
   -- A blank optional field writes no row at all; that is the only meaning of "empty" here.
@@ -182,6 +193,28 @@ END $$;
 DROP TRIGGER IF EXISTS kerja_isian_jenis_beku ON kerja_isian;
 CREATE TRIGGER kerja_isian_jenis_beku BEFORE UPDATE ON kerja_isian
   FOR EACH ROW EXECUTE FUNCTION kerja_isian_jenis_beku();
+
+/*
+ * §4.2: a field's room is its door's room, checked when the row is written and not only when it
+ * changes. `requireIsian` authorises `kelola` against `kerja_isian.ruang_id`, so a field whose
+ * room ever diverged from its door's would be managed by the wrong room's penanggung jawab.
+ * The code gets this right today; a guarantee that lives only in code is the one D-6 says not to
+ * rely on.
+ */
+CREATE OR REPLACE FUNCTION kerja_isian_seruang() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE pintu_ruang uuid;
+BEGIN
+  SELECT ruang_id INTO pintu_ruang FROM kerja_pintu WHERE id = NEW.pintu_id;
+  IF pintu_ruang IS DISTINCT FROM NEW.ruang_id THEN
+    RAISE EXCEPTION 'field % belongs to a door of another room', NEW.id USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS kerja_isian_seruang ON kerja_isian;
+CREATE TRIGGER kerja_isian_seruang BEFORE INSERT OR UPDATE ON kerja_isian
+  FOR EACH ROW EXECUTE FUNCTION kerja_isian_seruang();
 
 -- ---------------------------------------------------------------- cards, comments, attachments
 
@@ -332,7 +365,12 @@ BEGIN
 END $$;
 
 DROP TRIGGER IF EXISTS kerja_notifikasi_jenis ON kerja_notifikasi;
-CREATE TRIGGER kerja_notifikasi_jenis BEFORE INSERT OR UPDATE ON kerja_notifikasi
+-- `UPDATE OF` on purpose. This trigger validates a pairing of three columns; marking a row read
+-- changes none of them. Firing on every UPDATE would re-validate rows written long ago, and one
+-- stale row — a member who submitted through their own room's door and was later removed from it,
+-- keeping their kerja_kartu_orang row — would raise on every mark-all-read for that person, for
+-- good.
+CREATE TRIGGER kerja_notifikasi_jenis BEFORE INSERT OR UPDATE OF jenis, person_id, kartu_id ON kerja_notifikasi
   FOR EACH ROW EXECUTE FUNCTION kerja_notifikasi_jenis();
 
 REVOKE ALL ON kerja_pintu, kerja_isian, kerja_kartu_isian FROM PUBLIC;
