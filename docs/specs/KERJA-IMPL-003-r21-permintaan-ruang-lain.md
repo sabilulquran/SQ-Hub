@@ -1,6 +1,6 @@
 # KERJA-IMPL-003 — Kerja SQ R2.1: permintaan ke ruang lain
 
-**Status:** DRAFT (agent, atas instruksi tetap owner 2026-10-27). Review keamanan independen yang diwajibkan KERJA-001 §11 nomor 4 **sudah dijalankan pada 11 Desember 2026** dan temuannya diterapkan; ringkasannya di Riwayat. Isi yang belum diputuskan owner ditandai `DRAFT` dan dikumpulkan di §16.
+**Status:** **ACCEPTED 14 Desember 2026.** Review keamanan independen yang diwajibkan KERJA-001 §11 nomor 4 dijalankan pada 11 Desember 2026, atas spesifikasi ini dan sebelum ada kode; temuannya diterapkan (ringkasan di Riwayat). Enam hal yang tersisa diputuskan owner pada 14 Desember (§16). Tidak ada lagi `DRAFT`: siap diimplementasikan.
 **Aplikasi:** Kerja SQ (folder kode `kerja`), berjalan di dalam proses Hub menurut ADR-0014 D6
 **Owner produk:** Kepala HCM (`kerja_admin`, KERJA-001 §2 nomor 8)
 **Tanggal:** 2026-12-11
@@ -48,6 +48,7 @@ Satu medan yang lupa disaring di jalur ini bukan bug tampilan. Ia membocorkan is
 | **D-9** | **Memindah kartu berpengaju ke ruang lain ditolak**, bukan diam-diam melepas `pengaju`. Kodenya tetap **404**, sama dengan hari ini. | §6.10 tabel keadaan tepi. Melepas pengaju diam-diam akan menghapus jejak siapa yang meminta. Kode 409 tersendiri akan membedakan "kartu ada dan punya pengaju" dari "kolom tidak ada", yaitu oracle yang tidak perlu. |
 | **D-10** | **Teks yang sampai ke pengaju diratakan dari sebutan**: `data-sebut` dibuang dan hanya teksnya tinggal. Teks yang **datang dari** pengaju disucikan dengan `canMention = () => false`. | `sanitizeForDisplay` sengaja mempertahankan setiap sebutan yang berbentuk benar (`html.ts`), jadi satu komentar anggota "@Budi, sudah saya kirim" di jalur pengaju mengirimkan `hcis:employee:<uuid>` Budi **dan** bukti Budi anggota ruang yang pengaju tidak boleh tahu. Arah sebaliknya lebih buruk: sebutan yang dikirim pengaju lolos hanya bila orangnya anggota, jadi pengaju bisa menebak keanggotaan dengan membaca kembali uraiannya, sekaligus mengirim notifikasi ke dalam ruang tertutup. |
 | **D-11** | **Pembatalan oleh pengaju dinilai dari "belum pernah keluar dari kolom masuk"**, bukan "sedang berada di kolom masuk". Kartu menyimpan `diterima_pada` yang distempel sekali, saat pertama kali meninggalkan kolom masuk. | Mengembalikan kartu ke kolom masuk ("bahannya kurang") adalah hal biasa. Dengan aturan lama, pengaju bisa membatalkan kartu yang sudah dikerjakan, berkomentar, dan berlampiran. |
+| **D-13** | **Pengaju melihat lima keadaan, bukan empat: `ditunda` berdiri sendiri.** | Keputusan owner 14 Desember 2026. KERJA-001 §6.10 nomor 6 hanya menyebut empat dan tidak mengatur `ditunda`, yang sudah ada sebagai `selesai_jenis` sejak R1. Dua jalan keluar yang tidak menambah keadaan sama-sama menyesatkan: `selesai` memberi tahu pengaju permintaannya rampung padahal ditunda, `diterima` membuatnya menunggu kabar yang tidak akan datang. KERJA-001 §6.10 nomor 6 diperbarui mengikuti ini. |
 | **D-12** | **Notifikasi pengaju punya rute dan daftar izinnya sendiri di `pintu.ts`**, tidak menumpang `GET /kerja/notifikasi`. | Query notifikasi R2 menyaring `k.ruang_id IN (SELECT ruang_id FROM kerja_ruang_anggota ...)`, jadi baris untuk pengaju tertulis tetapi tidak pernah terkirim. Melebarkan `WHERE` itu memindahkan jalur pengaju ke `papan.ts`, di luar jangkauan D-2 dan uji §10, dan akan mengirimkan **setiap** baris notifikasi pada kartu itu — termasuk `sebutan` dari komentar internal. |
 
 ## 3. Arsitektur
@@ -158,16 +159,18 @@ Daftar aksi `kerja_riwayat` ditambah: `diajukan`, `dibatalkan_pengaju`, `ubah_di
 
 **CHECK pada `kerja_notifikasi`** supaya baris untuk bukan-anggota tidak bisa membawa jenis lain: jenis `pengaju_*` dan jenis internal tidak boleh tertukar. Karena satu baris CHECK tidak bisa membaca tabel lain, aturannya ditegakkan trigger `kerja_notifikasi_jenis_pengaju`: jenis `pengaju_*` hanya boleh untuk orang yang **adalah** `kerja_kartu.pengaju` kartu itu, dan jenis internal hanya untuk anggota ruang kartu itu.
 
-### 4.5 Batas pengaju (`DRAFT`)
+### 4.5 Batas pengaju
 
 Dihitung di database, dalam transaksi pengajuan (D-8):
 
-| Batas | Nilai `DRAFT` | Alasan |
+| Batas | Nilai | Alasan |
 | --- | --- | --- |
 | Pengajuan per pengaju per pintu per 24 jam | **5** | Satu orang tidak bisa membanjiri satu pintu; lima cukup untuk hari sibuk |
 | Lampiran pengaju per kartu | **10** | |
 | Jumlah bita lampiran pengaju per kartu | **50 MB** | Batas 25 MB per berkas R1 tetap berlaku |
 | Isian per pintu | **20** | Menjaga formulir tetap formulir |
+
+Keempatnya diputuskan owner pada 14 Desember 2026 (§16 nomor 1) dan tetap dapat diatur lewat env (§13).
 
 Melewati batas menjawab `429` dengan kode `batas_pengajuan`, tanpa menyebut isi apa pun. Kuota ruang tujuan (KERJA-IMPL-001) tetap ditegakkan lebih dulu; batas ini tambahan, bukan pengganti.
 
@@ -236,7 +239,7 @@ CHECK di §4.4 adalah jaring terakhirnya: bila satu jalan terlewat, database yan
 ```
 {
   id, judul, uraian, dimintaPada, diarsipkan, bolehBatal,
-  status: "diajukan" | "diterima" | "dikerjakan" | "selesai",
+  status: "diajukan" | "diterima" | "dikerjakan" | "ditunda" | "selesai",
   tenggatPada,
   pintu:            { id, nama, ruangNama },
   penanggungJawab: [{ nama }],
@@ -263,7 +266,7 @@ Diperiksa **berurutan**; yang pertama cocok menang. Urutan ini bagian dari atura
 | # | Keadaan kartu | Status untuk pengaju |
 | --- | --- | --- |
 | 1 | `selesai_jenis IN ('tuntas', 'batal')` | `selesai` |
-| 2 | `selesai_jenis = 'ditunda'` | `diterima` (`DRAFT`, §16 nomor 5) |
+| 2 | `selesai_jenis = 'ditunda'` | `ditunda` (D-13) |
 | 3 | masih di `masuk_kolom_id` | `diajukan` |
 | 4 | kolom berkategori `akan` | `diterima` |
 | 5 | kolom berkategori `dikerjakan` | `dikerjakan` |
@@ -272,7 +275,7 @@ Diperiksa **berurutan**; yang pertama cocok menang. Urutan ini bagian dari atura
 Dua hal yang dibereskan urutan ini, dan keduanya nyata:
 
 - **Menutup kartu tidak memindahkannya.** Jalan paling wajar menolak permintaan — buka kartunya, tutup dengan `jenis: batal` dan alasan, jangan dipindah ke mana-mana — meninggalkan kartu di kolom masuk. Tanpa urutan, pengaju membaca `status: "diajukan"` berdampingan dengan `selesai` yang sudah terisi: diberi tahu permintaannya masih menunggu sekaligus sudah ditolak.
-- **`ditunda` bukan `selesai`.** `selesai_jenis` punya tiga nilai, dan `ditunda` salah satunya. Memetakan "kartu ditutup" ke `selesai` akan memberi tahu pengaju bahwa permintaannya sudah rampung padahal baru ditunda.
+- **`ditunda` berdiri sendiri.** `selesai_jenis` punya tiga nilai, dan `ditunda` salah satunya. Memetakan "kartu ditutup" ke `selesai` akan memberi tahu pengaju bahwa permintaannya sudah rampung padahal baru ditunda; memetakannya ke `diterima` membuat pengaju menunggu kabar yang tidak akan datang. Owner memutuskan keadaan tersendiri (D-13).
 
 Kartu yang diarsipkan menambahkan `diarsipkan: true` dan menjadi baca-saja (§6.10 tabel keadaan tepi).
 
@@ -422,7 +425,7 @@ Berkas uji: `apps/api/test/kerja-pintu.integration.test.ts` dan `apps/web/src/ke
 9. §10 nomor 10 — batas serentak.
 10. §10 nomor 11 — akses dicabut.
 11. §10 nomor 15 sampai 18 — sebutan, notifikasi dua arah, unggah sesudah ditutup, `uraian_baku`.
-12. §6.2 — **keenam** baris status menurut urutannya, termasuk kartu yang ditutup tanpa dipindahkan (harus `selesai`, bukan `diajukan`), kartu `ditunda`, dan kartu yang kembali ke kolom masuk.
+12. §6.2 — **keenam** baris status menurut urutannya, termasuk kartu yang ditutup tanpa dipindahkan (harus `selesai`, bukan `diajukan`), kartu `ditunda` (harus `ditunda`, bukan `diterima` dan bukan `selesai`), dan kartu yang kembali ke kolom masuk.
 13. §4.3 — trigger tipe isian menolak nilai yang salah kolom, pilihan di luar daftar, nilai ganda pada `pilihan`, dan baris yang seluruh nilainya kosong; `kerja_isian_jenis_beku` menolak perubahan `jenis` dan pengurangan `pilihan` setelah dipakai.
 14. §7.1 — trigger jalur komentar: balasan mewarisi, perubahan ditolak.
 15. §4.4 — CHECK alasan: menutup kartu berpengaju dengan `batal` tanpa alasan ditolak **lewat ketiga jalan** (tutup, pindah ke kolom `batal`, aksi massal).
@@ -434,12 +437,12 @@ Berkas uji: `apps/api/test/kerja-pintu.integration.test.ts` dan `apps/web/src/ke
 | Nama | Bawaan | Arti |
 | --- | --- | --- |
 | `KERJA_PINTU_ENABLED` | `false` | Mati: seluruh rute §3 menjawab 404 dan pintu tidak muncul di layar mana pun (D-7) |
-| `KERJA_PINTU_BATAS_HARIAN` | `5` | Pengajuan per pengaju per pintu per 24 jam (`DRAFT`, §4.5) |
-| `KERJA_PINTU_BATAS_LAMPIRAN` | `10` | Lampiran pengaju per kartu (`DRAFT`) |
-| `KERJA_PINTU_BATAS_BITA` | `52428800` | Jumlah bita lampiran pengaju per kartu (`DRAFT`) |
-| `KERJA_PINTU_BATAS_ISIAN` | `20` | Isian per pintu (`DRAFT`) |
+| `KERJA_PINTU_BATAS_HARIAN` | `5` | Pengajuan per pengaju per pintu per 24 jam (§4.5) |
+| `KERJA_PINTU_BATAS_LAMPIRAN` | `10` | Lampiran pengaju per kartu |
+| `KERJA_PINTU_BATAS_BITA` | `52428800` | Jumlah bita lampiran pengaju per kartu |
+| `KERJA_PINTU_BATAS_ISIAN` | `20` | Isian per pintu |
 
-Keempat batas `DRAFT` dapat diatur, bukan hanya yang pertama: angka yang belum diputuskan owner tidak pantas ditanam di kode.
+Keempat batas dapat diatur, bukan hanya yang pertama: angka kebijakan tidak pantas ditanam di kode, supaya mengubahnya tidak perlu rilis.
 
 ## 14. Kriteria penerimaan
 
@@ -452,7 +455,7 @@ Sembilan pertama disalin dari KERJA-001 §9 R2.1, semuanya dibuktikan dengan uji
 5. Isian selain judul, uraian, `diminta_pada`, isian khusus pintu, dan lampiran yang dikirim pengaju diabaikan; pintu nonaktif 404; akses yang dicabut ditolak di lapisan platform.
 6. Kartu yang dipindah papan di ruang yang sama tetap terlihat oleh pengajunya; pindah ruang ditolak.
 7. Penolakan permintaan tanpa alasan ditolak sistem.
-8. Status untuk pengaju mengikuti kategori kolom (§6.2) dan tidak pernah memuat nama kolom internal.
+8. Status untuk pengaju mengikuti §6.2 dan tidak pernah memuat nama kolom internal; kartu yang ditutup sebagai `ditunda` menampilkan `ditunda`, bukan `diterima` dan bukan `selesai`.
 9. Menggeser kartu berpengaju di kalender memberi tahu pengajunya.
 10. Dengan `KERJA_PINTU_ENABLED=false`, seluruh rute §3 menjawab 404 dan tidak ada perubahan perilaku R2 sama sekali.
 11. Batas §4.5 ditegakkan di database: dua pengajuan serentak pada batas terakhir menghasilkan tepat satu kartu.
@@ -469,18 +472,24 @@ Mengikuti aturan rilis owner 2026-10-27.
 2. Dry-run migration `0041` pada salinan (dilakukan gate `hub-release.sh`).
 3. Rilis dengan `KERJA_PINTU_ENABLED` **mati**. Verifikasi R2 tidak berubah perilakunya.
 4. Nyalakan sakelar setelah penanggung jawab ruang pertama siap membuka pintunya; jangan menyalakannya sebelum ada ruang yang mau menerima permintaan.
-5. Pintu pertama dibuka terbatas pada satu ruang selama sepekan sebelum ditawarkan ke ruang lain.
+5. Pintu pertama dibuka **Marketing, Komunikasi & Media** (§16 nomor 3), terbatas pada ruang itu selama sepekan sebelum ditawarkan ke ruang lain.
 
 Jangan merilis pada jam 19 UTC. Rollback: rilis sebelumnya tidak membaca kolom dan tabel baru, jadi cukup mengembalikan rilis.
 
-## 16. Asumsi (`DRAFT`)
+## 16. Keputusan owner 14 Desember 2026
 
-1. Angka batas §4.5 belum diputuskan owner. Dipakai nilai paling masuk akal; diganti bila owner memutuskan lain.
-2. Pintu pertama diasumsikan milik Marketing, Komunikasi & Media (desain dan liputan), karena itu contoh yang disebut KERJA-001 §6.10. Belum dikonfirmasi.
-3. `uang` disimpan `numeric(18,2)` tanpa mata uang, karena seluruh angka yayasan dalam rupiah. Bila kelak ada mata uang lain, itu migration tersendiri.
-4. Notifikasi untuk pengaju memakai mesin notifikasi R2 yang sudah ada (`kerja_notifikasi`), dengan jenis baru `pengaju_status`, `pengaju_komentar`, dan `pengaju_tenggat`, tetapi **rute pembacaannya sendiri** (§6.4, D-12).
-5. **Kartu `ditunda` ditampilkan `diterima` kepada pengaju** (§6.2 baris 2). KERJA-001 §6.10 nomor 6 hanya memetakan kategori `selesai` dan `batal`, jadi ini keputusan yang belum ada di dokumen mana pun. Dipilih `diterima` karena `ditunda` berarti pekerjaannya masih berdiri, cuma belum dikerjakan — memberitahu pengaju "selesai" akan salah, dan "diajukan" akan menyembunyikan bahwa permintaannya sudah diterima. Diganti bila owner memutuskan lain.
-6. **D-7 praktis satu arah.** Setelah pintu pertama dibuka, mematikan `KERJA_PINTU_ENABLED` juga memutus pengaju dari kartu yang sudah mereka ajukan. Sakelar itu alat rilis, bukan alat harian.
+Enam hal yang ditulis sebagai asumsi `DRAFT` pada 11 Desember diputuskan owner pada 14 Desember. Tidak ada lagi `DRAFT` di dokumen ini.
+
+| # | Keputusan | Catatan |
+| --- | --- | --- |
+| 1 | **Batas §4.5 dipakai apa adanya**: 5 pengajuan per pengaju per pintu per 24 jam, 10 lampiran dan 50 MB per kartu, 20 isian per pintu | Keempatnya tetap env (§13), supaya mengubahnya tidak perlu rilis kode |
+| 2 | **Kartu `ditunda` ditampilkan sebagai keadaan `ditunda`** kepada pengaju, bukan `diterima` dan bukan `selesai` | D-13; KERJA-001 §6.10 nomor 6 ikut diperbarui |
+| 3 | **Pintu pertama dibuka Marketing, Komunikasi & Media**, dicoba sepekan sebelum ditawarkan ke ruang lain | Sejalan dengan KERJA-001 §5 nomor 12, yang sudah menempatkan permintaan konten divisi itu di Kerja SQ |
+| 4 | **`uang` disimpan `numeric(18,2)` tanpa mata uang** | Seluruh angka yayasan dalam rupiah. Mata uang lain, bila kelak ada, migration tersendiri |
+| 5 | **Notifikasi pengaju tiga jenis**: `pengaju_status`, `pengaju_komentar`, `pengaju_tenggat`, lewat rute dan daftar izinnya sendiri | §6.4, D-12 |
+| 6 | **`KERJA_PINTU_ENABLED` praktis satu arah** | Setelah pintu pertama dibuka, mematikannya juga memutus pengaju dari kartu yang sudah mereka ajukan. Sakelar rilis, bukan sakelar harian |
+
+Keputusan 3 memilih Marketing karena permintaannya berulang dan mudah dibakukan jadi isian. General Affair tidak dipilih untuk yang pertama karena permintaan perbaikan sering mendesak, sehingga pintu yang lambat dijawab langsung terasa; HCM tidak dipilih karena sebagian permintaannya menyentuh data pribadi, yang pantas menunggu pintu terbukti dulu.
 
 ## 17. Yang sengaja tidak dikerjakan
 
@@ -497,6 +506,8 @@ Jangan merilis pada jam 19 UTC. Rollback: rilis sebelumnya tidak membaca kolom d
 | --- | --- |
 | KERJA-001 §7.2 | Baris `kerja_pintu`, `kerja_isian`, `kerja_kartu_isian`, dan empat kolom baru ditandai "dibangun" setelah rilis |
 | KERJA-001 §9 R2.1 | "Spesifikasi: KERJA-IMPL-003 (belum ditulis)" diganti rujukan ke dokumen ini |
+| KERJA-001 §6.10 nomor 6 | Daftar status pengaju menjadi lima: `ditunda` ditambahkan (D-13, §16 nomor 2) |
+| KERJA-001 §5 | Baris keputusan owner 14 Desember 2026 ditambahkan |
 | KERJA-IMPL-001 §7.3 | Tabel izin ditambah baris pengaju, dengan rujukan ke §9 di sini |
 | `docs/product/struktur-sq-suite.md` | Tidak berubah: status aplikasi Kerja SQ tidak berubah oleh R2.1 |
 
@@ -506,3 +517,4 @@ Jangan merilis pada jam 19 UTC. Rollback: rilis sebelumnya tidak membaca kolom d
 | --- | --- |
 | 2026-12-11 | Ditulis |
 | 2026-12-11 | Review keamanan independen (KERJA-001 §11 nomor 4) dijalankan; temuannya diterapkan. Tiga kebocoran ditutup: sebutan `hcis:employee:` ikut keluar lewat teks komentar dan masuk lewat uraian pengaju (D-10), uji daftar izin hanya memeriksa kunci tingkat atas sehingga medan di dalam larik lolos (§10 nomor 2), dan notifikasi pengaju akan menumpang rute yang mengirim juga `sebutan` dari komentar internal (D-12, §6.4). Ditambah: urutan status §6.2 beserta `ditunda`, `diterima_pada` untuk pembatalan (D-11), kolom `selesai_alasan` dengan CHECK yang menutup ketiga jalan penutupan, kunci penasihat untuk batas §4.5, syarat `NOT dihapus` pada unduh, penyucian `uraian_baku`, pembekuan tipe isian, dan tiga rute lampiran yang sebelumnya hanya tersirat. Status tetap DRAFT sampai owner memutuskan angka §4.5 dan asumsi §16 |
+| 2026-12-14 | **ACCEPTED.** Owner memutuskan keenam hal di §16. Satu di antaranya mengubah rancangan, bukan sekadar mengisi angka: kartu `ditunda` kini keadaan tersendiri bagi pengaju (D-13), bukan `diterima` seperti yang diusulkan DRAFT, sehingga pengaju tidak menunggu kabar yang tidak akan datang. KERJA-001 §6.10 nomor 6 diperbarui mengikutinya |
