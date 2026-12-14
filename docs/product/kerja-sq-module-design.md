@@ -2,7 +2,7 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Kerja SQ adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia berjalan di dalam proses Hub (ADR-0014 D6, alasan 3, kompromi) dan tetap memiliki tabel, aturan, dan flag rilisnya sendiri. Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Kerja SQ sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1, R3, dan R4 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima. Kepemilikan kalender diputuskan di [ADR-0015](../architecture/adr/0015-calendar-moves-from-hcis-to-kerja-sq.md) (2026-12-04); implementasinya menunggu KERJA-IMPL-004.
+**Status:** R1 ACCEPTED lewat [KERJA-IMPL-001](../specs/KERJA-IMPL-001-r1-papan-kerja.md) (2026-11-10). R2 ACCEPTED lewat [KERJA-IMPL-002](../specs/KERJA-IMPL-002-r2-papan-harian.md) (2026-12-03). R2.1 ACCEPTED lewat [KERJA-IMPL-003](../specs/KERJA-IMPL-003-r21-permintaan-ruang-lain.md) (2026-12-14); implementasinya belum mulai. R3 dan R4 tetap DRAFT / DISCOVERY sampai spesifikasinya sendiri diterima. Kepemilikan kalender diputuskan di [ADR-0015](../architecture/adr/0015-calendar-moves-from-hcis-to-kerja-sq.md) (2026-12-04); implementasinya menunggu KERJA-IMPL-004.
 **Spesifikasi:** KERJA-001. Implementasi R1: KERJA-IMPL-001. Implementasi R2: KERJA-IMPL-002. Program, anggaran, dan indikator: KERJA-IMPL-006.
 **Tanggal:** 2026-12-04 (revisi 9 — kalender dan pengagendaan kegiatan pindah dari HCIS ke Kerja SQ sebagai R4)
 
@@ -123,6 +123,7 @@ Keputusan tambahan 2026-11-10:
 | 14 | **KERJA-IMPL-001 diterima** dengan seluruh keputusan §16-nya: lampiran tidak dienkripsi di disk, hanya `kerja_admin` yang membuat ruang di R1, organ tidak ikut sebagai peninjau di R1, SMPIT dan PKBM dua ruang, riwayat dan audit disimpan selamanya di R1, peran `peninjau` ada sejak R1. |
 | 15 | **Kuota lampiran bawaan 1 GB per ruang**, bukan 2 GB, supaya jumlah kuota 13 ruang tetap jauh di bawah disk bebas Mi8 (§7.4). |
 | 16 | **Nama di tampilan "Kerja"**, tanpa singkatan "SQ". "Kerja SQ" tetap nama dokumen dan kunci teknis (`kerja-sq`). Pengingat WhatsApp tetap R2, sebagai pekerjaan pertamanya. |
+| 17 | **KERJA-IMPL-003 diterima** (14 Desember 2026) dengan enam keputusan §16-nya: batas 5 pengajuan per pengaju per pintu per hari (10 lampiran, 50 MB per kartu, 20 isian per pintu), kartu `ditunda` menjadi keadaan tersendiri bagi pengaju, **pintu pertama dibuka Marketing, Komunikasi & Media** dan dicoba sepekan sebelum ditawarkan ke ruang lain, `uang` disimpan tanpa penanda mata uang, notifikasi pengaju tiga jenis lewat rutenya sendiri, dan `KERJA_PINTU_ENABLED` diperlakukan sebagai sakelar rilis satu arah. |
 
 ## 3. Batas tanggung jawab
 
@@ -412,7 +413,7 @@ R2 menambah **pintu permintaan**.
 **Yang dilihat pengaju**
 
 5. **Daftar izin, bukan daftar larangan.** Pengaju menerima satu bentuk respons khusus berisi: judul, uraian dan `diminta_pada` yang ia kirim, status untuk pengaju, penanggung jawab, tenggat yang disepakati, status selesai beserta alasannya, komentar jalur pengaju, dan lampiran yang ditandai untuknya. Selain itu tidak dikirim, termasuk ceklis dan kemajuannya, label, riwayat kartu (§6.9), penanda terbaca, apresiasi (§12.1), `asal`, dan komentar internal.
-6. **Status untuk pengaju bukan nama kolom mentah.** Pengaju melihat salah satu dari *diajukan, diterima, dikerjakan, selesai*, supaya nama kolom internal tidak bocor lewat layar atau notifikasi. Sejak r7 status itu **diturunkan dari kategori kolom** (§6), bukan dari kolom pemetaan sendiri: kartu yang masih di kolom masuk pintu berstatus *diajukan*, selebihnya `akan`→*diterima*, `dikerjakan`→*dikerjakan*, `selesai`/`batal`→*selesai*. Rencana `kerja_kolom.status_pengaju` di §7.2 dibatalkan karena dua kolom yang menjelaskan hal yang sama akan berselisih (KERJA-IMPL-002 D-12).
+6. **Status untuk pengaju bukan nama kolom mentah.** Pengaju melihat salah satu dari *diajukan, diterima, dikerjakan, ditunda, selesai*, supaya nama kolom internal tidak bocor lewat layar atau notifikasi. Sejak r7 status itu **diturunkan dari kategori kolom** (§6), bukan dari kolom pemetaan sendiri: kartu yang masih di kolom masuk pintu berstatus *diajukan*, selebihnya `akan`→*diterima*, `dikerjakan`→*dikerjakan*, `selesai`/`batal`→*selesai*. Kartu yang ditutup manusia dengan jenis `ditunda` berstatus *ditunda* dan diperiksa lebih dulu daripada kategori kolomnya (keputusan owner 14 Desember 2026, KERJA-IMPL-003 D-13): memetakannya ke *selesai* memberi tahu pengaju permintaannya rampung padahal baru ditunda, dan ke *diterima* membuatnya menunggu kabar yang tidak akan datang. Rencana `kerja_kolom.status_pengaju` di §7.2 dibatalkan karena dua kolom yang menjelaskan hal yang sama akan berselisih (KERJA-IMPL-002 D-12).
 7. **Uraian pengaju dibekukan setelah diajukan.** Catatan anggota masuk ke komentar internal, tidak menyunting uraian.
 8. **Lampiran** punya tanda `untuk_pengaju`: otomatis `true` untuk unggahan pengaju, dan dipilih sadar oleh anggota ketika menyerahkan hasil kerja. Lampiran butir ceklis tidak pernah terlihat oleh pengaju. Unduh oleh pengaju diizinkan hanya untuk lampiran bertanda itu pada kartunya sendiri; selain itu 404.
 
@@ -640,7 +641,7 @@ Prasyarat: Kirim SQ sudah lewat masa trial dan gate memorinya aman.
 
 ### R2.1 — Permintaan ke ruang lain
 
-**Spesifikasi: [KERJA-IMPL-003](../specs/KERJA-IMPL-003-r21-permintaan-ruang-lain.md)** (DRAFT 11 Desember 2026; review keamanan independen §11 nomor 4 sudah dijalankan).
+**Spesifikasi: [KERJA-IMPL-003](../specs/KERJA-IMPL-003-r21-permintaan-ruang-lain.md)** — ACCEPTED 14 Desember 2026. Review keamanan independen §11 nomor 4 dijalankan 11 Desember, atas spesifikasinya dan sebelum ada kode.
 
 **Permintaan ke ruang lain** (§6.10) dan **isian khusus bertipe** yang menjadi fondasi "uraian baku" pintu.
 
