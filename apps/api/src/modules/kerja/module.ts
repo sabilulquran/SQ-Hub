@@ -133,7 +133,7 @@ export function createKerjaModule(input: {
   const versi = new KerjaAnggaranVersi(pool, directory);
   const indikator = new KerjaIndikator(pool, directory, input.now ? { now: input.now } : {});
   // KERJA-IMPL-003: the requester path and the penanggung jawab's path, kept apart (D-2).
-  const pintu = new KerjaPintu({ pool, directory, config });
+  const pintu = new KerjaPintu({ pool, directory, attachments, config });
   const pintuKelola = new KerjaPintuKelola(pool, config);
   const workspaceApplications = input.workspaceApplications ?? new PgHubWorkspaceRepository(pool);
 

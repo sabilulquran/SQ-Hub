@@ -3009,6 +3009,8 @@ describe("KERJA-IMPL-003 — pintu permintaan", () => {
       expect((await call(KEUANGAN, "GET", path)).status).toBe(404);
     }
     expect((await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "x" })).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/permintaan/lampiran/${randomUUID()}`)).status).toBe(404);
+    expect((await upload(KEUANGAN, `/permintaan/${id}/lampiran`, "x.txt", Buffer.from("x"))).status).toBe(404);
     // R2 keeps working exactly as before.
     expect((await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}`)).status).toBe(200);
     expect((await call(KEPALA_SMP, "GET", `/kartu/${id}`)).status).toBe(200);
@@ -3020,6 +3022,66 @@ describe("KERJA-IMPL-003 — pintu permintaan", () => {
     expect((await call(KEPALA_SMP, "PATCH", `/isian/${seed.isian}`, { jenis: "teks", pilihan: [] })).status).toBe(400);
     expect((await call(KEPALA_SMP, "PATCH", `/isian/${seed.isian}`, { pilihan: ["Banner"] })).status).toBe(409);
     expect((await call(KEPALA_SMP, "PATCH", `/isian/${seed.isian}`, { pilihan: ["A3", "Banner", "Feed IG"] })).status).toBe(200);
+  });
+
+  /** §7.3 and §7.4: a requester's own file, and a member's file only once it is marked. */
+  it("lampiran pengaju: miliknya sendiri selalu terlihat, milik anggota hanya bila ditandai", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+
+    const punyaPengaju = await upload(KEUANGAN, `/permintaan/${id}/lampiran`, "brief.txt", Buffer.from("brief dari keuangan"));
+    expect(punyaPengaju.status).toBe(201);
+    const punyaAnggota = await upload(KEPALA_SMP, `/kartu/${id}/lampiran`, "draf-internal.txt", Buffer.from("draf internal"));
+    expect(punyaAnggota.status).toBe(201);
+
+    // Only the requester's own file so far: nobody marked the member's.
+    let detail = (await call(KEUANGAN, "GET", `/permintaan/${id}`)).body;
+    expect(detail.lampiran.map((file: { nama: string }) => file.nama)).toEqual(["brief.txt"]);
+    expect(detail.lampiran[0].milikSaya).toBe(true);
+    expect((await call(KEUANGAN, "GET", `/permintaan/lampiran/${punyaAnggota.body.id}`)).status).toBe(404);
+
+    expect((await call(KEPALA_SMP, "POST", `/lampiran/${punyaAnggota.body.id}/untuk-pengaju`, { untukPengaju: true })).status).toBe(200);
+    detail = (await call(KEUANGAN, "GET", `/permintaan/${id}`)).body;
+    expect(detail.lampiran.map((file: { nama: string }) => file.nama).sort()).toEqual(["brief.txt", "draf-internal.txt"]);
+
+    const unduh = await call(KEUANGAN, "GET", `/permintaan/lampiran/${punyaAnggota.body.id}`);
+    expect(unduh.status).toBe(200);
+    // The same headers the member path carries, because it is the same function.
+    expect(unduh.raw.headers["content-security-policy"]).toContain("sandbox");
+    expect(unduh.raw.headers["x-content-type-options"]).toBe("nosniff");
+    expect(unduh.raw.headers["content-disposition"]).toContain("attachment");
+
+    // Taking the mark back takes the file away again.
+    expect((await call(KEPALA_SMP, "POST", `/lampiran/${punyaAnggota.body.id}/untuk-pengaju`, { untukPengaju: false })).status).toBe(200);
+    expect((await call(KEUANGAN, "GET", `/permintaan/lampiran/${punyaAnggota.body.id}`)).status).toBe(404);
+  });
+
+  it("pengaju lain tidak bisa mengunduh lampiran yang ditandai di kartu bukan miliknya", async () => {
+    const seed = await seedPintu();
+    const punyaKeuangan = await ajukan(KEUANGAN, seed.pintu, seed.isian, "Poster Keuangan");
+    await ajukan(HCM, seed.pintu, seed.isian, "Poster HCM");
+    const file = await upload(KEPALA_SMP, `/kartu/${punyaKeuangan}/lampiran`, "hasil.txt", Buffer.from("hasil"));
+    expect((await call(KEPALA_SMP, "POST", `/lampiran/${file.body.id}/untuk-pengaju`, { untukPengaju: true })).status).toBe(200);
+
+    expect((await call(KEUANGAN, "GET", `/permintaan/lampiran/${file.body.id}`)).status).toBe(200);
+    expect((await call(HCM, "GET", `/permintaan/lampiran/${file.body.id}`)).status).toBe(404);
+    // And the member path is still closed to both of them.
+    expect((await call(KEUANGAN, "GET", `/lampiran/${file.body.id}`)).status).toBe(404);
+  });
+
+  it("unggahan pengaju ditolak setelah permintaan ditutup, dan di luar batas", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    activeConfig.pintuBatasLampiran = 1;
+    expect((await upload(KEUANGAN, `/permintaan/${id}/lampiran`, "satu.txt", Buffer.from("satu"))).status).toBe(201);
+    expect((await upload(KEUANGAN, `/permintaan/${id}/lampiran`, "dua.txt", Buffer.from("dua"))).status).toBe(409);
+
+    activeConfig.pintuBatasLampiran = 10;
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/tutup`, { jenis: "tuntas" })).status).toBe(200);
+    expect((await upload(KEUANGAN, `/permintaan/${id}/lampiran`, "telat.txt", Buffer.from("telat"))).status).toBe(409);
+    // Someone else's card is not theirs to upload to, closed or not.
+    const punyaHcm = await ajukan(HCM, seed.pintu, seed.isian, "Poster HCM");
+    expect((await upload(KEUANGAN, `/permintaan/${punyaHcm}/lampiran`, "nyelonong.txt", Buffer.from("x"))).status).toBe(404);
   });
 
   it("pintu hanya bisa dibuat penanggung jawab, dan tidak boleh menunjuk papan ruang lain", async () => {

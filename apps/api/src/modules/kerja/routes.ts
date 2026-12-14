@@ -424,23 +424,43 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
 
   // Streams instead of returning JSON. `inline` only for PDF and images, under a sandbox CSP;
   // everything else is a download, and the stored name is never a disk path (§10 nomor 4).
+  //
+  // KERJA-IMPL-003 §7.3: the requester's download goes through this same function. A second
+  // handler would mean a second copy of the sandbox CSP, the nosniff header and the filename
+  // encoding, and the day one of them is tightened the other would keep the old one.
+  function kirimBerkas(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    file: { nama: string; mime: string; ukuran: number; inline: boolean; stream: NodeJS.ReadableStream },
+  ) {
+    const download = (request.query as Record<string, string | undefined>).unduh === "1" || !file.inline;
+    const encoded = encodeURIComponent(file.nama).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+    reply
+      .header("Cache-Control", "private, no-store")
+      .header("Content-Type", file.mime)
+      .header("Content-Length", String(file.ukuran))
+      .header("X-Content-Type-Options", "nosniff")
+      .header("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
+      .header("Content-Disposition", `${download ? "attachment" : "inline"}; filename="berkas"; filename*=UTF-8''${encoded}`);
+    return reply.send(file.stream);
+  }
+
   app.get(`${KERJA_PREFIX}/lampiran/:id`, async (request, reply) => {
     try {
-      const file = await deps.attachments.open(await viewer(request, false), params(request).id!);
-      const download = (request.query as Record<string, string | undefined>).unduh === "1" || !file.inline;
-      const encoded = encodeURIComponent(file.nama).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-      reply
-        .header("Cache-Control", "private, no-store")
-        .header("Content-Type", file.mime)
-        .header("Content-Length", String(file.ukuran))
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
-        .header("Content-Disposition", `${download ? "attachment" : "inline"}; filename="berkas"; filename*=UTF-8''${encoded}`);
-      return reply.send(file.stream);
+      return kirimBerkas(request, reply, await deps.attachments.open(await viewer(request, false), params(request).id!));
     } catch (error) {
       return fail(reply, error);
     }
   });
+
+  app.get(`${KERJA_PREFIX}/permintaan/lampiran/:id`, async (request, reply) => {
+    try {
+      return kirimBerkas(request, reply, await deps.pintu.unduh(await viewer(request, false), params(request).id!));
+    } catch (error) {
+      return fail(reply, error);
+    }
+  });
+
 
   // ---- kerja_admin (§7.2, D-2) ----
 
@@ -489,6 +509,32 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
     await scope.register(multipart, {
       limits: { fileSize: deps.attachments.maxUploadBytes, files: 1, fields: 0, parts: 1, headerPairs: 50 },
     });
+    // KERJA-IMPL-003 §7.3. Inside this scope, not beside it: the multipart parser, the upload
+    // size limits and the 413 handler are registered here, and a route outside it answers 415
+    // before its own handler ever runs.
+    scope.post(`${KERJA_PREFIX}/permintaan/:id/lampiran`, { bodyLimit: deps.attachments.maxUploadBytes + 64 * 1024 }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      try {
+        const v = await viewer(request, true);
+        const kartuId = params(request).id!;
+        // Authorisation first, and it never consults room membership: the card must be theirs.
+        const ruangId = await deps.pintu.izinkanUnggah(v, kartuId);
+        await deps.attachments.assertDiskRoom();
+        if (!request.isMultipart()) throw new KerjaError(400, "tidak_sah", "Gunakan multipart/form-data.");
+        const part = await request.file();
+        if (!part) throw new KerjaError(400, "tidak_sah", "Satu berkas wajib.");
+        const stored = await deps.attachments.store(v, "kartu", kartuId, ruangId, {
+          filename: part.filename,
+          stream: part.file,
+          truncated: () => part.file.truncated,
+        });
+        await deps.pintu.tandaiUnggahanSendiri(stored.id);
+        return reply.status(201).send(stored);
+      } catch (error) {
+        return fail(reply, error);
+      }
+    });
+
     const owners: Array<[string, OwnerKind]> = [["/kartu/:id/lampiran", "kartu"], ["/butir/:id/lampiran", "ceklis_item"], ["/ruang/:id/lampiran", "ruang"]];
     for (const [path, kind] of owners) {
       scope.post(`${KERJA_PREFIX}${path}`, { bodyLimit: deps.attachments.maxUploadBytes + 64 * 1024 }, async (request, reply) => {

@@ -9,7 +9,7 @@ import type { Pool, PoolClient } from "pg";
 
 import { requireCardWritable, requireRoom, requireVia, type Viewer } from "./access.js";
 import { apresiasiOf, mayGive } from "./apresiasi.js";
-import { forbidden, KerjaError, withTransaction, type Db } from "./db.js";
+import { forbidden, KerjaError, notFound, withTransaction, type Db } from "./db.js";
 import type { KerjaDirectory } from "./directory.js";
 import type { CopyAttachments } from "./papan.js";
 import { personRef, usedBytes } from "./ruang.js";
@@ -72,6 +72,10 @@ export function safeFilename(raw: string): string {
   // eslint-disable-next-line no-control-regex -- control characters are exactly what must be removed
   const cleaned = base.replace(/[\u0000-\u001f\u007f"<>|:*?]/g, "").replace(/\s+/g, " ").trim().slice(0, 200);
   return cleaned.length > 0 ? cleaned : "berkas";
+}
+
+interface FileRow {
+  ruang_id: string; nama: string; mime: string; ukuran: string; kunci_penyimpanan: string; di_arsip: boolean;
 }
 
 export class KerjaAttachments implements CopyAttachments {
@@ -168,10 +172,34 @@ export class KerjaAttachments implements CopyAttachments {
   /** §9 "Unduh": membership is checked first; the stored name is never part of the disk path. */
   async open(viewer: Viewer, lampiranId: string) {
     await requireVia(this.pool, "lampiran", lampiranId, viewer, "baca");
-    const row = (await this.pool.query<{ ruang_id: string; nama: string; mime: string; ukuran: string; kunci_penyimpanan: string; di_arsip: boolean }>(
+    const row = (await this.pool.query<FileRow>(
       "SELECT ruang_id, nama, mime, ukuran, kunci_penyimpanan, di_arsip FROM kerja_lampiran WHERE id = $1",
       [lampiranId],
     )).rows[0]!;
+    return this.stream(row);
+  }
+
+  /**
+   * KERJA-IMPL-003 §7.3. The requester path proves the card is theirs in SQL rather than through
+   * `requireVia`, which answers from room membership a requester does not have. The two extra
+   * conditions are the whole permission: the file hangs on THEIR card, and a member marked it for
+   * them. Everything after that — arsip, missing file, headers — is the member path's code, so a
+   * requester's download cannot drift away from the protections it carries.
+   */
+  async openForPengaju(lampiranId: string, personId: string) {
+    const row = (await this.pool.query<FileRow>(
+      `SELECT l.ruang_id, l.nama, l.mime, l.ukuran, l.kunci_penyimpanan, l.di_arsip
+         FROM kerja_lampiran l JOIN kerja_kartu k ON k.id = l.pemilik_id
+        WHERE l.id = $1 AND l.pemilik_jenis = 'kartu' AND l.untuk_pengaju AND NOT l.dihapus
+          AND k.pengaju = $2`,
+      [lampiranId, personId],
+    )).rows[0];
+    // Not theirs, not marked, deleted, or no such file: one answer.
+    if (!row) notFound();
+    return this.stream(row);
+  }
+
+  private async stream(row: FileRow) {
     if (row.di_arsip) throw new KerjaError(410, "lampiran_di_arsip", "Berkas ini sudah dipindah ke arsip. Minta pengelola Kerja mengambilkannya.");
     const path = this.pathFor(row.ruang_id, row.kunci_penyimpanan);
     try {

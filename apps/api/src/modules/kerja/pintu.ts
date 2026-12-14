@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Viewer } from "./access.js";
 import type { KerjaConfig } from "./config.js";
 import type { KerjaDirectory } from "./directory.js";
+import type { KerjaAttachments } from "./lampiran.js";
 import { invalid, KerjaError, notFound, withTransaction, type Db } from "./db.js";
 import { sanitizeForPengaju, sanitizeHtml } from "./html.js";
 
@@ -99,7 +100,8 @@ export function statusPengaju(row: {
 interface PintuDeps {
   pool: Pool;
   directory: KerjaDirectory;
-  config: Pick<KerjaConfig, "pintuAktif" | "pintuBatasHarian" | "pintuBatasIsian">;
+  attachments: KerjaAttachments;
+  config: Pick<KerjaConfig, "pintuAktif" | "pintuBatasHarian" | "pintuBatasIsian" | "pintuBatasLampiran" | "pintuBatasBita">;
 }
 
 export class KerjaPintu {
@@ -270,6 +272,13 @@ export class KerjaPintu {
       [kartuId],
     );
 
+    const lampiran = await this.pool.query<{ id: string; nama: string; mime: string; ukuran: string; diunggah_pada: Date; diunggah_oleh: string }>(
+      `SELECT id, nama, mime, ukuran, diunggah_pada, diunggah_oleh FROM kerja_lampiran
+        WHERE pemilik_jenis = 'kartu' AND pemilik_id = $1 AND untuk_pengaju AND NOT dihapus
+        ORDER BY diunggah_pada`,
+      [kartuId],
+    );
+
     return {
       ...ringkasan(row),
       // Names only, never a person_id: this response must not become a way to map Directory
@@ -287,7 +296,16 @@ export class KerjaPintu {
         dibuatPada: row.dibuat_pada.toISOString(),
         indukId: row.induk_id,
       })),
-      lampiran: [] as { id: string; nama: string; ukuran: number; mime: string; diunggahPada: string }[],
+      // §7.3: the requester's own files, and the ones a member marked for them. A file nobody
+      // marked is not here, and `untuk_pengaju` is the only thing that puts it here.
+      lampiran: lampiran.rows.map((row) => ({
+        id: row.id,
+        nama: row.nama,
+        mime: row.mime,
+        ukuran: Number(row.ukuran),
+        diunggahPada: row.diunggah_pada.toISOString(),
+        milikSaya: row.diunggah_oleh === viewer.actor,
+      })),
     };
   }
 
@@ -407,6 +425,52 @@ export class KerjaPintu {
       [viewer.personId],
     );
     return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- attachments (§7.3)
+
+  /**
+   * Returns the room id the file will be stored under, which the requester never learns: it goes
+   * to `attachments.store`, not into a response. The two limits are per CARD, not per room — a
+   * requester has no business consuming the room's quota, and the room's own quota still applies
+   * inside `store`.
+   */
+  async izinkanUnggah(viewer: Viewer, kartuId: string): Promise<string> {
+    this.aktif();
+    const kartu = (await this.pool.query<{ ruang_id: string; arsip: boolean; selesai_jenis: string | null }>(
+      "SELECT ruang_id, arsip, selesai_jenis FROM kerja_kartu WHERE id = $1 AND pengaju = $2",
+      [kartuId, viewer.personId],
+    )).rows[0];
+    if (!kartu) notFound();
+    if (kartu.arsip || kartu.selesai_jenis !== null) {
+      throw new KerjaError(409, "permintaan_ditutup", "Permintaan ini sudah ditutup; isinya hanya bisa dibaca.");
+    }
+    const sudah = (await this.pool.query<{ n: string; bita: string }>(
+      `SELECT count(*) AS n, coalesce(sum(ukuran), 0) AS bita FROM kerja_lampiran
+        WHERE pemilik_jenis = 'kartu' AND pemilik_id = $1 AND NOT dihapus`,
+      [kartuId],
+    )).rows[0]!;
+    if (Number(sudah.n) >= this.deps.config.pintuBatasLampiran) {
+      throw new KerjaError(409, "batas_lampiran", "Permintaan ini sudah memuat lampiran sebanyak batasnya.");
+    }
+    if (Number(sudah.bita) >= this.deps.config.pintuBatasBita) {
+      throw new KerjaError(409, "batas_bita", "Lampiran permintaan ini sudah mencapai batas ukurannya.");
+    }
+    return kartu.ruang_id;
+  }
+
+  /**
+   * A requester's own file is marked for them by definition: they uploaded it, and hiding it from
+   * the person who sent it would be a bug, not a protection. The member-side mark (§7.4) is for
+   * files the ROOM produced.
+   */
+  async tandaiUnggahanSendiri(lampiranId: string) {
+    await this.pool.query("UPDATE kerja_lampiran SET untuk_pengaju = true WHERE id = $1", [lampiranId]);
+  }
+
+  async unduh(viewer: Viewer, lampiranId: string) {
+    this.aktif();
+    return this.deps.attachments.openForPengaju(lampiranId, viewer.personId);
   }
 
   // ---------------------------------------------------------------- shared
