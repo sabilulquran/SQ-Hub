@@ -2,7 +2,7 @@
 
 **Status:** DISCOVERY / DRAFT — not an implementation specification
 
-**Updated:** 2026-11-16 (terms and status rows aligned to ADR-0014)
+**Updated:** 2026-12-14 (Microsoft benchmark follow-up section added; terms and status rows aligned to ADR-0014 on 2026-11-16)
 
 **Terms (ADR-0014):** SQ Suite is the whole ecosystem; SQ Hub is its landing page and launcher. "The platform" or "Hub" below means the SQ Hub platform, the shared services in the `SQ-Hub` repository (the SQ Hub landing page and launcher, Akun SQ, Admin SQ, Direktori Organisasi). Kirim SQ, Kerja SQ, Rapat SQ, Sekretariat SQ, Al-Qur'an and the rest are applications; "module" is only a part inside one application. Where a row says an application "runs in the Hub process", that is a placement under ADR-0014 D6, with the code in a folder of the `SQ-Hub` repository. The current status of every application is kept in [`struktur-sq-suite.md`](struktur-sq-suite.md) (STRUKTUR-001 §5); the rows below record decisions and next work, and STRUKTUR-001 wins if they differ. Document names such as `*-module-design.md` are file names and stay.
 
@@ -164,6 +164,24 @@ live in the Karir SQ design document (`module-design.md` in sabilulquran/karir-s
 Still open for the Recruitment discovery: anti-abuse, recovery, MFA for
 candidates, and who approves the candidate-to-staff transition.
 
+## Benchmark Microsoft — rencana lanjutan
+
+Riset pembanding Microsoft Dynamics 365 dan Microsoft Cloud for Nonprofit, 10 December
+2026, recorded in [`benchmark-microsoft-2026-12.md`](benchmark-microsoft-2026-12.md).
+Owner decision of 14 December 2026: work the four priorities first (HCIS, Kerja SQ,
+Keluarga SQ, SPMB SQ); the rest is parked there so it can be picked up later with its
+documentation intact.
+
+Of the eleven high-priority rows, four have landed (onboarding/exit checklists, the
+programme → activity → budget-line structure, approved budget versions, and the
+indicator framework), two are half done (the shared dimension vocabulary is fixed in
+ADR-0017 but has no engine; planned budgets exist but actuals do not), two are closed
+by owner decision (Microsoft Entra ID rejected; staff email moved to the Google path,
+waiting on Google for Education), and the remaining three — bank reconciliation,
+the spending and student-receivable flow, and the fundraising pattern — all wait on
+applications that do not exist yet: **Keuangan** and **Sosial & Dakwah**. The suggested
+order when their time comes is in §1.3 of that document.
+
 ## Decision sources
 
 - `docs/architecture/adr/0014-sq-suite-ecosystem-structure.md` and
@@ -187,3 +205,5 @@ candidates, and who approves the candidate-to-staff transition.
   (DRAFT/DISCOVERY; owner decisions in §2, open questions in §11).
 - `docs/product/foundation-prd.md` — Directory operational TBDs and Foundation
   boundaries.
+- `docs/product/benchmark-microsoft-2026-12.md` — Microsoft Dynamics 365 and
+  Microsoft Cloud for Nonprofit benchmark, with what has landed and what is parked.
