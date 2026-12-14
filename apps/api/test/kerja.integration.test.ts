@@ -3201,6 +3201,31 @@ describe("KERJA-IMPL-003 — pintu permintaan", () => {
     expect((await call(KEUANGAN, "GET", "/permintaan/notifikasi")).body.belumDibaca).toBeGreaterThan(0);
   });
 
+  /**
+   * §11: the member's own card view. Without the requester's name and what they filled in, the
+   * room is answering a form it cannot read; and the lane of every comment and file has to be
+   * on the card, not only in the composer, because D-6 makes a lane permanent.
+   */
+  it("kartu anggota membawa panel pengaju, isiannya, dan jalur tiap komentar dan lampiran", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>internal</p>" })).status).toBe(201);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>untuk pengaju</p>", untuk_pengaju: true })).status).toBe(201);
+
+    const detail = (await call(KEPALA_SMP, "GET", `/kartu/${id}`)).body;
+    expect(detail.pengaju.nama).toBe("Staf Keuangan");
+    expect(detail.pengaju.pintuNama).toBe("Permintaan desain");
+    expect(detail.pengaju.isian).toEqual([{ nama: "Ukuran", nilai: ["A3"] }]);
+    // The panel names the requester; it must not carry their Directory id.
+    expect(JSON.stringify(detail.pengaju)).not.toContain("hcis:employee:");
+    expect(detail.komentar.map((row: { untukPengaju: boolean }) => row.untukPengaju)).toEqual([false, true]);
+    expect(detail.lampiran.every((row: { untukPengaju: boolean }) => row.untukPengaju === false)).toBe(true);
+
+    // An ordinary card has no panel at all, so the screen can test one field.
+    const biasa = await card(KEPALA_SMP, seed.kolomMasuk, { judul: "Kartu biasa" });
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${biasa}`)).body.pengaju).toBeNull();
+  });
+
   /** A request is a card; its assignees must get reminders like anyone else's. */
   it("kartu permintaan punya baris pengingat seperti kartu lain", async () => {
     const seed = await seedPintu();

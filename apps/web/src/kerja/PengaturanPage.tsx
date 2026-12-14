@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Settings, Trash2, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
-import { errorMessage, kerjaFetch, type Calon, type Kategori, type Orang, type Papan, type Peran, type RuangDetail, type Warna } from "@/kerja/api";
+import { errorMessage, kerjaFetch, type Calon, type JenisIsian, type Kategori, type Orang, type Papan, type Peran, type PintuKelola, type RuangDetail, type Warna } from "@/kerja/api";
 import { ALASAN_LABEL } from "@/kerja/cetakanDraf";
 import { formatTanggal, KATEGORI, PERAN, WARNA } from "@/kerja/format";
 import { ErrorNote, LabelChip, Link, PageHeader, Panel, primaryButton, ReasonDialog, secondaryButton, StateCard, useLoad } from "@/kerja/ui";
@@ -87,6 +87,7 @@ export function PengaturanPage({ ruangId }: { ruangId: string }) {
           <InlineAdd label="Nama papan" placeholder="Misalnya Kalender kegiatan" maxLength={80} onAdd={(nama) => act(() => kerjaFetch(`/ruang/${ruangId}/papan`, { method: "POST", body: { nama } }))} />
           <p className="mt-1 text-xs text-muted-foreground">Papan baru dibuat dengan tiga kolom: Akan dikerjakan, Sedang dikerjakan, Selesai.</p>
         </Panel>
+        <PintuSettings key={`pintu-${version}`} ruangId={ruangId} papan={data.papan} act={act} />
         <Panel>
           <SectionTitle>Cetakan</SectionTitle>
           <p className="text-sm text-muted-foreground">Paket tugas dan tugas berulang ruang ini: susunan kartu yang dipakai lagi tanpa disusun ulang.</p>
@@ -285,5 +286,90 @@ function InlineAdd({ label, placeholder, maxLength, submitLabel = "Tambah", onAd
       <input className="sq-admin-input" aria-label={label} placeholder={placeholder} maxLength={maxLength} value={value} onChange={(event) => setValue(event.target.value)} />
       <button type="submit" className={secondaryButton} disabled={!value.trim()}>{submitLabel}</button>
     </form>
+  );
+}
+
+/**
+ * KERJA-IMPL-003 §5.1 / §11. Opening a door is the one setting in Kerja SQ that lets people
+ * outside this room put something in it, so the screen says plainly who that is and the door
+ * starts switched off until the penanggung jawab turns it on.
+ */
+function PintuSettings({ ruangId, papan, act }: { ruangId: string; papan: Array<{ id: string; nama: string }>; act: (run: () => Promise<unknown>) => Promise<void> }) {
+  const { state } = useLoad(() => kerjaFetch<{ pintu: PintuKelola[] }>(`/ruang/${ruangId}/pintu`), ruangId);
+  const [papanId, setPapanId] = useState("");
+  const [kolomId, setKolomId] = useState("");
+  const [nama, setNama] = useState("");
+  const kolom = useLoad(
+    () => (papanId ? kerjaFetch<{ kolom: Array<{ id: string; nama: string; kategori: Kategori }> }>(`/papan/${papanId}`) : Promise.resolve({ kolom: [] })),
+    papanId,
+  );
+  // A closing column would close every request the moment it arrived, so it is not offered.
+  const kolomMasuk = (kolom.state.status === "ready" ? kolom.state.data.kolom : []).filter((item) => item.kategori === "akan" || item.kategori === "dikerjakan");
+
+  if (state.status !== "ready") return null;
+  return (
+    <Panel>
+      <SectionTitle>Pintu permintaan</SectionTitle>
+      <p className="text-sm text-muted-foreground">
+        Pintu membuat unit lain bisa mengirim permintaan ke papan ruang ini tanpa menjadi anggota. Mereka hanya melihat permintaannya sendiri:
+        tidak ruang ini, tidak papannya, tidak komentar internalnya.
+      </p>
+      <ul className="mt-3 space-y-2">
+        {state.data.pintu.map((pintu) => (
+          <li key={pintu.id} className="rounded-lg border border-border px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">{pintu.nama}</span>
+              <span className="text-xs text-muted-foreground">{pintu.permintaan} permintaan · {pintu.isian.length} isian</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={pintu.aktif} onChange={() => void act(() => kerjaFetch(`/pintu/${pintu.id}`, { method: "PATCH", body: { aktif: !pintu.aktif } }))} />
+                {pintu.aktif ? "Terbuka untuk unit lain" : "Tertutup"}
+              </label>
+              <InlineAdd
+                label={`Isian baru untuk ${pintu.nama}`}
+                placeholder="Nama isian, misalnya Ukuran"
+                maxLength={60}
+                onAdd={(namaIsian) => act(() => kerjaFetch(`/pintu/${pintu.id}/isian`, { method: "POST", body: { nama: namaIsian, jenis: "teks" as JenisIsian } }))}
+              />
+              <button type="button" className="text-xs font-bold text-destructive hover:underline" onClick={() => void act(() => kerjaFetch(`/pintu/${pintu.id}`, { method: "DELETE" }))}>Hapus pintu</button>
+            </div>
+            {pintu.isian.length > 0 ? (
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {pintu.isian.map((isian) => (
+                  <li key={isian.id} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs">
+                    {isian.nama}
+                    <button type="button" aria-label={`Hapus isian ${isian.nama}`} className="text-muted-foreground hover:text-destructive" onClick={() => void act(() => kerjaFetch(`/isian/${isian.id}`, { method: "DELETE" }))}>×</button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-col gap-2 border-t border-border pt-3">
+        <SectionTitle>Pintu baru</SectionTitle>
+        <input className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" placeholder="Nama pintu, misalnya Permintaan desain" maxLength={60} value={nama} onChange={(event) => setNama(event.target.value)} />
+        <select className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" value={papanId} onChange={(event) => { setPapanId(event.target.value); setKolomId(""); }}>
+          <option value="">Papan tujuan…</option>
+          {papan.map((board) => <option key={board.id} value={board.id}>{board.nama}</option>)}
+        </select>
+        <select className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" value={kolomId} onChange={(event) => setKolomId(event.target.value)} disabled={!papanId}>
+          <option value="">Kolom tempat permintaan masuk…</option>
+          {kolomMasuk.map((item) => <option key={item.id} value={item.id}>{item.nama}</option>)}
+        </select>
+        <div>
+          <button
+            type="button"
+            className={primaryButton}
+            disabled={!nama || !papanId || !kolomId}
+            onClick={() => { void act(() => kerjaFetch(`/ruang/${ruangId}/pintu`, { method: "POST", body: { nama, papan_id: papanId, kolom_masuk_id: kolomId } })); setNama(""); }}
+          >
+            Buat pintu
+          </button>
+          <p className="mt-1 text-xs text-muted-foreground">Pintu baru selalu tertutup dulu. Tambahkan isiannya, baru buka.</p>
+        </div>
+      </div>
+    </Panel>
   );
 }

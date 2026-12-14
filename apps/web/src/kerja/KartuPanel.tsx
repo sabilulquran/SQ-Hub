@@ -83,8 +83,30 @@ export function KartuPanel({ kartuId, papan: boardFromParent, onClose, onChanged
 
       <div className="flex flex-col gap-8 md:grid md:grid-cols-[minmax(0,1fr)_17rem] md:items-start">
         <div className="flex min-w-0 flex-col gap-8">
+          {card.pengaju ? (
+            <Section title="Permintaan">
+              <div className="rounded-xl border border-cat-task/40 bg-cat-task-soft/30 p-3">
+                <p className="text-sm">
+                  <strong>{card.pengaju.nama}</strong> mengajukan lewat <strong>{card.pengaju.pintuNama}</strong>
+                  {card.pengaju.dimintaPada ? `, diminta selesai ${formatTanggal(card.pengaju.dimintaPada, false)}` : ""}.
+                </p>
+                {card.pengaju.isian.length > 0 ? (
+                  <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {card.pengaju.isian.map((isian) => (
+                      <div key={isian.nama}>
+                        <dt className="text-xs text-muted-foreground">{isian.nama}</dt>
+                        <dd className="text-sm">{Array.isArray(isian.nilai) ? isian.nilai.join(", ") : isian.nilai ?? "—"}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
+              </div>
+            </Section>
+          ) : null}
+
           <Section title="Uraian">
-            <DescriptionEditor key={card.uraian} html={card.uraian} members={papan?.anggota ?? []} editable={canWork} onSave={(uraian) => act(() => kerjaFetch(`/kartu/${card.id}`, { method: "PATCH", body: { uraian } }))} />
+            {/* KERJA-IMPL-003 §8: a request's words are the requester's; the API refuses a rewrite. */}
+            <DescriptionEditor key={card.uraian} html={card.uraian} members={papan?.anggota ?? []} editable={canWork && !card.pengaju} onSave={(uraian) => act(() => kerjaFetch(`/kartu/${card.id}`, { method: "PATCH", body: { uraian } }))} />
           </Section>
 
           <Section title="Ceklis">
@@ -92,7 +114,7 @@ export function KartuPanel({ kartuId, papan: boardFromParent, onClose, onChanged
           </Section>
 
           <Section title="Lampiran">
-            <Attachments items={card.lampiran} canWork={canWork} canDeleteAll={card.ruang.peranSaya === "pj"} uploadPath={`/kartu/${card.id}/lampiran`} act={act} setError={setError} />
+            <Attachments items={card.lampiran} canWork={canWork} canDeleteAll={card.ruang.peranSaya === "pj"} uploadPath={`/kartu/${card.id}/lampiran`} act={act} setError={setError} pengajuNama={card.pengaju?.nama} />
           </Section>
 
           <Section title="Komentar" count={card.komentar.reduce((sum, item) => sum + (item.dihapus ? 0 : 1) + item.balasan.filter((reply) => !reply.dihapus).length, 0)}>
@@ -589,7 +611,7 @@ function AddLine({ label, placeholder, onAdd }: { label: string; placeholder: st
   );
 }
 
-export function Attachments({ items, canWork, canDeleteAll, uploadPath, act, setError }: { items: Lampiran[]; canWork: boolean; canDeleteAll: boolean; uploadPath: string; act: (run: () => Promise<unknown>) => Promise<void>; setError: (message: string | null) => void }) {
+export function Attachments({ items, canWork, canDeleteAll, uploadPath, act, setError, pengajuNama }: { items: Lampiran[]; canWork: boolean; canDeleteAll: boolean; uploadPath: string; act: (run: () => Promise<unknown>) => Promise<void>; setError: (message: string | null) => void; pengajuNama?: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const viewerId = useViewerId();
@@ -603,7 +625,20 @@ export function Attachments({ items, canWork, canDeleteAll, uploadPath, act, set
             <div className="min-w-0 flex-1">
               {file.diArsip ? <span className="block truncate text-sm font-semibold">{file.nama}</span> : <a href={lampiranUrl(file.id)} target="_blank" rel="noreferrer" className="block truncate text-sm font-semibold text-brand-primary-deep hover:underline">{file.nama}</a>}
               <span className="block text-xs text-muted-foreground">{ukuranBerkas(file.ukuran)} · {file.diunggahOleh.nama} · {formatTanggal(file.diunggahPada)}{file.diArsip ? " · di arsip" : ""}</span>
+              {/* §7.4: a member must be able to see which files the requester already has. */}
+              {pengajuNama && file.untukPengaju ? (
+                <span className="mt-0.5 inline-flex rounded-full bg-cat-task-soft px-2 py-0.5 text-[11px] font-medium text-cat-task">Terlihat {pengajuNama}</span>
+              ) : null}
             </div>
+            {canWork && pengajuNama ? (
+              <button
+                type="button"
+                className="text-xs font-bold text-brand-primary-deep hover:underline"
+                onClick={() => void act(() => kerjaFetch(`/lampiran/${file.id}/untuk-pengaju`, { method: "POST", body: { untukPengaju: !file.untukPengaju } }))}
+              >
+                {file.untukPengaju ? "Sembunyikan" : "Bagikan ke pengaju"}
+              </button>
+            ) : null}
             {!file.diArsip ? <a href={lampiranUrl(file.id, true)} className="text-xs font-bold text-brand-primary-deep hover:underline">Unduh</a> : null}
             <TombolApresiasi jenis="lampiran" id={file.id} nilai={file.apresiasi} untuk={file.diunggahOleh.nama} ringkas />
             {canWork && (canDeleteAll || file.diunggahOleh.id === viewerId) ? <button type="button" aria-label={`Hapus ${file.nama}`} className="text-muted-foreground hover:text-destructive" onClick={() => void act(() => kerjaFetch(`/lampiran/${file.id}`, { method: "DELETE" }))}><Trash2 className="h-4 w-4" aria-hidden="true" /></button> : null}
@@ -641,14 +676,22 @@ function Comments({ card, members, canWork, act }: { card: KartuDetail; members:
   const draft = useRef("");
   const [hasText, setHasText] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  // Defaults to the internal lane. A member who forgets to choose must not publish to a requester.
+  const [untukPengaju, setUntukPengaju] = useState(false);
   const send = (induk?: string) => {
     const isi = draft.current;
     draft.current = "";
     setHasText(false);
     setComposerKey((key) => key + 1);
     setReplyTo(null);
-    return act(() => kerjaFetch(`/kartu/${card.id}/komentar`, { method: "POST", body: { isi, ...(induk ? { induk_id: induk } : {}) } }));
+    // KERJA-IMPL-003 D-6: a reply inherits its parent's lane and the API refuses a mismatch, so
+    // the lane is sent from the parent, never from the toggle, when replying.
+    const lane = induk ? laneOf(induk) : untukPengaju;
+    return act(() => kerjaFetch(`/kartu/${card.id}/komentar`, { method: "POST", body: { isi, untuk_pengaju: lane, ...(induk ? { induk_id: induk } : {}) } }));
   };
+  function laneOf(komentarId: string): boolean {
+    return card.komentar.find((row) => row.id === komentarId)?.untukPengaju ?? false;
+  }
   return (
     <div className="space-y-3">
       {card.komentar.length === 0 ? <p className="text-sm text-muted-foreground">Belum ada komentar. Diskusi tentang kartu ini ditulis di sini, bukan di grup WhatsApp</p> : null}
@@ -674,7 +717,22 @@ function Comments({ card, members, canWork, act }: { card: KartuDetail; members:
       {canWork && replyTo === null ? (
         <div>
           <Composer key={`new-${composerKey}`} members={members} label="Komentar baru" placeholder="Tulis komentar. Ketik @ untuk menyebut anggota ruang." onChange={(html, text) => { draft.current = html; setHasText(text.length > 0); }} />
-          <button type="button" className={`${primaryButton} mt-2`} disabled={!hasText} onClick={() => void send()}>Kirim komentar</button>
+          {card.pengaju ? (
+            <fieldset className="mt-2 rounded-lg border border-border p-3">
+              <legend className="px-1 text-xs font-medium text-muted-foreground">Siapa yang membaca</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="radio" name="jalur" checked={!untukPengaju} onChange={() => setUntukPengaju(false)} />
+                Hanya anggota ruang ini
+              </label>
+              <label className="mt-1 flex items-center gap-2 text-sm">
+                <input type="radio" name="jalur" checked={untukPengaju} onChange={() => setUntukPengaju(true)} />
+                <span>Juga <strong>{card.pengaju.nama}</strong>, yang mengajukan</span>
+              </label>
+            </fieldset>
+          ) : null}
+          <button type="button" className={`${primaryButton} mt-2`} disabled={!hasText} onClick={() => void send()}>
+            {untukPengaju && card.pengaju ? `Kirim ke ${card.pengaju.nama}` : "Kirim komentar"}
+          </button>
         </div>
       ) : null}
     </div>
@@ -686,10 +744,16 @@ function CommentItem({ comment, card, members, canWork, act }: { comment: KartuD
   const draft = useRef(comment.isi);
   if (comment.dihapus) return <p className="text-sm text-muted-foreground">Komentar dihapus</p>;
   return (
-    <div className="flex gap-2.5">
+    <div className={`flex gap-2.5 ${comment.untukPengaju ? "rounded-lg border-l-2 border-cat-task bg-cat-task-soft/40 py-2 pl-2 pr-1" : ""}`}>
       <Avatar orang={comment.penulis} size="md" />
       <div className="min-w-0 flex-1">
         <p className="text-xs"><span className="font-bold text-foreground">{comment.penulis.nama}</span> <span className="text-muted-foreground">· {formatTanggal(comment.dibuatPada)}{comment.disuntingPada ? " · disunting" : ""}</span></p>
+        {/* §11: the lane must be unmistakable at a glance, because D-6 makes it permanent. */}
+        {comment.untukPengaju ? (
+          <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-cat-task-soft px-2 py-0.5 text-[11px] font-medium text-cat-task">
+            Terbaca {card.pengaju?.nama ?? "pengaju"}
+          </p>
+        ) : null}
         {editing ? (
           <div className="mt-1">
             <Composer initialHtml={comment.isi} members={members} label="Sunting komentar" placeholder="" autoFocus onChange={(html) => { draft.current = html; }} />

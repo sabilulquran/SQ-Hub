@@ -121,6 +121,8 @@ export interface Lampiran {
   diArsip: boolean;
   /** KERJA-IMPL-002 §20; absent from an older API. */
   apresiasi?: Apresiasi;
+  /** KERJA-IMPL-003 §7.4: visible to the requester. False on every non-request card. */
+  untukPengaju: boolean;
 }
 
 export interface Komentar {
@@ -132,9 +134,18 @@ export interface Komentar {
   disuntingPada: string | null;
   milikSaya: boolean;
   apresiasi?: Apresiasi;
+  /** KERJA-IMPL-003 §11: which lane this comment is on. Permanent once written (D-6). */
+  untukPengaju: boolean;
 }
 
 export interface KartuDetail {
+  /** KERJA-IMPL-003 §11: present only on a card that came through a door. */
+  pengaju?: {
+    nama: string;
+    pintuNama: string;
+    dimintaPada: string | null;
+    isian: Array<{ nama: string; nilai: string | string[] | null }>;
+  } | null;
   id: string;
   /** `jenis` is absent from an older API. */
   ruang: { id: string; nama: string; peranSaya: Peran; status: "aktif" | "arsip"; jenis?: "tetap" | "panitia" };

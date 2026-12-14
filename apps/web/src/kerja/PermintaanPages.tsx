@@ -268,7 +268,8 @@ export function PermintaanPage({ kartuId, preview }: { kartuId: string; preview?
 
         <Panel>
           <dl className="grid gap-3 sm:grid-cols-2">
-            {data.dimintaPada ? <Keterangan label="Diminta selesai" nilai={formatTanggal(data.dimintaPada)} /> : null}
+            {/* diminta_pada is a date column: asking for a time would invent 07.00 from the UTC shift. */}
+            {data.dimintaPada ? <Keterangan label="Diminta selesai" nilai={formatTanggal(data.dimintaPada, false)} /> : null}
             {data.penanggungJawab.length > 0 ? (
               <Keterangan label="Ditangani" nilai={data.penanggungJawab.map((person) => person.nama).join(", ")} />
             ) : null}
