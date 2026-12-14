@@ -208,4 +208,3 @@ function rethrowFrozen(error: unknown): never {
   }
   throw error;
 }
-
