@@ -103,6 +103,9 @@ function config(): KerjaConfig {
     oidc: { clientId: "kerja-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN, mediaRoot,
     maxUploadBytes: 64 * 1024, roomQuotaBytes: 100 * 1024, reminderIntervalMs: 60_000, directorySyncHour: 5, minFreeDiskBytes: 10 * 1024 * 1024 * 1024,
     massalMaxKartu: 100, cetakanMaxKartu: 20, cariLintasAktif: true, waAktif: true, waConsumer: "kerja",
+    // KERJA-IMPL-003: on here so the path is exercised; production ships with it off (D-7), and
+    // one test turns it back off to prove every route then answers 404.
+    pintuAktif: true, pintuBatasHarian: 5, pintuBatasLampiran: 10, pintuBatasBita: 50 * 1024 * 1024, pintuBatasIsian: 20,
   };
 }
 
@@ -181,7 +184,7 @@ beforeEach(async () => {
     kerja_label, kerja_kartu_label, kerja_ceklis, kerja_ceklis_item, kerja_ceklis_item_orang, kerja_lampiran, kerja_komentar,
     kerja_pengingat, kerja_notifikasi, kerja_riwayat, kerja_admins, kerja_audit, kerja_cetakan, kerja_cetakan_kartu, kerja_cetakan_kartu_orang,
     kerja_cetakan_kartu_label, kerja_cetakan_ceklis, kerja_cetakan_jalan, kerja_pengumuman, kerja_terbaca, kerja_apresiasi, kerja_tampilan,
-    kerja_preferensi, kerja_program_nomor CASCADE`);
+    kerja_preferensi, kerja_program_nomor, kerja_pintu, kerja_isian, kerja_kartu_isian CASCADE`);
   await pool.query("DELETE FROM kerja_status WHERE kunci <> 'pencarian'");
   directoryState = { people: { ...NAMES }, inactive: new Set(), synchronizedAt: "2026-11-10T03:00:00Z", version: "sha256:" + "a".repeat(64) };
   allowed.clear();
@@ -2721,5 +2724,313 @@ describe("KERJA-IMPL-006 indikator (tahap C)", () => {
 
     const program = (await call(KABID, "GET", `/ruang/${seed.smp}/program`)).body.items.find((item: { id: string }) => item.id === prg.id);
     expect(program.indikator).toEqual({ total: 3, tercapai: 2 });
+  });
+});
+
+/**
+ * KERJA-IMPL-003 (R2.1): request doors.
+ *
+ * Every other suite here checks what a member may do. This one checks what a NON-member may see,
+ * which is the whole risk of the release: rights that attach to a card, held by someone the room
+ * has not let in. Each test names the §10 clause it stands for.
+ */
+describe("KERJA-IMPL-003 — pintu permintaan", () => {
+  /** Marketing stands in for SMPIT: the room with the door. KEUANGAN and HCM are outsiders. */
+  async function seedPintu() {
+    const seed = await seedRooms();
+    const kolomMasuk = seed.smpBoard.kolom[0].id as string;
+    const kolomJalan = seed.smpBoard.kolom[1].id as string;
+    const pintu = (await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pintu`, {
+      nama: "Permintaan desain", uraian_baku: "<p>Tuliskan keperluannya.</p>",
+      papan_id: seed.smpBoard.id, kolom_masuk_id: kolomMasuk,
+    })).body.id as string;
+    const isian = (await call(KEPALA_SMP, "POST", `/pintu/${pintu}/isian`, {
+      nama: "Ukuran", jenis: "pilihan", wajib: true, pilihan: ["A3", "Banner"],
+    })).body.id as string;
+    expect((await call(KEPALA_SMP, "PATCH", `/pintu/${pintu}`, { aktif: true })).status).toBe(200);
+    return { ...seed, pintu, isian, kolomMasuk, kolomJalan };
+  }
+
+  async function ajukan(who: string, pintu: string, isian: string, judul = "Poster SPP") {
+    const response = await call(who, "POST", `/permintaan/pintu/${pintu}`, { judul, isian: { [isian]: ["A3"] } });
+    expect(response.status).toBe(201);
+    return response.body.id as string;
+  }
+
+  it("pengaju bukan anggota bisa mengajukan, dan kartunya lahir di kolom masuk pintu", async () => {
+    const seed = await seedPintu();
+    // Keuangan cannot see the room at all, before or after.
+    expect((await call(KEUANGAN, "GET", `/ruang/${seed.smp}`)).status).toBe(404);
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    const kartu = await pool.query<{ kolom_id: string; pengaju: string; masuk_kolom_id: string }>(
+      "SELECT kolom_id, pengaju, masuk_kolom_id FROM kerja_kartu WHERE id = $1", [id],
+    );
+    expect(kartu.rows[0]).toMatchObject({ kolom_id: seed.kolomMasuk, pengaju: KEUANGAN, masuk_kolom_id: seed.kolomMasuk });
+    expect((await call(KEUANGAN, "GET", `/ruang/${seed.smp}`)).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/kartu/${id}`)).status).toBe(404);
+  });
+
+  /** §10 nomor 1: the one query without a room filter, and the filter it has instead. */
+  it("dua pengaju tidak saling melihat permintaan", async () => {
+    const seed = await seedPintu();
+    const punyaKeuangan = await ajukan(KEUANGAN, seed.pintu, seed.isian, "Poster Keuangan");
+    const punyaHcm = await ajukan(HCM, seed.pintu, seed.isian, "Poster HCM");
+    expect((await call(KEUANGAN, "GET", "/permintaan")).body.permintaan.map((row: { judul: string }) => row.judul)).toEqual(["Poster Keuangan"]);
+    expect((await call(HCM, "GET", "/permintaan")).body.permintaan.map((row: { judul: string }) => row.judul)).toEqual(["Poster HCM"]);
+    expect((await call(KEUANGAN, "GET", `/permintaan/${punyaHcm}`)).status).toBe(404);
+    expect((await call(HCM, "GET", `/permintaan/${punyaKeuangan}`)).status).toBe(404);
+  });
+
+  /**
+   * §10 nomor 2. The control D-1 rests on, and it has to be recursive: a top-level key comparison
+   * would wave through `penanggungJawab: [{ nama, id, aktif }]` — the shape of personRef, the
+   * obvious thing to reuse — and every other field hung inside an array.
+   */
+  it("respons pengaju persis sesuai daftar izin §6.1, di setiap tingkat", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    await call(KEPALA_SMP, "POST", `/kartu/${id}/orang`, { orang: [WAKASEK] });
+    await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>untuk pengaju</p>", untuk_pengaju: true });
+    const body = (await call(KEUANGAN, "GET", `/permintaan/${id}`)).body;
+
+    expect(Object.keys(body).sort()).toEqual([
+      "bolehBatal", "diarsipkan", "dimintaPada", "id", "isian", "judul", "komentar",
+      "lampiran", "penanggungJawab", "pintu", "selesai", "status", "tenggatPada", "uraian",
+    ]);
+    expect(Object.keys(body.pintu).sort()).toEqual(["id", "nama", "ruangNama"]);
+    for (const person of body.penanggungJawab) expect(Object.keys(person)).toEqual(["nama"]);
+    for (const value of body.isian) expect(Object.keys(value).sort()).toEqual(["jenis", "nama", "nilai"]);
+    for (const comment of body.komentar) {
+      expect(Object.keys(comment).sort()).toEqual(["dibuatPada", "id", "indukId", "isi", "penulisNama"]);
+    }
+    // No person id anywhere in the tree, whatever shape it took.
+    expect(JSON.stringify(body)).not.toContain("hcis:employee:");
+  });
+
+  /** §10 nomor 4 and 5: the two things a card carries that would give the room away. */
+  it("komentar internal dan nama kolom tidak pernah sampai ke pengaju", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, { isi: "<p>rahasiabatinunik</p>" });
+    await call(KEPALA_SMP, "PATCH", `/kolom/${seed.kolomJalan}`, { nama: "kolomnamaunik" });
+    await call(KEPALA_SMP, "POST", `/kartu/${id}/pindah`, { kolom_id: seed.kolomJalan, indeks: 0 });
+
+    const body = JSON.stringify((await call(KEUANGAN, "GET", `/permintaan/${id}`)).body);
+    expect(body).not.toContain("rahasiabatinunik");
+    expect(body).not.toContain("kolomnamaunik");
+    expect(JSON.parse(body).status).toBe("dikerjakan");
+    expect(JSON.stringify((await call(KEUANGAN, "GET", "/permintaan/notifikasi")).body)).not.toContain("kolomnamaunik");
+  });
+
+  /**
+   * D-10. `sanitizeForDisplay` keeps every well-formed mention on purpose, so one member comment
+   * "@Wakasek, sudah saya kirim" on the requester lane would hand the requester a Directory
+   * person id and proof of who belongs to a room they are denied.
+   */
+  it("sebutan diratakan: nama tinggal, person id tidak ikut", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    await call(KEPALA_SMP, "POST", `/kartu/${id}/komentar`, {
+      isi: `<p>Halo <span data-sebut="${WAKASEK}">Wakasek Bersama</span>, sudah saya kirim</p>`,
+      untuk_pengaju: true,
+    });
+    const komentar = (await call(KEUANGAN, "GET", `/permintaan/${id}`)).body.komentar;
+    expect(komentar).toHaveLength(1);
+    expect(komentar[0].isi).toContain("Wakasek Bersama");
+    expect(komentar[0].isi).not.toContain("data-sebut");
+    expect(komentar[0].isi).not.toContain(WAKASEK);
+  });
+
+  /**
+   * The other direction, and the worse one: a mention that survives only when its target is a
+   * member turns the description into a membership oracle and a way to push notifications into a
+   * closed room.
+   */
+  it("sebutan dari pengaju tidak tersimpan dan tidak memberi tahu siapa pun", async () => {
+    const seed = await seedPintu();
+    const response = await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, {
+      judul: "Poster", isian: { [seed.isian]: ["A3"] },
+      uraian: `<p>Tolong <span data-sebut="${WAKASEK}">Wakasek</span> bantu</p>`,
+    });
+    expect(response.status).toBe(201);
+    const stored = await pool.query<{ uraian: string }>("SELECT uraian FROM kerja_kartu WHERE id = $1", [response.body.id]);
+    expect(stored.rows[0]!.uraian).not.toContain("data-sebut");
+    const notif = await pool.query("SELECT 1 FROM kerja_notifikasi WHERE kartu_id = $1 AND jenis = 'sebutan'", [response.body.id]);
+    expect(notif.rowCount).toBe(0);
+  });
+
+  /** §10 nomor 8: everything but the five fields is ignored, and ignored means ignored. */
+  it("badan pengajuan yang berniat jahat tidak berpengaruh", async () => {
+    const seed = await seedPintu();
+    const response = await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, {
+      judul: "Poster", isian: { [seed.isian]: ["A3"] },
+      kolom_id: seed.kolomJalan, kolomId: seed.kolomJalan, papan_id: seed.pkbmBoard.id,
+      pengaju: KEPALA_SMP, tenggat_pada: "2026-12-31T00:00:00Z", tenggatPada: "2026-12-31T00:00:00Z",
+      posisi: 1, arsip: true, selesai_jenis: "tuntas", orang: [KEPALA_SMP],
+    });
+    expect(response.status).toBe(201);
+    const row = (await pool.query<{ kolom_id: string; pengaju: string; tenggat_pada: Date | null; arsip: boolean; selesai_jenis: string | null }>(
+      "SELECT kolom_id, pengaju, tenggat_pada, arsip, selesai_jenis FROM kerja_kartu WHERE id = $1", [response.body.id],
+    )).rows[0]!;
+    expect(row).toMatchObject({ kolom_id: seed.kolomMasuk, pengaju: KEUANGAN, tenggat_pada: null, arsip: false, selesai_jenis: null });
+    expect((await pool.query("SELECT 1 FROM kerja_kartu_orang WHERE kartu_id = $1", [response.body.id])).rowCount).toBe(0);
+  });
+
+  /** §10 nomor 9: a shut door, a deleted door and an archived room are one answer, not three. */
+  it("pintu nonaktif, terhapus, dan ruang arsip menjawab 404", async () => {
+    const seed = await seedPintu();
+    expect((await call(KEUANGAN, "GET", "/permintaan/pintu")).body.pintu).toHaveLength(1);
+
+    expect((await call(KEPALA_SMP, "PATCH", `/pintu/${seed.pintu}`, { aktif: false })).status).toBe(200);
+    expect((await call(KEUANGAN, "GET", "/permintaan/pintu")).body.pintu).toHaveLength(0);
+    expect((await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "x" })).status).toBe(404);
+
+    expect((await call(KEPALA_SMP, "PATCH", `/pintu/${seed.pintu}`, { aktif: true })).status).toBe(200);
+    await pool.query("UPDATE kerja_ruang SET status = 'arsip' WHERE id = $1", [seed.smp]);
+    // The door is still active; the room is not. Listing it would publish the room's name on the
+    // one screen every requester sees, for a door that answers 404.
+    expect((await call(KEUANGAN, "GET", "/permintaan/pintu")).body.pintu).toHaveLength(0);
+    expect((await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "x" })).status).toBe(404);
+
+    await pool.query("UPDATE kerja_ruang SET status = 'aktif' WHERE id = $1", [seed.smp]);
+    expect((await call(KEPALA_SMP, "DELETE", `/pintu/${seed.pintu}`)).status).toBe(200);
+    expect((await call(KEUANGAN, "GET", "/permintaan/pintu")).body.pintu).toHaveLength(0);
+    expect((await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "x" })).status).toBe(404);
+  });
+
+  it("isian wajib yang kosong ditolak, dan pilihan di luar daftar ditolak", async () => {
+    const seed = await seedPintu();
+    expect((await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "Tanpa ukuran" })).status).toBe(400);
+    const salah = await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "x", isian: { [seed.isian]: ["A1"] } });
+    expect(salah.status).toBe(400);
+  });
+
+  /** §10 nomor 10 / D-8. The limit is a policy number, so it is env, not a constant. */
+  it("batas pengajuan harian ditegakkan", async () => {
+    const seed = await seedPintu();
+    activeConfig.pintuBatasHarian = 2;
+    await ajukan(KEUANGAN, seed.pintu, seed.isian, "satu");
+    await ajukan(KEUANGAN, seed.pintu, seed.isian, "dua");
+    const ketiga = await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "tiga", isian: { [seed.isian]: ["A3"] } });
+    expect(ketiga.status).toBe(429);
+    expect(ketiga.body.error).toBe("batas_pengajuan");
+    // Another requester still has their own allowance.
+    await ajukan(HCM, seed.pintu, seed.isian, "punya hcm");
+  });
+
+  /** §5.4 and the CHECK in 0041: three ways to close, one rule. */
+  it("menolak permintaan tanpa alasan ditolak lewat ketiga jalan", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    const papan = (await call(KEPALA_SMP, "POST", `/papan/${seed.smpBoard.id}/kolom`, { nama: "Ditolak", kategori: "batal" })).body;
+    const kolomBatal = papan.kolom.find((kolom: { nama: string }) => kolom.nama === "Ditolak").id as string;
+
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/tutup`, { jenis: "batal" })).status).toBe(409);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/pindah`, { kolom_id: kolomBatal, indeks: 0 })).status).toBe(409);
+    const massal = await call(KEPALA_SMP, "POST", "/massal", { kartu: [id], tindakan: "tutup", jenis: "batal" });
+    expect(massal.status).toBe(200);
+    expect(massal.body).toMatchObject({ diubah: 0, dilewati: 1 });
+    expect((await pool.query<{ selesai_jenis: string | null }>("SELECT selesai_jenis FROM kerja_kartu WHERE id = $1", [id])).rows[0]!.selesai_jenis).toBeNull();
+
+    // With a reason it goes through, and the requester reads the reason.
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/tutup`, { jenis: "batal", alasan: "Tidak ada desainer bulan ini." })).status).toBe(200);
+    const body = (await call(KEUANGAN, "GET", `/permintaan/${id}`)).body;
+    expect(body.status).toBe("selesai");
+    expect(body.selesai.alasan).toBe("Tidak ada desainer bulan ini.");
+  });
+
+  /** D-11: "never left", not "is in". Moving a card back to intake must not reopen the button. */
+  it("pengaju hanya bisa membatalkan sebelum kartunya ditangani", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await call(KEUANGAN, "GET", `/permintaan/${id}`)).body.bolehBatal).toBe(true);
+
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/pindah`, { kolom_id: seed.kolomJalan, indeks: 0 })).status).toBe(200);
+    expect((await call(KEPALA_SMP, "POST", `/kartu/${id}/pindah`, { kolom_id: seed.kolomMasuk, indeks: 0 })).status).toBe(200);
+
+    expect((await call(KEUANGAN, "GET", `/permintaan/${id}`)).body.bolehBatal).toBe(false);
+    expect((await call(KEUANGAN, "POST", `/permintaan/${id}/batal`)).status).toBe(409);
+  });
+
+  it("pembatalan menutup kartu dengan alasan, bukan menghapusnya", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await call(KEUANGAN, "POST", `/permintaan/${id}/batal`)).status).toBe(200);
+    const row = (await pool.query<{ selesai_jenis: string; selesai_alasan: string; arsip: boolean }>(
+      "SELECT selesai_jenis, selesai_alasan, arsip FROM kerja_kartu WHERE id = $1", [id],
+    )).rows[0]!;
+    expect(row).toMatchObject({ selesai_jenis: "batal", arsip: false });
+    expect(row.selesai_alasan).toContain("pengaju");
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${id}`)).status).toBe(200);
+  });
+
+  /** §6.4 / D-12, both directions. */
+  it("pengaju menerima notifikasinya sendiri dan tidak pernah sebutan internal", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    await pool.query("INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id) VALUES (gen_random_uuid(), $1, 'pengaju_komentar', $2)", [KEUANGAN, id]);
+    const notif = (await call(KEUANGAN, "GET", "/permintaan/notifikasi")).body;
+    expect(notif.items).toHaveLength(1);
+    expect(Object.keys(notif.items[0]).sort()).toEqual([
+      "dibacaPada", "dibuatPada", "id", "jenis", "judul", "permintaanId", "pintuNama", "status",
+    ]);
+    // The database refuses an internal row addressed to the requester, so it cannot even exist.
+    await expect(pool.query(
+      "INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id) VALUES (gen_random_uuid(), $1, 'sebutan', $2)", [KEUANGAN, id],
+    )).rejects.toThrow();
+  });
+
+  it("kartu yang disalin tidak membawa pengaju", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    const salinan = (await call(KEPALA_SMP, "POST", `/kartu/${id}/salin`, {})).body.id;
+    const row = (await pool.query<{ pengaju: string | null; pintu_id: string | null }>(
+      "SELECT pengaju, pintu_id FROM kerja_kartu WHERE id = $1", [salinan],
+    )).rows[0]!;
+    expect(row).toMatchObject({ pengaju: null, pintu_id: null });
+    expect((await call(KEUANGAN, "GET", `/permintaan/${salinan}`)).status).toBe(404);
+  });
+
+  /** §10 nomor 11: the platform guard, unchanged by this release. */
+  it("pengaju yang kehilangan akses aplikasi ditolak", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    allowed.delete(`sub-${KEUANGAN.slice(-4)}`);
+    expect((await call(KEUANGAN, "GET", `/permintaan/${id}`)).status).toBe(403);
+    expect((await call(KEUANGAN, "GET", "/permintaan/pintu")).status).toBe(403);
+  });
+
+  /** D-7: off is the same 404 a stranger already gets, and R2 is untouched. */
+  it("dengan sakelar mati seluruh jalur menjawab 404", async () => {
+    const seed = await seedPintu();
+    const id = await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    activeConfig.pintuAktif = false;
+    for (const path of ["/permintaan/pintu", "/permintaan", "/permintaan/notifikasi", `/permintaan/${id}`, `/ruang/${seed.smp}/pintu`]) {
+      expect((await call(KEUANGAN, "GET", path)).status).toBe(404);
+    }
+    expect((await call(KEUANGAN, "POST", `/permintaan/pintu/${seed.pintu}`, { judul: "x" })).status).toBe(404);
+    // R2 keeps working exactly as before.
+    expect((await call(KEPALA_SMP, "GET", `/ruang/${seed.smp}`)).status).toBe(200);
+    expect((await call(KEPALA_SMP, "GET", `/kartu/${id}`)).status).toBe(200);
+  });
+
+  it("isian yang sudah dipakai tidak bisa berganti tipe, dan pilihannya hanya bisa ditambah", async () => {
+    const seed = await seedPintu();
+    await ajukan(KEUANGAN, seed.pintu, seed.isian);
+    expect((await call(KEPALA_SMP, "PATCH", `/isian/${seed.isian}`, { jenis: "teks", pilihan: [] })).status).toBe(400);
+    expect((await call(KEPALA_SMP, "PATCH", `/isian/${seed.isian}`, { pilihan: ["Banner"] })).status).toBe(409);
+    expect((await call(KEPALA_SMP, "PATCH", `/isian/${seed.isian}`, { pilihan: ["A3", "Banner", "Feed IG"] })).status).toBe(200);
+  });
+
+  it("pintu hanya bisa dibuat penanggung jawab, dan tidak boleh menunjuk papan ruang lain", async () => {
+    const seed = await seedPintu();
+    expect((await call(WAKASEK, "POST", `/ruang/${seed.smp}/pintu`, {
+      nama: "Milik anggota", papan_id: seed.smpBoard.id, kolom_masuk_id: seed.kolomMasuk,
+    })).status).toBe(403);
+    // A board of another room is 404, not 403: its existence is not this room's business.
+    expect((await call(KEPALA_SMP, "POST", `/ruang/${seed.smp}/pintu`, {
+      nama: "Silang", papan_id: seed.pkbmBoard.id, kolom_masuk_id: seed.pkbmBoard.kolom[0].id,
+    })).status).toBe(404);
+    expect((await call(KEUANGAN, "GET", `/ruang/${seed.smp}/pintu`)).status).toBe(404);
   });
 });

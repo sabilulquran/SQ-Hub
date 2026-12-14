@@ -145,8 +145,16 @@ export class KerjaBulk {
     }
 
     if (input.tindakan === "tutup") {
-      const card = (await client.query<{ selesai_jenis: string | null }>("SELECT selesai_jenis FROM kerja_kartu WHERE id = $1 FOR UPDATE", [kartuId])).rows[0]!;
+      const card = (await client.query<{ selesai_jenis: string | null; pengaju: string | null }>(
+        "SELECT selesai_jenis, pengaju FROM kerja_kartu WHERE id = $1 FOR UPDATE",
+        [kartuId],
+      )).rows[0]!;
       if (card.selesai_jenis !== null) return false;
+      // KERJA-IMPL-003 §5.4: rejecting a request needs a reason the requester reads, and this
+      // schema has nowhere to put one. The card is skipped and counted as refused, exactly like a
+      // card in a room the actor cannot write to — a bulk action is never the short way round
+      // (KERJA-IMPL-002 §10 nomor 2).
+      if (card.pengaju !== null && input.jenis === "batal") return false;
       await closeCard(client, kartuId, input.jenis, viewer.actor);
       await this.touch(client, kartuId, viewer.actor);
       return true;
@@ -154,10 +162,13 @@ export class KerjaBulk {
 
     // pindahkan: only within the same room as the target column (§6.5: R2 does not move across rooms).
     if (!target || target.ruangId !== ruangId) return false;
-    const card = (await client.query<{ kolom_id: string; selesai_jenis: string | null }>(
-      "SELECT kolom_id, selesai_jenis FROM kerja_kartu WHERE id = $1 FOR UPDATE",
+    const card = (await client.query<{ kolom_id: string; selesai_jenis: string | null; pengaju: string | null }>(
+      "SELECT kolom_id, selesai_jenis, pengaju FROM kerja_kartu WHERE id = $1 FOR UPDATE",
       [kartuId],
     )).rows[0]!;
+    // Same reason as above: moving a requester's card into a `batal` column closes it, and this
+    // path has no reason to record.
+    if (card.pengaju !== null && card.selesai_jenis === null && kategoriJenis(target.kategori) === "batal") return false;
     await lockColumn(client, input.kolom_id);
     const posisi = await positionAt(client, input.kolom_id, kartuId, 100000);
     await client.query("UPDATE kerja_kartu SET kolom_id = $2, posisi = $3, diperbarui_pada = now(), diperbarui_oleh = $4 WHERE id = $1", [kartuId, input.kolom_id, posisi, viewer.actor]);

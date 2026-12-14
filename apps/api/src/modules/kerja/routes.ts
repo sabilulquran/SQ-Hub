@@ -42,6 +42,10 @@ export const KERJA_APPLICATION_KEY = "kerja-sq";
 export const KERJA_SESSION_COOKIE_NAME = "sq_kerja_session";
 export const KERJA_OIDC_TRANSACTION_COOKIE_NAME = "sq_kerja_oidc_tx";
 
+import type { KerjaPintu } from "./pintu.js";
+import { ajukanSchema as pintuAjukanSchema, pengajuKomentarSchema, isianSchema, isianUpdateSchema, pintuSchema, pintuUpdateSchema } from "./pintu.js";
+import type { KerjaPintuKelola } from "./pintu-kelola.js";
+
 export interface KerjaRouteDeps {
   pool: Pool;
   auth: HubAuthRuntime;
@@ -61,6 +65,8 @@ export interface KerjaRouteDeps {
   programs: KerjaPrograms;
   versi: KerjaAnggaranVersi;
   indikator: KerjaIndikator;
+  pintu: KerjaPintu;
+  pintuKelola: KerjaPintuKelola;
   waTersedia: () => Promise<boolean>;
   publicOrigin: string;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
@@ -140,6 +146,7 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   }
 
   const params = (request: FastifyRequest) => request.params as Record<string, string>;
+  const untukPengajuSchema = z.object({ untukPengaju: z.boolean() }).strict();
   const adminPjSchema = z.object({ person_id: z.string().regex(/^hcis:employee:[0-9a-f-]{36}$/), alasan: z.string().trim().min(1).max(500) }).strict();
   const body = (request: FastifyRequest) => request.body ?? {};
 
@@ -356,6 +363,31 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   write("POST", "/anggaran-versi/:id/setujui", (request, v) => deps.versi.setujui(v, params(request).id!));
   write("POST", "/anggaran-versi/:id/tolak", (request, v) => deps.versi.tolak(v, params(request).id!, tolakSchema.parse(body(request))));
   write("POST", "/anggaran-versi/:id/tarik", (request, v) => deps.versi.tarik(v, params(request).id!));
+
+  // ---- KERJA-IMPL-003 (R2.1) ----
+  //
+  // Two prefixes, on purpose. /kerja/permintaan/* is the requester path: no room check anywhere,
+  // every response built by its own SELECT (D-1, D-2). /kerja/pintu/* is the penanggung jawab's
+  // path and checks room access the ordinary way. The URL is where the trust boundary shows.
+
+  get("/permintaan/pintu", () => deps.pintu.daftarPintu());
+  write("POST", "/permintaan/pintu/:id", (request, v) => deps.pintu.ajukan(v, params(request).id!, pintuAjukanSchema.parse(body(request))), 201);
+  get("/permintaan", (_request, v) => deps.pintu.daftarPermintaan(v));
+  get("/permintaan/notifikasi", (_request, v) => deps.pintu.notifikasi(v));
+  write("POST", "/permintaan/notifikasi/terbaca", (_request, v) => deps.pintu.tandaiNotifikasiTerbaca(v));
+  get("/permintaan/:id", (request, v) => deps.pintu.permintaan(v, params(request).id!));
+  write("POST", "/permintaan/:id/komentar", (request, v) => deps.pintu.komentar(v, params(request).id!, pengajuKomentarSchema.parse(body(request))), 201);
+  write("POST", "/permintaan/:id/batal", (request, v) => deps.pintu.batal(v, params(request).id!));
+
+  get("/ruang/:id/pintu", (request, v) => deps.pintuKelola.daftar(v, params(request).id!));
+  write("POST", "/ruang/:id/pintu", (request, v) => deps.pintuKelola.buat(v, params(request).id!, pintuSchema.parse(body(request))), 201);
+  write("PATCH", "/pintu/:id", (request, v) => deps.pintuKelola.ubah(v, params(request).id!, pintuUpdateSchema.parse(body(request))));
+  write("DELETE", "/pintu/:id", (request, v) => deps.pintuKelola.hapus(v, params(request).id!));
+  write("POST", "/pintu/:id/isian", (request, v) => deps.pintuKelola.tambahIsian(v, params(request).id!, isianSchema.parse(body(request))), 201);
+  write("PATCH", "/isian/:id", (request, v) => deps.pintuKelola.ubahIsian(v, params(request).id!, isianUpdateSchema.parse(body(request))));
+  write("DELETE", "/isian/:id", (request, v) => deps.pintuKelola.hapusIsian(v, params(request).id!));
+  write("POST", "/lampiran/:id/untuk-pengaju", (request, v) =>
+    deps.pintuKelola.tandaiLampiran(v, params(request).id!, untukPengajuSchema.parse(body(request)).untukPengaju));
 
   // §3.7: a download, not JSON. Every cell is quoted and formula-neutralized in program.ts.
   app.get(`${KERJA_PREFIX}/program/:id/ekspor.csv`, async (request, reply) => {

@@ -26,7 +26,14 @@ export const itemUpdateSchema = z.object({
   selesai: z.boolean().optional(),
   orang: z.array(personId).max(20).optional(),
 }).strict();
-export const commentSchema = z.object({ isi: z.string().min(1).max(20000), induk_id: z.string().uuid().optional() }).strict();
+export const commentSchema = z.object({
+  isi: z.string().min(1).max(20000),
+  induk_id: z.string().uuid().optional(),
+  // KERJA-IMPL-003 §7.2: which lane this comment goes on. Default false, so every comment
+  // written before R2.1 and every client that has not been updated stays internal — the
+  // direction a mistake has to fall.
+  untuk_pengaju: z.boolean().default(false),
+}).strict();
 export const commentUpdateSchema = z.object({ isi: z.string().min(1).max(20000) }).strict();
 
 const STEP = 1024;
@@ -267,16 +274,28 @@ export class KerjaCards {
       if (!parent || parent.kartu_id !== kartuId) invalid("Komentar induk tidak ditemukan pada kartu ini.", "induk_tidak_sah");
       if (parent.induk_id !== null) invalid("Balasan tidak bisa dibalas lagi; balas komentar induknya.", "balasan_bersarang");
     }
+    const kartu = (await this.pool.query<{ pengaju: string | null }>("SELECT pengaju FROM kerja_kartu WHERE id = $1", [kartuId])).rows[0]!;
+    // KERJA-IMPL-003 §7.2. A lane asked for on a card with no requester is a client bug, not a
+    // request to invent one; the trigger in 0041 forces a reply onto its parent's lane anyway.
+    const untukPengaju = input.untuk_pengaju && kartu.pengaju !== null;
     const members = await roomMembers(this.pool, akses.ruangId);
     const body = sanitizeHtml(input.isi, (id) => members.has(id));
     if (body.text.length === 0) invalid("Komentar tidak boleh kosong.", "komentar_kosong");
     const id = randomUUID();
     await withTransaction(this.pool, async (client) => {
       await client.query(
-        "INSERT INTO kerja_komentar (id, kartu_id, induk_id, penulis, isi, isi_teks) VALUES ($1, $2, $3, $4, $5, $6)",
-        [id, kartuId, input.induk_id ?? null, viewer.actor, body.html, body.text.slice(0, 10000)],
+        "INSERT INTO kerja_komentar (id, kartu_id, induk_id, penulis, isi, isi_teks, untuk_pengaju) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [id, kartuId, input.induk_id ?? null, viewer.actor, body.html, body.text.slice(0, 10000), untukPengaju],
       );
       await notify(client, body.mentions.filter((person) => person !== viewer.personId), "sebutan", kartuId);
+      // D-12: the requester is not a member, so no member-path notification ever reaches them.
+      // Their own kind is the only one the 0041 trigger lets address them.
+      if (untukPengaju && kartu.pengaju !== null && kartu.pengaju !== viewer.personId) {
+        await client.query(
+          "INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id) VALUES ($1, $2, 'pengaju_komentar', $3)",
+          [randomUUID(), kartu.pengaju, kartuId],
+        );
+      }
     });
     return { id };
   }

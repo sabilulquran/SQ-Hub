@@ -159,3 +159,16 @@ export function sanitizeHtml(input: string, canMention: (personId: string) => bo
 export function sanitizeForDisplay(html: string): string {
   return sanitizeHtml(html, () => true).html;
 }
+
+/**
+ * Requester path (KERJA-IMPL-003 D-10): the same display sanitising, then every mention span is
+ * flattened to its own text.
+ *
+ * `sanitizeForDisplay` deliberately keeps every well-formed mention, so one member comment
+ * "@Budi, sudah saya kirim" on the requester lane would hand the requester Budi's Directory
+ * person id verbatim, plus proof that Budi belongs to a room the requester is denied. The
+ * requester reads names, never identifiers.
+ */
+export function sanitizeForPengaju(html: string): string {
+  return sanitizeHtml(html, () => false).html;
+}
