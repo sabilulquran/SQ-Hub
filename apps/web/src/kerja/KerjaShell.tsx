@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Ellipsis, FolderKanban, ListChecks, Settings2, SlidersHorizontal, Stamp, type LucideIcon } from "lucide-react";
+import { Bell, CheckCheck, Ellipsis, FolderKanban, Inbox, ListChecks, Settings2, SlidersHorizontal, Stamp, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AccountMenu } from "@/components/AccountMenu";
@@ -16,9 +16,9 @@ const KERJA_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "kerja-sq", name
 /** Kerja lives on its own host, so Akun SQ is SQ Hub's page (sq-core-app-shell.md item 5). */
 const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 /** The shell's rule of five: at most four direct destinations, then "Lainnya". */
-const MAX_DIRECT = 4;
+const MAX_DIRECT = 3;
 
-type NavKey = "tugas" | "ruang" | "persetujuan" | "preferensi" | "admin";
+type NavKey = "tugas" | "ruang" | "permintaan" | "persetujuan" | "preferensi" | "admin";
 
 interface NavItem {
   key: NavKey;
@@ -39,6 +39,9 @@ function navKey(route: KerjaRoute): NavKey | null {
   if (route.name === "tugas") return "tugas";
   if (route.name === "preferensi") return "preferensi";
   if (route.name === "persetujuan") return "persetujuan";
+  // KERJA-IMPL-003 §8: the requester's own screens. Not "ruang" — someone who only submits
+  // requests may belong to no room at all, and highlighting Ruang would point them nowhere.
+  if (route.name === "ajukan" || route.name === "permintaan-daftar" || route.name === "permintaan") return "permintaan";
   if (route.name === "admin") return "admin";
   if (route.name === "not-found") return null;
   return "ruang";
@@ -48,6 +51,7 @@ function buildGroups(pengelola: boolean, persetujuan: number, active: NavKey | n
   const pekerjaan: NavItem[] = [
     { key: "tugas", label: "Tugas saya", shortLabel: "Tugas", href: "/", icon: ListChecks },
     { key: "ruang", label: "Ruang", href: "/ruang", icon: FolderKanban },
+    { key: "permintaan", label: "Permintaan saya", shortLabel: "Permintaan", href: "/permintaan", icon: Inbox },
   ];
   // KERJA-IMPL-006 §4: versions waiting for my decision; the entry shows only when there are some.
   if (persetujuan > 0 || active === "persetujuan") {
@@ -179,13 +183,15 @@ function MobileNav({ groups, active }: { groups: NavGroup[]; active: NavKey | nu
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, close, rootRef, triggerRef);
 
-  // The work group goes straight into the bar; settings fold into "Lainnya". At 320 px five
-  // labels of this length run into each other, and Preferensi is not a daily destination.
+  // Four slots is the most that fits at 320 px: measured there, "Permintaan" and "Persetujuan"
+  // side by side run into each other. So three destinations go straight into the bar and the
+  // rest fold into "Lainnya", which carries their unread dot so nothing waiting is hidden.
   const items = groups.flatMap((group) => group.items);
   const direct = (groups[0]?.items ?? []).slice(0, MAX_DIRECT);
   const directKeys = new Set(direct.map((item) => item.key));
   const overflow = items.filter((item) => !directKeys.has(item.key));
   const moreActive = overflow.some((item) => item.key === active);
+  const moreCount = overflow.some((item) => (item.count ?? 0) > 0);
 
   return (
     <div ref={rootRef} className="md:hidden">
@@ -209,7 +215,10 @@ function MobileNav({ groups, active }: { groups: NavGroup[]; active: NavKey | nu
         })}
         {overflow.length > 0 ? (
           <button ref={triggerRef} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={tabClass(moreActive || open)}>
-            <Ellipsis className="h-[18px] w-[18px]" aria-hidden="true" />
+            <span className="relative">
+              <Ellipsis className="h-[18px] w-[18px]" aria-hidden="true" />
+              {moreCount ? <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-brand-primary" aria-hidden="true" /> : null}
+            </span>
             <span className="truncate">Lainnya</span>
           </button>
         ) : null}

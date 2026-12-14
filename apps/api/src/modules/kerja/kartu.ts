@@ -26,10 +26,21 @@ export const itemUpdateSchema = z.object({
   selesai: z.boolean().optional(),
   orang: z.array(personId).max(20).optional(),
 }).strict();
-export const commentSchema = z.object({ isi: z.string().min(1).max(20000), induk_id: z.string().uuid().optional() }).strict();
+export const commentSchema = z.object({
+  isi: z.string().min(1).max(20000),
+  induk_id: z.string().uuid().optional(),
+  // KERJA-IMPL-003 §7.2: which lane this comment goes on. Default false, so every comment
+  // written before R2.1 and every client that has not been updated stays internal — the
+  // direction a mistake has to fall.
+  untuk_pengaju: z.boolean().default(false),
+}).strict();
 export const commentUpdateSchema = z.object({ isi: z.string().min(1).max(20000) }).strict();
 
 const STEP = 1024;
+
+interface IsianRow {
+  nama: string; nilai_teks: string | null; nilai_angka: string | null; nilai_tanggal: Date | null; nilai_pilihan: string[] | null;
+}
 
 export class KerjaCards {
   constructor(
@@ -46,11 +57,14 @@ export class KerjaCards {
       judul: string; uraian: string; mulai_pada: Date | null; tenggat_pada: Date | null; selesai_jenis: string | null; selesai_pada: Date | null;
       selesai_oleh: string | null; arsip: boolean; dibuat_oleh: string; dibuat_pada: Date;
       kegiatan_id: string | null; kegiatan_nama: string | null; program_id: string | null; program_kode: string | null; program_nama: string | null;
+      pengaju: string | null; diminta_pada: Date | null; pintu_nama: string | null;
     }>(
       `SELECT k.id, k.ruang_id, r.nama AS ruang_nama, p.id AS papan_id, p.nama AS papan_nama, k.kolom_id, c.nama AS kolom_nama,
               k.judul, k.uraian, k.mulai_pada, k.tenggat_pada, k.selesai_jenis, k.selesai_pada, k.selesai_oleh, k.arsip, k.dibuat_oleh, k.dibuat_pada,
-              k.kegiatan_id, g.nama AS kegiatan_nama, pg.id AS program_id, pg.kode AS program_kode, pg.nama AS program_nama
+              k.kegiatan_id, g.nama AS kegiatan_nama, pg.id AS program_id, pg.kode AS program_kode, pg.nama AS program_nama,
+              k.pengaju, k.diminta_pada, pt.nama AS pintu_nama
        FROM kerja_kartu k JOIN kerja_kolom c ON c.id = k.kolom_id JOIN kerja_papan p ON p.id = c.papan_id JOIN kerja_ruang r ON r.id = k.ruang_id
+       LEFT JOIN kerja_pintu pt ON pt.id = k.pintu_id
        LEFT JOIN kerja_kegiatan g ON g.id = k.kegiatan_id LEFT JOIN kerja_program pg ON pg.id = g.program_id
        WHERE k.id = $1`,
       [kartuId],
@@ -72,12 +86,12 @@ export class KerjaCards {
          WHERE c.kartu_id = $1`,
         [kartuId],
       ),
-      this.pool.query<{ id: string; induk_id: string | null; penulis: string; isi: string; dibuat_pada: Date; disunting_pada: Date | null; dihapus: boolean }>(
-        "SELECT id, induk_id, penulis, isi, dibuat_pada, disunting_pada, dihapus FROM kerja_komentar WHERE kartu_id = $1 ORDER BY dibuat_pada, id",
+      this.pool.query<{ id: string; induk_id: string | null; penulis: string; isi: string; dibuat_pada: Date; disunting_pada: Date | null; dihapus: boolean; untuk_pengaju: boolean }>(
+        "SELECT id, induk_id, penulis, isi, dibuat_pada, disunting_pada, dihapus, untuk_pengaju FROM kerja_komentar WHERE kartu_id = $1 ORDER BY dibuat_pada, id",
         [kartuId],
       ),
-      this.pool.query<{ id: string; pemilik_jenis: string; pemilik_id: string; nama: string; mime: string; ukuran: string; diunggah_oleh: string; diunggah_pada: Date; di_arsip: boolean }>(
-        `SELECT a.id, a.pemilik_jenis, a.pemilik_id, a.nama, a.mime, a.ukuran, a.diunggah_oleh, a.diunggah_pada, a.di_arsip FROM kerja_lampiran a
+      this.pool.query<{ id: string; pemilik_jenis: string; pemilik_id: string; nama: string; mime: string; ukuran: string; diunggah_oleh: string; diunggah_pada: Date; di_arsip: boolean; untuk_pengaju: boolean }>(
+        `SELECT a.id, a.pemilik_jenis, a.pemilik_id, a.nama, a.mime, a.ukuran, a.diunggah_oleh, a.diunggah_pada, a.di_arsip, a.untuk_pengaju FROM kerja_lampiran a
          WHERE NOT a.dihapus AND ((a.pemilik_jenis = 'kartu' AND a.pemilik_id = $1)
            OR (a.pemilik_jenis = 'ceklis_item' AND a.pemilik_id IN (
              SELECT i.id FROM kerja_ceklis_item i JOIN kerja_ceklis c ON c.id = i.ceklis_id WHERE c.kartu_id = $1)))
@@ -104,12 +118,18 @@ export class KerjaCards {
     const attachment = (row: (typeof attachments.rows)[number]) => ({
       id: row.id, nama: row.nama, mime: row.mime, ukuran: Number(row.ukuran), diunggahOleh: actorRef(row.diunggah_oleh),
       diunggahPada: row.diunggah_pada.toISOString(), diArsip: row.di_arsip,
+      // §7.4: whether the requester can see this file. Only ever true on a card's own files.
+      untukPengaju: row.untuk_pengaju,
       apresiasi: apresiasi("lampiran", row.id),
     });
     const topLevel = comments.rows.filter((row) => row.induk_id === null);
     const comment = (row: (typeof comments.rows)[number]) => ({
       id: row.id,
       penulis: actorRef(row.penulis),
+      // §11: a member must see the lane at a glance. D-6 makes a lane permanent once written, so
+      // a comment on the wrong one can only be deleted — which means the lane has to be visible
+      // before and after, not only in the composer.
+      untukPengaju: row.untuk_pengaju,
       isi: row.dihapus ? "" : sanitizeForDisplay(row.isi),
       dihapus: row.dihapus,
       dibuatPada: row.dibuat_pada.toISOString(),
@@ -117,9 +137,27 @@ export class KerjaCards {
       milikSaya: row.penulis === viewer.personId,
       apresiasi: apresiasi("komentar", row.id),
     });
+    // KERJA-IMPL-003 §11: a member looking at a request must see who asked and what they filled
+    // in, or they are answering a form they cannot read.
+    const isian = card.pengaju === null ? { rows: [] as IsianRow[] } : await this.pool.query<IsianRow>(
+      `SELECT i.nama, v.nilai_teks, v.nilai_angka, v.nilai_tanggal, v.nilai_pilihan
+         FROM kerja_kartu_isian v JOIN kerja_isian i ON i.id = v.isian_id
+        WHERE v.kartu_id = $1 ORDER BY i.urutan, i.nama`,
+      [kartuId],
+    );
+
     return {
       id: card.id,
       ruang: { id: card.ruang_id, nama: card.ruang_nama, peranSaya: akses.peran, status: akses.status, jenis: akses.jenis },
+      pengaju: card.pengaju === null ? null : {
+        nama: personRef(view, card.pengaju).nama,
+        pintuNama: card.pintu_nama ?? "",
+        dimintaPada: card.diminta_pada ? card.diminta_pada.toISOString().slice(0, 10) : null,
+        isian: isian.rows.map((row) => ({
+          nama: row.nama,
+          nilai: row.nilai_teks ?? row.nilai_angka ?? (row.nilai_tanggal ? row.nilai_tanggal.toISOString().slice(0, 10) : null) ?? row.nilai_pilihan,
+        })),
+      },
       papan: { id: card.papan_id, nama: card.papan_nama },
       kolom: { id: card.kolom_id, nama: card.kolom_nama },
       judul: card.judul,
@@ -260,23 +298,47 @@ export class KerjaCards {
     const akses = await requireVia(this.pool, "kartu", kartuId, viewer, "kerja");
     await requireCardWritable(this.pool, kartuId);
     if (input.induk_id) {
-      const parent = (await this.pool.query<{ kartu_id: string; induk_id: string | null; dihapus: boolean }>(
-        "SELECT kartu_id, induk_id, dihapus FROM kerja_komentar WHERE id = $1",
+      const parent = (await this.pool.query<{ kartu_id: string; induk_id: string | null; dihapus: boolean; untuk_pengaju: boolean }>(
+        "SELECT kartu_id, induk_id, dihapus, untuk_pengaju FROM kerja_komentar WHERE id = $1",
         [input.induk_id],
       )).rows[0];
       if (!parent || parent.kartu_id !== kartuId) invalid("Komentar induk tidak ditemukan pada kartu ini.", "induk_tidak_sah");
       if (parent.induk_id !== null) invalid("Balasan tidak bisa dibalas lagi; balas komentar induknya.", "balasan_bersarang");
+      // KERJA-IMPL-003 D-6. A reply inherits its parent's lane, which the 0041 trigger enforces.
+      // Silently overriding the caller's choice would mean a member who meant to write an internal
+      // note under a requester-lane comment gets 201 and publishes it to the requester — "a leak
+      // that cannot be taken back", in the spec's own words. Refusing is the only safe answer.
+      if (input.untuk_pengaju !== parent.untuk_pengaju) {
+        invalid(
+          parent.untuk_pengaju
+            ? "Balasan di percakapan dengan pengaju ikut terbaca pengaju. Tulis catatan internal sebagai komentar baru."
+            : "Balasan pada catatan internal tidak terbaca pengaju. Tulis pesan untuk pengaju sebagai komentar baru.",
+          "jalur_balasan",
+        );
+      }
     }
+    const kartu = (await this.pool.query<{ pengaju: string | null }>("SELECT pengaju FROM kerja_kartu WHERE id = $1", [kartuId])).rows[0]!;
+    // KERJA-IMPL-003 §7.2. A lane asked for on a card with no requester is a client bug, not a
+    // request to invent one; the trigger in 0041 forces a reply onto its parent's lane anyway.
+    const untukPengaju = input.untuk_pengaju && kartu.pengaju !== null;
     const members = await roomMembers(this.pool, akses.ruangId);
     const body = sanitizeHtml(input.isi, (id) => members.has(id));
     if (body.text.length === 0) invalid("Komentar tidak boleh kosong.", "komentar_kosong");
     const id = randomUUID();
     await withTransaction(this.pool, async (client) => {
       await client.query(
-        "INSERT INTO kerja_komentar (id, kartu_id, induk_id, penulis, isi, isi_teks) VALUES ($1, $2, $3, $4, $5, $6)",
-        [id, kartuId, input.induk_id ?? null, viewer.actor, body.html, body.text.slice(0, 10000)],
+        "INSERT INTO kerja_komentar (id, kartu_id, induk_id, penulis, isi, isi_teks, untuk_pengaju) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [id, kartuId, input.induk_id ?? null, viewer.actor, body.html, body.text.slice(0, 10000), untukPengaju],
       );
       await notify(client, body.mentions.filter((person) => person !== viewer.personId), "sebutan", kartuId);
+      // D-12: the requester is not a member, so no member-path notification ever reaches them.
+      // Their own kind is the only one the 0041 trigger lets address them.
+      if (untukPengaju && kartu.pengaju !== null && kartu.pengaju !== viewer.personId) {
+        await client.query(
+          "INSERT INTO kerja_notifikasi (id, person_id, jenis, kartu_id) VALUES ($1, $2, 'pengaju_komentar', $3)",
+          [randomUUID(), kartu.pengaju, kartuId],
+        );
+      }
     });
     return { id };
   }

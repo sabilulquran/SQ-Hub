@@ -75,11 +75,11 @@ function detail(id: string): KartuDetail {
       { id: "77777777-7777-4777-8777-000000000002", nama: "Daftar ruang ujian", tenggatPada: day(2), selesai: false, orang: [TU], lampiran: [] },
       { id: "77777777-7777-4777-8777-000000000003", nama: "Kirim ke kepala sekolah", tenggatPada: null, selesai: false, orang: [], lampiran: [] },
     ] }],
-    komentar: [{ id: "88888888-8888-4888-8888-000000000001", penulis: KEPALA, isi: "<p>Usahakan selesai sebelum rapat Senin.</p>", dihapus: false, dibuatPada: day(-1, 10), disuntingPada: null, milikSaya: true,
+    komentar: [{ id: "88888888-8888-4888-8888-000000000001", penulis: KEPALA, isi: "<p>Usahakan selesai sebelum rapat Senin.</p>", dihapus: false, dibuatPada: day(-1, 10), disuntingPada: null, milikSaya: true, untukPengaju: false,
       apresiasi: apresiasi("komentar", "88888888-8888-4888-8888-000000000001", [KEPALA.id]),
-      balasan: [{ id: "88888888-8888-4888-8888-000000000002", penulis: WAKA, isi: "<p>Siap, draf pertama Jumat.</p>", dihapus: false, dibuatPada: day(-1, 11), disuntingPada: null, milikSaya: false,
+      balasan: [{ id: "88888888-8888-4888-8888-000000000002", penulis: WAKA, isi: "<p>Siap, draf pertama Jumat.</p>", dihapus: false, dibuatPada: day(-1, 11), disuntingPada: null, milikSaya: false, untukPengaju: false,
         apresiasi: apresiasi("komentar", "88888888-8888-4888-8888-000000000002", [WAKA.id]) }] }],
-    lampiran: [{ id: "99999999-9999-4999-8999-000000000001", nama: "Kalender akademik 2026-2027.pdf", mime: "application/pdf", ukuran: 482_000, diunggahOleh: WAKA, diunggahPada: day(-2), diArsip: false,
+    lampiran: [{ id: "99999999-9999-4999-8999-000000000001", nama: "Kalender akademik 2026-2027.pdf", mime: "application/pdf", ukuran: 482_000, diunggahOleh: WAKA, diunggahPada: day(-2), diArsip: false, untukPengaju: false,
       apresiasi: apresiasi("lampiran", "99999999-9999-4999-8999-000000000001", [WAKA.id]) }],
     riwayat: [
       { aksi: "pindah_kolom", aktor: WAKA, pada: day(-1, 12), lama: { kolom: "Akan dikerjakan" }, baru: { kolom: summary.kolomNama } },
@@ -531,6 +531,31 @@ function programRoute(path: string, method: string, body: Record<string, unknown
   return undefined;
 }
 
+const pintuContoh = {
+  id: "pintu-1", nama: "Permintaan desain", ruangNama: "Marketing, Komunikasi & Media",
+  uraianBaku: "<p>Tuliskan keperluannya, untuk kapan, dan di mana akan dipakai.</p>",
+  isian: [
+    { id: "is-1", nama: "Ukuran", jenis: "pilihan" as const, wajib: true, pilihan: ["A3", "Banner 3x1 m", "Feed Instagram"] },
+    { id: "is-2", nama: "Jumlah cetak", jenis: "angka" as const, wajib: false, pilihan: [] },
+  ],
+};
+
+const permintaanContoh = {
+  id: "00000000-0000-4000-9000-0000000000a1", judul: "Poster pembayaran SPP", uraian: "<p>Untuk pengumuman di papan depan.</p>",
+  dimintaPada: "2026-12-22", tenggatPada: null, diarsipkan: false, bolehBatal: true,
+  status: "diterima" as const,
+  pintu: { id: "pintu-1", nama: "Permintaan desain", ruangNama: "Marketing, Komunikasi & Media" },
+  selesai: null,
+};
+
+const permintaanPenuh = {
+  ...permintaanContoh,
+  penanggungJawab: [{ nama: "Rina Marketing" }],
+  isian: [{ nama: "Ukuran", jenis: "pilihan" as const, nilai: ["A3"] }, { nama: "Jumlah cetak", jenis: "angka" as const, nilai: "25" }],
+  komentar: [{ id: "k-1", penulisNama: "Rina Marketing", isi: "<p>Sudah kami terima, dikerjakan pekan ini.</p>", dibuatPada: "2026-12-14T03:00:00Z", indukId: null }],
+  lampiran: [{ id: "l-1", nama: "contoh-poster.pdf", mime: "application/pdf", ukuran: 182000, diunggahPada: "2026-12-14T03:10:00Z", milikSaya: false }],
+};
+
 export function installKerjaPreview(): void {
   const original = window.fetch.bind(window);
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -547,6 +572,11 @@ export function installKerjaPreview(): void {
     }
     if (path === "/launcher") return json({ applications: [{ key: "kerja-sq", name: "Kerja", canonicalUrl: "/" }, { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id" }] });
     if (path === "/tugas-saya") return json(tasks());
+    // KERJA-IMPL-003: the requester's side, so the screens can be tried without a door in the DB.
+    if (path === "/permintaan/pintu") return json({ pintu: [pintuContoh] });
+    if (path === "/permintaan" && method === "GET") return json({ permintaan: [permintaanContoh] });
+    if (path.startsWith("/permintaan/") && !path.includes("/lampiran") && method === "GET") return json(permintaanPenuh);
+    if (path === "/ruang/" + RUANG + "/pintu") return json({ pintu: [{ ...pintuContoh, aktif: true, permintaan: 1 }] });
     // §23: both scopes of search, so the screen can be tried with the sample data.
     if (path === "/cari/lingkup") return json({ lintas: true });
     // §8 "Preferensi saya": switches that live in the browser for the sample data.

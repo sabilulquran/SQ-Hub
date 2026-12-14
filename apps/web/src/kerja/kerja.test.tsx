@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Apresiasi, CetakanDetail, DaftarIndikator, IndikatorRingkas, DaftarPersetujuan, DaftarProgram, DaftarVersi, VersiDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
+import type { Apresiasi, Permintaan, PermintaanRingkas, PintuTerbuka, CetakanDetail, DaftarIndikator, IndikatorRingkas, DaftarPersetujuan, DaftarProgram, DaftarVersi, VersiDetail, DaftarTampilan, DaftarCetakan, DaftarPengumuman, KartuDetail, KartuRingkas, KatalogDimensi, Papan, PembacaPengumuman, ProgramDetail, RuangDetail } from "@/kerja/api";
 import { TombolApresiasi } from "@/kerja/Apresiasi";
 import { BilahTampilan } from "@/kerja/Tampilan";
 import { Rincian } from "@/kerja/CetakanDialog";
@@ -9,6 +9,7 @@ import { badanDari, drafDari, drafKosong, kartuKosong, periksaDraf, periksaKartu
 import { CetakanPage } from "@/kerja/CetakanPage";
 import { bacaAngka, formatBulan, formatPeriode, formatRupiah, formatTanggal, fromWibInput, samaPenyaring, teksJadwal, teksOffset, teksPemberi, toWibInput } from "@/kerja/format";
 import { IndikatorPanel } from "@/kerja/IndikatorPanel";
+import { AjukanPage, PermintaanListPage, PermintaanPage } from "@/kerja/PermintaanPages";
 import { KalenderPage } from "@/kerja/KalenderPage";
 import { gantiBulan, geserKeHari, hariDalamPekan, kartuPadaHari, pekanDari, periode, rentangKartu, susunBatang, tambahHari, type Hari } from "@/kerja/kalender";
 import { KartuPanel } from "@/kerja/KartuPanel";
@@ -555,8 +556,8 @@ describe("Apresiasi (KERJA-IMPL-002 §20, §8, §9)", () => {
   it("§8: the card names who its apresiasi is for, and carries it on comments, attachments and pengumuman", () => {
     const kartu = (peran: "pj" | "peninjau", bisaSaya: boolean, pemberi: Array<typeof KEPALA> = []) => renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ papan: board(peran), detail: {
       ...detail(peran), apresiasi: nilai(pemberi, { bisaSaya }),
-      komentar: [{ id: "m1", penulis: WAKA, isi: "<p>Siap</p>", dihapus: false, dibuatPada: "2026-12-01T02:00:00Z", disuntingPada: null, milikSaya: false, apresiasi: nilai([TU], { bisaSaya }), balasan: [] }],
-      lampiran: [{ id: "f1", nama: "jadwal.pdf", mime: "application/pdf", ukuran: 1000, diunggahOleh: TU, diunggahPada: "2026-12-01T02:00:00Z", diArsip: false, apresiasi: nilai([], { bisaSaya }) }],
+      komentar: [{ id: "m1", penulis: WAKA, isi: "<p>Siap</p>", dihapus: false, dibuatPada: "2026-12-01T02:00:00Z", disuntingPada: null, milikSaya: false, untukPengaju: false, apresiasi: nilai([TU], { bisaSaya }), balasan: [] }],
+      lampiran: [{ id: "f1", nama: "jadwal.pdf", mime: "application/pdf", ukuran: 1000, diunggahOleh: TU, diunggahPada: "2026-12-01T02:00:00Z", diArsip: false, untukPengaju: false, apresiasi: nilai([], { bisaSaya }) }],
     } }} />);
     const pj = kartu("pj", true);
     expect(pj).toContain("Untuk Kepala SMPIT");
@@ -1001,5 +1002,111 @@ describe("Indikator program (KERJA-IMPL-006 tahap C)", () => {
     expect(peninjau).not.toContain("Tambah indikator");
     expect(renderToStaticMarkup(<IndikatorPanel programId={PRG} tahun={2026} preview={{ dapatKerja: true, items: [] }} />)).toContain("Belum ada indikator");
     expect(renderToStaticMarkup(<IndikatorPanel programId={PRG} tahun={2026} />)).toContain("Memuat indikator");
+  });
+});
+
+/**
+ * KERJA-IMPL-003 §11. These screens are what a non-member sees, so the tests check as much for
+ * what is NOT on them as for what is.
+ */
+describe("KERJA-IMPL-003 — layar pengaju", () => {
+  const ANGGOTA = { id: "hcis:employee:00000000-0000-4000-9000-000000000002", nama: "Rina Marketing", aktif: true };
+  const pintu: PintuTerbuka = {
+    id: "p1", nama: "Permintaan desain", ruangNama: "Marketing, Komunikasi & Media",
+    uraianBaku: "<p>Tuliskan keperluannya.</p>",
+    isian: [{ id: "i1", nama: "Ukuran", jenis: "pilihan", wajib: true, pilihan: ["A3", "Banner"] }],
+  };
+  const ringkas: PermintaanRingkas = {
+    id: "k1", judul: "Poster SPP", uraian: "<p>untuk pengumuman</p>", dimintaPada: "2026-12-20", tenggatPada: null,
+    diarsipkan: false, bolehBatal: true, status: "diajukan",
+    pintu: { id: "p1", nama: "Permintaan desain", ruangNama: "Marketing, Komunikasi & Media" }, selesai: null,
+  };
+  const penuh: Permintaan = {
+    ...ringkas,
+    penanggungJawab: [{ nama: "Rina Marketing" }],
+    isian: [{ nama: "Ukuran", jenis: "pilihan", nilai: ["A3"] }],
+    komentar: [{ id: "c1", penulisNama: "Rina Marketing", isi: "<p>sudah kami terima</p>", dibuatPada: "2026-12-14T03:00:00Z", indukId: null }],
+    lampiran: [{ id: "l1", nama: "brief.txt", mime: "text/plain", ukuran: 12, diunggahPada: "2026-12-14T03:00:00Z", milikSaya: true }],
+  };
+
+  /**
+   * The §11 rule everything else rests on: a member who writes on the wrong lane cannot take it
+   * back. The lane must be visible on each comment and chosen before sending, with "internal"
+   * the default a forgetful member lands on.
+   */
+  it("jalur komentar terlihat di kartu anggota, dan pilihannya bawaan internal", () => {
+    const biasa = detail("pj");
+    const permintaan: KartuDetail = {
+      ...biasa,
+      pengaju: { nama: "Bu Rina Keuangan", pintuNama: "Permintaan desain", dimintaPada: "2026-12-20", isian: [{ nama: "Ukuran", nilai: ["A3"] }] },
+      komentar: [
+        { id: "ci", penulis: ANGGOTA, isi: "<p>catatan internal</p>", dihapus: false, dibuatPada: "2026-12-14T03:00:00Z", disuntingPada: null, milikSaya: false, untukPengaju: false, balasan: [] },
+        { id: "cp", penulis: ANGGOTA, isi: "<p>sudah kami terima</p>", dihapus: false, dibuatPada: "2026-12-14T04:00:00Z", disuntingPada: null, milikSaya: false, untukPengaju: true, balasan: [] },
+      ],
+      lampiran: [{
+        id: "l9", nama: "hasil.pdf", mime: "application/pdf", ukuran: 2048,
+        diunggahOleh: ANGGOTA,
+        diunggahPada: "2026-12-14T03:00:00Z", diArsip: false, untukPengaju: true,
+      }],
+    };
+    const html = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: permintaan, papan: board("pj") }} />);
+    expect(html).toContain("Bu Rina Keuangan");
+    expect(html).toContain("Permintaan desain");
+    expect(html).toContain("Terbaca Bu Rina Keuangan");
+    expect(html).toContain("Terlihat Bu Rina Keuangan");
+    expect(html).toContain("Hanya anggota ruang ini");
+    expect(html).toContain("Kirim komentar");
+    expect(html).toContain("Sembunyikan");
+    // §8: the requester's own words are not the room's to rewrite.
+    expect(html).not.toContain("Sunting uraian");
+
+    // On an ordinary card none of this appears: no lane picker, no mark, no panel.
+    const polos = renderToStaticMarkup(<KartuPanel kartuId="c1" preview={{ detail: biasa, papan: board("pj") }} />);
+    expect(polos).not.toContain("Hanya anggota ruang ini");
+    expect(polos).not.toContain("Bagikan ke pengaju");
+  });
+
+  it("daftar pintu dikelompokkan per ruang, dan kosongnya tidak menuduh siapa pun", () => {
+    const html = renderToStaticMarkup(<AjukanPage preview={{ pintu: [pintu] }} />);
+    expect(html).toContain("Marketing, Komunikasi &amp; Media");
+    expect(html).toContain("Permintaan desain");
+    expect(html).toContain("1 isian");
+    expect(renderToStaticMarkup(<AjukanPage preview={{ pintu: [] }} />)).toContain("Belum ada unit yang membuka permintaan");
+  });
+
+  it("daftar permintaan menyebut statusnya dengan kata yang dipakai pengaju", () => {
+    const html = renderToStaticMarkup(<PermintaanListPage preview={{ permintaan: [ringkas] }} />);
+    expect(html).toContain("Poster SPP");
+    expect(html).toContain("Diajukan");
+    expect(renderToStaticMarkup(<PermintaanListPage preview={{ permintaan: [] }} />)).toContain("belum mengirim permintaan");
+  });
+
+  it("rincian permintaan menampilkan isian, lampiran dan percakapan, tanpa apa pun milik ruang", () => {
+    const html = renderToStaticMarkup(<PermintaanPage kartuId="k1" preview={penuh} />);
+    expect(html).toContain("Rina Marketing");
+    expect(html).toContain("sudah kami terima");
+    expect(html).toContain("brief.txt");
+    expect(html).toContain("/api/kerja/permintaan/lampiran/l1");
+    expect(html).toContain("Batalkan permintaan");
+    // The member download route is closed to them, so it must never be linked.
+    expect(html).not.toContain("/api/kerja/lampiran/");
+    expect(html).not.toContain("hcis:employee:");
+  });
+
+  /** D-13: the state owner asked for, and it must not read as finished. */
+  it("permintaan yang ditunda tidak terbaca selesai, dan yang ditolak membawa alasannya", () => {
+    const ditunda = renderToStaticMarkup(<PermintaanPage kartuId="k1" preview={{ ...penuh, status: "ditunda", bolehBatal: false }} />);
+    expect(ditunda).toContain("Ditunda");
+    expect(ditunda).not.toContain("Selesai");
+
+    const ditolak = renderToStaticMarkup(<PermintaanPage kartuId="k1" preview={{
+      ...penuh, status: "selesai", bolehBatal: false,
+      selesai: { jenis: "batal", alasan: "Tidak ada desainer bulan ini.", pada: "2026-12-14T04:00:00Z" },
+    }} />);
+    expect(ditolak).toContain("Permintaan ditolak");
+    expect(ditolak).toContain("Tidak ada desainer bulan ini.");
+    // A closed request is read-only: no composer, no cancel.
+    expect(ditolak).not.toContain("Batalkan permintaan");
+    expect(ditolak).not.toContain("Tulis pesan untuk unit");
   });
 });

@@ -21,6 +21,13 @@ export interface KerjaConfig {
   waConsumer: string;
   /** KERJA-IMPL-002 §11 and §13: cross-room search, off until the Mi8 gate passes. */
   cariLintasAktif: boolean;
+  /** KERJA-IMPL-003 D-7: request doors. Off means every §3 route answers 404. */
+  pintuAktif: boolean;
+  /** KERJA-IMPL-003 §4.5, owner decision 14 December 2026. */
+  pintuBatasHarian: number;
+  pintuBatasLampiran: number;
+  pintuBatasBita: number;
+  pintuBatasIsian: number;
 }
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
@@ -43,6 +50,12 @@ const envSchema = z.object({
   KERJA_WA_ENABLED: booleanString.prefault("false"),
   KERJA_WA_CONSUMER: z.string().trim().regex(/^[a-z][a-z0-9-]{1,40}$/).default("kerja"),
   KERJA_CARI_LINTAS_ENABLED: booleanString.prefault("false"),
+  KERJA_PINTU_ENABLED: booleanString.prefault("false"),
+  // The four limits are policy, not constants: changing one must not need a code release (§13).
+  KERJA_PINTU_BATAS_HARIAN: z.coerce.number().int().min(1).max(100).default(5),
+  KERJA_PINTU_BATAS_LAMPIRAN: z.coerce.number().int().min(1).max(100).default(10),
+  KERJA_PINTU_BATAS_BITA: z.coerce.number().int().min(1024 * 1024).max(10 * 1024 * 1024 * 1024).default(50 * 1024 * 1024),
+  KERJA_PINTU_BATAS_ISIAN: z.coerce.number().int().min(1).max(60).default(20),
 });
 
 /** Returns null when KERJA_ENABLED is not true: no route, no timer, no launcher tile. */
@@ -66,5 +79,10 @@ export function loadKerjaConfig(env: NodeJS.ProcessEnv = process.env): KerjaConf
     waAktif: parsed.KERJA_WA_ENABLED,
     waConsumer: parsed.KERJA_WA_CONSUMER,
     cariLintasAktif: parsed.KERJA_CARI_LINTAS_ENABLED,
+    pintuAktif: parsed.KERJA_PINTU_ENABLED,
+    pintuBatasHarian: parsed.KERJA_PINTU_BATAS_HARIAN,
+    pintuBatasLampiran: parsed.KERJA_PINTU_BATAS_LAMPIRAN,
+    pintuBatasBita: parsed.KERJA_PINTU_BATAS_BITA,
+    pintuBatasIsian: parsed.KERJA_PINTU_BATAS_ISIAN,
   };
 }
