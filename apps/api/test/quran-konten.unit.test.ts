@@ -142,6 +142,15 @@ describe("QURAN-A-01 — tabel nama surah milik SQ", () => {
     }
   });
 
+  it("menyebut Al-Falaq dan An-Nas Makkiyah, dan itu pilihan sadar", () => {
+    // Pemeriksaan silang 2026-12-15 (spec §2.5): satu daftar Indonesia lain menyebut kedua surah
+    // ini Madaniyah. Itu perselisihan ulama yang nyata tentang al-Mu'awwizatain, bukan salah
+    // salin. Kita mengikuti Tanzil dan label mushaf cetak Kemenag. Tes ini ada supaya nilainya
+    // tidak pernah berubah diam-diam; mengubahnya adalah keputusan owner, bukan perapihan data.
+    expect(surahId.items[112]).toMatchObject({ nomor: 113, nama_latin: "Al-Falaq", tempat_turun: "makkiyah" });
+    expect(surahId.items[113]).toMatchObject({ nomor: 114, nama_latin: "An-Nas", tempat_turun: "makkiyah" });
+  });
+
   it("cocok dengan sepuluh halaman pembuka yang diperiksa langsung di mushaf cetak", () => {
     // Dicocokkan dengan Mushaf Madinah 604 halaman, 15 baris.
     const dicek: Record<number, number> = { 2: 2, 3: 50, 4: 77, 18: 293, 36: 440, 55: 531, 67: 562, 78: 582, 112: 604, 114: 604 };

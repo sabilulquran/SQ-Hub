@@ -103,6 +103,19 @@ Nama dan arti surah di QURAN-001 §5.1 diambil dari Quran.com API. Jalur itu ter
 
 **Keputusan:** nama dan arti surah dalam bahasa Indonesia disimpan sebagai berkas `content/surah-id.json` **milik SQ**, 114 baris, ikut di repositori, dan diperiksa oleh tes terhadap jumlah ayat per surah dari Tanzil. Uraian panjang (deskripsi surah) **tidak** diambil dari mana pun — R1 tidak menampilkannya. Dicatat sebagai asumsi **QURAN-A-01**.
 
+**Hasil pemeriksaan silang (2026-12-15).** Tabel yang sudah disusun dibandingkan dengan satu daftar Indonesia lain (`equran.id`) — sebagai **pemeriksa**, bukan sumber; tidak ada satu nilai pun yang disalin dari sana. Hasilnya:
+
+| Yang dibandingkan | Beda |
+| --- | --- |
+| Jumlah ayat, 114 angka | **0** |
+| Tempat turun, setelah "Mekah/Madinah" disamakan dengan "makkiyah/madaniyah" | **2** — surah 113 Al-Falaq dan 114 An-Nas |
+| Nama Latin | 3, semuanya varian ejaan: Gafir/Ghafir, Al-Mujadalah/Al-Mujadilah, Asy-Syarh/Al-Insyirah |
+| Arti | 40, hampir semuanya perbedaan gaya ("Sapi Betina" lawan "Sapi", "Gua" lawan "Goa") |
+
+Dua yang terakhir mengikuti ejaan Pedoman Transliterasi Arab-Latin dan arti di mushaf cetak Kemenag, jadi dibiarkan.
+
+Yang **tidak** dibiarkan diam adalah tempat turun surah 113 dan 114. Tanzil menyebut keduanya Makkiyah; `equran.id` menyebutnya Madaniyah. Ini perselisihan ulama yang nyata tentang al-Mu'awwizatain, bukan salah salin salah satu pihak. Tabel kita mengikuti Tanzil (**makkiyah**), sama dengan label di mushaf cetak Kemenag, dan ada tes yang menyebut kedua surah itu secara terpisah supaya perubahannya tidak pernah terjadi diam-diam. **Owner yang memutuskan** bila mushaf cetak yang dipakai yayasan ternyata berbeda.
+
 ### 2.6 Ringkasan gate
 
 | Putusan | Sumber |
