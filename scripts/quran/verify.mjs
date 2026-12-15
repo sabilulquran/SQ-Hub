@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, symlinkSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { BARIS_PER_HALAMAN, BEDA_HALAMAN_TANZIL, JUMLAH_HALAMAN, petaAyat } from "./edisi.mjs";
 import { daftarBerkas, EDISI } from "./build.mjs";
@@ -143,7 +143,11 @@ export function verifikasi({ root, edisi = EDISI, teksTanzil = null }) {
 export function tukarCurrent(root, edisi = EDISI) {
   const tautan = join(root, "current");
   if (existsSync(tautan)) rmSync(tautan, { recursive: true, force: true });
-  symlinkSync(edisi, tautan, "dir"); // relative target: Hub resolves `current/` without knowing the edition
+  // A relative "dir" symlink is what Mi8 gets, so `current/` resolves without the edition name
+  // being written anywhere. Windows refuses that without elevation, and falls back to a junction,
+  // which needs an absolute target — the pipeline runs on Mi8, but the tests run on both.
+  if (process.platform === "win32") symlinkSync(resolve(root, edisi), tautan, "junction");
+  else symlinkSync(edisi, tautan, "dir");
   return tautan;
 }
 

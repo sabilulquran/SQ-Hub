@@ -7,6 +7,8 @@ import type { ApplicationAccessService } from "../application-access/service.js"
 import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
 import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import { isQuranAdmin, listQuranAdmins } from "./access.js";
+import { registerQuranContentRoutes } from "./content-routes.js";
+import type { QuranContent } from "./content.js";
 import { QuranError } from "./db.js";
 
 /**
@@ -24,6 +26,8 @@ export interface QuranRouteDeps {
   auth: HubAuthRuntime;
   access: Pick<ApplicationAccessService, "checkAccess">;
   publicOrigin: string;
+  /** Slice Q3: present once an edition is installed; the door works without it. */
+  content?: QuranContent;
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
   log?: (entry: Record<string, unknown>, message: string) => void;
 }
@@ -89,11 +93,21 @@ export function registerQuranRoutes(app: FastifyInstance, deps: QuranRouteDeps) 
     reply.header("Cache-Control", "no-store");
     try {
       const context = await session(request);
+      // The screens read the edition from here, so a mushaf that is not installed, not readable
+      // or too stale to serve shows as `edisi: null` and the shell says so, rather than every
+      // page request failing on its own.
+      let edisi: string | null = null;
+      if (deps.content) {
+        try {
+          edisi = (await deps.content.muat()).edisi;
+        } catch {
+          edisi = null;
+        }
+      }
       return reply.send({
         displayName: context.displayName,
         pengelola: await isQuranAdmin(deps.pool, context.identity),
-        // Q2 and Q3 fill this in; until then the screens know the mushaf is not installed yet.
-        edisi: null,
+        edisi,
       });
     } catch (error) {
       return fail(reply, error);
@@ -140,6 +154,12 @@ export function registerQuranRoutes(app: FastifyInstance, deps: QuranRouteDeps) 
       return fail(reply, error);
     }
   });
+
+  // §8.1. One gate implementation, shared: the content routes use the very `session` and `fail`
+  // above, so there is no second place where the access rules could drift.
+  if (deps.content) {
+    registerQuranContentRoutes(app, { pool: deps.pool, content: deps.content, session, fail });
+  }
 }
 
 export function registerQuranAuthRoutes(app: FastifyInstance, input: { auth: HubAuthRuntime; publicOrigin: string }) {

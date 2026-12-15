@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import Fastify, { type FastifyInstance } from "fastify";
 import pg from "pg";
@@ -43,8 +46,52 @@ const auth: HubAuthRuntime = {
   clearTransactionCookie: () => "",
 };
 
+/**
+ * A two-page edition on disk, in the shape `build.mjs` writes. No licensed content: the glyphs
+ * are placeholders and the real mushaf never enters this repository (QF-3). What it proves is
+ * the serving rules — gate, ETag, 304, the versioned font path — which are the same either way.
+ */
+const EDISI = "qcf-v2-1441.v1";
+const contentRoot = mkdtempSync(join(tmpdir(), "quran-konten-"));
+const SHA_HALAMAN = "a".repeat(64);
+const SHA_FONT = "b".repeat(64);
+
+function pasangEdisi() {
+  const dir = join(contentRoot, EDISI);
+  mkdirSync(join(dir, "pages"), { recursive: true });
+  mkdirSync(join(dir, "fonts", "v2"), { recursive: true });
+  const halaman = JSON.stringify({ halaman: 45, baris: [] });
+  const font = "woff2-palsu";
+  writeFileSync(join(dir, "pages", "045.json"), halaman);
+  writeFileSync(join(dir, "fonts", "v2", "p45.woff2"), font);
+  writeFileSync(join(dir, "surahs.json"), JSON.stringify({ edisi: EDISI, items: [] }));
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({
+    edisi: EDISI,
+    lengkap: true,
+    mushaf: { nama: "QCF V2", keterangan: "uji", halaman: 604, baris_per_halaman: 15, qirat: "Hafs" },
+    jumlah: { halaman: 604, surah: 114, ayat: 6236, font: 604 },
+    dibangun_pada: "2026-12-15T07:00:00.000Z",
+    sumber: { qf_sync_pada: "2026-12-15T07:00:00.000Z", qf_schema: 1 },
+    atribusi: "uji",
+    berkas: {
+      "surahs.json": { sha256: "c".repeat(64), ukuran: Buffer.byteLength(JSON.stringify({ edisi: EDISI, items: [] })) },
+      "pages/045.json": { sha256: SHA_HALAMAN, ukuran: Buffer.byteLength(halaman) },
+      "fonts/v2/p45.woff2": { sha256: SHA_FONT, ukuran: Buffer.byteLength(font) },
+    },
+  }));
+  const current = join(contentRoot, "current");
+  rmSync(current, { recursive: true, force: true });
+  if (process.platform === "win32") symlinkSync(dir, current, "junction");
+  else symlinkSync(EDISI, current, "dir");
+}
+pasangEdisi();
+
 function config(): QuranConfig {
-  return { oidc: { clientId: "quran-sq", clientSecret: "test-secret" }, publicOrigin: ORIGIN };
+  return {
+    oidc: { clientId: "quran-sq", clientSecret: "test-secret" },
+    publicOrigin: ORIGIN,
+    content: { root: contentRoot, staleHours: 336 },
+  };
 }
 
 let app: FastifyInstance;
@@ -66,6 +113,7 @@ async function call(who: string | null, method: "GET" | "POST", url: string, opt
 afterAll(async () => {
   await app?.close();
   await pool.end();
+  rmSync(contentRoot, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
@@ -112,7 +160,7 @@ describe("QURAN-IMPL-001 §8.3 pintu dan akses", () => {
   it("membuka context untuk pembaca, tanpa menandai dia pengelola", async () => {
     const response = await call(PEMBACA, "GET", "/quran/v1/context");
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ displayName: NAMES[PEMBACA], pengelola: false, edisi: null });
+    expect(response.body).toMatchObject({ displayName: NAMES[PEMBACA], pengelola: false, edisi: EDISI });
   });
 
   it("menandai pengelola yang ada di quran_admins", async () => {
@@ -177,5 +225,112 @@ describe("QURAN-IMPL-001 §10 jejak audit", () => {
     const row = (await pool.query<{ nilai: { gagal: number } }>("SELECT nilai FROM quran_status WHERE kunci = 'sinkron'")).rows[0]!;
     expect(row.nilai.gagal).toBe(0);
     await expect(pool.query("INSERT INTO quran_status (kunci) VALUES ('Sinkron Besar')")).rejects.toThrow();
+  });
+});
+
+describe("QURAN-IMPL-001 §8.1 rute konten (potongan Q3)", () => {
+  const JALUR = [
+    "/quran/v1/edition",
+    "/quran/v1/surahs",
+    "/quran/v1/pages/45",
+    "/quran/v1/package",
+    `/quran/v1/content/${EDISI}/fonts/v2/p45.woff2`,
+  ];
+
+  it("setiap rute konten ada di balik kedua gerbang §8.3", async () => {
+    for (const jalur of JALUR) {
+      expect((await call(null, "GET", jalur)).status, `tanpa sesi: ${jalur}`).toBe(401);
+      expect((await call(TANPA_AKSES, "GET", jalur)).status, `tanpa akses: ${jalur}`).toBe(403);
+    }
+  });
+
+  it("gagal tertutup juga di rute konten, bukan hanya di context", async () => {
+    accessThrows = true;
+    for (const jalur of JALUR) {
+      expect((await call(PEMBACA, "GET", jalur)).status, jalur).toBe(403);
+    }
+  });
+
+  it("melayani halaman dengan ETag checksum pipeline, dan 304 pada permintaan kedua", async () => {
+    const pertama = await call(PEMBACA, "GET", "/quran/v1/pages/45");
+    expect(pertama.status).toBe(200);
+    expect(pertama.raw.headers.etag).toBe(`"${SHA_HALAMAN}"`);
+    expect(pertama.raw.headers["x-quran-edisi"]).toBe(EDISI);
+
+    const kedua = await app.inject({
+      method: "GET",
+      url: "/quran/v1/pages/45",
+      headers: { cookie: `sq_quran_session=s-${PEMBACA}`, "if-none-match": `"${SHA_HALAMAN}"` },
+    });
+    expect(kedua.statusCode).toBe(304);
+    expect(kedua.body).toBe("");
+  });
+
+  it("font berversi boleh immutable; halaman tidak", async () => {
+    const font = await call(PEMBACA, "GET", `/quran/v1/content/${EDISI}/fonts/v2/p45.woff2`);
+    expect(font.status).toBe(200);
+    // `private`: the files sit behind a session (QF-5), so no shared cache may keep them.
+    expect(font.raw.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
+    expect(font.raw.headers["content-type"]).toBe("font/woff2");
+
+    const halaman = await call(PEMBACA, "GET", "/quran/v1/pages/45");
+    expect(halaman.raw.headers["cache-control"]).toBe("private, max-age=0, must-revalidate");
+  });
+
+  it("menolak font dari edisi lain, bukan diam-diam melayani glyph mushaf berbeda", async () => {
+    const response = await call(PEMBACA, "GET", "/quran/v1/content/edisi-lama.v1/fonts/v2/p45.woff2");
+    expect(response.status).toBe(409);
+    expect(response.body.error).toBe("edisi_berbeda");
+  });
+
+  it("menolak nomor halaman di luar 1..604 dan nama font yang dikarang", async () => {
+    for (const jalur of ["/quran/v1/pages/0", "/quran/v1/pages/605", "/quran/v1/pages/abc"]) {
+      expect((await call(PEMBACA, "GET", jalur)).status, jalur).toBe(400);
+    }
+    for (const nama of ["p0.woff2", "p605.woff2", "p045.woff2", "..%2F..%2Fmanifest.json"]) {
+      const response = await call(PEMBACA, "GET", `/quran/v1/content/${EDISI}/fonts/v2/${nama}`);
+      expect([400, 404], `${nama} -> ${response.status}`).toContain(response.status);
+    }
+  });
+
+  it("halaman yang tidak ada di edisi ini 404, bukan 500", async () => {
+    const response = await call(PEMBACA, "GET", "/quran/v1/pages/46");
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe("tidak_ditemukan");
+  });
+
+  it("terjemah menjawab jujur bahwa ia belum dipasang (potongan Q2c)", async () => {
+    const response = await call(PEMBACA, "GET", "/quran/v1/surahs/18/translation");
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe("terjemah_belum_dipasang");
+  });
+
+  it("/package mendaftar berkas dan checksum, bukan mengalirkan 101 MB lewat Hub", async () => {
+    const response = await call(PEMBACA, "GET", "/quran/v1/package");
+    expect(response.status).toBe(200);
+    expect(response.body.edisi).toBe(EDISI);
+    expect(response.body.jumlah_berkas).toBe(3);
+    const font = response.body.berkas.find((b: { nama: string }) => b.nama === "fonts/v2/p45.woff2");
+    expect(font.url).toBe(`/api/quran/v1/content/${EDISI}/fonts/v2/p45.woff2`);
+    expect(font.sha256).toBe(SHA_FONT);
+  });
+
+  it("§5.5 menolak melayani salinan yang tua DAN sinkronnya gagal", async () => {
+    await pool.query(
+      "INSERT INTO quran_status (kunci, nilai) VALUES ('sinkron', $1)",
+      [JSON.stringify({ last_synced_at: "2026-10-01T00:00:00.000Z", gagal_berturut: 4 })],
+    );
+    const response = await call(PEMBACA, "GET", "/quran/v1/pages/45");
+    expect(response.status).toBe(503);
+    expect(response.body.error).toBe("content_stale");
+    expect(response.body.message).toMatch(/sejak 2026-10-01/);
+  });
+
+  it("§5.5 tetap melayani salinan lama selama sinkronnya tidak gagal", async () => {
+    await pool.query(
+      "INSERT INTO quran_status (kunci, nilai) VALUES ('sinkron', $1)",
+      [JSON.stringify({ last_synced_at: "2026-10-01T00:00:00.000Z", gagal_berturut: 0 })],
+    );
+    expect((await call(PEMBACA, "GET", "/quran/v1/pages/45")).status).toBe(200);
   });
 });

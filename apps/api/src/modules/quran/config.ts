@@ -3,14 +3,15 @@ import { z } from "zod";
 /**
  * QURAN-IMPL-001 §14. The OIDC client secret lives only in `shared/final.env` on Mi8.
  *
- * Slice Q1 configures the door only. The content variables of §14 (`QURAN_CONTENT_ROOT`,
- * `QURAN_SOURCE`, `QURAN_QF_CLIENT_ID`, `QURAN_QF_CLIENT_SECRET`, `QURAN_SYNC_INTERVAL_HOURS`,
- * `QURAN_SYNC_STALE_HOURS`) arrive with the pipeline in Q2 and the content routes in Q3; adding
- * them here before anything reads them would only invite setting them early.
+ * `QURAN_CONTENT_ROOT` is optional on purpose: the door of Q1 works without an edition, and the
+ * content routes of Q3 simply are not registered when there is nowhere to read one from. The
+ * sync credentials (`QURAN_QF_*`) belong to the pipeline, which runs outside this process, and
+ * are deliberately not read here — Hub serves what is on disk and never calls Quran Foundation.
  */
 export interface QuranConfig {
   oidc: { clientId: string; clientSecret: string };
   publicOrigin: string;
+  content: { root: string; staleHours: number } | null;
 }
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
@@ -22,6 +23,8 @@ const envSchema = z.object({
   QURAN_OIDC_CLIENT_ID: optionalNonempty(z.string().trim().min(1)),
   QURAN_OIDC_CLIENT_SECRET: optionalNonempty(z.string().min(1)),
   QURAN_PUBLIC_ORIGIN: optionalNonempty(z.string().url()),
+  QURAN_CONTENT_ROOT: optionalNonempty(z.string().trim().min(1)),
+  QURAN_SYNC_STALE_HOURS: z.coerce.number().int().min(1).prefault(336),
 });
 
 /** Returns null when QURAN_ENABLED is not true: no route, no timer, no launcher tile. */
@@ -36,5 +39,8 @@ export function loadQuranConfig(env: NodeJS.ProcessEnv = process.env): QuranConf
   return {
     oidc: { clientId: parsed.QURAN_OIDC_CLIENT_ID, clientSecret: parsed.QURAN_OIDC_CLIENT_SECRET },
     publicOrigin: parsed.QURAN_PUBLIC_ORIGIN.replace(/\/$/, ""),
+    content: parsed.QURAN_CONTENT_ROOT
+      ? { root: parsed.QURAN_CONTENT_ROOT, staleHours: parsed.QURAN_SYNC_STALE_HOURS }
+      : null,
   };
 }

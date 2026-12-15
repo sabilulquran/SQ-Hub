@@ -28,7 +28,12 @@ describe("QURAN-IMPL-001 §14 konfigurasi", () => {
 
 describe("QURAN-IMPL-001 §10 log", () => {
   it("memotong query string rute Al-Qur'an: halaman dan kunci ayat adalah catatan bacaan seseorang", () => {
-    expect(safeLogUrl("/quran/v1/pages/245?terjemah=1")).toBe("/quran/v1/pages/245");
+    // Q1 wrote this expecting "/quran/v1/pages/245" — dropping the query but keeping the page
+    // number, which is itself the reading record §10 is about. Q3 made that number a real path
+    // segment, so the path is cut back to the route too.
+    expect(safeLogUrl("/quran/v1/pages/245?terjemah=1")).toBe("/quran/v1/pages");
+    expect(safeLogUrl("/quran/v1/surahs/18/translation")).toBe("/quran/v1/surahs");
+    expect(safeLogUrl("/quran/v1/content/qcf-v2-1441.v1/fonts/v2/p245.woff2")).toBe("/quran/v1/content");
     expect(safeLogUrl("/quran/v1/scoreboards?scope=unit:biro-quran&at=2026-12-15")).toBe("/quran/v1/scoreboards");
     expect(safeLogUrl("/admin/quran/pengelola?page=2")).toBe("/admin/quran/pengelola");
   });
