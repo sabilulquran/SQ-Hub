@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
-import { cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
+import { QuranRequestError, cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
+import { PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
 import {
   HALAMAN_TERAKHIR,
   geser,
@@ -163,5 +164,30 @@ describe("QF-7 dua halaman yang bisa dibuka tanpa masuk", () => {
     expect(markup).toContain("disebarkan ulang");
     expect(markup).toContain("Developer Terms");
     expect(markup).not.toContain("/api/");
+  });
+
+});
+
+describe("kegagalan muat pertama dibedakan menurut apa yang bisa pembaca lakukan", () => {
+  it("404 berarti modulnya belum dinyalakan, bukan gangguan sesaat", () => {
+    expect(klasifikasiKegagalan(new QuranRequestError(404, "NOT_FOUND", "Tidak ditemukan"))).toBe("belum");
+  });
+
+  it("layarnya tidak menyuruh mencoba lagi, karena mencoba lagi tidak mengubah apa pun", () => {
+    // Satu kebohongan kecil di layar membuat pembaca menunggu sesuatu yang tidak akan terjadi
+    // dengan menunggu. Yang benar: tidak ada yang perlu ia lakukan.
+    expect(PESAN_BELUM.isi).not.toMatch(/coba lagi/i);
+    expect(PESAN_BELUM.isi).toContain("Tidak ada yang perlu Anda lakukan");
+  });
+
+  it("dua halaman QF-7 tetap ditawarkan ketika mushafnya belum terbuka", () => {
+    expect(PESAN_BELUM.tautan.map((t) => t.href)).toEqual(["/privasi", "/ketentuan"]);
+  });
+
+  it("401 menuju masuk, 403 ditolak, salinan basi tetap dibedakan", () => {
+    expect(klasifikasiKegagalan(new QuranRequestError(401, "UNAUTHORIZED", "x"))).toBe("masuk");
+    expect(klasifikasiKegagalan(new QuranRequestError(403, "FORBIDDEN", "x"))).toBe("ditolak");
+    expect(klasifikasiKegagalan(new QuranRequestError(503, "content_stale", "x"))).toBe("basi");
+    expect(klasifikasiKegagalan(new TypeError("jaringan putus"))).toBe("gagal");
   });
 });
