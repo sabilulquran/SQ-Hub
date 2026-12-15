@@ -57,6 +57,9 @@ export function createQuranModule(input: {
     }),
     workspaceApplications,
     {
+      // A new application starts with its sessions bound to its own client, as Kerja SQ, Kirim SQ
+      // and Portal Organ do: a cookie from another host's module is then not a session here.
+      sessionClientId: config.oidc.clientId,
       sessionIdleHours: 8,
       sessionMaxHours: 12,
       transactionTtlMinutes: 10,
