@@ -541,11 +541,39 @@ jadi sebabnya bukan arena glibc.
 Yang bisa diperbaiki sudah diperbaiki: `aliran()` memakai `highWaterMark` 16 kB, bukan 64 kB
 bawaan Node. Pembandingnya harness yang sama di mesin yang sama, +44,2 MB menjadi +38,0 MB.
 
-**Angka ini belum angka akhir.** Ia mengukur lapisan konten, bukan Hub API yang sedang melayani:
-modul Al-Qur'an belum bisa dinyalakan (§15 langkah 3), jadi RSS proses yang hidup belum bisa
-dibandingkan sebelum dan sesudah seperti pola Kirim SQ. Pengukuran itu wajib diulang pada proses
-yang sebenarnya begitu `QURAN_ENABLED=true`, dan bila di sana kenaikan tenangnya melewati 25 MiB,
-jalan keluarnya tetap yang tertulis di tabel: pindahkan jalur berkas statis keluar dari Node.
+### 11.2 Gate memori pada proses Hub yang sebenarnya, 15 Desember 2026
+
+Diukur sesudah `QURAN_ENABLED=true`, rilis `hub-a6a0feeb-20261215`, dengan modul dimatikan dan
+dinyalakan lagi supaya pembandingnya rilis yang sama dan umur proses yang sama.
+
+| Menit sejak restart | Modul MATI | Modul MENYALA | Selisih |
+| --- | --- | --- | --- |
+| 0 | 131.304 kB | 139.740 kB | — (belum mengendap) |
+| 1 | 101.556 kB | 102.724 kB | +1.168 kB |
+| 2 | 102.252 kB | 102.932 kB | +680 kB |
+| 3 | 103.224 kB | 104.308 kB | +1.084 kB |
+| 4 | 106.020 kB | 106.756 kB | +736 kB |
+| 5 | 106.736 kB | 108.328 kB | +1.592 kB |
+| 6 | 108.508 kB | 109.740 kB | +1.232 kB |
+
+**Modul Al-Qur'an memakai sekitar 1,1 MiB pada proses Hub yang sebenarnya — jauh di bawah batas
+25 MiB.** Angkanya sejalan dengan pengukuran lapisan konten di §11.1 (+1,2 MiB untuk indeks),
+yang memang seharusnya begitu: yang tinggal di memori hanya indeks.
+
+Dua hal yang pengukuran ini ajarkan, dan keduanya menyelamatkan kesimpulan yang salah:
+
+1. **RSS satu menit pertama tidak berarti apa-apa.** Pada menit 0 ia 131–140 MB, lalu jatuh ke
+   101 MB. Contoh tunggal sesudah restart pernah memberi 141.864, 132.696, dan 67.980 kB
+   berturut-turut dalam dua puluh detik.
+2. **Rayapan 101 → 109 MB selama lima menit itu bukan milik modul ini.** Ia muncul sama persis
+   ketika modulnya mati. Membandingkan "sesudah" yang sudah merayap dengan "sebelum" yang baru
+   hidup akan memberi selisih ~20 MiB yang seluruhnya palsu.
+
+Yang **belum** terukur: satu putaran 40 halaman serentak pada proses yang hidup. Rute konten
+menuntut sesi, dan sesi hanya ada setelah seseorang benar-benar masuk; §11.1 mengukur ledakan itu
+di lapisan konten saja. Ulangi pada proses hidup begitu ada pembaca yang masuk, dan bila kenaikan
+tenangnya melewati 25 MiB, jalan keluarnya tetap yang tertulis di tabel: pindahkan jalur berkas
+statis keluar dari Node.
 
 ---
 
@@ -635,8 +663,8 @@ Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum m
 1. DNS `quran.sabilulquran.or.id` — **sudah siap**, dan tunnel sudah siap. Yang kurang hanya blok host di edge (Q1).
 2. Q1 rilis: blok host, client Keycloak, aplikasi `al-quran`, migration `0042`. Setelah ini `quran.` menjawab halaman, bukan 421. Edge masih menutup `/api/*`, jadi rute §8 ada di kode tetapi belum bisa dijangkau dari luar; `/api/*` dibuka (prefiks dipotong, `/internal/*` tetap 404) bersama Q3, saat ada yang dilayani.
 3. Quran ID dan aplikasi Backend/server didaftarkan **oleh owner** (O-1, langkahnya di §17.1), kredensialnya masuk `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Tidak ada antrean persetujuan untuk izin baca Content, jadi langkah 4 bisa menyusul langsung.
-4. Q2–Q3 rilis dengan `QURAN_CONTENT_SOURCE=qf`; `verify.mjs` penuh dijalankan; gate konten, memori, dan disk dilaporkan.
-5. Q4–Q7 rilis.
+4. Q2–Q3 rilis dengan `QURAN_CONTENT_SOURCE=qf`; `verify.mjs` penuh dijalankan; gate konten, memori, dan disk dilaporkan. **Selesai 15 Des 2026.**
+5. Q4 rilis, lalu modulnya dinyalakan: `quran-kcadm-login.sh` dijalankan owner (kcadm meminta sandi master, jadi hanya owner yang bisa), lalu `quran-keycloak.sh clients` + `hub` + `grant <email>` + `cleanup` di `sq-core-ops/scripts/mi8/`. Client secret dibaca langsung dari Keycloak ke `final.env` tanpa pernah ditampilkan. **Selesai 15 Des 2026.** Q5–Q7 menyusul.
 6. Pemberian akses `al-quran` massal sekali untuk seluruh pegawai aktif oleh admin (D-07).
 7. Q8–Q9 rilis; snapshot bulanan pertama menunggu tanggal 3 bulan berikutnya.
 8. Q10 di HCIS; REWARD-001 mulai membaca §9 setelah snapshot pertama ada.
