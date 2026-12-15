@@ -21,6 +21,8 @@ export interface QuranManifest {
   lengkap: boolean;
   mushaf: { nama: string; keterangan: string; halaman: number; baris_per_halaman: number; qirat: string };
   jumlah: { halaman: number; surah: number; ayat: number; font: number };
+  /** §8.4: the page each juz (30) and each hizb (60) begins on, read off the built pages. */
+  navigasi?: { juz: number[]; hizb: number[] };
   dibangun_pada: string;
   sumber: { qf_sync_pada: string; qf_schema: number; quranenc?: Record<string, string> };
   atribusi: string;

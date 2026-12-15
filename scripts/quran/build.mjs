@@ -87,8 +87,14 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   for (const rel of daftarBerkas(tujuan)) {
     berkas[rel] = createHash("sha256").update(readFileSync(join(tujuan, rel))).digest("hex");
   }
+  // §8.4 needs the page each juz and each hizb begins on. Those numbers are read off the pages
+  // that were just built — never typed from memory — so a repagination moves them with the data
+  // instead of leaving the jump menu pointing at the wrong page.
+  const navigasi = { juz: mulaiPenanda(halaman, "juz", 30), hizb: mulaiPenanda(halaman, "hizb", 60) };
+
   const manifest = {
     edisi: EDISI,
+    navigasi,
     mushaf: { nama: info.name, keterangan: info.description, halaman: info.pages_count, baris_per_halaman: info.lines_per_page, qirat: info.qirat?.name ?? null },
     lengkap: halaman.length === JUMLAH_HALAMAN && font === JUMLAH_HALAMAN,
     jumlah: { halaman: halaman.length, surah: surahs.length, ayat: ayatMeta.size, font },
@@ -100,6 +106,27 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   writeFileSync(join(tujuan, "manifest.json"), JSON.stringify(manifest, null, 2));
   lapor(`edisi ${EDISI}: ${halaman.length} halaman, ${surahs.length} surah, ${ayatMeta.size} ayat, ${font} font`);
   return { tujuan, manifest, bedaHalamanAwal, bentuk };
+}
+
+/**
+ * The first page carrying each marker, 1..jumlah. A complete edition must have every one of them
+ * and they must only move forward; anything else means the page data changed shape, and failing
+ * the build is better than a jump menu that silently points somewhere else.
+ */
+function mulaiPenanda(halaman, kunci, jumlah) {
+  const mulai = new Array(jumlah).fill(0);
+  for (const h of halaman) {
+    for (const n of h[kunci] ?? []) {
+      if (n >= 1 && n <= jumlah && (mulai[n - 1] === 0 || h.halaman < mulai[n - 1])) mulai[n - 1] = h.halaman;
+    }
+  }
+  if (halaman.length !== JUMLAH_HALAMAN) return mulai;
+  const hilang = mulai.findIndex((v) => v === 0);
+  if (hilang !== -1) throw new Error(`${kunci} ${hilang + 1} tidak ada di halaman mana pun`);
+  for (let i = 1; i < mulai.length; i += 1) {
+    if (mulai[i] < mulai[i - 1]) throw new Error(`${kunci} ${i + 1} mulai sebelum ${kunci} ${i}`);
+  }
+  return mulai;
 }
 
 function waktuSinkron(rawQf) {
