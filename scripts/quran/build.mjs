@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, existsSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { JUMLAH_HALAMAN, periksaBarisKosong, petaAyat, susunHalaman } from "./edisi.mjs";
+import { tolakJikaDalamGit } from "./fetch-qf.mjs";
+
+/**
+ * Steps 4 and 5 of QURAN-IMPL-001 §5.2: turn <root>/raw into one complete, checksummed edition
+ * directory. Nothing is hand-edited here or afterwards; to change the output, change this file
+ * and run it again.
+ *
+ *   node scripts/quran/build.mjs --root /srv/sq-hub/quran-content
+ *
+ * The edition is named for the print it actually is. Quran Foundation's `mushafs:1` describes
+ * itself as the King Fahd Complex 1441 H print (QCF V2), not the 1421 H print this spec first
+ * assumed (§5.7), and the build refuses to run if that description ever stops matching.
+ */
+export const EDISI = "qcf-v2-1441.v1";
+const NAMA_MUSHAF = "QCF V2";
+const TAHUN_CETAK = "1441";
+const surahIdPath = fileURLToPath(new URL("../../content/surah-id.json", import.meta.url));
+
+export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPath, "utf-8")), lapor = console.log }) {
+  tolakJikaDalamGit(root);
+  const rawQf = join(root, "raw", "qf");
+  const core = JSON.parse(readFileSync(join(rawQf, "quran_core-1.json"), "utf-8"));
+  const mushaf = JSON.parse(readFileSync(join(rawQf, "mushafs-1.json"), "utf-8"));
+
+  const info = mushaf.records.find((r) => r.record_type === "mushaf");
+  if (!info) throw new Error("snapshot mushafs:1 tidak memuat baris mushaf");
+  if (!String(info.name).startsWith(NAMA_MUSHAF) || !String(info.description ?? "").includes(TAHUN_CETAK)) {
+    throw new Error(`mushafs:1 bukan ${NAMA_MUSHAF} ${TAHUN_CETAK} H lagi: ${info.name} / ${info.description}`);
+  }
+
+  const ayatMeta = petaAyat(core.records);
+  const halamanMentah = mushaf.records.filter((r) => r.record_type === "mushaf_page");
+  const kata = mushaf.records.filter((r) => r.record_type === "mushaf_word");
+  const halaman = susunHalaman({ halaman: halamanMentah, kata, ayatMeta });
+
+  const masalah = periksaBarisKosong(halaman, halamanMentah);
+  if (masalah.length) throw new Error(`baris kepala surah/basmalah tidak cocok:\n  ${masalah.slice(0, 5).join("\n  ")}`);
+
+  const tujuan = join(root, EDISI);
+  if (existsSync(tujuan)) rmSync(tujuan, { recursive: true });
+  mkdirSync(join(tujuan, "pages"), { recursive: true });
+  mkdirSync(join(tujuan, "fonts", "v2"), { recursive: true });
+
+  for (const h of halaman) {
+    writeFileSync(join(tujuan, "pages", `${String(h.halaman).padStart(3, "0")}.json`), JSON.stringify(h));
+  }
+
+  // The opening page of each surah comes from this layout, not from Tanzil: the two disagree on
+  // 25 page boundaries (§5.7, QURAN-A-07) and the page a reader sees is this one.
+  const halamanAwalQf = new Map();
+  for (const h of halaman) {
+    for (const kunci of h.ayat) {
+      const [s, a] = kunci.split(":").map(Number);
+      if (a === 1 && !halamanAwalQf.has(s)) halamanAwalQf.set(s, h.halaman);
+    }
+  }
+  const bedaHalamanAwal = [];
+  const surahs = surahId.items.map((s) => {
+    const qf = halamanAwalQf.get(s.nomor) ?? null;
+    if (qf !== null && qf !== s.halaman_awal) bedaHalamanAwal.push(`${s.nomor}: tanzil ${s.halaman_awal} vs qf ${qf}`);
+    return { ...s, halaman_awal: qf ?? s.halaman_awal, halaman_awal_tanzil: s.halaman_awal };
+  });
+  writeFileSync(join(tujuan, "surahs.json"), JSON.stringify({ edisi: EDISI, jumlah_surah: surahs.length, items: surahs }));
+  if (bedaHalamanAwal.length) lapor(`halaman awal surah berbeda dari Tanzil pada ${bedaHalamanAwal.length} surah (QURAN-A-07)`);
+
+  const asalFont = join(root, "raw", "fonts", "v2");
+  let font = 0;
+  if (existsSync(asalFont)) {
+    for (const nama of readdirSync(asalFont)) {
+      if (!nama.endsWith(".woff2")) continue;
+      copyFileSync(join(asalFont, nama), join(tujuan, "fonts", "v2", nama));
+      font += 1;
+    }
+  }
+
+  const berkas = {};
+  for (const rel of daftarBerkas(tujuan)) {
+    berkas[rel] = createHash("sha256").update(readFileSync(join(tujuan, rel))).digest("hex");
+  }
+  const manifest = {
+    edisi: EDISI,
+    mushaf: { nama: info.name, keterangan: info.description, halaman: info.pages_count, baris_per_halaman: info.lines_per_page, qirat: info.qirat?.name ?? null },
+    lengkap: halaman.length === JUMLAH_HALAMAN && font === JUMLAH_HALAMAN,
+    jumlah: { halaman: halaman.length, surah: surahs.length, ayat: ayatMeta.size, font },
+    dibangun_pada: new Date().toISOString(),
+    sumber: { qf_sync_pada: waktuSinkron(rawQf), qf_schema: mushaf.schema_version ?? null },
+    atribusi: "Layout and fonts: Quran Foundation. Verse text cross-checked against Tanzil (CC BY 3.0).",
+    berkas,
+  };
+  writeFileSync(join(tujuan, "manifest.json"), JSON.stringify(manifest, null, 2));
+  lapor(`edisi ${EDISI}: ${halaman.length} halaman, ${surahs.length} surah, ${ayatMeta.size} ayat, ${font} font`);
+  return { tujuan, manifest, bedaHalamanAwal };
+}
+
+function waktuSinkron(rawQf) {
+  const p = join(rawQf, ".sync-token");
+  return existsSync(p) ? new Date(statSync(p).mtimeMs).toISOString() : null;
+}
+
+export function daftarBerkas(dir, prefix = "") {
+  const keluar = [];
+  for (const entri of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entri.name}` : entri.name;
+    if (entri.isDirectory()) keluar.push(...daftarBerkas(dir, rel));
+    else if (rel !== "manifest.json") keluar.push(rel);
+  }
+  return keluar.sort();
+}
+
+if (process.argv[1]?.endsWith("build.mjs")) {
+  const i = process.argv.indexOf("--root");
+  const root = i === -1 ? process.env.QURAN_CONTENT_ROOT : process.argv[i + 1];
+  if (!root) {
+    console.error("pakai: build.mjs --root <QURAN_CONTENT_ROOT>");
+    process.exit(2);
+  }
+  try {
+    bangunEdisi({ root });
+  } catch (e) {
+    console.error(`gagal: ${e.message}`);
+    process.exit(1);
+  }
+}

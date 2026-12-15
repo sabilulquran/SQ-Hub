@@ -223,7 +223,7 @@ Hanya dua baris terakhir yang ikut git. Semua keluaran `build.mjs` tinggal di `Q
 
 ### 5.1 Versi konten
 
-Satu edisi punya satu **versi**: `qcf-v2-1441.v1`. Versi muncul di jalur berkas (`/api/quran/v1/content/madinah-1421.v1/pages/045.json`), di `GET /api/quran/v1/edition`, dan di manifest. Versi berikutnya ditulis ke direktori baru; versi lama tetap ada sampai dihapus manual, jadi pergantian versi tidak pernah membuat halaman separuh jadi.
+Satu edisi punya satu **versi**: `qcf-v2-1441.v1`. Versi muncul di jalur berkas (`/api/quran/v1/content/qcf-v2-1441.v1/pages/045.json`), di `GET /api/quran/v1/edition`, dan di manifest. Versi berikutnya ditulis ke direktori baru; versi lama tetap ada sampai dihapus manual, jadi pergantian versi tidak pernah membuat halaman separuh jadi.
 
 **Catatan pengguna menyimpan kunci ayat (`surah:ayat`), bukan nomor halaman** (QURAN-001 §5.3). Nomor halaman dihitung ulang dari tata letak versi yang sedang aktif. Konsekuensinya: skor halaman yang **sudah masuk** `quran_daily_scores` tidak dihitung ulang saat edisi berganti — ia sudah final sebagai angka. Yang dihitung ulang hanya tanda yang belum diskor. Dicatat sebagai **QURAN-A-02**.
 
@@ -232,10 +232,10 @@ Satu edisi punya satu **versi**: `qcf-v2-1441.v1`. Versi muncul di jalur berkas 
 | # | Langkah | Keluaran |
 | --- | --- | --- |
 | 1 | `fetch-qf.mjs` — Content Sync `quran_core:1` + `mushafs:1`, simpan sync token per sumber daya | `raw/qf/*.json`, `raw/qf/.sync-token` |
-| 2 | `fetch-qf.mjs` — unduh 604 font `p{n}.woff2` dari CDN berdokumen | `raw/fonts/v2/p001.woff2` … `p604.woff2` |
+| 2 | `fetch-qf.mjs` — unduh 604 font `p{n}.woff2` dari CDN berdokumen | `raw/fonts/v2/p1.woff2` … `p604.woff2` (tanpa nol di depan, §5.7) |
 | 3 | `fetch-enc.mjs` — terjemah `indonesian_affairs` + `version` dari `translations/list` | `raw/enc/surah-{1..114}.json`, `raw/enc/version.txt` |
-| 4 | `build.mjs` — susun 604 berkas halaman (baris, kata, kode glyph, kunci ayat, penanda juz dan hizb), 114 berkas terjemah, satu `surahs.json`, satu `package.json` | `madinah-1421.v1/**` |
-| 5 | `build.mjs` — hitung SHA-256 tiap berkas, tulis `manifest.json` berisi versi, waktu bangun, versi QuranEnc, waktu sinkron QF, dan checksum tiap berkas | `madinah-1421.v1/manifest.json` |
+| 4 | `build.mjs` — susun 604 berkas halaman (baris bertipe: ayat, kepala surah, basmalah, kosong; kata, kode glyph, kunci ayat, penanda juz dan hizb), satu `surahs.json` | `qcf-v2-1441.v1/**` |
+| 5 | `build.mjs` — hitung SHA-256 tiap berkas, tulis `manifest.json` berisi versi, keterangan mushaf, waktu bangun, waktu sinkron QF, dan checksum tiap berkas | `qcf-v2-1441.v1/manifest.json` |
 | 6 | `verify.mjs` — gate konten §5.6 terhadap hasil langkah 4–5 | keluar 0 atau bukan-nol |
 | 7 | Tukar symlink `current` → `qcf-v2-1441.v1` hanya bila langkah 6 keluar 0 | `QURAN_CONTENT_ROOT/current` |
 
@@ -245,12 +245,12 @@ Langkah 7 adalah satu-satunya langkah yang membuat konten baru terlihat. **Konte
 
 ```text
 /srv/sq-hub/quran-content/
-  current -> madinah-1421.v1
-  madinah-1421.v1/
+  current -> qcf-v2-1441.v1
+  qcf-v2-1441.v1/
     manifest.json
     surahs.json
     pages/001.json … 604.json
-    fonts/v2/p001.woff2 … p604.woff2
+    fonts/v2/p1.woff2 … p604.woff2
     translations/id-kemenag/001.json … 114.json
   raw/           # bahan mentah, tidak dilayani
 ```
@@ -283,8 +283,11 @@ Sinkron yang gagal **tidak** menukar `current`; versi lama tetap dilayani dan ke
 | C-10 | 604 berkas font ada, tidak nol-byte, dan terbaca sebagai woff2. Nama berkasnya `p1.woff2` … `p604.woff2`, **tanpa nol di depan** (§5.7) | Berkas font |
 | C-11 | 114 berkas terjemah, tiap ayat punya terjemah, nomor versi QuranEnc tercatat | QuranEnc |
 | C-12 | Teks Arab QF **identik** dengan Tanzil pada 6.236 dari 6.236 ayat, setelah empat normalisasi yang namanya disebut satu per satu di `verify.mjs` (§5.7) | Tanzil |
+| C-13 | Tiap surah yang dibuka di sebuah halaman punya baris kepala surah, dan baris basmalah bila surah itu memilikinya; tidak ada baris bukan-ayat yang berisi kata | Tata letak (§5.7) |
 
-C-6 berubah bentuk setelah §5.7: tata letak QF, bukan Tanzil, yang menjadi sumber kebenaran halaman, karena itulah tata letak yang benar-benar dirender. C-1 sampai C-3, C-6, dan C-12 **berjalan penuh di CI** karena Tanzil boleh ikut repositori (L-1, L-2). C-4, C-5, C-7 sampai C-11 berjalan di CI terhadap **fixture** (halaman 1, 2, 45, 604 dan surah 1, 112–114) yang membuktikan pemeriksaannya bekerja, lalu berjalan **penuh saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
+C-6 berubah bentuk setelah §5.7: tata letak QF, bukan Tanzil, yang menjadi sumber kebenaran halaman, karena itulah tata letak yang benar-benar dirender. Seluruh C-1…C-13 berjalan di CI lewat sumber **`fixture`**: satu mushaf kecil (halaman 1, 2, 45, 604) yang dibangun dari salinan Tanzil di repositori, dengan bentuk data yang sama persis seperti Quran Foundation — termasuk baris kepala surah dan basmalah yang tidak memuat kata, bagian yang paling mudah salah. Fixture itu menandai dirinya `lengkap: false`, sehingga C-1, C-2, dan sisi 604/604 dari C-4, C-6, dan C-10 **dilaporkan dilewati, bukan lulus**; tidak ada gate yang lulus palsu karena datanya kecil. Yang lengkap berjalan **saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
+
+Fixture itu bukan tiruan data Quran Foundation: glyph-nya adalah kata Tanzil sendiri dan baris mushafnya menyebut dirinya fixture, karena tidak satu baris pun data Quran Foundation boleh masuk repositori publik ini (QF-3).
 
 
 ### 5.7 Hasil pembuktian terhadap data Quran Foundation yang sebenarnya
@@ -510,7 +513,9 @@ Delapan butir QURAN-001 §13 terlalu besar untuk satu PR. Dipecah menjadi **semb
 | # | Potongan | Isi | Repo | Review independen? |
 | --- | --- | --- | --- | --- |
 | **Q1** | **Pintu masuk dan akses** | Blok host `quran.` di `directory-proxy.mjs` (`/api/*` dan `/internal/*` ditutup), client OIDC `quran-sq`, aplikasi `al-quran` di Application Registry, shell web kosong, tile Launcher, `quran_admins` + CLI, migration `0042` | `sq-core-ops` + `SQ-Hub` | **Ya** (izin + migration) |
-| **Q2** | **Pipeline konten dan gate konten** | `scripts/quran/*`, adapter `fixture` dan `qf`, Tanzil di repositori, `content/surah-id.json`, manifest + checksum, C-1…C-12, timer sinkron | `SQ-Hub` | Tidak |
+| **Q2a** | **Sumber Tanzil** | Teks Uthmani dan metadata Tanzil di repositori, `content/surah-id.json`, C-1, C-2, C-3, sisi Tanzil dari C-6 | `SQ-Hub` | Tidak |
+| **Q2b** | **Pipeline konten dan gate konten** | `scripts/quran/*`, adapter `fixture` dan `qf`, manifest + checksum, C-1…C-10, C-12, C-13 | `SQ-Hub` | Tidak |
+| **Q2c** | **Terjemah dan timer sinkron** | `fetch-enc.mjs` (QuranEnc, L-7 dan tujuh syaratnya), C-11, timer sinkron §5.4, penjaga kedaluwarsa §5.5 | `SQ-Hub` | Tidak |
 | **Q3** | **Konten dilayani** | `/edition`, `/surahs`, `/pages/{n}`, `/surahs/{n}/translation`, `/package`, font statis berversi, penjaga kedaluwarsa, **gate memori diukur di sini** | `SQ-Hub` | Tidak |
 | **Q4** | **Tampilan mushaf dan navigasi** | Satu dan dua halaman, geser, lompat halaman/surah/juz/hizb, pencarian nama surah, mode terjemah, ketuk ayat (tanpa tombol tandai), halaman "Tentang mushaf ini", Privasi, Ketentuan | `SQ-Hub` | Tidak |
 | **Q5** | **Tanda terakhir baca dan perhitungan** | `quran_readers`, `quran_marks`, `quran_daily_scores`, S-01…S-11, `/me/marks`, `/me/summary`, idempotency, migration `0043` | `SQ-Hub` | **Ya** (migration) |
