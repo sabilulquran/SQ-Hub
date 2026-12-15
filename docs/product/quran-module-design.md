@@ -2,7 +2,8 @@
 
 > **Istilah (ADR-0014, 2026-11-16).** Al-Qur'an adalah **aplikasi** di SQ Suite, bukan "modul"; modul adalah bagian di dalam satu aplikasi. Ia berjalan di dalam proses Hub (ADR-0014 D6, alasan 3, kompromi) dan tetap memiliki tabel, aturan, dan flag rilisnya sendiri. Isi dokumen di bawah ditulis sebelum keputusan itu dan tidak ditulis ulang: baca "modul" untuk Al-Qur'an sebagai "aplikasi", "modul SQ Hub"/"modul bersama" sebagai "aplikasi yang berjalan di proses Hub", dan "SQ Core" sebagai "SQ Suite". Nama berkas ini tetap. Status terkini ada di [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.
 
-**Status:** Keputusan Product Owner 2026-11-13 dicatat di §2 dan menjadi dasar ADR-0013 (ACCEPTED). Implementasi menunggu `QURAN-IMPL-001` untuk R1. Butir bertanda `DRAFT` adalah default agent yang menunggu konfirmasi.
+**Status:** Keputusan Product Owner 2026-11-13 dicatat di §2 dan menjadi dasar ADR-0013 (ACCEPTED). Implementasi menunggu [`QURAN-IMPL-001`](../specs/QURAN-IMPL-001-r1-mushaf-dan-tilawah.md) untuk R1. Butir bertanda `DRAFT` adalah default agent yang menunggu konfirmasi.
+**Gate lisensi §5.2 sudah dijalankan pada 2026-12-15** dan hasilnya **mengganti tiga baris §5.1** (tata letak, font per halaman, font kepala surah) serta baris nama surah. Tabel §5.1 di bawah **tidak ditulis ulang**; sumber yang berlaku sekarang ada di QURAN-IMPL-001 §2.
 **Spesifikasi:** QURAN-001
 **Tanggal:** 2026-11-13 (revisi 0)
 **Terkait:** ADR-0001 (batas platform), ADR-0007 (Organization Directory), ADR-0008 dan ADR-0010 (realm eksternal), ADR-0011 (pola modul di dalam Hub), ADR-0013 (modul ini), `kerja-sq-module-design.md` (pola ruang dari Directory); HCIS REWARD-001 (`docs/domain/rewards.md` di repo HCIS)
@@ -86,6 +87,14 @@ Data terjemah Kemenag dan teks Tanzil sudah diunduh dan dicek pada 2026-11-13: 1
 Sebelum QURAN-IMPL-001 diterima, setiap baris §5.1 dicatat dengan lisensinya, kewajiban atribusinya, dan tanggal pengecekan. QUL menyatakan lisensinya berbeda per sumber daya, jadi tata letak dan font dicek satu per satu. Bila sebuah sumber tidak mengizinkan disimpan dan dilayani sendiri, sumber itu diganti, bukan dipakai diam-diam.
 
 Atribusi tampil di halaman "Tentang mushaf ini".
+
+> **Dijalankan 2026-12-15 — hasilnya di [QURAN-IMPL-001 §2](../specs/QURAN-IMPL-001-r1-mushaf-dan-tilawah.md#2-gate-lisensi-quran-001-52-adr-0013-release-gates).** Ringkasnya:
+>
+> - **Tanzil** (teks Uthmani dan metadata halaman) dan **QuranEnc** (terjemah Kemenag) **lolos**; QuranEnc membawa tujuh syarat, dua di antaranya operasional (nomor versi wajib ditampilkan, terjemah wajib diperbarui mengikuti rilis terbaru).
+> - **QUL tidak lolos.** Dugaan di §5.1 bahwa "lisensinya berbeda per sumber daya" tidak terbukti: setiap sumber daya yang diperiksa — tata letak 1421 H, QPC V2 Font, font kepala surah, dan enam terjemah sebagai pembanding — menampilkan kalimat yang sama, *"Licence not yet confirmed… treat it as all rights reserved."*
+> - **Font KFGQPC langsung dari penerbitnya tidak jelas.** Situs resminya tidak memuat syarat pemakaian apa pun, dan font glyph per halaman (QCF V1/V2) tidak diterbitkan di sana.
+> - **Penggantinya Quran Foundation** (Content Sync `quran_core:1` + `mushafs:1`, font dari CDN berdokumen), dengan sembilan syarat tertulis. Dua di antaranya mengubah rancangan: konten **tidak boleh masuk repositori publik**, dan wajib **disinkronkan ulang minimal tiap 7 hari**.
+> - **Nama dan arti surah Indonesia** tidak lagi diambil dari API Quran.com (host lama sudah *deprecated* dan penggantinya melarang penyimpanan di luar Content Sync); dipakai tabel 114 baris milik SQ sendiri.
 
 ### 5.3 Edisi dan verifikasi
 
@@ -344,8 +353,8 @@ Penghargaan berjalan paralel di HCIS (REWARD-001) dan bisa dimulai sesudah R1 me
 
 ## 16. Langkah berikutnya
 
-1. Gate lisensi §5.2.
-2. `QURAN-IMPL-001` untuk R1, termasuk migrasi, kontrak API, dan rencana tes.
+1. ~~Gate lisensi §5.2.~~ **Selesai 2026-12-15**; hasil dan penggantian sumber di QURAN-IMPL-001 §2.
+2. [`QURAN-IMPL-001`](../specs/QURAN-IMPL-001-r1-mushaf-dan-tilawah.md) untuk R1, termasuk migrasi, kontrak API, dan rencana tes — **ditulis 2026-12-15 (DRAFT)**. R1 dipecah menjadi sepuluh potongan Q1–Q10 (§12 di sana).
 3. HCIS `REWARD-001` ditulis bersamaan supaya kontrak §11.3 disepakati dua sisi.
 4. Langkah produksi mengikuti aturan rilis owner 2026-10-27; DNS `quran.sabilulquran.or.id` oleh pemilik DNS.
 
