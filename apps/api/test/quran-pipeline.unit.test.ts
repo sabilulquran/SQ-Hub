@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,7 +8,8 @@ import { bangunEdisi, EDISI } from "../../../scripts/quran/build.mjs";
 import { HALAMAN_FIXTURE, bangunFixture } from "../../../scripts/quran/sumber/fixture.mjs";
 import { lepasBasmalah, potongAwalanBasmalah, samakan } from "../../../scripts/quran/normalisasi.mjs";
 import { tolakJikaDalamGit } from "../../../scripts/quran/fetch-qf.mjs";
-import { verifikasi } from "../../../scripts/quran/verify.mjs";
+import { tukarCurrent, verifikasi } from "../../../scripts/quran/verify.mjs";
+import { QuranContent } from "../src/modules/quran/content.js";
 
 /**
  * QURAN-IMPL-001 §5.6: the content gate, run end to end against the `fixture` source.
@@ -80,5 +81,43 @@ describe("normalisasi N-1 sampai N-4 (§5.7)", () => {
     const bertasydid = "بِّسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ وَٱلتِّينِ";
     expect(potongAwalanBasmalah(bertasydid, 95, 1)).toBe("وَٱلتِّينِ");
     expect(lepasBasmalah(bertasydid, 95, 1)).toBe(samakan("وَٱلتِّينِ"));
+  });
+});
+
+/**
+ * The seam the pipeline and the server meet at. Both sides used to be tested on their own, each
+ * against a manifest it wrote itself — and they disagreed about what a manifest entry is.
+ * `build.mjs` wrote a bare checksum string; the server read `.ukuran` off it, got `undefined`,
+ * and sent `Content-Length: undefined`. Every response was cut short. Nothing failed loudly:
+ * the log said "stream closed prematurely" and the reader got a blank screen.
+ *
+ * So this crosses the seam on purpose: a manifest built by the real pipeline, read by the real
+ * server class, checked against the real files on disk.
+ */
+describe("manifest yang dibangun pipeline bisa dipakai penyaji konten", () => {
+  // Langkah terakhir pipeline: `current` menunjuk edisi yang gate-nya lolos. Penyaji membaca
+  // lewat tautan itu, bukan lewat nama edisi, persis seperti di server.
+  tukarCurrent(root, EDISI);
+  const content = new QuranContent({ root, staleHours: 336 });
+
+  it("tiap catatan berkas memuat checksum dan ukuran yang benar", async () => {
+    const index = await content.muat();
+    const nama = Object.keys(index.manifest.berkas);
+    expect(nama.length).toBeGreaterThan(0);
+
+    for (const rel of nama) {
+      const berkas = content.berkas(index, rel);
+      expect(berkas.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(berkas.ukuran).toBe(statSync(berkas.jalur).size);
+    }
+  });
+
+  it("menolak edisi yang catatannya tidak memuat ukuran, alih-alih memotong jawaban", async () => {
+    const index = await content.muat();
+    const rusak = {
+      ...index,
+      manifest: { ...index.manifest, berkas: { "surahs.json": { sha256: "a".repeat(64) } as never } },
+    };
+    expect(() => content.berkas(rusak, "surahs.json")).toThrow(/edisi_rusak|tidak lengkap/i);
   });
 });
