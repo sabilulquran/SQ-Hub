@@ -83,9 +83,15 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
     }
   }
 
+  // Checksum AND size. The size is not decoration: Hub sends it as Content-Length when it streams
+  // the file, and /package hands it to an offline client to show progress against. A manifest that
+  // records only the checksum made Hub send `Content-Length: undefined`, which cut every response
+  // short — the body arrived truncated and the reader saw a blank failure with nothing in the log
+  // but "stream closed prematurely". Keep both, and keep C-7 checking both.
   const berkas = {};
   for (const rel of daftarBerkas(tujuan)) {
-    berkas[rel] = createHash("sha256").update(readFileSync(join(tujuan, rel))).digest("hex");
+    const isi = readFileSync(join(tujuan, rel));
+    berkas[rel] = { sha256: createHash("sha256").update(isi).digest("hex"), ukuran: isi.byteLength };
   }
   // §8.4 needs the page each juz and each hizb begins on. Those numbers are read off the pages
   // that were just built — never typed from memory — so a repagination moves them with the data

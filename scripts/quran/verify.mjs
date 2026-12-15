@@ -69,14 +69,23 @@ export function verifikasi({ root, edisi = EDISI, teksTanzil = null }) {
     catat("C-6", tanpaAyat.length === 0, `fixture: ${halaman.length} halaman punya ayat pembuka, ${bedaAwal.length} berbeda dari Tanzil`);
   }
 
-  // C-7: every file's checksum matches the manifest.
+  // C-7: every file's checksum AND recorded size match what is on disk. The size matters as much
+  // as the checksum: Hub sends it as Content-Length, so a wrong or missing one truncates the
+  // response instead of failing it, and the reader is left with a blank screen.
   const beda = [];
+  const ukuranBeda = [];
   for (const rel of daftarBerkas(dir)) {
-    const sum = createHash("sha256").update(readFileSync(join(dir, rel))).digest("hex");
-    if (manifest.berkas[rel] !== sum) beda.push(rel);
+    const isi = readFileSync(join(dir, rel));
+    const catatan = manifest.berkas[rel];
+    if (catatan?.sha256 !== createHash("sha256").update(isi).digest("hex")) beda.push(rel);
+    if (!Number.isInteger(catatan?.ukuran) || catatan.ukuran !== isi.byteLength) ukuranBeda.push(rel);
   }
   const hilang = Object.keys(manifest.berkas).filter((rel) => !existsSync(join(dir, rel)));
-  catat("C-7", beda.length === 0 && hilang.length === 0, `${Object.keys(manifest.berkas).length} berkas, ${beda.length} checksum berbeda, ${hilang.length} hilang`);
+  catat(
+    "C-7",
+    beda.length === 0 && hilang.length === 0 && ukuranBeda.length === 0,
+    `${Object.keys(manifest.berkas).length} berkas, ${beda.length} checksum berbeda, ${ukuranBeda.length} ukuran berbeda, ${hilang.length} hilang`,
+  );
 
   // C-8: each ayah key sits in exactly one unbroken run of pages.
   const rentang = new Map();

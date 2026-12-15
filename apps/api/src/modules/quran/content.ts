@@ -113,6 +113,12 @@ export class QuranContent {
     if (jalur !== akar && !jalur.startsWith(akar + sep)) {
       throw new QuranError(404, "tidak_ditemukan", "Berkas tidak ada dalam edisi ini.");
     }
+    // A manifest that records no usable size is a broken edition, not a servable one. Saying so
+    // here turns it into one clear error; letting it through turned it into `Content-Length:
+    // undefined`, a truncated body, and a reader staring at a blank failure.
+    if (typeof catatan.sha256 !== "string" || !Number.isInteger(catatan.ukuran) || catatan.ukuran < 0) {
+      throw new QuranError(503, "edisi_rusak", "Edisi mushaf tidak lengkap di server ini.");
+    }
     return { jalur, sha256: catatan.sha256, ukuran: catatan.ukuran };
   }
 
