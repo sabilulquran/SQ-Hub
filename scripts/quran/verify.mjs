@@ -143,7 +143,7 @@ export function verifikasi({ root, edisi = EDISI, teksTanzil = null }) {
 export function tukarCurrent(root, edisi = EDISI) {
   const tautan = join(root, "current");
   if (existsSync(tautan)) rmSync(tautan, { recursive: true, force: true });
-  symlinkSync(edisi, tautan, "junction");
+  symlinkSync(edisi, tautan, "dir"); // relative target: Hub resolves `current/` without knowing the edition
   return tautan;
 }
 
