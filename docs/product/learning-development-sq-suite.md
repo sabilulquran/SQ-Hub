@@ -58,9 +58,9 @@ Pertanyaan penempatannya tetap diajukan ulang dan dijawab owner pada hari yang s
 
 | Bidang | Pemilik | Catatan |
 | --- | --- | --- |
-| **Program pelatihan, sesi, peserta, kehadiran, evaluasi, catatan dan jam pelatihan, materi daring, matriks kompetensi jabatan** | **Tumbuh SQ** (aplikasi sendiri, ADR-0018) | Pemilik. Keluar dari HCIS; tidak ada pemilik kedua di SQ Suite |
+| **Program pelatihan, sesi, peserta, kehadiran, evaluasi, catatan dan jam pelatihan, materi daring, matriks kompetensi jabatan** | **Itqan SQ** (aplikasi sendiri, ADR-0018) | Pemilik. Keluar dari HCIS; tidak ada pemilik kedua di SQ Suite |
 | Kompetensi dan sertifikat yang **dimiliki** pegawai, beserta masa berlakunya | **HCIS — EMP-008** | TRAIN mengusulkan, tidak pernah menulis langsung (§12 LND-D-06) |
-| Kompetensi yang **dituntut jabatan** (matriks kompetensi jabatan) | **Tumbuh SQ** | EMP-008 §2 melemparkannya ke "PERF-001 dan TRAIN-001"; keduanya tidak mengambilnya. LND-D-05 menutup celah ini, dan pemiliknya ikut keluar bersama domainnya |
+| Kompetensi yang **dituntut jabatan** (matriks kompetensi jabatan) | **Itqan SQ** | EMP-008 §2 melemparkannya ke "PERF-001 dan TRAIN-001"; keduanya tidak mengambilnya. LND-D-05 menutup celah ini, dan pemiliknya ikut keluar bersama domainnya |
 | Pendidikan formal dan gelar | **HCIS — EMP-007** | Bukan pelatihan |
 | Penilaian kinerja, siklus, predikat | **HCIS — PERF-001** | Hasil pelatihan **bukan** komponen nilainya (LND-D-07) |
 | Checklist onboarding dan pegawai keluar | **HCIS — EMP-014** (ADR-0016) | Dipakai ulang, tidak digandakan (LND-D-08) |
@@ -78,16 +78,16 @@ Pertanyaan penempatannya tetap diajukan ulang dan dijawab owner pada hari yang s
 
 ### 3.1 Keputusan
 
-**Domain ini keluar dari HCIS menjadi aplikasi sendiri: Tumbuh SQ, dengan program, database, repo, dan alamat sendiri.** Diputuskan owner 2026-12-15 dan dicatat di **[ADR-0018](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md)**, yang memuat penempatan, nama, keenam kontrak, dan rencana ekstraksinya.
+**Domain ini keluar dari HCIS menjadi aplikasi sendiri: Itqan SQ, dengan program, database, repo, dan alamat sendiri.** Diputuskan owner 2026-12-15 dan dicatat di **[ADR-0018](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md)**, yang memuat penempatan, nama, keenam kontrak, dan rencana ekstraksinya.
 
 Keputusan ini **menggantikan** keputusan Product Owner 2026-10-20 nomor 1 dan LND-D-01 sebagaimana terbit pada revisi 0 dokumen ini, yang menguji ulang keputusan itu dan mempertahankannya. Owner melihat seluruh penimbangannya — tiga pilihan beserta ongkos terukurnya — lalu memilih ekstraksi.
 
 | Hal | Usulan | Status |
 | --- | --- | --- |
-| Nama | **Tumbuh SQ** | `DRAFT` LND-A-13 (ADR-0014 D9 menyerahkan nama kepada owner) |
-| Alamat | `tumbuh.sabilulquran.or.id` | `DRAFT` LND-A-14; DNS belum ada |
-| Repo | `sabilulquran/tumbuh-sq` | `DRAFT` LND-A-14 |
-| Database | `sqcore_tumbuh` | `DRAFT` LND-A-14 |
+| Nama | **Itqan SQ** | `DRAFT` LND-A-13 (ADR-0014 D9 menyerahkan nama kepada owner) |
+| Alamat | `itqan.sabilulquran.or.id` | `DRAFT` LND-A-14; DNS belum ada |
+| Repo | `sabilulquran/itqan-sq` | `DRAFT` LND-A-14 |
+| Database | `sqcore_itqan` | `DRAFT` LND-A-14 |
 | Penempatan | Program dan database sendiri — bawaan ADR-0014 D6 | ADR-0018 D3 |
 
 ### 3.2 Tiga angka yang diukur sebelum memutuskan
@@ -107,7 +107,7 @@ Angka pertama juga menentukan **waktunya**: tahap L1-lah yang akan mengisi ke-18
 Dokumen ini tidak berpura-pura pemisahan itu gratis.
 
 1. **Blokir bentrok jadwal turun kelas.** Hari ini sesi pelatihan dan rapat mengunci baris `employees` yang sama `FOR UPDATE` dalam satu transaksi di satu database. Lintas database, mekanisme itu tidak ada. Jaminan yang ditegakkan constraint database menjadi jaminan yang ditegakkan kontrak jaringan — ongkos yang sama persis dicatat ADR-0015 saat Kalender keluar, dan diterima owner di sana secara sadar.
-2. **Fakta kesibukan tersebar di tiga aplikasi.** Setelah ADR-0015 dan ADR-0018: HCIS (cuti, dinas, penugasan lapangan, kalender kerja), Kerja SQ (agenda), Tumbuh SQ (sesi pelatihan). ADR-0018 D5 menolak enam endpoint bikinan sendiri dan menetapkan **satu bentuk kontrak kesibukan** yang diterapkan ketiganya, gagal-tertutup bila sumbernya tak terjangkau.
+2. **Fakta kesibukan tersebar di tiga aplikasi.** Setelah ADR-0015 dan ADR-0018: HCIS (cuti, dinas, penugasan lapangan, kalender kerja), Kerja SQ (agenda), Itqan SQ (sesi pelatihan). ADR-0018 D5 menolak enam endpoint bikinan sendiri dan menetapkan **satu bentuk kontrak kesibukan** yang diterapkan ketiganya, gagal-tertutup bila sumbernya tak terjangkau.
 3. **Enam kontrak ada di tempat yang dulu tidak ada satu pun**, dan dua di antaranya pekerjaan sungguhan: **K2 atasan langsung** (Direktori Organisasi belum menerbitkannya utuh — sudah ditandai sebagai tindak lanjut sejak EMP-014) dan **K3 kesibukan**.
 4. **L1 tertunda selama tahap E.** Tahap E tidak menghasilkan satu pun layar baru bagi pengguna. Itu memang maksudnya: dibayar sekali, selagi harganya nol baris.
 5. **Satu proses lagi di host yang sudah swap.** Muat, tetapi menambah tekanan. Pindah server tetap jawaban sebenarnya.
@@ -121,7 +121,7 @@ Dokumen ini tidak berpura-pura pemisahan itu gratis.
 
 ### 3.5 Skenario "suatu saat untuk murid atau wali"
 
-Keputusan hari ini **tidak** menjadikan Tumbuh SQ aplikasi pembelajaran untuk murid. Ia memberi domain pegawai aplikasinya sendiri; ia tidak memberi aplikasi itu audiens kedua.
+Keputusan hari ini **tidak** menjadikan Itqan SQ aplikasi pembelajaran untuk murid. Ia memberi domain pegawai aplikasinya sendiri; ia tidak memberi aplikasi itu audiens kedua.
 
 Alasannya tidak berubah dari revisi 0: pembelajaran murid berbeda realm (`sq-keluarga` atau akun murid, bukan `sq-staff`), berbeda pemilik data (Kesiswaan SQ dan Keluarga SQ), berlipat jumlah barisnya, dan tunduk pada aturan privasi data anak. Dan tidak ada satu pun aplikasi SQ Suite yang mengklaimnya hari ini: KSW-001 §2 menempatkan hasil belajar, kehadiran, dan rapor di Kesiswaan SQ, bukan materi, tugas, atau kelas daring; tahfizh ada di vendor; Al-Qur'an sudah menyingkir dari halaqah dan rapor.
 
@@ -131,13 +131,13 @@ Satu akibat praktis dari itu ada pada nama: **"Belajar SQ" sengaja tidak dipakai
 
 ### 3.6 Nama
 
-Pola ADR-0014 D9, "<Nama> SQ", dan mengikuti **Kirim SQ** serta **Kerja SQ** sebagai kata kerja biasa, bukan kata lembaga.
+Pola ADR-0014 D9, "<Nama> SQ". Dua usulan ditolak owner pada 2026-12-15 — "Diklat SQ" karena jadul, "Tumbuh SQ" karena lemah — lalu owner meminta nama yang berkarakter Arab atau keislaman. Preseden sudah ada di suite: **Al-Qur'an** adalah nama aplikasi.
 
-Usulan pertama, "Diklat SQ", ditolak owner pada 2026-12-15 karena jadul — dan memang: "diklat" adalah kosakata Badan Diklat era 1990-an, dan ia menamai **acaranya** (dikirim ikut pelatihan), bukan tujuannya.
+**Itqan** (إتقان) berarti mengerjakan sesuatu dengan tuntas dan bermutu. Ia adalah kata dari hadits tentang **pekerjaan** — *"Allah mencintai apabila salah seorang kalian mengerjakan suatu pekerjaan, ia menunaikannya dengan itqan"* — ungkapan keislaman yang paling tepat untuk apa gunanya pengembangan pegawai. Ia juga judul kitab as-Suyuthi, *Al-Itqan fi 'Ulum al-Qur'an*, sebuah gema yang hanya dimiliki kandidat ini bagi yayasan bernama Sabilul Qur'an.
 
-**Tumbuh SQ** dipilih karena satu alasan yang tidak dimiliki kandidat lain: ia mencakup **kedua** belahan domain ini — pelatihan *dan* kompetensi serta rencana pengembangan yang ditinggalkan yatim oleh EMP-007/EMP-008 (§6) — sementara setiap kata yang berakar "latih" hanya mencakup yang pertama. Ia juga satu-satunya yang tidak bisa disalahbaca sebagai urusan murid.
+Ia lulus dua ujian yang menggugurkan nama-nama sebelumnya. Ia menamai **tujuannya** — penguasaan atas pekerjaan sendiri — bukan acaranya, dan di situlah "Diklat" gagal. Dan ia mencakup **kedua** belahan domain ini, pelatihan *dan* kompetensi serta rencana pengembangan yang ditinggalkan yatim oleh EMP-007/EMP-008 (§6), karena penguasaan adalah ukuran kemampuan, bukan hitungan pelatihan yang diikuti.
 
-Enam kandidat beserta keberatannya ada di ADR-0018 D2; runner-up-nya **Asah SQ**. Nama tetap `DRAFT`: ADR-0014 D9 menyerahkannya kepada owner.
+Sebelas kandidat beserta keberatannya ada di ADR-0018 D2; runner-up-nya **Tarbiyah SQ**, pilihan yang paling akrab, dengan dua keberatan: di Indonesia "tarbiyah" condong ke pendidikan anak (Fakultas Tarbiyah) sehingga canggung bersebelahan dengan Kesiswaan SQ, dan "gerakan tarbiyah" adalah label gerakan tertentu. Nama tetap `DRAFT`: ADR-0014 D9 menyerahkannya kepada owner.
 
 Nama yang dilihat pegawai di dalam aplikasinya tetap **"Pelatihan"** untuk menu dan layar, bukan "LMS" dan bukan "Learning" (LND-A-04).
 
@@ -207,13 +207,13 @@ Sesudah ADR-0018, sebagian yang dulu "dipakai ulang begitu saja" menjadi **kontr
 | Kebutuhan | Yang dipakai | Bentuknya sesudah pemisahan |
 | --- | --- | --- |
 | Formulir, tes, rubrik | Mesin instrumen R3 yang sudah ada | **Ikut pindah.** Jangan membuat pembuat formulir kedua, dan jangan meninggalkan satu pun di HCIS |
-| Sasaran per unit/jabatan | Organization Directory (ADR-0007) | **Kontrak K1.** Tidak pernah tabel orang kedua di Tumbuh SQ |
+| Sasaran per unit/jabatan | Organization Directory (ADR-0007) | **Kontrak K1.** Tidak pernah tabel orang kedua di Itqan SQ |
 | Atasan langsung | Organization Directory | **Kontrak K2**, dan belum diterbitkan utuh — pekerjaan sungguhan sebelum L2 (§15) |
 | Blokir bentrok jadwal | Fakta kesibukan milik HCIS dan Kerja SQ | **Kontrak K3**, satu bentuk untuk ketiga aplikasi, gagal-tertutup (LND-D-12) |
 | Kompetensi pegawai | Catatan EMP-008 di HCIS | **Kontrak K4**, usulan saja; HC mengonfirmasi di HCIS. Tidak pernah tulis langsung (LND-D-06) |
 | Tugas onboarding | Mesin checklist EMP-014 / ADR-0016 di HCIS | **Kontrak K5**, sebentuk dengan sinyal clearance Aset SQ yang menutup tugas "Kembalikan aset" |
 | Riwayat pelatihan di profil pegawai HCIS | — | **Kontrak K6**, ringkasan baca saja. Catatannya sendiri tidak pernah kembali ke HCIS |
-| Pengingat | NOTIF-003/004 adalah mesin **HCIS** | **Tidak bisa dipakai ulang lintas aplikasi.** Tumbuh SQ memakai polanya, bukan kodenya — seperti setiap aplikasi SQ Suite lain. WhatsApp tetap lewat port `WhatsAppSender` → Kirim SQ, yang memang kontrak lintas aplikasi (ADR-0011) |
+| Pengingat | NOTIF-003/004 adalah mesin **HCIS** | **Tidak bisa dipakai ulang lintas aplikasi.** Itqan SQ memakai polanya, bukan kodenya — seperti setiap aplikasi SQ Suite lain. WhatsApp tetap lewat port `WhatsAppSender` → Kirim SQ, yang memang kontrak lintas aplikasi (ADR-0011) |
 | Sertifikat unggahan | Dokumen terenkripsi AES-GCM adalah pola **HCIS** (`training.md` D-10) | **Polanya ditiru di database sendiri**, bukan dipanggil lintas aplikasi. Kuncinya milik aplikasi baru |
 | Video | Port `ObjectStorage` ADR-0002 dengan adaptor sistem berkas lokal | Ikut pindah. Kode domain tetap tidak mengenal path host, Mi8, atau vendor |
 | Kelulusan, skala, audit | Aturan 0–100, rubrik 1–4, *snapshot-on-submit*, daftar peristiwa audit discovery §7.3 dan §11 | Ikut pindah apa adanya. Jangan skala kedua |
@@ -306,7 +306,7 @@ Sengaja, dengan alasannya:
 
 | No | Keputusan | Sumber |
 | --- | --- | --- |
-| **LND-D-01** | **L&D pegawai keluar dari HCIS menjadi aplikasi sendiri: Tumbuh SQ**, dengan program, database, repo, dan alamat sendiri. Menggantikan keputusan Product Owner 2026-10-20 nomor 1 dan revisi 0 dokumen ini, yang menguji ulang keputusan itu dan mempertahankannya | Owner 2026-12-15, sesudah penimbangan tiga pilihan beserta ongkos terukurnya; [ADR-0018](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md) |
+| **LND-D-01** | **L&D pegawai keluar dari HCIS menjadi aplikasi sendiri: Itqan SQ**, dengan program, database, repo, dan alamat sendiri. Menggantikan keputusan Product Owner 2026-10-20 nomor 1 dan revisi 0 dokumen ini, yang menguji ulang keputusan itu dan mempertahankannya | Owner 2026-12-15, sesudah penimbangan tiga pilihan beserta ongkos terukurnya; [ADR-0018](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md) |
 | **LND-D-01b** | **Ekstraksi mendahului L1** sebagai tahap E, karena 18 tabel `training_*` di production masih kosong dan L1-lah yang akan mengisinya. Menunda ekstraksi mengubahnya dari penulisan skema menjadi migrasi data pegawai | Pengukuran production 2026-12-15; ADR-0018 D8 |
 | **LND-D-02** | **Tidak ada pekerjaan "membangun LMS".** Yang dibangun adalah jurang §6, dengan urutan §8. Perilaku Paket 1, R3, dan R4 dipindahkan apa adanya pada tahap E, bukan dirancang ulang; yang berubah bentuk hanya rujukan identitas (ADR-0018 D4) | §1.2, ADR-0018 D8 |
 | **LND-D-03** | **Urutan tahap ditentukan angka adopsi, bukan kelengkapan fitur.** L1 harus berguna meski tidak satu pun pegawai masuk aplikasi | MOBILE-001 §1, §1.4 |
@@ -318,7 +318,7 @@ Sengaja, dengan alasannya:
 | **LND-D-09** | **R4 tetap mati** sampai kapasitas disk, kebijakan backup video, dan ketentuan Cloudflare dijawab. Hosting video pihak ketiga tidak diusulkan ulang | Owner 2026-10-20 nomor 3; §9 |
 | **LND-D-10** | **Tidak ada ekspor ke sistem luar.** Yang dibangun adalah cetak rekap jam dan unduh sertifikat per pegawai, sehingga guru melaporkan sendiri lewat akunnya di jalur yang berlaku baginya. `DRAFT` sampai Q2 dijawab | §5 nomor 4, §14 |
 | **LND-D-11** | **ADR-0018 adalah ADR-nya.** Pemindahan domain keluar dari sebuah aplikasi mengubah kepemilikan dan menurunkan satu jaminan transaksi menjadi jaminan jaringan, jadi ia tidak cukup dicatat di dokumen produk. Mengikuti preseden ADR-0015 | ADR-0014 D6, ADR-0015 |
-| **LND-D-12** | **Satu bentuk kontrak kesibukan**, diterapkan HCIS, Kerja SQ, dan Tumbuh SQ — bukan enam endpoint bikinan sendiri. Gagal-tertutup bila sumbernya tak terjangkau | ADR-0018 D5 |
+| **LND-D-12** | **Satu bentuk kontrak kesibukan**, diterapkan HCIS, Kerja SQ, dan Itqan SQ — bukan enam endpoint bikinan sendiri. Gagal-tertutup bila sumbernya tak terjangkau | ADR-0018 D5 |
 | **LND-D-13** | **Nama "Belajar SQ" sengaja tidak dipakai** dan disisakan untuk aplikasi pembelajaran murid bila kelak ada | ADR-0018 D2, §3.5 |
 
 ---
@@ -341,8 +341,8 @@ Diambil agen di bawah instruksi berdiri owner 26–27 Oktober 2026 (ambil defaul
 | **LND-A-10** | Mesin instrumen dan tes **tidak dipakai bersama Karir SQ**; discovery §12 nomor 7 tetap berlaku dan ditinjau hanya bila Karir SQ memintanya |
 | **LND-A-11** | Mesin instrumen dan mesin tonton **tidak bergantung pada tabel pegawai di luar lapisan penugasan**, sehingga polanya dapat dipakai ulang aplikasi lain tanpa memindahkan satu baris pun data pegawai |
 | **LND-A-12** | Tidak ada migrasi data dari LMS Laravel lama; keputusan owner 2026-10-20 nomor 6 (dibangun baru, legacy tidak dijadikan acuan) tetap berlaku untuk seluruh E dan L1–L4 |
-| **LND-A-13** | Nama aplikasi **Tumbuh SQ**. Alternatif dan keberatannya di ADR-0018 D2; ADR-0014 D9 menyerahkan nama kepada owner |
-| **LND-A-14** | Alamat `tumbuh.sabilulquran.or.id`, repo `sabilulquran/tumbuh-sq`, database `sqcore_tumbuh` |
+| **LND-A-13** | Nama aplikasi **Itqan SQ**. Alternatif dan keberatannya di ADR-0018 D2; ADR-0014 D9 menyerahkan nama kepada owner |
+| **LND-A-14** | Alamat `itqan.sabilulquran.or.id`, repo `sabilulquran/itqan-sq`, database `sqcore_itqan` |
 | **LND-A-15** | Tahap E **tidak memindahkan satu baris data pun**: skema ditulis baru dan tabel HCIS dijatuhkan setelah backup. Berlaku selama pengukuran "18 tabel kosong" masih benar; bila L1 terlanjur jalan lebih dulu, asumsi ini gugur dan E berubah menjadi migrasi bercutover |
 | **LND-A-16** | Satu instrumen bawaan yang ada di `training_instruments` **disemai ulang**, tidak dipindahkan |
 
@@ -372,7 +372,7 @@ Ketiganya aturan bisnis yang belum ada di dokumen mana pun. Ketiganya sudah puny
 | Pelatihan yang hanya dicatat, tidak pernah ditindaklanjuti | Sedang | RTL di L3; sampai itu formulir atasan berjendela waktu dari R3 yang sudah ada |
 | **Jendela ekstraksi tertutup** — bila L1 jalan lebih dulu, E berubah dari penulisan skema menjadi migrasi data pegawai bercutover | **Tinggi, dan bergantung waktu** | LND-D-01b menjadikan E mendahului L1. Pengukuran "18 tabel kosong" diulang tepat sebelum E dimulai (§16) |
 | **Blokir bentrok jadwal melemah** dari constraint database menjadi kontrak jaringan | Tinggi | ADR-0018 D5: satu bentuk kontrak, gagal-tertutup; jaminannya harus dibuktikan ulang lintas layanan seperti CAL-001-F dulu dibuktikan |
-| **K2 atasan langsung belum diterbitkan Direktori Organisasi** secara utuh | Sedang, dan menghalangi L2–L3 | Sudah ditandai sebagai tindak lanjut sejak EMP-014; dikerjakan sebagai pekerjaan Direktori, bukan ditambal dengan tabel orang kedua di Tumbuh SQ |
+| **K2 atasan langsung belum diterbitkan Direktori Organisasi** secara utuh | Sedang, dan menghalangi L2–L3 | Sudah ditandai sebagai tindak lanjut sejak EMP-014; dikerjakan sebagai pekerjaan Direktori, bukan ditambal dengan tabel orang kedua di Itqan SQ |
 | **Tahap E tidak menghasilkan apa pun yang terlihat**, sehingga mudah ditinggalkan separuh jalan | Sedang | Ukuran selesai yang tegas di ADR-0018 D9, dan pembersihan HCIS adalah bagian pekerjaan, bukan rapi-rapi sesudahnya |
 
 ---
@@ -381,7 +381,7 @@ Ketiganya aturan bisnis yang belum ada di dokumen mana pun. Ketiganya sudah puny
 
 1. **Owner mengonfirmasi nama, alamat, repo, dan database** (LND-A-13, LND-A-14). ADR-0014 D9 menyerahkan nama kepada owner; sisanya mengikuti nama.
 2. **Owner menjawab Q1–Q3 (§14).** Tidak memblokir apa pun; mengubah isi katalog dan satu kolom.
-3. **Repo `tumbuh-sq` dibuat, lalu spesifikasi implementasi tahap E ditulis di sana** — lengkap dengan aktor, state, transisi, permission, audit event, dan failure behavior. Tidak ada kode sebelum spesifikasi itu diterima. Spesifikasi E mencakup pembersihan HCIS menurut ADR-0018 D9, karena pembersihan adalah bagian pekerjaannya.
+3. **Repo `itqan-sq` dibuat, lalu spesifikasi implementasi tahap E ditulis di sana** — lengkap dengan aktor, state, transisi, permission, audit event, dan failure behavior. Tidak ada kode sebelum spesifikasi itu diterima. Spesifikasi E mencakup pembersihan HCIS menurut ADR-0018 D9, karena pembersihan adalah bagian pekerjaannya.
 4. **Ulangi pengukuran "18 tabel kosong" tepat sebelum E dimulai.** Bila sudah ada data, LND-A-15 gugur dan rencananya berubah menjadi migrasi bercutover dengan aturan rilis owner.
 5. **Kontrak K2 atasan langsung** dikerjakan sebagai pekerjaan Direktori Organisasi di repo `SQ-Hub`, terpisah dari E, sebelum L2.
 6. **Didata sebelum L4:** berapa program pelatihan YSQ dalam setahun dan berapa jam materi daring yang masuk akal (discovery §12 nomor 1 masih terbuka), lalu kebijakan backup video dan ketentuan Cloudflare.
