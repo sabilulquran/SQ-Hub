@@ -271,8 +271,8 @@ Sinkron yang gagal **tidak** menukar `current`; versi lama tetap dilayani dan ke
 
 | # | Pemeriksaan | Sumber kebenaran |
 | --- | --- | --- |
-| C-1 | 114 surah | Tanzil (di repositori) |
-| C-2 | 6.236 ayat | Tanzil |
+| C-1 | 114 surah | Tanzil (di repositori), dan dicocokkan dengan 114 baris chapter di snapshot `quran_core:1` |
+| C-2 | 6.236 ayat | Tanzil, dan dicocokkan dengan 6.236 baris verse di snapshot `quran_core:1` |
 | C-3 | Jumlah ayat tiap surah, 114 angka, dibandingkan satu per satu | Tanzil `quran-data.xml` dan teks Uthmani, saling dicocokkan |
 | C-4 | 604 halaman, tidak ada nomor yang bolong atau ganda | Tata letak |
 | C-5 | Tiap halaman 15 baris, **kecuali halaman 1 dan 2** yang berbingkai hias dan berbaris lebih sedikit | Tata letak |
@@ -530,7 +530,9 @@ Q1 tidak menunggu apa pun dan **tidak terblokir pertanyaan owner**. Q2 dan semua
 | `QURAN_OIDC_CLIENT_ID` / `_SECRET` | — | Client `quran-sq` |
 | `QURAN_CONTENT_ROOT` | `/srv/sq-hub/quran-content` | Di luar git (QF-3) |
 | `QURAN_CONTENT_SOURCE` | `fixture` | `fixture` atau `qf` |
-| `QURAN_QF_CLIENT_ID` / `_SECRET` | — | Developer Console Quran Foundation (QF-1) |
+| `QURAN_QF_CLIENT_ID` / `_SECRET` | — | Developer Console Quran Foundation (QF-1); aplikasi **Backend/server**, hanya di `shared/final.env` |
+| `QURAN_QF_ENV` | `prelive` | `prelive` (surah 1–2 saja) atau `production`. Rilis memakai `production` (QURAN-A-06) |
+| `QURAN_QF_SCOPES` | `content.sync.read content.quran.read content.metadata.read` | Scope granular; meminta `content` dijawab `invalid_scope` |
 | `QURAN_SYNC_INTERVAL_HOURS` | `144` | Di bawah batas 7 hari (QF-2) |
 | `QURAN_SYNC_STALE_HOURS` | `336` | Ambang `503 content_stale` (QF-4) |
 | `QURAN_DAILY_PAGE_CAP` | `60` | S-03 |
@@ -545,7 +547,7 @@ Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum m
 
 1. DNS `quran.sabilulquran.or.id` — **sudah siap**, dan tunnel sudah siap. Yang kurang hanya blok host di edge (Q1).
 2. Q1 rilis: blok host, client Keycloak, aplikasi `al-quran`, migration `0042`. Setelah ini `quran.` menjawab halaman, bukan 421. Edge masih menutup `/api/*`, jadi rute §8 ada di kode tetapi belum bisa dijangkau dari luar; `/api/*` dibuka (prefiks dipotong, `/internal/*` tetap 404) bersama Q3, saat ada yang dilayani.
-3. Akun Developer Console Quran Foundation didaftarkan **oleh owner** (O-1), kredensialnya masuk `shared/final.env`.
+3. Quran ID dan aplikasi Backend/server didaftarkan **oleh owner** (O-1, langkahnya di §17.1), kredensialnya masuk `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Tidak ada antrean persetujuan untuk izin baca Content, jadi langkah 4 bisa menyusul langsung.
 4. Q2–Q3 rilis dengan `QURAN_CONTENT_SOURCE=qf`; `verify.mjs` penuh dijalankan; gate konten, memori, dan disk dilaporkan.
 5. Q4–Q7 rilis.
 6. Pemberian akses `al-quran` massal sekali untuk seluruh pegawai aktif oleh admin (D-07).
@@ -586,15 +588,68 @@ Gate lisensi menutup QUL dan font KFGQPC. Satu-satunya jalur dengan izin tertuli
 
 Owner memilih **A**. Yang memblokir Q2 ke atas sekarang bukan lagi keputusan, melainkan kredensial: `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET` belum ada.
 
-### 17.1 Yang owner butuhkan untuk mendaftar
+### 17.1 Pendaftaran: apa yang sebenarnya diminta
 
-| | Isinya |
+Portalnya dibuka dan dibaca langsung pada 2026-12-15. Bentuknya **bukan** formulir "Request Access" seperti dikira sebelumnya, dan beberapa dugaan awal meleset. Ini keadaan sebenarnya.
+
+**Pintu masuknya satu: Quran ID.** `dev-console.quran.foundation` hanya punya satu tombol, *"Sign in with Quran ID"* (OAuth2 + PKCE). Jadi langkah pertama adalah owner membuat **Quran ID** atas nama yayasan — itu akun orang, bukan akun organisasi, jadi pakai alamat e-mail yayasan yang tidak melekat pada satu orang.
+
+**Tidak ada antrean persetujuan untuk yang kita butuhkan.** Dokumentasinya menyatakan dua kali: *"default Production Content read permissions, including `content.sync.read`, are granted immediately in Developer Console with no manual approval wait."* Persetujuan manual (ditinjau dalam 24 jam) hanya untuk Search, Analytics, App State, dan User APIs — **tidak satu pun kita pakai**. Jadi begitu aplikasinya dibuat, kredensialnya langsung bisa dipakai.
+
+**Jenis aplikasinya menentukan segalanya.** Harus **Backend/server app** (confidential client, punya `client_secret`). Frontend atau mobile app **tidak mendapat scope Content sama sekali**. Ini cocok dengan rancangan kita: token diambil di proses Hub API, tidak pernah sampai ke peramban.
+
+**Kita tidak butuh Quran ID sign-in, dan karena itu tidak butuh redirect URI.** Pembaca kita masuk lewat Keycloak (`quran-sq`), bukan lewat Quran ID. Yang kita pakai hanya Content APIs dengan Client Credentials. Jadi capability-nya `api-access`, bukan `oauth`.
+
+#### Isian yang diminta
+
+| Isian | Jawabannya | Catatan |
+| --- | --- | --- |
+| App name | `Al-Qur'an SQ Suite` | Terlihat pembaca hanya bila kita pakai Quran ID sign-in; kita tidak |
+| App type | **Backend/server app** | Satu-satunya yang mendapat scope Content |
+| Capability | `api-access` | `oauth` hanya untuk Quran ID sign-in |
+| Platform | `server` | |
+| Environment | **production** | Prelive hanya berisi surah 1 dan 2, tidak memenuhi kontrak `quran_core:1` |
+| Homepage URL | `https://quran.sabilulquran.or.id` | |
+| Privacy policy URL | `https://quran.sabilulquran.or.id/privasi` | **Halamannya dibangun di Q4.** Boleh dikosongkan sekarang dan diisi belakangan lewat App profile |
+| Terms of service URL | `https://quran.sabilulquran.or.id/ketentuan` | Sama |
+| Logo URL | kosongkan dulu | Bila diisi: persegi, minimal 512×512, PNG atau SVG, di URL `https://` publik tanpa cookie |
+| Redirect URI | **tidak perlu** | Hanya wajib untuk capability `oauth` |
+
+Privacy policy dan Terms **opsional di formulir**, tetapi QF-7 tetap mewajibkan keduanya ada dan terbuka untuk umum. Keduanya dibangun di Q4 dan alamatnya diisi ke App profile saat itu. Satu kali simpan memperbarui client prelive dan production sekaligus, tanpa mengubah kredensial.
+
+#### Dua cara, owner pilih salah satu
+
+**Cara A — lewat layar Developer Console.** Buka <https://dev-console.quran.foundation/projects/new>, masuk dengan Quran ID, isi tabel di atas.
+
+**Cara B — lewat CLI**, lebih sedikit salah isi. Butuh `@quranjs/create-app` 0.4.0 ke atas (terbaru 0.4.1, terbit 2026-12-12). Dua perintah:
+
+```
+npx @quranjs/create-app@latest login
+```
+
+```
+npx @quranjs/create-app@latest apps create --name "Al-Qur'an SQ Suite" --capability api-access --platform server --client-type confidential --env production --accept-terms --yes --env-path "$HOME/quran-foundation.env"
+```
+
+`login` membuka peramban untuk Quran ID; **di situlah owner mengetik kredensialnya sendiri.** `--accept-terms` adalah persetujuan atas Developer Terms, jadi perintah kedua pun dijalankan owner, bukan agent.
+
+`--env-path` sengaja menunjuk ke luar repositori. Berkas itu akan berisi `QF_CLIENT_ID`, `QF_CLIENT_SECRET`, dan `QF_ENV`; isinya dipindahkan ke `shared/final.env` di Mi8 sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`, lalu berkas sementaranya dihapus. Jangan pakai `--show-secret`: itu mencetak rahasianya ke terminal dan ikut ke riwayat.
+
+**`client_secret` hanya ditampilkan sekali.** Hilang berarti harus dirotasi di Developer Console.
+
+#### Scope: dugaan lama salah
+
+Aplikasi Backend/server yang **baru** tidak lagi menerima scope `content`. Ia menerima delapan scope granular, dan meminta `content` dijawab `invalid_scope`. Yang kita butuhkan:
+
+| Scope | Untuk |
 | --- | --- |
-| **Halaman** | [`api-docs.quran.foundation`](https://api-docs.quran.foundation/) → **Request Access** / Developer Console |
-| **Data yang diminta** | Nama dan e-mail pendaftar; nama organisasi (Yayasan Sabilul Qur'an); nama aplikasi (Al-Qur'an SQ Suite); jenis pemakaian (internal, non-komersial); URL aplikasi (`https://quran.sabilulquran.or.id`); URL Kebijakan Privasi dan Ketentuan Pemakaian (dua halaman yang dibangun di Q4, §8.4) |
-| **Hasil yang dikirim ke Mi8** | `client_id` dan `client_secret` → `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Jangan ditempel di chat, di berkas repositori, atau di tiket |
+| `content.sync.read` | Content Sync — inti pipeline §5 |
+| `content.quran.read` | Teks dan ayat |
+| `content.metadata.read` | Surah, juz, hizb |
 
-Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya di §2.3):
+Ketiganya termasuk izin baca Production bawaan, jadi tidak ada yang perlu diminta terpisah.
+
+#### Sembilan syarat §2.3, satu baris masing-masing
 
 | | Syarat |
 | --- | --- |
@@ -608,6 +663,18 @@ Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya 
 | QF-8 | Konten tidak boleh dipakai untuk melatih model machine learning atau AI |
 | QF-9 | Insiden keamanan dilaporkan dalam 24 jam, dan yayasan bersedia diaudit kepatuhannya |
 
+### 17.2 Yang ikut berubah karena pembacaan portal
+
+| | Dugaan sebelumnya | Keadaan sebenarnya |
+| --- | --- | --- |
+| Cara mendaftar | Formulir "Request Access" | Masuk dengan **Quran ID**, lalu buat aplikasi di Developer Console |
+| Menunggu persetujuan | Mungkin ada antrean | **Tidak ada** untuk izin baca Content; hanya Search/Analytics/App State/User APIs yang ditinjau 24 jam |
+| Scope | `content` | Delapan scope granular; `content` dijawab `invalid_scope` |
+| Lingkungan | Satu | **Dua** — prelive (hanya surah 1–2) dan production. `quran_core:1` hanya terpenuhi di production |
+| Redirect URI | Mungkin diminta | Tidak perlu; hanya untuk capability `oauth`, dan kita tidak memakai Quran ID sign-in |
+
+Lingkungan prelive tetap berguna: adapter `fixture` §3 bisa diganti sementara dengan prelive untuk menguji alur sinkron tanpa menyentuh data penuh. Dicatat sebagai **QURAN-A-06**: pengembangan memakai `QURAN_QF_ENV=prelive`, rilis memakai `production`, dan `verify.mjs` menolak berjalan penuh di prelive karena 112 surah tidak ada di sana.
+
 ---
 
 ## 18. Asumsi DRAFT yang diambil sendiri
@@ -619,6 +686,7 @@ Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya 
 | QURAN-A-03 | Ambang kenaikan RSS yang dianggap lolos | Di bawah 25 MiB (§11) |
 | QURAN-A-04 | Interval sinkron dan ambang kedaluwarsa | 144 jam dan 336 jam (§14) |
 | QURAN-A-05 | Unit papan skor (D-03) | Sepuluh: empat unit sekolah, lima unit operasional, dan Biro Qur'an; lapisan pimpinan tidak punya papan sendiri (§9.1) |
+| QURAN-A-06 | Lingkungan Quran Foundation | Pengembangan di `prelive` (surah 1–2 saja), rilis di `production`; `verify.mjs` menolak berjalan penuh di prelive (§17.2) |
 | D-01 | Hitung otomatis masuk skor hanya setelah disetujui pengguna | Ya |
 | D-02 | Catatan mandiri paling lambat | 2 hari |
 | D-04 | Pegawai skor 0 hanya ditampilkan sebagai jumlah | Ya |
