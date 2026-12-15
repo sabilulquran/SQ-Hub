@@ -511,10 +511,41 @@ Bila Directory sedang tertinggal saat waktu final, pembuatan snapshot **ditunda 
 | **Lisensi** | §2, sudah dijalankan 2026-12-15 | Owner menerima QF-1 (§17 O-1). Tanpa itu, **tidak lolos** |
 | **Konten** | `verify.mjs` penuh di Mi8, C-1…C-12 | Seluruh 12 asersi lolos; laporannya disimpan di `sq-core-ops` |
 | **Memori** | RSS Hub API sebelum dan sesudah, pola Kirim SQ (93 → 122 MiB), ditambah satu putaran 40 halaman serentak | Kenaikan RSS **di bawah 25 MiB** dalam keadaan tenang. Di atas itu: pindahkan jalur berkas statis ke nginx (§3) sebelum rilis |
-| **Disk** | `du -sh` `QURAN_CONTENT_ROOT` sesudah pipeline, dan `df /data` | Dilaporkan apa adanya. Perkiraan ±40 MB per edisi, dua edisi tersimpan = ±80 MB dari sisa 14 GB |
+| **Disk** | `du -sh` `QURAN_CONTENT_ROOT` sesudah pipeline, dan `df /data` | Dilaporkan apa adanya. Terukur 15 Des 2026: **101 MB per edisi** (font 94 MB) ditambah 150 MB bahan mentah; perkiraan ±40 MB yang lama salah |
 | **Directory** | Snapshot pertama dibuat dengan Directory tidak stale | `directory_stale = false` pada snapshot bulanan pertama yang dibaca HCIS |
 
 Konten **dibaca dari berkas statis per halaman dan tidak pernah dimuat seluruhnya ke memori**. Yang boleh tinggal di memori hanya indeks kecil: versi aktif, waktu sinkron, dan peta nama berkas (604 entri). Bila implementasi melanggar itu, yang diperbaiki adalah implementasinya, bukan gate-nya.
+
+### 11.1 Hasil pengukuran memori, 15 Desember 2026
+
+Diukur di Mi8 terhadap edisi `qcf-v2-1441.v1` yang sungguhan (101 MB, 1.209 berkas), memakai kelas
+`QuranContent` dari rilis `hub-ece97ac8-20261215`.
+
+| Keadaan | RSS | Keterangan |
+| --- | --- | --- |
+| Hub API sebelum rilis, tenang | 80.556 kB | PID 27630, tiga contoh berselang 3 detik: 80.556 / 80.556 / 80.560 |
+| Proses node kosong | 22.216 kB | garis dasar harness |
+| Indeks dimuat (1.209 berkas) | 23.460 kB | **+1.244 kB** — inilah "keadaan tenang" yang gate maksud |
+| Sepuluh putaran × 40 halaman + 40 font serentak | +37.968 kB | 66,4 MB dialirkan tanpa backpressure sama sekali |
+
+**Gate lolos pada yang diukurnya: kenaikan di keadaan tenang 1,2 MiB, jauh di bawah 25 MiB.**
+Indeks memang kecil dan konten memang tidak dimuat seluruhnya.
+
+Yang perlu dicatat terus terang: di bawah ledakan 40 permintaan serentak RSS naik sampai puluhan
+MiB dan **tidak turun lagi** sesudahnya. Itu bukan kebocoran. `heapUsed` hanya bergerak +0,6 MB
+sepanjang 400 aliran berkas dan `arrayBuffers` kembali persis ke nilai awalnya (1.760 kB), jadi
+tidak ada satu pun rujukan yang ditahan kode ini; yang terjadi adalah alokator tidak mengembalikan
+halaman memorinya ke sistem. `MALLOC_ARENA_MAX` diuji (2 dan 1) dan hampir tidak mengubah apa pun,
+jadi sebabnya bukan arena glibc.
+
+Yang bisa diperbaiki sudah diperbaiki: `aliran()` memakai `highWaterMark` 16 kB, bukan 64 kB
+bawaan Node. Pembandingnya harness yang sama di mesin yang sama, +44,2 MB menjadi +38,0 MB.
+
+**Angka ini belum angka akhir.** Ia mengukur lapisan konten, bukan Hub API yang sedang melayani:
+modul Al-Qur'an belum bisa dinyalakan (§15 langkah 3), jadi RSS proses yang hidup belum bisa
+dibandingkan sebelum dan sesudah seperti pola Kirim SQ. Pengukuran itu wajib diulang pada proses
+yang sebenarnya begitu `QURAN_ENABLED=true`, dan bila di sana kenaikan tenangnya melewati 25 MiB,
+jalan keluarnya tetap yang tertulis di tabel: pindahkan jalur berkas statis keluar dari Node.
 
 ---
 
