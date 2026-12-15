@@ -39,7 +39,7 @@ A connector audit of the HCIS repository, in the manner ADR-0015 D9 made standar
 | HCIS file | How it touches training | What happens |
 | --- | --- | --- |
 | `app.ts` | `registerTrainingRoutes` | Removed last |
-| `modules/meetings/domain.ts`, `modules/meetings/service.ts` | read the view `training_employee_busy` for CAL-001 time blocking | **This consumer is leaving HCIS anyway** under ADR-0015; it becomes a Kerja SQ → Diklat SQ contract call, not an HCIS one |
+| `modules/meetings/domain.ts`, `modules/meetings/service.ts` | read the view `training_employee_busy` for CAL-001 time blocking | **This consumer is leaving HCIS anyway** under ADR-0015; it becomes a Kerja SQ → Tumbuh SQ contract call, not an HCIS one |
 | `modules/reports/routes.ts` (RPT) | HR report joins `training_records` to `employees` for yearly training hours per employee | Moves to the new application's own report (D6) |
 | `apps/web/src/router.tsx`, 2 pages, 6 components, employee detail popup | screens | Removed after the new application serves them |
 
@@ -59,16 +59,28 @@ The domain leaves HCIS: programmes, sessions, participants, attendance, evaluati
 
 What does **not** leave HCIS: the employee master, education and qualifications (EMP-007), the competencies a person **holds** (EMP-008), performance (PERF-001), onboarding and exit checklists (EMP-014), leave, trips, field assignment, and the working calendar.
 
-### D2 Name: **Diklat SQ** (`DRAFT`)
+### D2 Name: **Tumbuh SQ** (`DRAFT`)
 
-Follows the ADR-0014 D9 pattern "<Nama> SQ". Chosen over two alternatives for one reason each:
+Follows the ADR-0014 D9 pattern "<Nama> SQ", and follows **Kirim SQ** and **Kerja SQ** in being a
+plain verb rather than an institutional noun. The owner rejected the first proposal, "Tumbuh SQ",
+on 2026-12-15 as dated — correctly: "diklat" is Badan Diklat vocabulary from the civil service of
+the 1990s, and it names a *ceremony* (being sent on a course) rather than what the application is
+for.
 
 | Candidate | Why not |
 | --- | --- |
-| **Belajar SQ** | Reads as learning for students. Choosing an application of its own is precisely what keeps the door open to a student LMS later (D9), and that application would want this name |
-| **Pelatihan SQ** | Narrower than the domain, which also holds competencies and development plans — the same objection that retired "Kesantrian" in favour of Kesiswaan SQ |
+| **Tumbuh SQ** | Owner's objection, 2026-12-15: dated. It also names the event, not the purpose |
+| **Belajar SQ** | Reads as learning for students. Choosing an application of its own is precisely what keeps the door open to a student LMS later (D10), and that application would want this name — so it stays reserved (LND-D-13) |
+| **Pelatihan SQ** · **Latih SQ** | Narrower than the domain, which also holds competencies and development plans — the same objection that retired "Kesantrian" in favour of Kesiswaan SQ |
+| **Akademi SQ** | Current in corporate-university usage, but YSQ runs actual schools: on a launcher tile beside Kesiswaan SQ it would read as a new school unit |
+| **Talenta SQ** | Claims more than it owns. Performance (PERF-001) stays in HCIS, and "talent management" normally includes it |
+| **Asah SQ** | Short and apt ("mengasah kompetensi"), kept as the runner-up. Less immediately legible than Tumbuh for the 74 of 81 staff who have never signed in to anything |
 
-"Diklat" is unambiguous in an Indonesian school and pesantren: it is always institutional training for staff, never for pupils. The name is `DRAFT` under ADR-0014 D9, where names are the owner's.
+"Tumbuh" covers both halves of the domain — training *and* the competencies and development plans
+that EMP-007/EMP-008 left orphaned (LND-001 §6) — where every training word covers only the first.
+It is also the one candidate that cannot be misread as being about pupils.
+
+The name is `DRAFT` under ADR-0014 D9, where names are the owner's.
 
 ### D3 Placement: its own program and its own database
 
@@ -76,9 +88,9 @@ The ADR-0014 D6 default, for two reasons that each suffice: it holds personal da
 
 | Hal | Usulan | Status |
 | --- | --- | --- |
-| Alamat | `diklat.sabilulquran.or.id` | `DRAFT`; DNS belum ada, ditambahkan pemilik akun Cloudflare yayasan |
-| Repo | `sabilulquran/diklat-sq` | `DRAFT` |
-| Database | `sqcore_diklat` (pola nama lama ADR-0014 D7) | `DRAFT` |
+| Alamat | `tumbuh.sabilulquran.or.id` | `DRAFT`; DNS belum ada, ditambahkan pemilik akun Cloudflare yayasan |
+| Repo | `sabilulquran/tumbuh-sq` | `DRAFT` |
+| Database | `sqcore_tumbuh` (pola nama lama ADR-0014 D7) | `DRAFT` |
 | Stack | ADR-0006: Fastify, React/Vite/Tailwind, PostgreSQL, migrasi SQL | Sama dengan aplikasi lain |
 | Login staf | Client di realm `sq-staff` lewat Application Access Admin SQ | Pola aplikasi lain |
 
@@ -98,7 +110,7 @@ Not three bespoke APIs. The shape that ADR-0015 D3 introduced for Kerja SQ becom
 GET /internal/v1/<app>/kesibukan?employee=hcis:employee:<uuid>&from=…&to=…
 ```
 
-implemented by **HCIS** (cuti, perjalanan dinas, penugasan lapangan, kalender kerja), **Kerja SQ** (agenda), and **Diklat SQ** (sesi pelatihan, replacing the view `training_employee_busy`). Whoever is scheduling asks the other two. Each direction uses a dedicated service identity (AGENTS.md §5); none reuses a human credential.
+implemented by **HCIS** (cuti, perjalanan dinas, penugasan lapangan, kalender kerja), **Kerja SQ** (agenda), and **Tumbuh SQ** (sesi pelatihan, replacing the view `training_employee_busy`). Whoever is scheduling asks the other two. Each direction uses a dedicated service identity (AGENTS.md §5); none reuses a human credential.
 
 **Failure behaviour is fail-closed** (`DRAFT`, matching ADR-0015 D3 and the fail-closed rule in AGENTS.md §5): when a source cannot be reached, scheduling is refused rather than booked and reconciled later. The guarantee that a database constraint enforces today becomes a guarantee a network contract enforces, and it has to be proven again across services, as CAL-001-F was.
 
@@ -106,12 +118,12 @@ implemented by **HCIS** (cuti, perjalanan dinas, penugasan lapangan, kalender ke
 
 | # | Contract | Direction | Needed by | Note |
 | --- | --- | --- | --- | --- |
-| K1 | Pegawai, jabatan, unit | Directory → Diklat SQ | E | Organization Directory already publishes this (ADR-0007); no new work expected |
-| K2 | Atasan langsung | Directory → Diklat SQ | L2 | **Not fully published today.** The EMP-014 handover already flagged that unit-leader positions differ between Hub and HCIS. This is real work, not a lookup |
+| K1 | Pegawai, jabatan, unit | Directory → Tumbuh SQ | E | Organization Directory already publishes this (ADR-0007); no new work expected |
+| K2 | Atasan langsung | Directory → Tumbuh SQ | L2 | **Not fully published today.** The EMP-014 handover already flagged that unit-leader positions differ between Hub and HCIS. This is real work, not a lookup |
 | K3 | Kesibukan, both directions | mutual | E | D5 |
-| K4 | Usulan kompetensi | Diklat SQ → HCIS EMP-008 | L3 | Proposal only; HC confirms in HCIS. Never a direct write (LND-D-06) |
-| K5 | Penyelesaian tugas checklist | Diklat SQ → HCIS EMP-014 | L3 | Same shape as the Aset SQ clearance signal that closes "Kembalikan aset" |
-| K6 | Riwayat pelatihan pegawai | Diklat SQ → HCIS | E | So the HCIS employee profile keeps showing training. Read-only summary; the record itself never returns to HCIS |
+| K4 | Usulan kompetensi | Tumbuh SQ → HCIS EMP-008 | L3 | Proposal only; HC confirms in HCIS. Never a direct write (LND-D-06) |
+| K5 | Penyelesaian tugas checklist | Tumbuh SQ → HCIS EMP-014 | L3 | Same shape as the Aset SQ clearance signal that closes "Kembalikan aset" |
+| K6 | Riwayat pelatihan pegawai | Tumbuh SQ → HCIS | E | So the HCIS employee profile keeps showing training. Read-only summary; the record itself never returns to HCIS |
 
 K1, K3 and K6 are prerequisites of the extraction itself. K2, K4 and K5 arrive with the stage that needs them.
 
@@ -162,7 +174,7 @@ Learning for students or guardians. This ADR gives the staff domain its own appl
 | Alternative | Why not |
 | --- | --- |
 | **Keep it a module in HCIS** (LND-D-01 as published) | The analysis that recommended it is in LND-001 §3 and its facts are not disputed: one user group, one realm, training history that is employment data, five live links into HCIS. The owner chose extraction over it on 2026-12-15 after seeing the measured cost of both |
-| **Keep the module, give it its own address** — `diklat.` served by the existing HCIS processes, as `adms.` already is, and as Kirim SQ, Kerja SQ and Sekretariat SQ are served by the Hub processes (ADR-0011) | The cheapest option and the established pattern of this ecosystem: an address of its own, no new process, no contracts, no weakened guarantee. It gives the domain a front door but not an independent release, an independent backup policy, or a path to a second audience. Put to the owner on 2026-12-15 as the recommendation; not chosen |
+| **Keep the module, give it its own address** — `tumbuh.` served by the existing HCIS processes, as `adms.` already is, and as Kirim SQ, Kerja SQ and Sekretariat SQ are served by the Hub processes (ADR-0011) | The cheapest option and the established pattern of this ecosystem: an address of its own, no new process, no contracts, no weakened guarantee. It gives the domain a front door but not an independent release, an independent backup policy, or a path to a second audience. Put to the owner on 2026-12-15 as the recommendation; not chosen |
 | **Extract later, after L1 proves the domain is used** | Defensible on product grounds and the opposite of affordable on engineering grounds: L1 is exactly what fills the 18 empty tables. Extraction after L1 is a data migration; extraction now is not |
 | **Run it inside the SQ Hub process** (ADR-0014 D6 reason 3, the Kerja SQ compromise) | Rejected by D6 itself: it holds personal data about employees, and video on the Hub process would put large-file serving next to Akun SQ and Admin SQ |
 | **Push a busy projection to the Hub**, like the Organization Directory | Rejected for the same reason ADR-0015 rejected it: the Directory tolerates staleness because an old unit name harms nobody, while an old busy list double-books a person |
