@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, exis
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { JUMLAH_HALAMAN, periksaBarisKosong, petaAyat, susunHalaman } from "./edisi.mjs";
+import { BENTUK_PEMBUKA, JUMLAH_HALAMAN, periksaBarisKosong, petaAyat, susunHalaman } from "./edisi.mjs";
 import { tolakJikaDalamGit } from "./fetch-qf.mjs";
 
 /**
@@ -39,8 +39,12 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   const kata = mushaf.records.filter((r) => r.record_type === "mushaf_word");
   const halaman = susunHalaman({ halaman: halamanMentah, kata, ayatMeta });
 
-  const masalah = periksaBarisKosong(halaman, halamanMentah);
+  const { masalah, bentuk } = periksaBarisKosong(halaman, halamanMentah);
   if (masalah.length) throw new Error(`baris kepala surah/basmalah tidak cocok:\n  ${masalah.slice(0, 5).join("\n  ")}`);
+  const bentukLengkap = halaman.length === JUMLAH_HALAMAN;
+  if (bentukLengkap && JSON.stringify(bentuk) !== JSON.stringify(BENTUK_PEMBUKA)) {
+    throw new Error(`bentuk pembuka surah berubah: ${JSON.stringify(bentuk)} vs ${JSON.stringify(BENTUK_PEMBUKA)}`);
+  }
 
   const tujuan = join(root, EDISI);
   if (existsSync(tujuan)) rmSync(tujuan, { recursive: true });
@@ -95,7 +99,7 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   };
   writeFileSync(join(tujuan, "manifest.json"), JSON.stringify(manifest, null, 2));
   lapor(`edisi ${EDISI}: ${halaman.length} halaman, ${surahs.length} surah, ${ayatMeta.size} ayat, ${font} font`);
-  return { tujuan, manifest, bedaHalamanAwal };
+  return { tujuan, manifest, bedaHalamanAwal, bentuk };
 }
 
 function waktuSinkron(rawQf) {

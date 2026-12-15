@@ -17,6 +17,12 @@ export const JUMLAH_HALAMAN = 604;
  */
 export const BEDA_HALAMAN_TANZIL = 25;
 
+/**
+ * How the 114 surah openings are set, measured on 2026-12-15 (§5.7). Counts, not a list of
+ * Quran Foundation's rows: enough to catch a change in their data, nothing that redistributes it.
+ */
+export const BENTUK_PEMBUKA = { dua_baris: 94, satu_baris: 18, tanpa_basmalah: 2 };
+
 /** Surahs opening on a page, from its verse_mapping: a mapping that starts at ayah 1. */
 export function surahMulaiDi(halaman) {
   return Object.entries(halaman.verse_mapping ?? {})
@@ -51,18 +57,28 @@ export function susunHalaman({ halaman, kata, ayatMeta }) {
         barisKata.get(w.line_number).push(w);
       }
 
-      // Where each surah that opens here puts its first word, and therefore where its
-      // header and basmalah lines sit.
+      // How many lines a surah's opening takes is the mushaf's typesetting decision, not
+      // something to derive: of the 112 surahs that carry a basmalah, 94 are given two empty
+      // lines (title band, then basmalah) and 18 are given one, with the basmalah drawn on the
+      // band itself. So read what is there — count the empty lines above the surah's first word
+      // — instead of assuming a number and rendering the wrong page where the assumption fails.
+      const terisi = new Set(kataHalaman.map((w) => w.line_number));
       const jenisBaris = new Map();
       for (const surah of surahMulaiDi(p)) {
         const pertama = kataHalaman.find((w) => ayatMeta.get(w.verse_id)?.surah === surah);
         if (!pertama) continue;
-        const kepala = pertama.line_number - (punyaBarisBasmalah(surah) ? 2 : 1);
-        if (kepala >= 1 && !barisKata.has(kepala)) jenisBaris.set(kepala, { jenis: "kepala_surah", surah });
-        if (punyaBarisBasmalah(surah) && kepala + 1 >= 1 && !barisKata.has(kepala + 1)) {
-          jenisBaris.set(kepala + 1, { jenis: "basmalah", surah });
+        let kosong = 0;
+        for (let ln = pertama.line_number - 1; ln >= 1 && !terisi.has(ln); ln -= 1) kosong += 1;
+        if (kosong === 0) continue; // reported by periksaBarisKosong
+        const basmalah = punyaBarisBasmalah(surah);
+        if (basmalah && kosong >= 2) {
+          jenisBaris.set(pertama.line_number - 2, { jenis: "kepala_surah", surah });
+          jenisBaris.set(pertama.line_number - 1, { jenis: "basmalah", surah });
+        } else {
+          jenisBaris.set(pertama.line_number - 1, { jenis: "kepala_surah", surah, basmalah_sebaris: basmalah });
         }
       }
+
 
       const baris = [];
       for (let n = 1; n <= BARIS_PER_HALAMAN; n += 1) {
@@ -111,30 +127,32 @@ export function susunHalaman({ halaman, kata, ayatMeta }) {
 }
 
 /**
- * The derivation above, checked rather than trusted: every surah that opens on a page must have
- * its header line, and its basmalah line where it has one, and no line may hold both a word and
- * a marker. Returns the pages that do not fit, which the build treats as a failure.
+ * Gate C-13: every surah that opens on a page must have a title line, its basmalah must have a
+ * place (its own line, or the title line), and no line may hold both a word and a marker.
+ * Returns the problems, and the tally of opening shapes for the build to compare with
+ * BENTUK_PEMBUKA — a change in Quran Foundation's typesetting then fails loudly.
  */
 export function periksaBarisKosong(halamanSusun, halamanMentah) {
   const mentah = new Map(halamanMentah.map((p) => [p.page_number, p]));
   const masalah = [];
+  const bentuk = { dua_baris: 0, satu_baris: 0, tanpa_basmalah: 0 };
   for (const h of halamanSusun) {
-    const mulai = surahMulaiDi(mentah.get(h.halaman) ?? {});
-    for (const surah of mulai) {
+    for (const surah of surahMulaiDi(mentah.get(h.halaman) ?? {})) {
       const kepala = h.baris.find((b) => b.jenis === "kepala_surah" && b.surah === surah);
       if (!kepala) {
         masalah.push(`halaman ${h.halaman}: surah ${surah} mulai di sini tanpa baris kepala surah`);
         continue;
       }
-      if (punyaBarisBasmalah(surah) && !h.baris.some((b) => b.jenis === "basmalah" && b.surah === surah)) {
-        masalah.push(`halaman ${h.halaman}: surah ${surah} tanpa baris basmalah`);
-      }
+      if (!punyaBarisBasmalah(surah)) bentuk.tanpa_basmalah += 1;
+      else if (h.baris.some((b) => b.jenis === "basmalah" && b.surah === surah)) bentuk.dua_baris += 1;
+      else if (kepala.basmalah_sebaris) bentuk.satu_baris += 1;
+      else masalah.push(`halaman ${h.halaman}: surah ${surah} punya basmalah tetapi tidak ada tempatnya`);
     }
     for (const b of h.baris) {
       if (b.jenis !== "ayat" && b.kata.length) masalah.push(`halaman ${h.halaman} baris ${b.nomor}: baris bukan ayat tetapi berisi kata`);
     }
   }
-  return masalah;
+  return { masalah, bentuk };
 }
 
 /** verse_id -> {surah, ayat, juz, hizb, rub, sajdah}, from a quran_core snapshot. */

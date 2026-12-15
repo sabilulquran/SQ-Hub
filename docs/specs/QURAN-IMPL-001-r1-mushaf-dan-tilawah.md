@@ -324,6 +324,18 @@ Kredensial production dipakai pada 2026-12-15 dan seluruh isi `quran_core:1` dan
 
 Satu kehalusan yang ditemukan sambil jalan dan dicatat supaya tidak membingungkan di kemudian hari: pada **surah 95 dan 97** basmalah yang ditempelkan Tanzil ditulis `بِّسْمِ` dengan tasydid pada bāʾ, sehingga pelepasan awalan N-3 harus mengenali bentuk itu juga. Tanpa itu dua ayat tampak berbeda padahal isinya sama persis.
 
+**Pembuka surah memakan satu atau dua baris, dan itu tidak bisa diterka.** Dugaan pertama — satu baris kepala surah lalu satu baris basmalah — gagal di **18 surah** saat pipeline dijalankan terhadap data sungguhan. Sebarannya, diukur pada seluruh 604 halaman:
+
+| Bentuk pembuka | Jumlah surah |
+| --- | --- |
+| Dua baris kosong: kepala surah, lalu basmalah | 94 |
+| Satu baris kosong: basmalah digambar pada baris kepala surah | 18 |
+| Satu baris kosong, tanpa basmalah (surah 1 dan 9) | 2 |
+
+Ini keputusan penataan huruf mushafnya, bukan aturan yang bisa diturunkan. Karena itu `edisi.mjs` **membaca** berapa baris kosong yang benar-benar ada di atas kata pertama tiap surah, dan menandai baris kepala surah dengan `basmalah_sebaris` pada ke-18 surah itu. Ketiga angka di atas dibekukan di `BENTUK_PEMBUKA` supaya perubahan penataan dari Quran Foundation menggagalkan build, bukan merender halaman yang salah. Yang dibekukan hanya cacahnya, bukan daftarnya: daftar itu data mereka (QF-3).
+
+**Ukuran di Mi8, diukur setelah pipeline berjalan penuh.** Edisi jadi **101 MB** (font 94 MB, halaman 6,4 MB, sisanya `surahs.json` dan manifest), ditambah **150 MB** bahan mentah di `raw/`. Totalnya **251 MB**, jauh di atas perkiraan 40 MB yang dipakai sebelumnya. Disk `/data` tersisa 13 GB dari 49 GB sesudahnya, jadi muat dengan lapang, tetapi angkanya perlu dipakai apa adanya di perencanaan berikutnya. `raw/` ditahan karena sinkron lanjutan memerlukan token dan C-12 memerlukan teks `quran_core`.
+
 **Pola nama berkas font tidak berangka nol di depan.** `…/woff2/p1.woff2` dan `…/woff2/p604.woff2` menjawab 200; `p001.woff2` dan `p01.woff2` menjawab **404**. Jadi polanya `p{nomor}.woff2` apa adanya.
 
 **Content Sync berjalan.** Bootstrap `quran_core:1;mushafs:1` menjawab 200 dengan dua mutasi `RESOURCE_CREATE`, `has_more` false, dan `next_sync_token` terisi — persis alur §5.2. Catatan jalan: titik koma di `resources` **wajib** dipersenkan menjadi `%3B`; bila tidak, hanya kelompok pertama yang ikut tersinkron, diam-diam.
