@@ -24,6 +24,8 @@ import { KIRIM_ADMIN_PREFIX } from "./modules/kirim/routes-admin.js";
 import type { SekretariatModule } from "./modules/sekretariat/module.js";
 import { SEKRETARIAT_ADMIN_PREFIX, SEKRETARIAT_PREFIX } from "./modules/sekretariat/routes.js";
 import { SEKRETARIAT_INTERNAL_PREFIX } from "./modules/sekretariat/routes-internal.js";
+import type { QuranModule } from "./modules/quran/module.js";
+import { QURAN_ADMIN_PREFIX, QURAN_PREFIX } from "./modules/quran/routes.js";
 import { KIRIM_INTERNAL_PREFIX } from "./modules/kirim/routes-internal.js";
 import type { HubAuthRuntime } from "./modules/hub-auth/service.js";
 import type { IdentityDirectory } from "./modules/identity-directory/client.js";
@@ -87,6 +89,8 @@ export function buildApp(input: {
   kerja?: Pick<KerjaModule, "register">;
   /** SEK-IMPL-001 §10: absent when SEKRETARIAT_ENABLED is not true. */
   sekretariat?: Pick<SekretariatModule, "register">;
+  /** QURAN-IMPL-001 §14: absent when QURAN_ENABLED is not true. */
+  quran?: Pick<QuranModule, "register">;
   /** ORGAN-IMPL-001 §12: absent when PORTAL_ORGAN_ENABLED is not true. */
   organPortal?: Pick<OrganPortalModule, "register">;
   /** HUB-IMPL-022: source of POST /internal/v1/application-access/launcher (same rows as /api/workspace). */
@@ -107,6 +111,8 @@ export function buildApp(input: {
   if (input.kerja) input.kerja.register(app);
   // SEK-IMPL-001: SEKRETARIAT_ENABLED=false means the module is not passed and no route exists.
   if (input.sekretariat) input.sekretariat.register(app);
+  // QURAN-IMPL-001 §14: QURAN_ENABLED=false means the module is not passed and no route exists.
+  if (input.quran) input.quran.register(app);
   if (input.organPortal) input.organPortal.register(app);
 
   app.get("/health", async () => ({ status: "ok" }));
@@ -263,5 +269,8 @@ export function safeLogUrl(url: string): string {
   if (url.startsWith(`${SEKRETARIAT_PREFIX}/`) || url.startsWith(SEKRETARIAT_ADMIN_PREFIX) || url.startsWith(SEKRETARIAT_INTERNAL_PREFIX)) {
     return url.split("?", 1)[0] ?? url;
   }
+  // QURAN-IMPL-001 §10: an ayah key, a page number and `at=` are a person's reading record, so
+  // no query string on an Al-Qur'an route ever reaches the log.
+  if (url.startsWith(`${QURAN_PREFIX}/`) || url.startsWith(QURAN_ADMIN_PREFIX)) return url.split("?", 1)[0] ?? url;
   return url;
 }
