@@ -25,6 +25,18 @@ Syarat pemakaian yang mengikat kita, dikutip dari berkas yang sama:
 
 `quran-data.xml` membawa pernyataannya sendiri di elemen akarnya: `license="cc-by"`.
 
+## Checksum
+
+Diambil 2026-12-15 dan tidak pernah disentuh sejak itu. Angka ini yang membuktikannya.
+
+| Berkas | SHA-256 | Besar |
+| --- | --- | --- |
+| `quran-uthmani.txt` | `bf4f57b968d03f4131c070b1e285da9be0e0a108a21c910e872801ca273312c8` | 1.370.878 bita |
+| `quran-data.xml` | `8867c1d88191472adec9db694b3cd9f135b1a2ef580574d32cf888dcb22c5c7a` | 77.234 bita |
+
+`.gitattributes` memberi kedua berkas `-text -whitespace`, supaya git tidak mengubah akhiran baris
+dan gate whitespace CI tidak menuntut kita menyunting salinan yang tidak boleh disunting.
+
 ## Yang harus kita kerjakan karena syarat di atas
 
 1. **Blok hak cipta di `quran-uthmani.txt` tidak boleh dihapus atau diubah.** Ada tes yang

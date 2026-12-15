@@ -1,0 +1,5 @@
+# Berkas Tanzil adalah salinan verbatim. Syarat pemakaiannya melarang teksnya diubah
+# ("CHANGING IT IS NOT ALLOWED", content/tanzil/LISENSI.md), termasuk spasi di ujung baris dan
+# akhiran baris. `-text` menahan git mengubah CRLF/LF, `-whitespace` menahan gate whitespace CI
+# menuntut kita menyuntingnya. Keduanya sengaja, bukan kelalaian.
+content/tanzil/** -text -whitespace
