@@ -223,7 +223,7 @@ Hanya dua baris terakhir yang ikut git. Semua keluaran `build.mjs` tinggal di `Q
 
 ### 5.1 Versi konten
 
-Satu edisi punya satu **versi**: `madinah-1421.v1`. Versi muncul di jalur berkas (`/api/quran/v1/content/madinah-1421.v1/pages/045.json`), di `GET /api/quran/v1/edition`, dan di manifest. Versi berikutnya ditulis ke direktori baru; versi lama tetap ada sampai dihapus manual, jadi pergantian versi tidak pernah membuat halaman separuh jadi.
+Satu edisi punya satu **versi**: `qcf-v2-1441.v1`. Versi muncul di jalur berkas (`/api/quran/v1/content/madinah-1421.v1/pages/045.json`), di `GET /api/quran/v1/edition`, dan di manifest. Versi berikutnya ditulis ke direktori baru; versi lama tetap ada sampai dihapus manual, jadi pergantian versi tidak pernah membuat halaman separuh jadi.
 
 **Catatan pengguna menyimpan kunci ayat (`surah:ayat`), bukan nomor halaman** (QURAN-001 §5.3). Nomor halaman dihitung ulang dari tata letak versi yang sedang aktif. Konsekuensinya: skor halaman yang **sudah masuk** `quran_daily_scores` tidak dihitung ulang saat edisi berganti — ia sudah final sebagai angka. Yang dihitung ulang hanya tanda yang belum diskor. Dicatat sebagai **QURAN-A-02**.
 
@@ -237,7 +237,7 @@ Satu edisi punya satu **versi**: `madinah-1421.v1`. Versi muncul di jalur berkas
 | 4 | `build.mjs` — susun 604 berkas halaman (baris, kata, kode glyph, kunci ayat, penanda juz dan hizb), 114 berkas terjemah, satu `surahs.json`, satu `package.json` | `madinah-1421.v1/**` |
 | 5 | `build.mjs` — hitung SHA-256 tiap berkas, tulis `manifest.json` berisi versi, waktu bangun, versi QuranEnc, waktu sinkron QF, dan checksum tiap berkas | `madinah-1421.v1/manifest.json` |
 | 6 | `verify.mjs` — gate konten §5.6 terhadap hasil langkah 4–5 | keluar 0 atau bukan-nol |
-| 7 | Tukar symlink `current` → `madinah-1421.v1` hanya bila langkah 6 keluar 0 | `QURAN_CONTENT_ROOT/current` |
+| 7 | Tukar symlink `current` → `qcf-v2-1441.v1` hanya bila langkah 6 keluar 0 | `QURAN_CONTENT_ROOT/current` |
 
 Langkah 7 adalah satu-satunya langkah yang membuat konten baru terlihat. **Konten yang gagal verifikasi tidak pernah dilayani.**
 
@@ -275,16 +275,55 @@ Sinkron yang gagal **tidak** menukar `current`; versi lama tetap dilayani dan ke
 | C-2 | 6.236 ayat | Tanzil, dan dicocokkan dengan 6.236 baris verse di snapshot `quran_core:1` |
 | C-3 | Jumlah ayat tiap surah, 114 angka, dibandingkan satu per satu | Tanzil `quran-data.xml` dan teks Uthmani, saling dicocokkan |
 | C-4 | 604 halaman, tidak ada nomor yang bolong atau ganda | Tata letak |
-| C-5 | Tiap halaman 15 baris, **kecuali halaman 1 dan 2** yang berbingkai hias dan berbaris lebih sedikit | Tata letak |
-| C-6 | Awal ayat tiap halaman sama dengan `QuranData.Page` Tanzil, 604 dari 604 | Tanzil vs tata letak |
+| C-5 | `lines_per_page` = 15 di metadata mushaf, dan tidak ada `line_number` > 15 di seluruh 83.665 kata | Tata letak (§5.7) |
+| C-6 | 604 awal halaman cocok dengan daftar beku di `halaman-qf.json`; selisih terhadap Tanzil tepat 25 halaman yang sudah dicatat, tidak lebih dan tidak kurang | Tata letak QF, disilang dengan Tanzil (§5.7) |
 | C-7 | Checksum SHA-256 tiap berkas cocok dengan `manifest.json` | Manifest |
 | C-8 | Tiap kunci ayat `surah:ayat` muncul di tepat satu rentang halaman yang bersambung | Tata letak |
 | C-9 | Jumlah kata tiap halaman > 0, dan tiap kata punya kode glyph | Tata letak |
-| C-10 | 604 berkas font ada, tidak nol-byte, dan terbaca sebagai woff2 | Berkas font |
+| C-10 | 604 berkas font ada, tidak nol-byte, dan terbaca sebagai woff2. Nama berkasnya `p1.woff2` … `p604.woff2`, **tanpa nol di depan** (§5.7) | Berkas font |
 | C-11 | 114 berkas terjemah, tiap ayat punya terjemah, nomor versi QuranEnc tercatat | QuranEnc |
-| C-12 | Teks Arab di tata letak **identik** dengan Tanzil setelah normalisasi yang disepakati di `verify.mjs` | Tanzil |
+| C-12 | Teks Arab QF **identik** dengan Tanzil pada 6.236 dari 6.236 ayat, setelah empat normalisasi yang namanya disebut satu per satu di `verify.mjs` (§5.7) | Tanzil |
 
-C-6 bisa dijalankan karena Lampiran C QURAN-001 sudah membuktikan batas halaman Tanzil sama dengan edisi 1421 H pada 604 dari 604 halaman. C-1 sampai C-3, C-6, dan C-12 **berjalan penuh di CI** karena Tanzil boleh ikut repositori (L-1, L-2). C-4, C-5, C-7 sampai C-11 berjalan di CI terhadap **fixture** (halaman 1, 2, 45, 604 dan surah 1, 112–114) yang membuktikan pemeriksaannya bekerja, lalu berjalan **penuh saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
+C-6 berubah bentuk setelah §5.7: tata letak QF, bukan Tanzil, yang menjadi sumber kebenaran halaman, karena itulah tata letak yang benar-benar dirender. C-1 sampai C-3, C-6, dan C-12 **berjalan penuh di CI** karena Tanzil boleh ikut repositori (L-1, L-2). C-4, C-5, C-7 sampai C-11 berjalan di CI terhadap **fixture** (halaman 1, 2, 45, 604 dan surah 1, 112–114) yang membuktikan pemeriksaannya bekerja, lalu berjalan **penuh saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
+
+
+### 5.7 Hasil pembuktian terhadap data Quran Foundation yang sebenarnya
+
+Kredensial production dipakai pada 2026-12-15 dan seluruh isi `quran_core:1` dan `mushafs:1` diunduh serta diperiksa. Yang berikut ini **diukur, bukan diperkirakan**, dan beberapa di antaranya membetulkan asumsi di §5.6 versi sebelumnya.
+
+**Jumlah baris snapshot, persis seperti yang didokumentasikan QF:**
+
+| Catatan | Jumlah |
+| --- | --- |
+| chapter | 114 |
+| verse | 6.236 |
+| word | 83.665 |
+| juz | 30 |
+| hizb | 60 |
+| rub_el_hizb | 240 |
+
+`mushafs:1` menambah 1 baris `mushaf`, 604 baris `mushaf_page`, dan 83.665 baris `mushaf_word`. Seluruh snapshot datang dalam satu tanggapan, tanpa halaman lanjutan.
+
+**Edisinya bukan 1421 H.** `mushafs:1` menyebut dirinya `QCF V2`, *"King Fahd Complex Mushaf 1441 hijri print"*, `pages_count` 604, `lines_per_page` 15, qirat Hafs. Nama edisi di §5.1 karena itu menjadi **`qcf-v2-1441.v1`**, bukan `qcf-v2-1441.v1`. Penggantian nama ini tidak mengubah apa pun pada data pengguna, karena §5.1 memang menyimpan kunci ayat, bukan nomor halaman.
+
+**C-5 yang lama akan gagal, dan memang salah.** Bukan hanya halaman 1 dan 2: **116 halaman** punya kurang dari 15 nomor baris yang terisi kata, karena baris kepala surah dan baris basmalah tidak memuat kata di tabel `mushaf_word`. Yang benar dan terbukti: metadata menyebut 15, dan **tidak ada satu pun** `line_number` di atas 15 pada 83.665 kata.
+
+**Batas halaman QF berbeda dari Tanzil pada 25 halaman.** 579 dari 604 cocok persis. Selisihnya diperiksa langsung ke posisi kata QF sendiri, dan QF konsisten dengan dirinya: pada halaman 586, misalnya, `verse_mapping` menyebut `{"80":"41-42","81":"1-29"}` dan kata pertama di baris 1 memang 80:41, sedangkan Tanzil menyebut halaman itu mulai di 81:1. Jadi ini **dua paginasi yang berbeda, bukan data yang rusak**. Yang dirender adalah tata letak QF bersama font QCF V2-nya, jadi **QF yang menjadi sumber kebenaran halaman**; Tanzil tetap dipakai sebagai pemeriksa silang, dan ke-25 selisih itu dibekukan dalam daftar supaya perubahan diam-diam tetap ketahuan.
+
+**Teks Arabnya sama, seluruhnya.** Setelah empat perbedaan penulisan yang tidak mengubah satu huruf pun, teks QF dan Tanzil **identik pada 6.236 dari 6.236 ayat**:
+
+| | Perbedaan penulisan | Penanganan di `verify.mjs` |
+| --- | --- | --- |
+| N-1 | QF menulis alif khanjariyah di atas tatwil (U+0640), Tanzil menulisnya telanjang | Buang U+0640 |
+| N-2 | QF memuat tanda waqaf (U+06D6–U+06ED), edisi Uthmani polos Tanzil tidak | Buang rentang itu |
+| N-3 | Ekspor txt-2 Tanzil menempelkan basmalah pada ayat 1 tiap surah selain 1 dan 9; QF memisahkannya | Lepas awalan basmalah |
+| N-4 | Harakat dengan kelas kanonis sama kadang tersimpan berurutan berbeda | Urutkan tiap rentetan harakat sebelum membandingkan |
+
+Satu kehalusan yang ditemukan sambil jalan dan dicatat supaya tidak membingungkan di kemudian hari: pada **surah 95 dan 97** basmalah yang ditempelkan Tanzil ditulis `بِّسْمِ` dengan tasydid pada bāʾ, sehingga pelepasan awalan N-3 harus mengenali bentuk itu juga. Tanpa itu dua ayat tampak berbeda padahal isinya sama persis.
+
+**Pola nama berkas font tidak berangka nol di depan.** `…/woff2/p1.woff2` dan `…/woff2/p604.woff2` menjawab 200; `p001.woff2` dan `p01.woff2` menjawab **404**. Jadi polanya `p{nomor}.woff2` apa adanya.
+
+**Content Sync berjalan.** Bootstrap `quran_core:1;mushafs:1` menjawab 200 dengan dua mutasi `RESOURCE_CREATE`, `has_more` false, dan `next_sync_token` terisi — persis alur §5.2. Catatan jalan: titik koma di `resources` **wajib** dipersenkan menjadi `%3B`; bila tidak, hanya kelompok pertama yang ikut tersinkron, diam-diam.
 
 ---
 
@@ -687,6 +726,7 @@ Lingkungan prelive tetap berguna: adapter `fixture` §3 bisa diganti sementara d
 | QURAN-A-04 | Interval sinkron dan ambang kedaluwarsa | 144 jam dan 336 jam (§14) |
 | QURAN-A-05 | Unit papan skor (D-03) | Sepuluh: empat unit sekolah, lima unit operasional, dan Biro Qur'an; lapisan pimpinan tidak punya papan sendiri (§9.1) |
 | QURAN-A-06 | Lingkungan Quran Foundation | Pengembangan di `prelive` (surah 1–2 saja), rilis di `production`; `verify.mjs` menolak berjalan penuh di prelive (§17.2) |
+| QURAN-A-07 | Sumber kebenaran halaman saat QF dan Tanzil berbeda | Tata letak QF, karena itulah yang dirender; 25 selisih dibekukan dalam daftar, bukan dianggap gagal (§5.7) |
 | D-01 | Hitung otomatis masuk skor hanya setelah disetujui pengguna | Ya |
 | D-02 | Catatan mandiri paling lambat | 2 hari |
 | D-04 | Pegawai skor 0 hanya ditampilkan sebagai jumlah | Ya |
