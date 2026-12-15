@@ -41,6 +41,23 @@ type AdminState =
 
 type Section = "applications" | "access" | "audit";
 
+/** Why every Berikan/Cabut button is dead until the reason is typed. Shown at the buttons. */
+export const ALASAN_KOSONG = "Isi alasan di atas dulu.";
+
+/**
+ * Which of the two access buttons a row may use. Kept apart from the component so the rule can
+ * be tested: an owner once sat in front of twelve rows of dead buttons with no idea why, because
+ * the one thing that enables them — the reason field — had scrolled off the top of the phone.
+ */
+export function tombolAkses(status: string, alasan: string): { berikan: boolean; cabut: boolean; sebabMati: string | null } {
+  const adaAlasan = alasan.trim().length > 0;
+  return {
+    berikan: adaAlasan && status !== "active",
+    cabut: adaAlasan && status === "active",
+    sebabMati: adaAlasan ? null : ALASAN_KOSONG,
+  };
+}
+
 // Each section has its own address so the admin sidebar can link to it.
 const sectionByPath: Record<string, Section> = {
   "/admin/access": "access",
@@ -537,13 +554,16 @@ export function AdminCenterPage({
                   {staffDialog.status === "ready" ? (
                     <>
                       {shownStaff ? <div className="flex flex-wrap gap-1.5"><SecurityPill ok={shownStaff.security.totpConfigured} label="TOTP" /><SecurityPill ok={shownStaff.security.recoveryCodesConfigured} label="Kode pemulihan" /></div> : null}
-                      <div className="mt-4"><Field label="Alasan perubahan akses" helper="Wajib diisi untuk setiap grant atau revoke."><input value={accessReason} onChange={(event) => setAccessReason(event.target.value)} placeholder="Contoh: penugasan operasional" className="sq-admin-input" /></Field></div>
+                      {/* Sticky: on a phone this field scrolls out of sight long before the list of
+                          applications ends, and every button below it is dead until it is filled.
+                          The explanation has to stay where the dead buttons are. */}
+                      <div className="sticky top-0 z-10 -mx-1 mt-4 bg-surface-raised px-1 pb-2 pt-1"><Field label="Alasan perubahan akses" helper="Wajib diisi untuk setiap grant atau revoke."><input value={accessReason} onChange={(event) => setAccessReason(event.target.value)} placeholder="Contoh: penugasan operasional" className="sq-admin-input" /></Field></div>
                       {accessLoading || !shownStaff ? <div className="mt-4"><LoadingCard label="Memuat status akses..." compact /></div> : (
                         <div className="mt-4 divide-y divide-border/60 rounded-xl border border-border/70">
                           {staffAccess.map((item) => (
                             <div key={item.application.key} className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
                               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="font-bold text-brand-heading">{item.application.name}</p><StatusPill active={item.status === "active"} activeLabel="Akses aktif" inactiveLabel={item.status === "revoked" ? "Dicabut" : "Belum diberi"} /></div><p className="mt-1 max-w-2xl text-xs text-muted-foreground">{item.reason ?? "Belum ada alasan perubahan akses."}</p></div>
-                              <div className="flex shrink-0 gap-2"><button type="button" disabled={item.status === "active" || !accessReason.trim()} onClick={() => void mutateAccess(item.application.key, "grant")} className="rounded-xl bg-brand-primary px-3 py-2 text-xs font-bold text-brand-foreground disabled:opacity-40">Berikan</button><button type="button" disabled={item.status !== "active" || !accessReason.trim()} onClick={() => void mutateAccess(item.application.key, "revoke")} className="rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs font-bold text-destructive disabled:opacity-40">Cabut</button></div>
+                              <AksesTombol item={item} alasan={accessReason} onUbah={mutateAccess} />
                             </div>
                           ))}
                         </div>
@@ -579,6 +599,27 @@ function StaffResult({ staff, selected, onClick }: { staff: AdminStaff; selected
 
 function SecurityPill({ ok, label }: { ok: boolean; label: string }) {
   return <span className={ok ? "inline-flex items-center gap-1 rounded-full bg-brand-primary-pale px-2 py-1 text-[10px] font-bold text-brand-primary-deep" : "inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-1 text-[10px] font-bold text-warning-ink"}>{ok ? <CheckCircle2 className="h-3 w-3" /> : <ShieldAlert className="h-3 w-3" />}{label}</span>;
+}
+
+function AksesTombol({
+  item,
+  alasan,
+  onUbah,
+}: {
+  item: AdminStaffAccess;
+  alasan: string;
+  onUbah: (key: string, action: "grant" | "revoke") => Promise<void> | void;
+}) {
+  const { berikan, cabut, sebabMati } = tombolAkses(item.status, alasan);
+  return (
+    <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
+      <div className="flex gap-2">
+        <button type="button" disabled={!berikan} title={sebabMati ?? undefined} onClick={() => void onUbah(item.application.key, "grant")} className="rounded-xl bg-brand-primary px-3 py-2 text-xs font-bold text-brand-foreground disabled:opacity-40">Berikan</button>
+        <button type="button" disabled={!cabut} title={sebabMati ?? undefined} onClick={() => void onUbah(item.application.key, "revoke")} className="rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs font-bold text-destructive disabled:opacity-40">Cabut</button>
+      </div>
+      {sebabMati ? <p className="text-[11px] font-medium text-warning-ink">{sebabMati}</p> : null}
+    </div>
+  );
 }
 
 function StatusPill({ active, activeLabel, inactiveLabel }: { active: boolean; activeLabel: string; inactiveLabel: string }) {
