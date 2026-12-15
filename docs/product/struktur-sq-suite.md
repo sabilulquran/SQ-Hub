@@ -109,6 +109,8 @@ Status: **Jalan** (dipakai di production) · **Terpasang** (di production, belum
 
 Presensi (ATT) · Cuti dan mesin persetujuan (LEAVE, APR) · Payroll (PAY) · Reimbursement dan pinjaman (REIMB, LOAN) · Kinerja (PERF) · Pelatihan (TRAIN) · Penghargaan (REWARD) · Administrasi kepegawaian (EMP) · Dokumen HR (DOC) · Perjalanan dinas (TRIP) · Aset pegawai (ASSET) · Notifikasi dan pengumuman (NOTIF) · Struktur organisasi (ORG) · Laporan (RPT) · Pusat bantuan (HELP). Rinciannya ada di `docs/product/hcis-capability-map.md` pada repo HCIS.
 
+**Pelatihan (TRAIN) adalah juga LMS pegawai SQ Suite.** Tidak ada aplikasi LMS tersendiri dan tidak akan ditambahkan baris untuknya di §5.2 ([LND-001](learning-development-sq-suite.md) §3, menguji ulang keputusan Product Owner 2026-10-20). Pembelajaran daring untuk murid atau wali tidak termasuk di dalamnya; bila kebutuhan itu muncul, ia diputuskan tersendiri menurut §9.
+
 ## 6. Di luar SQ Suite
 
 | Sistem | Keadaan | Rencana |

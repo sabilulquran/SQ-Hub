@@ -2,7 +2,7 @@
 
 **Status:** DISCOVERY / DRAFT — not an implementation specification
 
-**Updated:** 2026-12-14 (Microsoft benchmark follow-up section added; terms and status rows aligned to ADR-0014 on 2026-11-16)
+**Updated:** 2026-12-15 (Learning & Development section added, LND-001; Microsoft benchmark follow-up section added 2026-12-14; terms and status rows aligned to ADR-0014 on 2026-11-16)
 
 **Terms (ADR-0014):** SQ Suite is the whole ecosystem; SQ Hub is its landing page and launcher. "The platform" or "Hub" below means the SQ Hub platform, the shared services in the `SQ-Hub` repository (the SQ Hub landing page and launcher, Akun SQ, Admin SQ, Direktori Organisasi). Kirim SQ, Kerja SQ, Rapat SQ, Sekretariat SQ, Al-Qur'an and the rest are applications; "module" is only a part inside one application. Where a row says an application "runs in the Hub process", that is a placement under ADR-0014 D6, with the code in a folder of the `SQ-Hub` repository. The current status of every application is kept in [`struktur-sq-suite.md`](struktur-sq-suite.md) (STRUKTUR-001 §5); the rows below record decisions and next work, and STRUKTUR-001 wins if they differ. Document names such as `*-module-design.md` are file names and stay.
 
@@ -182,6 +182,55 @@ waiting on Google for Education), and the remaining three — bank reconciliatio
 the spending and student-receivable flow, and the fundraising pattern — all wait on
 applications that do not exist yet: **Keuangan** and **Sosial & Dakwah**. The suggested
 order when their time comes is in §1.3 of that document.
+
+## Learning & Development pegawai (LND-001)
+
+Design drafted 2026-12-15, recorded in [`learning-development-sq-suite.md`](learning-development-sq-suite.md).
+DRAFT / DISCOVERY; no implementation specification, and the next one is written in the
+`hcisysq` repository, not here.
+
+The session that produced it set out to design an LMS application for SQ Suite and found
+that the LMS already exists and is largely built: it is the `training` module inside HCIS
+(TRAIN-001), whose Paket 1 landed 2026-11-02, R3 evaluation 2026-11-17, and R4 online
+modules 2026-11-17 behind a switch that is off until media capacity is provided. The
+Microsoft benchmark reached the same reading independently and rates that row **Rendah:
+sudah dibangun**.
+
+**Decision (LND-D-01): L&D for staff stays a module inside HCIS.** No new application, no
+new row in STRUKTUR-001 §5.2, no new repository, address, or database. The Product Owner's
+decision of 2026-10-20 was re-tested against today's facts — the module is now built, and
+Murid SQ has become an accepted design — and it holds: one user group in one realm, training
+history that *is* employment data, five live links to EMP-008/EMP-014/ORG-004/PERF-001/NOTIF,
+four migrations already in production, and no ADR-0001 exit criterion met. Video load is the
+only strong technical argument and its answer is a separate serving process (discovery §8.3),
+not a separate application. **LND-D-04:** learning for students or guardians is not an
+extension of TRAIN-001 — no SQ Suite application claims it today, and if the need appears it
+is decided on its own under STRUKTUR-001 §9, reusing the patterns rather than the tables.
+**LND-D-11:** no new ADR; the placement follows ADR-0014 D2 and ADR-0001 as they stand.
+
+So the work is not "build an LMS" but the gap between what is built and what the foundation's
+L&D actually needs. The ordering is governed by one number from MOBILE-001 §1 — 97 active
+staff, 81 accounts, **5 that have ever signed in** — so stage L1 must be useful with no
+employee signing in at all. **L1** mandatory-training catalogue (who must take what, targeted
+at everyone, a unit, or a position), bulk assignment from those rules, an HC compliance board,
+an optional annual training-hours target, and printable per-employee hour recaps; **L2** unit
+scope for supervisors, unit-head assignment, WhatsApp reminders through Kirim SQ, self-enrolment;
+**L3** the job competency matrix (LND-D-05 gives TRAIN-001 the ownership EMP-008 §2 left
+orphaned between PERF-001 and TRAIN-001), competency proposals into EMP-008 that HC confirms,
+the day-30/45/60 follow-up plan with an arrears list, and an onboarding checklist task that
+closes itself from the training record (reusing ADR-0016, not a new flow); **L4** switching the
+online modules on, with system-issued certificates and recertification. L4 is held by things
+code cannot buy: disk capacity, a video backup policy separate from the daily database backup,
+and the unanswered Cloudflare Tunnel video question. Third-party video hosting stays rejected
+(owner, 2026-10-20).
+
+Three owner questions are open and none of them blocks L1, since each has a recorded DRAFT
+default: who may declare a training mandatory (default: Kepala HCM on a unit head's proposal);
+whether YSQ must report teacher training hours to any outside body (default: no — a 15 December
+2026 search found no official source requiring it of private schools, and the clear route is the
+teacher's own account on Ruang GTK/PMM, so what gets built is a printable recap, not an export);
+and whether an annual training-hours target exists (default: no figure in L1; the column is
+provided and left empty so `training.md` D-16 is not violated).
 
 ## Decision sources
 
