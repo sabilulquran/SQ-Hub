@@ -38,7 +38,38 @@ type State =
   | { status: "memuat" }
   | { status: "siap"; context: QuranContext; edisi: Edisi | null; surah: Surah[] }
   | { status: "ditolak"; code: string; pesan: string }
+  // The module is not assembled on the server yet, so /context is not a route at all. That is a
+  // state of the deployment, not a hiccup, and telling a reader to try again would be a lie.
+  | { status: "belum" }
   | { status: "gagal"; pesan: string };
+
+/**
+ * What a failed first load means for the reader. Kept apart from the component so the decision
+ * can be tested on its own: the difference between "try again" and "nothing you can do" is the
+ * difference between a true sentence and a false one on the screen.
+ */
+export type Kegagalan = "masuk" | "ditolak" | "belum" | "basi" | "gagal";
+
+export function klasifikasiKegagalan(kegagalan: unknown): Kegagalan {
+  if (!(kegagalan instanceof QuranRequestError)) return "gagal";
+  if (kegagalan.status === 401) return "masuk";
+  if (kegagalan.status === 403) return "ditolak";
+  // 404 on /context means the module is not assembled on this server at all. No amount of
+  // retrying changes that, so the screen must not ask for one.
+  if (kegagalan.status === 404) return "belum";
+  if (kegagalan.code === "content_stale") return "basi";
+  return "gagal";
+}
+
+export const PESAN_BELUM = {
+  judul: "Sedang disiapkan",
+  isi: "Mushaf Al-Qur'an sudah selesai dibangun, tetapi belum dibuka di server ini. Tidak ada yang perlu Anda lakukan — halaman ini akan menampilkan mushaf begitu dibuka.",
+  catatan: "Sementara itu, Kebijakan Privasi dan Ketentuan Penggunaan sudah bisa dibaca.",
+  tautan: [
+    { label: "Kebijakan Privasi", href: "/privasi" },
+    { label: "Ketentuan Penggunaan", href: "/ketentuan" },
+  ],
+} as const;
 
 function galatMasuk(): string | null {
   const kategori = new URLSearchParams(window.location.search).get("authError");
@@ -77,19 +108,26 @@ export function QuranApp() {
       const [edisi, surah] = await Promise.all([muatEdisi(), muatSurah()]);
       setState({ status: "siap", context, edisi, surah: surah.items });
     } catch (kegagalan) {
-      if (kegagalan instanceof QuranRequestError && kegagalan.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
-        return;
+      switch (klasifikasiKegagalan(kegagalan)) {
+        case "masuk":
+          window.location.assign("/api/auth/oidc/start");
+          return;
+        case "ditolak":
+          setState({
+            status: "ditolak",
+            code: (kegagalan as QuranRequestError).code,
+            pesan: (kegagalan as QuranRequestError).message,
+          });
+          return;
+        case "belum":
+          setState({ status: "belum" });
+          return;
+        case "basi":
+          setState({ status: "gagal", pesan: (kegagalan as QuranRequestError).message });
+          return;
+        default:
+          setState({ status: "gagal", pesan: "Al-Qur'an belum dapat dibuka. Silakan coba lagi." });
       }
-      if (kegagalan instanceof QuranRequestError && kegagalan.status === 403) {
-        setState({ status: "ditolak", code: kegagalan.code, pesan: kegagalan.message });
-        return;
-      }
-      if (kegagalan instanceof QuranRequestError && kegagalan.code === "content_stale") {
-        setState({ status: "gagal", pesan: kegagalan.message });
-        return;
-      }
-      setState({ status: "gagal", pesan: "Al-Qur'an belum dapat dibuka. Silakan coba lagi." });
     }
   }, []);
 
@@ -139,6 +177,16 @@ export function QuranApp() {
         judul="Belum bisa dibuka"
         isi={state.pesan}
         catatan="Akses aplikasi Al-Qur'an diberikan lewat Admin SQ. Hubungi Sekretariat bila Anda merasa seharusnya punya akses."
+      />
+    );
+  }
+  if (state.status === "belum") {
+    return (
+      <Pesan
+        judul={PESAN_BELUM.judul}
+        isi={PESAN_BELUM.isi}
+        catatan={PESAN_BELUM.catatan}
+        tautan={[...PESAN_BELUM.tautan]}
       />
     );
   }
@@ -287,12 +335,33 @@ function Geser({
   );
 }
 
-function Pesan({ judul, isi, catatan, polos }: { judul: string; isi?: string; catatan?: string; polos?: boolean }) {
+function Pesan({
+  judul,
+  isi,
+  catatan,
+  polos,
+  tautan,
+}: {
+  judul: string;
+  isi?: string;
+  catatan?: string;
+  polos?: boolean;
+  tautan?: { label: string; href: string }[];
+}) {
   const kotak = (
     <div className="rounded-2xl border border-border/70 bg-surface-raised p-6">
       <h1 className="font-display text-xl font-semibold text-brand-heading">{judul}</h1>
       {isi ? <p className="mt-2 text-sm leading-6 text-muted-foreground">{isi}</p> : null}
       {catatan ? <p className="mt-3 text-sm leading-6 text-muted-foreground">{catatan}</p> : null}
+      {tautan?.length ? (
+        <p className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {tautan.map((t) => (
+            <a key={t.href} className="text-brand-heading underline underline-offset-4" href={t.href}>
+              {t.label}
+            </a>
+          ))}
+        </p>
+      ) : null}
     </div>
   );
   if (polos) return kotak;
