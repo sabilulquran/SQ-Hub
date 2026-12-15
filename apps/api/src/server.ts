@@ -19,6 +19,8 @@ import { assertOrganPortalDistinct, loadOrganPortalConfig } from "./modules/orga
 import { createOrganPortalModule } from "./modules/organ-portal/module.js";
 import { loadKerjaConfig } from "./modules/kerja/config.js";
 import { createKerjaModule } from "./modules/kerja/module.js";
+import { loadQuranConfig } from "./modules/quran/config.js";
+import { createQuranModule } from "./modules/quran/module.js";
 import { loadSekretariatConfig } from "./modules/sekretariat/config.js";
 import { createSekretariatModule } from "./modules/sekretariat/module.js";
 import { ImapMailFetcher } from "./modules/sekretariat/mail-imap.js";
@@ -50,6 +52,7 @@ const kirimConfig = loadKirimConfig();
 const organPortalConfig = loadOrganPortalConfig();
 const kerjaConfig = loadKerjaConfig();
 const sekretariatConfig = loadSekretariatConfig();
+const quranConfig = loadQuranConfig();
 const directory = new PgOrganizationDirectory(pool);
 const repository = new PgApplicationAccessRepository(pool);
 const accessService = new ApplicationAccessService(repository);
@@ -64,8 +67,8 @@ const workspaceApplications = new PgHubWorkspaceRepository(pool);
 const hubOrigin = new URL(config.hubOidcRedirectUri).origin;
 if (organPortalConfig) {
   assertOrganPortalDistinct(organPortalConfig, {
-    clientIds: [config.hubOidcClientId, kirimConfig?.admin?.clientId, kerjaConfig?.oidc.clientId, sekretariatConfig?.oidc.clientId],
-    origins: [hubOrigin, kirimConfig?.admin?.publicOrigin, kerjaConfig?.publicOrigin, sekretariatConfig?.publicOrigin],
+    clientIds: [config.hubOidcClientId, kirimConfig?.admin?.clientId, kerjaConfig?.oidc.clientId, sekretariatConfig?.oidc.clientId, quranConfig?.oidc.clientId],
+    origins: [hubOrigin, kirimConfig?.admin?.publicOrigin, kerjaConfig?.publicOrigin, sekretariatConfig?.publicOrigin, quranConfig?.publicOrigin],
   });
 }
 const identityDirectory = new KeycloakIdentityDirectory({
@@ -274,6 +277,22 @@ const sekretariat = sekretariatConfig
     })
   : undefined;
 
+// QURAN-IMPL-001 §14: QURAN_ENABLED=false means no route and no tile. Slice Q1 is the door only;
+// the content sync timer of §5.4 joins this module in Q2, after the licence conditions of §2.3.
+let quranLog: (entry: Record<string, unknown>, message: string) => void = () => undefined;
+const quran = quranConfig
+  ? createQuranModule({
+      pool,
+      config: quranConfig,
+      keycloakIssuer: config.keycloakIssuer,
+      access: accessService,
+      workspaceApplications,
+      hubOrigin,
+      secureCookies: config.hubCookieSecure,
+      log: (entry, message) => quranLog(entry, message),
+    })
+  : undefined;
+
 const app = buildApp({
   accessService,
   verifyMachineToken,
@@ -300,12 +319,14 @@ const app = buildApp({
   ...(kirim ? { kirim } : {}),
   ...(kerja ? { kerja } : {}),
   ...(sekretariat ? { sekretariat } : {}),
+  ...(quran ? { quran } : {}),
   ...(organPortal ? { organPortal } : {}),
 });
 organLog = (entry) => app.log.info({ event: "organ.summary", ...entry }, "organ portal summary request");
 kirimLog = (entry, message) => app.log.info(entry, message);
 kerjaLog = (entry, message) => app.log.info(entry, message);
 sekretariatLog = (entry, message) => app.log.info(entry, message);
+quranLog = (entry, message) => app.log.info(entry, message);
 
 roleAdministrationLog = (entry) => app.log.info({ ...entry }, "role administration request");
 governanceLog = (entry) => app.log.info({ event: "governance.summary", ...entry }, "governance summary request");

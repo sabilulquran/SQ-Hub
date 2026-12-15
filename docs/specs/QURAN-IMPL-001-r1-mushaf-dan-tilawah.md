@@ -1,6 +1,6 @@
 # QURAN-IMPL-001 — Al-Qur'an R1: mushaf, tanda baca, dan papan tilawah
 
-**Status:** DRAFT (2026-12-15). **Gate lisensi §2 sudah dijalankan dan hasilnya mengubah sumber konten**; satu pertanyaan owner di §17 memblokir potongan Q2 ke atas. Potongan Q1 tidak terblokir dan boleh dikerjakan lebih dulu.
+**Status:** DRAFT (2026-12-15). **Gate lisensi §2 sudah dijalankan dan hasilnya mengubah sumber konten.** Owner menjawab O-1 dengan **pilihan A** pada 2026-12-15: yayasan didaftarkan sebagai developer Quran Foundation dan terikat sembilan syarat §2.3. Tidak ada lagi pertanyaan owner yang memblokir; Q2 ke atas menunggu kredensial, bukan keputusan.
 **Produk:** SQ Hub — aplikasi `quran` (Al-Qur'an), berjalan di dalam proses Hub (ADR-0014 D6 alasan 3, kompromi)
 **Owner produk:** Kepala HCM (`quran_admin`, QURAN-001 §15 D-06)
 **Tanggal:** 2026-12-15
@@ -529,7 +529,7 @@ Q1 tidak menunggu apa pun dan **tidak terblokir pertanyaan owner**. Q2 dan semua
 Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum migrasi, gate kandidat lolos, rollback otomatis bila verifikasi gagal, laporkan sesudahnya. **Tidak merilis pada jam 19 UTC.**
 
 1. DNS `quran.sabilulquran.or.id` — **sudah siap**, dan tunnel sudah siap. Yang kurang hanya blok host di edge (Q1).
-2. Q1 rilis: blok host, client Keycloak, aplikasi `al-quran`, migration `0042`. Setelah ini `quran.` menjawab halaman, bukan 421.
+2. Q1 rilis: blok host, client Keycloak, aplikasi `al-quran`, migration `0042`. Setelah ini `quran.` menjawab halaman, bukan 421. Edge masih menutup `/api/*`, jadi rute §8 ada di kode tetapi belum bisa dijangkau dari luar; `/api/*` dibuka (prefiks dipotong, `/internal/*` tetap 404) bersama Q3, saat ada yang dilayani.
 3. Akun Developer Console Quran Foundation didaftarkan **oleh owner** (O-1), kredensialnya masuk `shared/final.env`.
 4. Q2–Q3 rilis dengan `QURAN_CONTENT_SOURCE=qf`; `verify.mjs` penuh dijalankan; gate konten, memori, dan disk dilaporkan.
 5. Q4–Q7 rilis.
@@ -553,9 +553,11 @@ Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum m
 
 ---
 
-## 17. Pertanyaan owner yang memblokir
+## 17. Pertanyaan owner
 
-Satu, dan ia soal wewenang, bukan pilihan teknis.
+**O-1 — TERJAWAB 2026-12-15: pilihan A.** Owner memilih mendaftarkan yayasan sebagai developer Quran Foundation dan menerima sembilan syarat §2.3. Pendaftarannya dikerjakan owner sendiri (agent tidak pernah mengisi kredensial login); daftar persiapannya ada di §17.1. Tidak ada pertanyaan owner lain yang memblokir R1.
+
+Catatan keputusan, apa adanya:
 
 **O-1 — Mendaftar sebagai developer Quran Foundation atas nama yayasan, dan menerima syaratnya.**
 
@@ -567,7 +569,29 @@ Gate lisensi menutup QUL dan font KFGQPC. Satu-satunya jalur dengan izin tertuli
 | B. Tanpa tata letak persis | Teks Uthmani Tanzil yang mengalir, dengan batas halaman saja; bisa seluruhnya milik sendiri, tanpa pihak ketiga mana pun | **Membatalkan K-04.** Baris tidak sama dengan mushaf cetak, yang merusak hafalan visual — alasan ADR-0013 menolak opsi ini |
 | C. Menyurati KFGQPC meminta izin tertulis | Izin langsung dari penerbit aslinya, paling bersih | Tidak ada tenggat yang bisa dijanjikan; R1 berhenti sampai ada jawaban |
 
-Selama O-1 belum dijawab, potongan Q2 ke atas tidak boleh menyentuh production. Q1 tidak terblokir dan sudah berjalan.
+Owner memilih **A**. Yang memblokir Q2 ke atas sekarang bukan lagi keputusan, melainkan kredensial: `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET` belum ada.
+
+### 17.1 Yang owner butuhkan untuk mendaftar
+
+| | Isinya |
+| --- | --- |
+| **Halaman** | [`api-docs.quran.foundation`](https://api-docs.quran.foundation/) → **Request Access** / Developer Console |
+| **Data yang diminta** | Nama dan e-mail pendaftar; nama organisasi (Yayasan Sabilul Qur'an); nama aplikasi (Al-Qur'an SQ Suite); jenis pemakaian (internal, non-komersial); URL aplikasi (`https://quran.sabilulquran.or.id`); URL Kebijakan Privasi dan Ketentuan Pemakaian (dua halaman yang dibangun di Q4, §8.4) |
+| **Hasil yang dikirim ke Mi8** | `client_id` dan `client_secret` → `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Jangan ditempel di chat, di berkas repositori, atau di tiket |
+
+Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya di §2.3):
+
+| | Syarat |
+| --- | --- |
+| QF-1 | Akun Developer Console atas nama yayasan harus tetap aktif, dan pendaftar menyatakan punya wewenang mengikat yayasan |
+| QF-2 | Konten tidak boleh disimpan lebih dari 7 hari tanpa sinkron ulang lewat Content Sync |
+| QF-3 | Konten dan font tidak boleh masuk repositori publik — dan `SQ-Hub` publik, jadi semuanya tinggal di luar git |
+| QF-4 | Situs yang dibangun sekali lalu tidak pernah disinkronkan dihitung sebagai bundel; sinkron harus benar-benar berjalan |
+| QF-5 | Font hanya boleh dipakai sebagai bagian aplikasi, tidak diedarkan sebagai berkas font |
+| QF-6 | Quran Foundation harus dikreditkan di tempat yang wajar di dalam aplikasi |
+| QF-7 | Aplikasi wajib punya halaman Kebijakan Privasi dan Ketentuan Pemakaian yang bisa dibuka umum |
+| QF-8 | Konten tidak boleh dipakai untuk melatih model machine learning atau AI |
+| QF-9 | Insiden keamanan dilaporkan dalam 24 jam, dan yayasan bersedia diaudit kepatuhannya |
 
 ---
 

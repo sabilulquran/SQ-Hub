@@ -1,0 +1,82 @@
+import type { FastifyInstance } from "fastify";
+import type { Pool } from "pg";
+
+import type { ApplicationAccessService } from "../application-access/service.js";
+import { HubOidcProvider } from "../hub-auth/oidc-provider.js";
+import { PgHubAuthRepository } from "../hub-auth/repository.js";
+import { HubAuthService, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubTokenVault } from "../hub-auth/token-vault.js";
+import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
+import type { QuranConfig } from "./config.js";
+import {
+  QURAN_OIDC_TRANSACTION_COOKIE_NAME,
+  QURAN_SESSION_COOKIE_NAME,
+  registerQuranAuthRoutes,
+  registerQuranRoutes,
+} from "./routes.js";
+
+export type QuranLog = (entry: Record<string, unknown>, message: string) => void;
+
+/**
+ * Wires the Al-Qur'an application (QURAN-IMPL-001, ADR-0013 and the ADR-0011 pattern). It imports
+ * only auth and Application Access from the rest of SQ Hub, so it can be extracted later. No new
+ * process on Mi8: the content sync of §5.4 becomes a timer in this API process in Q2.
+ *
+ * Slice Q1 is the door: OIDC on `quran.sabilulquran.or.id`, the `al-quran` access check, and the
+ * administrator table. Nothing here reads, holds or serves Qur'an content — that waits for the
+ * licence conditions of §2.3 to be in force, and for the pipeline of §5.
+ */
+export interface QuranModule {
+  register(app: FastifyInstance): void;
+}
+
+export function createQuranModule(input: {
+  pool: Pool;
+  config: QuranConfig;
+  keycloakIssuer: string;
+  access: Pick<ApplicationAccessService, "checkAccess">;
+  workspaceApplications?: HubWorkspaceApplicationSource;
+  hubOrigin?: string;
+  secureCookies?: boolean;
+  /** Test seam. */
+  auth?: HubAuthRuntime;
+  log?: QuranLog;
+}): QuranModule {
+  const { pool, config } = input;
+  const log: QuranLog = (entry, message) => input.log?.(entry, message);
+  const workspaceApplications = input.workspaceApplications ?? new PgHubWorkspaceRepository(pool);
+
+  const auth = input.auth ?? new HubAuthService(
+    new PgHubAuthRepository(pool),
+    new HubOidcProvider({
+      issuer: input.keycloakIssuer,
+      clientId: config.oidc.clientId,
+      clientSecret: config.oidc.clientSecret,
+      redirectUri: `${config.publicOrigin}/api/auth/callback`,
+      postLogoutRedirectUri: `${config.publicOrigin}/`,
+    }),
+    workspaceApplications,
+    {
+      sessionIdleHours: 8,
+      sessionMaxHours: 12,
+      transactionTtlMinutes: 10,
+      secureCookies: input.secureCookies ?? true,
+      cookieNames: { session: QURAN_SESSION_COOKIE_NAME, transaction: QURAN_OIDC_TRANSACTION_COOKIE_NAME },
+    },
+    new HubTokenVault(config.oidc.clientSecret),
+  );
+
+  return {
+    register(app) {
+      registerQuranAuthRoutes(app, { auth, publicOrigin: config.publicOrigin });
+      registerQuranRoutes(app, {
+        pool,
+        auth,
+        access: input.access,
+        publicOrigin: config.publicOrigin,
+        launcher: { applications: workspaceApplications, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) },
+        log,
+      });
+    },
+  };
+}

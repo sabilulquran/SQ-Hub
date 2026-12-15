@@ -16,7 +16,8 @@
     "directory:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/organization-directory.ts",
     "kirim:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/kirim-admin.ts",
     "kerja:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/kerja-admin.ts",
-    "sekretariat:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/sekretariat-admin.ts"
+    "sekretariat:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/sekretariat-admin.ts",
+    "quran:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/quran-admin.ts"
   },
   "dependencies": {
     "@fastify/multipart": "10.1.2",
