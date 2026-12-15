@@ -99,7 +99,7 @@ Status: **Jalan** (dipakai di production) · **Terpasang** (di production, belum
 | Portal Organ | Aplikasi beranda Portal Organ: ringkasan, keputusan, laporan | `organ.` | `SQ-Hub` | Proses Hub (alasan 2) | Ringkasan jalan; keputusan dan laporan bulanan belum | Tidak perlu |
 | Kerja SQ | Papan kerja unit dan kepanitiaan | `kerja.` | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Jalan (tahap 1) | Belum |
 | Sekretariat SQ | Nomor surat, surat masuk, arsip SK | `sekretariat.` | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Dibangun; belum dinyalakan | Belum |
-| Al-Qur'an | Mushaf Madinah dan papan tilawah | `quran.` | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Disetujui (ADR-0013) | Tidak perlu |
+| Al-Qur'an | Mushaf Madinah dan papan tilawah | `quran.` | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Halaman depan jalan (QURAN-IMPL-001 Q1); isi mushaf belum terpasang | Tidak perlu |
 | Rapat SQ | Rapat, notulen, daftar keputusan | belum ada | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Rancangan | Belum |
 | Keuangan | Tagihan, SPP, kas/bank, anggaran | `keuangan.` | usulan `sq-keuangan` | Program sendiri | Rancangan (KEU-001) | Belum |
 | Sosial & Dakwah | Donasi, beasiswa OTA, bantuan, beranda publik | `sosialdakwah.` | usulan `sq-sosial` | Program sendiri | Rancangan (SOS-001) | Belum |
