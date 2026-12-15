@@ -223,7 +223,7 @@ Hanya dua baris terakhir yang ikut git. Semua keluaran `build.mjs` tinggal di `Q
 
 ### 5.1 Versi konten
 
-Satu edisi punya satu **versi**: `madinah-1421.v1`. Versi muncul di jalur berkas (`/api/quran/v1/content/madinah-1421.v1/pages/045.json`), di `GET /api/quran/v1/edition`, dan di manifest. Versi berikutnya ditulis ke direktori baru; versi lama tetap ada sampai dihapus manual, jadi pergantian versi tidak pernah membuat halaman separuh jadi.
+Satu edisi punya satu **versi**: `qcf-v2-1441.v1`. Versi muncul di jalur berkas (`/api/quran/v1/content/madinah-1421.v1/pages/045.json`), di `GET /api/quran/v1/edition`, dan di manifest. Versi berikutnya ditulis ke direktori baru; versi lama tetap ada sampai dihapus manual, jadi pergantian versi tidak pernah membuat halaman separuh jadi.
 
 **Catatan pengguna menyimpan kunci ayat (`surah:ayat`), bukan nomor halaman** (QURAN-001 §5.3). Nomor halaman dihitung ulang dari tata letak versi yang sedang aktif. Konsekuensinya: skor halaman yang **sudah masuk** `quran_daily_scores` tidak dihitung ulang saat edisi berganti — ia sudah final sebagai angka. Yang dihitung ulang hanya tanda yang belum diskor. Dicatat sebagai **QURAN-A-02**.
 
@@ -237,7 +237,7 @@ Satu edisi punya satu **versi**: `madinah-1421.v1`. Versi muncul di jalur berkas
 | 4 | `build.mjs` — susun 604 berkas halaman (baris, kata, kode glyph, kunci ayat, penanda juz dan hizb), 114 berkas terjemah, satu `surahs.json`, satu `package.json` | `madinah-1421.v1/**` |
 | 5 | `build.mjs` — hitung SHA-256 tiap berkas, tulis `manifest.json` berisi versi, waktu bangun, versi QuranEnc, waktu sinkron QF, dan checksum tiap berkas | `madinah-1421.v1/manifest.json` |
 | 6 | `verify.mjs` — gate konten §5.6 terhadap hasil langkah 4–5 | keluar 0 atau bukan-nol |
-| 7 | Tukar symlink `current` → `madinah-1421.v1` hanya bila langkah 6 keluar 0 | `QURAN_CONTENT_ROOT/current` |
+| 7 | Tukar symlink `current` → `qcf-v2-1441.v1` hanya bila langkah 6 keluar 0 | `QURAN_CONTENT_ROOT/current` |
 
 Langkah 7 adalah satu-satunya langkah yang membuat konten baru terlihat. **Konten yang gagal verifikasi tidak pernah dilayani.**
 
@@ -271,20 +271,59 @@ Sinkron yang gagal **tidak** menukar `current`; versi lama tetap dilayani dan ke
 
 | # | Pemeriksaan | Sumber kebenaran |
 | --- | --- | --- |
-| C-1 | 114 surah | Tanzil (di repositori) |
-| C-2 | 6.236 ayat | Tanzil |
+| C-1 | 114 surah | Tanzil (di repositori), dan dicocokkan dengan 114 baris chapter di snapshot `quran_core:1` |
+| C-2 | 6.236 ayat | Tanzil, dan dicocokkan dengan 6.236 baris verse di snapshot `quran_core:1` |
 | C-3 | Jumlah ayat tiap surah, 114 angka, dibandingkan satu per satu | Tanzil `quran-data.xml` dan teks Uthmani, saling dicocokkan |
 | C-4 | 604 halaman, tidak ada nomor yang bolong atau ganda | Tata letak |
-| C-5 | Tiap halaman 15 baris, **kecuali halaman 1 dan 2** yang berbingkai hias dan berbaris lebih sedikit | Tata letak |
-| C-6 | Awal ayat tiap halaman sama dengan `QuranData.Page` Tanzil, 604 dari 604 | Tanzil vs tata letak |
+| C-5 | `lines_per_page` = 15 di metadata mushaf, dan tidak ada `line_number` > 15 di seluruh 83.665 kata | Tata letak (§5.7) |
+| C-6 | 604 awal halaman cocok dengan daftar beku di `halaman-qf.json`; selisih terhadap Tanzil tepat 25 halaman yang sudah dicatat, tidak lebih dan tidak kurang | Tata letak QF, disilang dengan Tanzil (§5.7) |
 | C-7 | Checksum SHA-256 tiap berkas cocok dengan `manifest.json` | Manifest |
 | C-8 | Tiap kunci ayat `surah:ayat` muncul di tepat satu rentang halaman yang bersambung | Tata letak |
 | C-9 | Jumlah kata tiap halaman > 0, dan tiap kata punya kode glyph | Tata letak |
-| C-10 | 604 berkas font ada, tidak nol-byte, dan terbaca sebagai woff2 | Berkas font |
+| C-10 | 604 berkas font ada, tidak nol-byte, dan terbaca sebagai woff2. Nama berkasnya `p1.woff2` … `p604.woff2`, **tanpa nol di depan** (§5.7) | Berkas font |
 | C-11 | 114 berkas terjemah, tiap ayat punya terjemah, nomor versi QuranEnc tercatat | QuranEnc |
-| C-12 | Teks Arab di tata letak **identik** dengan Tanzil setelah normalisasi yang disepakati di `verify.mjs` | Tanzil |
+| C-12 | Teks Arab QF **identik** dengan Tanzil pada 6.236 dari 6.236 ayat, setelah empat normalisasi yang namanya disebut satu per satu di `verify.mjs` (§5.7) | Tanzil |
 
-C-6 bisa dijalankan karena Lampiran C QURAN-001 sudah membuktikan batas halaman Tanzil sama dengan edisi 1421 H pada 604 dari 604 halaman. C-1 sampai C-3, C-6, dan C-12 **berjalan penuh di CI** karena Tanzil boleh ikut repositori (L-1, L-2). C-4, C-5, C-7 sampai C-11 berjalan di CI terhadap **fixture** (halaman 1, 2, 45, 604 dan surah 1, 112–114) yang membuktikan pemeriksaannya bekerja, lalu berjalan **penuh saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
+C-6 berubah bentuk setelah §5.7: tata letak QF, bukan Tanzil, yang menjadi sumber kebenaran halaman, karena itulah tata letak yang benar-benar dirender. C-1 sampai C-3, C-6, dan C-12 **berjalan penuh di CI** karena Tanzil boleh ikut repositori (L-1, L-2). C-4, C-5, C-7 sampai C-11 berjalan di CI terhadap **fixture** (halaman 1, 2, 45, 604 dan surah 1, 112–114) yang membuktikan pemeriksaannya bekerja, lalu berjalan **penuh saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
+
+
+### 5.7 Hasil pembuktian terhadap data Quran Foundation yang sebenarnya
+
+Kredensial production dipakai pada 2026-12-15 dan seluruh isi `quran_core:1` dan `mushafs:1` diunduh serta diperiksa. Yang berikut ini **diukur, bukan diperkirakan**, dan beberapa di antaranya membetulkan asumsi di §5.6 versi sebelumnya.
+
+**Jumlah baris snapshot, persis seperti yang didokumentasikan QF:**
+
+| Catatan | Jumlah |
+| --- | --- |
+| chapter | 114 |
+| verse | 6.236 |
+| word | 83.665 |
+| juz | 30 |
+| hizb | 60 |
+| rub_el_hizb | 240 |
+
+`mushafs:1` menambah 1 baris `mushaf`, 604 baris `mushaf_page`, dan 83.665 baris `mushaf_word`. Seluruh snapshot datang dalam satu tanggapan, tanpa halaman lanjutan.
+
+**Edisinya bukan 1421 H.** `mushafs:1` menyebut dirinya `QCF V2`, *"King Fahd Complex Mushaf 1441 hijri print"*, `pages_count` 604, `lines_per_page` 15, qirat Hafs. Nama edisi di §5.1 karena itu menjadi **`qcf-v2-1441.v1`**, bukan `qcf-v2-1441.v1`. Penggantian nama ini tidak mengubah apa pun pada data pengguna, karena §5.1 memang menyimpan kunci ayat, bukan nomor halaman.
+
+**C-5 yang lama akan gagal, dan memang salah.** Bukan hanya halaman 1 dan 2: **116 halaman** punya kurang dari 15 nomor baris yang terisi kata, karena baris kepala surah dan baris basmalah tidak memuat kata di tabel `mushaf_word`. Yang benar dan terbukti: metadata menyebut 15, dan **tidak ada satu pun** `line_number` di atas 15 pada 83.665 kata.
+
+**Batas halaman QF berbeda dari Tanzil pada 25 halaman.** 579 dari 604 cocok persis. Selisihnya diperiksa langsung ke posisi kata QF sendiri, dan QF konsisten dengan dirinya: pada halaman 586, misalnya, `verse_mapping` menyebut `{"80":"41-42","81":"1-29"}` dan kata pertama di baris 1 memang 80:41, sedangkan Tanzil menyebut halaman itu mulai di 81:1. Jadi ini **dua paginasi yang berbeda, bukan data yang rusak**. Yang dirender adalah tata letak QF bersama font QCF V2-nya, jadi **QF yang menjadi sumber kebenaran halaman**; Tanzil tetap dipakai sebagai pemeriksa silang, dan ke-25 selisih itu dibekukan dalam daftar supaya perubahan diam-diam tetap ketahuan.
+
+**Teks Arabnya sama, seluruhnya.** Setelah empat perbedaan penulisan yang tidak mengubah satu huruf pun, teks QF dan Tanzil **identik pada 6.236 dari 6.236 ayat**:
+
+| | Perbedaan penulisan | Penanganan di `verify.mjs` |
+| --- | --- | --- |
+| N-1 | QF menulis alif khanjariyah di atas tatwil (U+0640), Tanzil menulisnya telanjang | Buang U+0640 |
+| N-2 | QF memuat tanda waqaf (U+06D6–U+06ED), edisi Uthmani polos Tanzil tidak | Buang rentang itu |
+| N-3 | Ekspor txt-2 Tanzil menempelkan basmalah pada ayat 1 tiap surah selain 1 dan 9; QF memisahkannya | Lepas awalan basmalah |
+| N-4 | Harakat dengan kelas kanonis sama kadang tersimpan berurutan berbeda | Urutkan tiap rentetan harakat sebelum membandingkan |
+
+Satu kehalusan yang ditemukan sambil jalan dan dicatat supaya tidak membingungkan di kemudian hari: pada **surah 95 dan 97** basmalah yang ditempelkan Tanzil ditulis `بِّسْمِ` dengan tasydid pada bāʾ, sehingga pelepasan awalan N-3 harus mengenali bentuk itu juga. Tanpa itu dua ayat tampak berbeda padahal isinya sama persis.
+
+**Pola nama berkas font tidak berangka nol di depan.** `…/woff2/p1.woff2` dan `…/woff2/p604.woff2` menjawab 200; `p001.woff2` dan `p01.woff2` menjawab **404**. Jadi polanya `p{nomor}.woff2` apa adanya.
+
+**Content Sync berjalan.** Bootstrap `quran_core:1;mushafs:1` menjawab 200 dengan dua mutasi `RESOURCE_CREATE`, `has_more` false, dan `next_sync_token` terisi — persis alur §5.2. Catatan jalan: titik koma di `resources` **wajib** dipersenkan menjadi `%3B`; bila tidak, hanya kelompok pertama yang ikut tersinkron, diam-diam.
 
 ---
 
@@ -530,7 +569,9 @@ Q1 tidak menunggu apa pun dan **tidak terblokir pertanyaan owner**. Q2 dan semua
 | `QURAN_OIDC_CLIENT_ID` / `_SECRET` | — | Client `quran-sq` |
 | `QURAN_CONTENT_ROOT` | `/srv/sq-hub/quran-content` | Di luar git (QF-3) |
 | `QURAN_CONTENT_SOURCE` | `fixture` | `fixture` atau `qf` |
-| `QURAN_QF_CLIENT_ID` / `_SECRET` | — | Developer Console Quran Foundation (QF-1) |
+| `QURAN_QF_CLIENT_ID` / `_SECRET` | — | Developer Console Quran Foundation (QF-1); aplikasi **Backend/server**, hanya di `shared/final.env` |
+| `QURAN_QF_ENV` | `prelive` | `prelive` (surah 1–2 saja) atau `production`. Rilis memakai `production` (QURAN-A-06) |
+| `QURAN_QF_SCOPES` | `content.sync.read content.quran.read content.metadata.read` | Scope granular; meminta `content` dijawab `invalid_scope` |
 | `QURAN_SYNC_INTERVAL_HOURS` | `144` | Di bawah batas 7 hari (QF-2) |
 | `QURAN_SYNC_STALE_HOURS` | `336` | Ambang `503 content_stale` (QF-4) |
 | `QURAN_DAILY_PAGE_CAP` | `60` | S-03 |
@@ -545,7 +586,7 @@ Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum m
 
 1. DNS `quran.sabilulquran.or.id` — **sudah siap**, dan tunnel sudah siap. Yang kurang hanya blok host di edge (Q1).
 2. Q1 rilis: blok host, client Keycloak, aplikasi `al-quran`, migration `0042`. Setelah ini `quran.` menjawab halaman, bukan 421. Edge masih menutup `/api/*`, jadi rute §8 ada di kode tetapi belum bisa dijangkau dari luar; `/api/*` dibuka (prefiks dipotong, `/internal/*` tetap 404) bersama Q3, saat ada yang dilayani.
-3. Akun Developer Console Quran Foundation didaftarkan **oleh owner** (O-1), kredensialnya masuk `shared/final.env`.
+3. Quran ID dan aplikasi Backend/server didaftarkan **oleh owner** (O-1, langkahnya di §17.1), kredensialnya masuk `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Tidak ada antrean persetujuan untuk izin baca Content, jadi langkah 4 bisa menyusul langsung.
 4. Q2–Q3 rilis dengan `QURAN_CONTENT_SOURCE=qf`; `verify.mjs` penuh dijalankan; gate konten, memori, dan disk dilaporkan.
 5. Q4–Q7 rilis.
 6. Pemberian akses `al-quran` massal sekali untuk seluruh pegawai aktif oleh admin (D-07).
@@ -586,15 +627,68 @@ Gate lisensi menutup QUL dan font KFGQPC. Satu-satunya jalur dengan izin tertuli
 
 Owner memilih **A**. Yang memblokir Q2 ke atas sekarang bukan lagi keputusan, melainkan kredensial: `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET` belum ada.
 
-### 17.1 Yang owner butuhkan untuk mendaftar
+### 17.1 Pendaftaran: apa yang sebenarnya diminta
 
-| | Isinya |
+Portalnya dibuka dan dibaca langsung pada 2026-12-15. Bentuknya **bukan** formulir "Request Access" seperti dikira sebelumnya, dan beberapa dugaan awal meleset. Ini keadaan sebenarnya.
+
+**Pintu masuknya satu: Quran ID.** `dev-console.quran.foundation` hanya punya satu tombol, *"Sign in with Quran ID"* (OAuth2 + PKCE). Jadi langkah pertama adalah owner membuat **Quran ID** atas nama yayasan — itu akun orang, bukan akun organisasi, jadi pakai alamat e-mail yayasan yang tidak melekat pada satu orang.
+
+**Tidak ada antrean persetujuan untuk yang kita butuhkan.** Dokumentasinya menyatakan dua kali: *"default Production Content read permissions, including `content.sync.read`, are granted immediately in Developer Console with no manual approval wait."* Persetujuan manual (ditinjau dalam 24 jam) hanya untuk Search, Analytics, App State, dan User APIs — **tidak satu pun kita pakai**. Jadi begitu aplikasinya dibuat, kredensialnya langsung bisa dipakai.
+
+**Jenis aplikasinya menentukan segalanya.** Harus **Backend/server app** (confidential client, punya `client_secret`). Frontend atau mobile app **tidak mendapat scope Content sama sekali**. Ini cocok dengan rancangan kita: token diambil di proses Hub API, tidak pernah sampai ke peramban.
+
+**Kita tidak butuh Quran ID sign-in, dan karena itu tidak butuh redirect URI.** Pembaca kita masuk lewat Keycloak (`quran-sq`), bukan lewat Quran ID. Yang kita pakai hanya Content APIs dengan Client Credentials. Jadi capability-nya `api-access`, bukan `oauth`.
+
+#### Isian yang diminta
+
+| Isian | Jawabannya | Catatan |
+| --- | --- | --- |
+| App name | `Al-Qur'an SQ Suite` | Terlihat pembaca hanya bila kita pakai Quran ID sign-in; kita tidak |
+| App type | **Backend/server app** | Satu-satunya yang mendapat scope Content |
+| Capability | `api-access` | `oauth` hanya untuk Quran ID sign-in |
+| Platform | `server` | |
+| Environment | **production** | Prelive hanya berisi surah 1 dan 2, tidak memenuhi kontrak `quran_core:1` |
+| Homepage URL | `https://quran.sabilulquran.or.id` | |
+| Privacy policy URL | `https://quran.sabilulquran.or.id/privasi` | **Halamannya dibangun di Q4.** Boleh dikosongkan sekarang dan diisi belakangan lewat App profile |
+| Terms of service URL | `https://quran.sabilulquran.or.id/ketentuan` | Sama |
+| Logo URL | kosongkan dulu | Bila diisi: persegi, minimal 512×512, PNG atau SVG, di URL `https://` publik tanpa cookie |
+| Redirect URI | **tidak perlu** | Hanya wajib untuk capability `oauth` |
+
+Privacy policy dan Terms **opsional di formulir**, tetapi QF-7 tetap mewajibkan keduanya ada dan terbuka untuk umum. Keduanya dibangun di Q4 dan alamatnya diisi ke App profile saat itu. Satu kali simpan memperbarui client prelive dan production sekaligus, tanpa mengubah kredensial.
+
+#### Dua cara, owner pilih salah satu
+
+**Cara A — lewat layar Developer Console.** Buka <https://dev-console.quran.foundation/projects/new>, masuk dengan Quran ID, isi tabel di atas.
+
+**Cara B — lewat CLI**, lebih sedikit salah isi. Butuh `@quranjs/create-app` 0.4.0 ke atas (terbaru 0.4.1, terbit 2026-12-12). Dua perintah:
+
+```
+npx @quranjs/create-app@latest login
+```
+
+```
+npx @quranjs/create-app@latest apps create --name "Al-Qur'an SQ Suite" --capability api-access --platform server --client-type confidential --env production --accept-terms --yes --env-path "$HOME/quran-foundation.env"
+```
+
+`login` membuka peramban untuk Quran ID; **di situlah owner mengetik kredensialnya sendiri.** `--accept-terms` adalah persetujuan atas Developer Terms, jadi perintah kedua pun dijalankan owner, bukan agent.
+
+`--env-path` sengaja menunjuk ke luar repositori. Berkas itu akan berisi `QF_CLIENT_ID`, `QF_CLIENT_SECRET`, dan `QF_ENV`; isinya dipindahkan ke `shared/final.env` di Mi8 sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`, lalu berkas sementaranya dihapus. Jangan pakai `--show-secret`: itu mencetak rahasianya ke terminal dan ikut ke riwayat.
+
+**`client_secret` hanya ditampilkan sekali.** Hilang berarti harus dirotasi di Developer Console.
+
+#### Scope: dugaan lama salah
+
+Aplikasi Backend/server yang **baru** tidak lagi menerima scope `content`. Ia menerima delapan scope granular, dan meminta `content` dijawab `invalid_scope`. Yang kita butuhkan:
+
+| Scope | Untuk |
 | --- | --- |
-| **Halaman** | [`api-docs.quran.foundation`](https://api-docs.quran.foundation/) → **Request Access** / Developer Console |
-| **Data yang diminta** | Nama dan e-mail pendaftar; nama organisasi (Yayasan Sabilul Qur'an); nama aplikasi (Al-Qur'an SQ Suite); jenis pemakaian (internal, non-komersial); URL aplikasi (`https://quran.sabilulquran.or.id`); URL Kebijakan Privasi dan Ketentuan Pemakaian (dua halaman yang dibangun di Q4, §8.4) |
-| **Hasil yang dikirim ke Mi8** | `client_id` dan `client_secret` → `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Jangan ditempel di chat, di berkas repositori, atau di tiket |
+| `content.sync.read` | Content Sync — inti pipeline §5 |
+| `content.quran.read` | Teks dan ayat |
+| `content.metadata.read` | Surah, juz, hizb |
 
-Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya di §2.3):
+Ketiganya termasuk izin baca Production bawaan, jadi tidak ada yang perlu diminta terpisah.
+
+#### Sembilan syarat §2.3, satu baris masing-masing
 
 | | Syarat |
 | --- | --- |
@@ -608,6 +702,18 @@ Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya 
 | QF-8 | Konten tidak boleh dipakai untuk melatih model machine learning atau AI |
 | QF-9 | Insiden keamanan dilaporkan dalam 24 jam, dan yayasan bersedia diaudit kepatuhannya |
 
+### 17.2 Yang ikut berubah karena pembacaan portal
+
+| | Dugaan sebelumnya | Keadaan sebenarnya |
+| --- | --- | --- |
+| Cara mendaftar | Formulir "Request Access" | Masuk dengan **Quran ID**, lalu buat aplikasi di Developer Console |
+| Menunggu persetujuan | Mungkin ada antrean | **Tidak ada** untuk izin baca Content; hanya Search/Analytics/App State/User APIs yang ditinjau 24 jam |
+| Scope | `content` | Delapan scope granular; `content` dijawab `invalid_scope` |
+| Lingkungan | Satu | **Dua** — prelive (hanya surah 1–2) dan production. `quran_core:1` hanya terpenuhi di production |
+| Redirect URI | Mungkin diminta | Tidak perlu; hanya untuk capability `oauth`, dan kita tidak memakai Quran ID sign-in |
+
+Lingkungan prelive tetap berguna: adapter `fixture` §3 bisa diganti sementara dengan prelive untuk menguji alur sinkron tanpa menyentuh data penuh. Dicatat sebagai **QURAN-A-06**: pengembangan memakai `QURAN_QF_ENV=prelive`, rilis memakai `production`, dan `verify.mjs` menolak berjalan penuh di prelive karena 112 surah tidak ada di sana.
+
 ---
 
 ## 18. Asumsi DRAFT yang diambil sendiri
@@ -619,6 +725,8 @@ Sembilan syarat yang ikut tertanda tangan, satu baris masing-masing (rinciannya 
 | QURAN-A-03 | Ambang kenaikan RSS yang dianggap lolos | Di bawah 25 MiB (§11) |
 | QURAN-A-04 | Interval sinkron dan ambang kedaluwarsa | 144 jam dan 336 jam (§14) |
 | QURAN-A-05 | Unit papan skor (D-03) | Sepuluh: empat unit sekolah, lima unit operasional, dan Biro Qur'an; lapisan pimpinan tidak punya papan sendiri (§9.1) |
+| QURAN-A-06 | Lingkungan Quran Foundation | Pengembangan di `prelive` (surah 1–2 saja), rilis di `production`; `verify.mjs` menolak berjalan penuh di prelive (§17.2) |
+| QURAN-A-07 | Sumber kebenaran halaman saat QF dan Tanzil berbeda | Tata letak QF, karena itulah yang dirender; 25 selisih dibekukan dalam daftar, bukan dianggap gagal (§5.7) |
 | D-01 | Hitung otomatis masuk skor hanya setelah disetujui pengguna | Ya |
 | D-02 | Catatan mandiri paling lambat | 2 hari |
 | D-04 | Pegawai skor 0 hanya ditampilkan sebagai jumlah | Ya |
