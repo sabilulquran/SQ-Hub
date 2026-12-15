@@ -32,7 +32,7 @@ Gate ini dijalankan pada **2026-12-15** dengan membuka pernyataan lisensi masing
 
 | # | Isi | Sumber yang diperiksa | Pernyataan lisensi | Tanggal cek | Putusan |
 | --- | --- | --- | --- | --- | --- |
-| L-1 | Teks Arab Uthmani | [tanzil.net/download](https://tanzil.net/download/) — "Terms of Use" | "Permission is granted to copy and distribute verbatim copies of the Quran text provided here, but changing the text is not allowed. The text can be used in any website or application, provided that its source (Tanzil Project) is clearly indicated, and a link is made to tanzil.net…" | 2026-12-15 | **LOLOS.** Boleh disimpan, dilayani sendiri, dan **boleh ikut di repositori publik**. |
+| L-1 | Teks Arab Uthmani | [tanzil.net/download](https://tanzil.net/download/) — "Terms of Use" | "Permission is granted to copy and distribute verbatim copies of the Quran text provided here, but changing the text is not allowed. The text can be used in any website or application, provided that its source (Tanzil Project) is clearly indicated, and a link is made to tanzil.net…" | 2026-12-15 | **LOLOS.** Boleh disimpan, dilayani sendiri, dan **boleh ikut di repositori publik**. Lisensinya dipastikan lagi saat berkasnya diunduh: lihat §2.2. |
 | L-2 | Batas ayat per halaman (pembanding) | [tanzil.net/docs/quran_metadata](https://tanzil.net/docs/quran_metadata) (`quran-data.xml`, `quran-data.js`) | Terbit di situs yang sama dengan Terms of Use L-1, sebagai "additional resources" pada halaman unduh itu | 2026-12-15 | **LOLOS** dengan syarat yang sama. Dipakai sebagai pembanding otomatis di tes (QURAN-001 §5.3). |
 | L-3 | Tata letak 15 baris edisi 1421 H | [QUL — KFGQPC V2 layout (1421H print)](https://qul.tarteel.ai/resources/mushaf-layout/kfgqpc-v2-layout-1421h-print?tab=licence) | **"Licence not yet confirmed. We have not confirmed the licence of this resource yet. Until we do, treat it as all rights reserved and check its terms with the publisher before you use it."** | 2026-12-15 | **TIDAK LOLOS.** Diganti (§2.3). |
 | L-4 | Font per halaman (QCF V2) | [QUL — QPC V2 Font](https://qul.tarteel.ai/resources/font/qpc-v2-font) | Teks yang sama persis dengan L-3: "Not yet confirmed… treat it as all rights reserved" | 2026-12-15 | **TIDAK LOLOS.** Diganti (§2.3). |
@@ -48,6 +48,8 @@ Gate ini dijalankan pada **2026-12-15** dengan membuka pernyataan lisensi masing
 **KFGQPC tidak menerbitkan font per halaman, dan tidak menerbitkan syarat pemakaian.** Koleksi resmi di `qurancomplex.gov.sa/fonts` berisi 22 font umum (Naskh, Kufi, Kerajaan, layar, dan lain-lain), 8 font Qira'at, dan 3 font Mudrajat. **Font glyph per halaman (QCF V1/V2, `QCF_PNNN`) tidak ada di sana.** Berkas yang beredar luas itu diambil dari produk penerbitan desktop KFGQPC atau dari URL `qurancomplex.gov.sa/TTF/` yang sudah mati, lalu disebarkan pihak ketiga. EULA KFGQPC yang beredar ("free to use, copy and distribute; the Font Software cannot be Sold, Modified, Altered…") **hanya ditemukan di situs font pihak ketiga**, tidak di situs penerbitnya, dan tidak bisa dipastikan masih berlaku maupun mencakup berkas per halaman.
 
 Catatan jujur: ini **tidak** berarti memakai font KFGQPC itu melanggar. Artinya **kita tidak bisa membuktikan izinnya**, dan ADR-0013 mensyaratkan izin yang "confirmed and recorded", bukan izin yang diduga. Jadi jalurnya ditutup untuk R1.
+
+**Satu tambahan yang menguatkan L-1 dan L-2.** Saat berkasnya benar-benar diunduh (2026-12-15), blok hak cipta di dalam `quran-uthmani.txt` sendiri menyatakan lisensinya dengan jelas dan dengan tahun berjalan: *"Tanzil Quran Text (Uthmani, Version 1.1) / Copyright (C) 2007-2026 Tanzil Project / License: Creative Commons Attribution 3.0"*. Elemen akar `quran-data.xml` membawa `license="cc-by"`. Jadi penyebutan CC BY 3.0 di QURAN-001 §5.1 **masih berlaku hari ini**, bukan peninggalan lama. Blok itu juga berisi perintah *"PLEASE DO NOT REMOVE OR CHANGE THIS COPYRIGHT BLOCK"* dan syarat bahwa pernyataan itu ikut di setiap salinan verbatim serta "reproduced appropriately" di berkas turunan — karena itu blok tersebut ikut utuh di repositori, ada tes yang menjaganya, dan `build.mjs` menuliskan atribusi Tanzil ke `manifest.json` setiap edisi.
 
 ### 2.3 Pengganti untuk L-3, L-4, L-5: Quran Foundation
 
@@ -258,7 +260,7 @@ Sinkron yang gagal **tidak** menukar `current`; versi lama tetap dilayani dan ke
 | --- | --- | --- |
 | C-1 | 114 surah | Tanzil (di repositori) |
 | C-2 | 6.236 ayat | Tanzil |
-| C-3 | Jumlah ayat tiap surah, 114 angka, dibandingkan satu per satu | Tanzil `quran-data.js` |
+| C-3 | Jumlah ayat tiap surah, 114 angka, dibandingkan satu per satu | Tanzil `quran-data.xml` dan teks Uthmani, saling dicocokkan |
 | C-4 | 604 halaman, tidak ada nomor yang bolong atau ganda | Tata letak |
 | C-5 | Tiap halaman 15 baris, **kecuali halaman 1 dan 2** yang berbingkai hias dan berbaris lebih sedikit | Tata letak |
 | C-6 | Awal ayat tiap halaman sama dengan `QuranData.Page` Tanzil, 604 dari 604 | Tanzil vs tata letak |
