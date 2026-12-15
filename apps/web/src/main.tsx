@@ -23,6 +23,8 @@ import { KerjaApp } from "@/kerja/KerjaApp";
 import { isKerjaHost } from "@/kerja/routes";
 import { KesiswaanBeranda } from "@/kesiswaan/KesiswaanBeranda";
 import { isKesiswaanHost } from "@/kesiswaan/routes";
+import { QuranBeranda } from "@/quran/QuranBeranda";
+import { isQuranHost } from "@/quran/routes";
 import { SekretariatApp } from "@/sekretariat/SekretariatApp";
 import { isSekretariatHost } from "@/sekretariat/routes";
 import { OrganApp } from "@/organ-portal/OrganApp";
@@ -143,7 +145,7 @@ const retryStart = previewEnabled
 if (retryStart) window.location.replace(retryStart);
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{retryStart ? <SignInHandOff /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isKesiswaanHost(window.location.hostname) ? <KesiswaanBeranda /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
+  <StrictMode>{retryStart ? <SignInHandOff /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isKesiswaanHost(window.location.hostname) ? <KesiswaanBeranda /> : isQuranHost(window.location.hostname) ? <QuranBeranda /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
 );
 
 if (previewEnabled) {
