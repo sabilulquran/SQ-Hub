@@ -1,0 +1,372 @@
+# Murid SQ — Rancangan aplikasi (MRD-001)
+
+**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi, perubahan production, atau pembuatan repo. Keputusan owner 14–15 Desember 2026 ada di §12; butir bertanda `DRAFT` di §13 adalah default yang diambil agen dan belum dikonfirmasi owner.
+**Spesifikasi:** MRD-001. Belum ada spesifikasi implementasi.
+**Tanggal:** 2026-12-15 (revisi 0)
+**Menggantikan:** baris **"Sekolah"** di [STRUKTUR-001](struktur-sq-suite.md) §4 dan §5.2 — nama kerja yang menurut ADR-0014 D9 ditetapkan saat rancangannya diterima. Nama sementara "Kesantrian" yang dipakai selama pembahasan 14 Desember juga ditarik (§12 MRD-D-03).
+**Terkait:**
+- STRUKTUR-001 §4, §5.2, §9 (aturan menambah aplikasi) · ADR-0014 D4, D6, D9 · ADR-0007 (Organization Directory) · ADR-0009 (Ringkasan Yayasan) · ADR-0010 (realm keluarga) · ADR-0016 (checklist bertemplat) · ADR-0017 + DIM-001 (dimensi bersama)
+- Keluarga SQ: `keluarga-sq/docs/product/module-design.md` (KEL-001 §3, §6, §7 fase K2–K4), `KEL-IMPL-001` §6.2 (`POST /internal/events`), `KEL-IMPL-005` (Kartu Siswa — daftar siswa sementara yang digantikan aplikasi ini)
+- SPMB SQ: `spmb-sq/docs/product/module-design.md` (SPMB-001 §5, §6.4, §7, R4 serah terima)
+- Keuangan: [`keuangan-module-design.md`](keuangan-module-design.md) §6.8 dan R5 (SPP butuh daftar murid aktif)
+- Sosial & Dakwah: [`sosial-dakwah-module-design.md`](sosial-dakwah-module-design.md) §6 nomor 6 (laporan donatur asuh)
+- Al-Qur'an: [`quran-module-design.md`](quran-module-design.md) §1.2 (halaqah, setoran, ujian tahfizh, dan rapor dinyatakan di luar aplikasi itu)
+- HCIS: `hcisysq/docs/domain/attendance-foundation.md` (ATT-001), `attendance-work-blocks.md` (ATT-013), `onboarding-exit-checklist.md` (EMP-014)
+
+---
+
+## 1. Dasar
+
+### 1.1 Masalah
+
+**Tidak ada satu pun aplikasi di SQ Suite yang tahu siapa murid aktif yayasan hari ini, di unit dan kelas mana.** Akibatnya tiga aplikasi sudah menambalnya sendiri-sendiri:
+
+| Siapa | Tambalan hari ini | Sumbernya |
+| --- | --- | --- |
+| **Keluarga SQ** — Kartu Siswa | Tabel `students` diisi Tata Usaha lewat **unggah CSV per unit per tahun ajaran**. Spesifikasinya sendiri menyatakan daftar itu "bersifat sementara: begitu modul Sekolah punya API murid, daftar ini membaca dari sana dan impor CSV dimatikan" | KEL-IMPL-005 §1, §2 |
+| **Keluarga SQ** — Informasi | Sasaran `unit:<u>` dihitung dari baris `students` hasil impor CSV itu | KEL-IMPL-001 asumsi K0-I1 nomor 2 |
+| **Keuangan** — SPP (R5) | "Sekolah belum ada, jadi sumber sementaranya adalah pendaftar Terdaftar dari SPMB ditambah impor murid lama" | KEU-001 §6.8, §11 |
+| **Sosial & Dakwah** — laporan donatur asuh | Butuh "kehadiran dan capaian hafalan secara ringkas" per anak asuh; belum ada sumbernya | SOS-001 §6 nomor 6 |
+
+Selain itu, dari sudut keluarga: Keluarga SQ sudah merancang kartu anak yang berubah sesuai perannya — "murid: absensi minggu ini, hafalan terakhir, rapor" — dan fase K2, K3, K4 seluruhnya menunggu aplikasi ini (KEL-001 §6, §7). Selama belum ada, portal orang tua separuh kosong untuk anak yang sudah bersekolah.
+
+Dari sudut unit: kehadiran harian dicatat di buku dan grup WhatsApp, izin pulang santri diurus lewat chat, dan tidak ada riwayat yang bisa ditelusuri saat orang tua bertanya.
+
+### 1.2 Yang diputuskan owner
+
+Pembahasan 14–15 Desember 2026 menutup tiga hal yang menentukan bentuk aplikasi ini: laporan ke orang tua wajib, cakupannya empat unit dengan modul asrama hanya untuk yang berasrama, dan tahfizh **tidak** termasuk. Rinciannya di §12.
+
+---
+
+## 2. Batas tanggung jawab
+
+| Bidang | Pemilik | Murid SQ |
+| --- | --- | --- |
+| Identitas anak: nama, NIK, NISN, tanggal lahir, jenis kelamin, akta, pas foto | **Keluarga SQ** | Merujuk; tidak menyalin (kecuali §5.1 untuk murid yang belum tertaut) |
+| Akun keluarga, persetujuan orang tua, dokumen keluarga | **Keluarga SQ** | Membaca status persetujuan; tidak pernah membuat akun keluarga |
+| Kartu Siswa: terbit, cetak, QR, halaman cek publik | **Keluarga SQ** (KEL-IMPL-005) | Menjadi **sumber daftar murid aktif**-nya; kartunya sendiri tidak pindah (MRD-D-10) |
+| Pendaftaran, seleksi, keputusan penerimaan, daftar ulang, beasiswa | **SPMB SQ** | Menerima serah terima saat "Konfirmasi terdaftar" (§6.1) |
+| **Murid aktif, NIS, kelas/rombel, mutasi, kehadiran, perizinan, asrama, pelanggaran, rapor terbit** | **Murid SQ** | Pemilik |
+| Tagihan, SPP, cicilan, uang saku dan tabungan santri | **Keuangan** | Menyediakan daftar murid aktif dan status keluar/pindah; tidak menghitung uang apa pun |
+| Beasiswa OTA, donatur asuh | **Sosial & Dakwah** | Menyediakan ringkasan kehadiran per anak asuh (§6.4) |
+| **Tahfizh: halaqah, setoran hafalan, ujian tahfizh, rapor hafalan** | **Aplikasi vendor di luar SQ Suite** | Di luar cakupan (MRD-D-04). Tempatnya disediakan di kontrak, belum dipakai (§6.6) |
+| Mushaf, tilawah, papan skor pegawai | **Al-Qur'an** | Tidak bersinggungan; QURAN-001 §1.2 memang menyingkir dari halaqah dan rapor |
+| Unit organisasi, pegawai, jabatan | **HCIS** lewat Organization Directory | Merujuk `hcis:org-node:<uuid>` dan `hcis:employee:<uuid>`; tidak pernah membuat master kedua |
+| Nilai dan rapor akademik formal | **Sistem resmi unit** (Dapodik/e-Rapor), asumsi MRD-A-05 | Menyimpan berkas rapor terbit dan ringkasannya untuk ditampilkan ke keluarga |
+
+Aturan SQ Suite tetap berlaku: tidak ada akses langsung ke database aplikasi lain, tidak ada data ganda, dan setiap aplikasi tetap punya ruang stafnya sendiri.
+
+---
+
+## 3. Letak
+
+Mengikuti bawaan ADR-0014 D6: **program sendiri dan database sendiri**, karena aplikasi ini memegang data anak di bawah umur dan barisnya bertambah setiap hari sekolah (kehadiran per murid per sesi). Tidak ada satu pun dari tiga alasan D6 yang membenarkan menitipkannya di proses Hub.
+
+| Hal | Usulan | Status |
+| --- | --- | --- |
+| Alamat | `murid.sabilulquran.or.id` | `DRAFT` MRD-A-09; DNS belum ada, ditambahkan pemilik akun Cloudflare yayasan |
+| Repo | `sabilulquran/murid-sq` | `DRAFT` MRD-A-09 |
+| Database | `sqcore_murid` (PostgreSQL, pola nama lama ADR-0014 D7) | `DRAFT` MRD-A-09 |
+| Stack | ADR-0006: Fastify, React/Vite/Tailwind, PostgreSQL, migrasi SQL | Sama dengan aplikasi lain |
+| Login staf | Client di realm `sq-staff` lewat Application Access Admin SQ | Pola aplikasi lain |
+| Keluarga | Tidak masuk ke `murid.` sama sekali; keluarga melihat semuanya di Keluarga SQ (§6.2) | MRD-D-01 |
+
+**Kapasitas Mi8** adalah risiko nyata (§14): ini akan menjadi proses ke sekian di satu ponsel Android. Pengukuran memori masuk prasyarat M1.
+
+---
+
+## 4. Aktor
+
+| Aktor | Realm | Melakukan | Tidak bisa |
+| --- | --- | --- | --- |
+| **Tata Usaha unit** | `sq-staff` | Induk murid, mutasi, impor murid lama, rombel, terbit rapor — hanya unitnya | Melihat unit lain |
+| **Wali kelas** | `sq-staff` | Kehadiran dan catatan rombelnya; mengusulkan izin | Mengubah induk atau mutasi |
+| **Musyrif / pembina asrama** | `sq-staff` | Kehadiran asrama, perizinan, pelanggaran, penempatan kamar — hanya kamar/halaqah asuhannya | Nilai dan rapor |
+| **Kepala unit** | `sq-staff` | Melihat semua di unitnya; menyetujui mutasi keluar dan pelanggaran berat | Unit lain |
+| **Admin Murid SQ** | `sq-staff` | Semua unit; katalog pelanggaran, tahun ajaran, peran | — |
+| **Keluarga** | `sq-keluarga` | Melihat kehadiran, perizinan, poin, dan rapor **anaknya sendiri** di Keluarga SQ; mengajukan izin pulang | Membuka `murid.`; melihat anak lain |
+| **Organ yayasan** | `sq-staff` (keanggotaan organ) | Wajah Laporan: angka agregat per unit (§6.5) | Data per anak |
+
+---
+
+## 5. Konsep dan entitas
+
+### 5.1 Murid
+
+Satu baris per anak per unit per jenjang. Pindah jenjang (SDIT → SMPIT) berarti NIS baru dan baris baru, mengikuti aturan yang sudah dipakai Kartu Siswa.
+
+| Isi | Catatan |
+| --- | --- |
+| `child_ref` | Rujukan anak di Keluarga SQ. **Boleh kosong** untuk murid lama yang keluarganya belum ada di Keluarga SQ |
+| `nis` | Unik per unit. **Diberikan Murid SQ**, bukan SPMB (MRD-D-07) |
+| `unit_ref` | `hcis:org-node:<uuid>` dari Organization Directory |
+| `pola` | `fullday` / `boarding`. Hanya SMPIT dan PKBM boleh `boarding` |
+| `status` | `calon`, `aktif`, `cuti`, `lulus`, `pindah`, `keluar` — **turunan dari mutasi terakhir**, bukan kolom yang disunting (MRD-D-08) |
+| `tahun_masuk`, `tanggal_masuk`, `tanggal_keluar` | — |
+| Identitas cadangan: `nama`, `nik_hmac`, `jenis_kelamin` | **Hanya dipakai selama `child_ref` kosong**, ditandai `identitas_sementara`. Begitu tertaut, Murid SQ berhenti memakainya dan membaca dari Keluarga SQ (MRD-D-05) |
+
+NIK tidak pernah disimpan utuh; hanya HMAC-nya, dengan pepper yang sama dengan `children.nik_hmac` Keluarga SQ, untuk mencocokkan murid dengan anak.
+
+### 5.2 Tahun ajaran, rombel, penempatan
+
+| Entitas | Isi | Catatan |
+| --- | --- | --- |
+| **Tahun ajaran** | Kode 4 digit (`2728`), tanggal mulai dan selesai, status (`rencana` / `berjalan` / `tutup`) | Berganti 1 Juli, mengikuti KEL-IMPL-005 §3.1 (`DRAFT` MRD-A-07) |
+| **Rombel** | Unit, tahun ajaran, tingkat, nama (`4B`), wali kelas (`hcis:employee:<uuid>`), kapasitas | "Kelas" di sini **bukan** dimensi Program ADR-0017 |
+| **Keanggotaan rombel** | Murid × rombel × periode | Satu murid satu rombel aktif per tahun ajaran |
+
+### 5.3 Mutasi
+
+Riwayat yang menjadi sumber kebenaran status murid. Polanya meniru *employment action* HCIS: satu kejadian dicatat dalam satu transaksi, status adalah hasil pembacaan riwayat.
+
+Jenisnya: `masuk_baru` (dari SPMB), `masuk_pindahan`, `naik_kelas`, `tinggal_kelas`, `cuti`, `kembali`, `pindah_keluar`, `lulus`, `keluar`. Tiap mutasi memuat tanggal berlaku, alasan, dokumen pendukung bila ada, pengaju, dan penyetuju. `DRAFT` MRD-A-08.
+
+**Kenaikan kelas massal** dijalankan per unit per tahun ajaran sebagai satu proses yang **dicoba dulu** lalu diterapkan dalam satu transaksi — pola `dryRun` → **Terapkan** yang sudah terbukti pada impor Kartu Siswa.
+
+### 5.4 Kehadiran (M2)
+
+Mengikuti prinsip ATT-001 HCIS tanpa menambah pola baru:
+
+1. **Rekaman kehadiran adalah fakta, bukan keputusan disiplin.** Poin pelanggaran dan tindak lanjut adalah alur lain.
+2. Satu rekaman kanonik per **murid × tanggal × sesi**.
+3. `source` wajib eksplisit: `manual` (diisi wali kelas atau musyrif) atau `integration` (disediakan untuk masa depan; belum ada pengisinya — tidak ada mesin sidik jari untuk murid, `DRAFT` MRD-A-01).
+4. Koreksi manual selalu diaudit dengan snapshot sebelum/sesudah.
+5. Tidak adanya rekaman **tidak** otomatis berarti murid tidak hadir.
+
+**Sesi** meniru Blok Kerja ATT-013: satu hari bisa punya beberapa sesi (mis. subuh, KBM pagi, sore) dengan daftar hadir sendiri-sendiri, dan hari tanpa seluruh sesi terisi dinyatakan "belum lengkap", bukan alpa. Keadaan per murid per sesi: `hadir`, `terlambat`, `izin`, `sakit`, `alpa`, dan `izin_pulang` yang datang dari perizinan.
+
+### 5.5 Perizinan (M2)
+
+Izin pulang, izin keluar, kunjungan wali, dan sakit. Satu alur: diajukan (oleh keluarga lewat Keluarga SQ, atau oleh unit), disetujui pembina/kepala unit, berlaku pada rentang tanggal, lalu dicatat kembalinya.
+
+**Perizinan dan kehadiran adalah satu hal, bukan dua.** Izin yang disetujui langsung mengisi alasan ketidakhadiran pada sesi yang tercakup, sehingga santri yang izin pulang tidak pernah terbaca alpa.
+
+### 5.6 Asrama (M3)
+
+| Entitas | Isi |
+| --- | --- |
+| **Kamar** | Gedung, nama kamar, kapasitas, musyrif penanggung jawab (`hcis:employee:<uuid>`) |
+| **Penempatan** | Murid × kamar × periode |
+| **Katalog pelanggaran** | Jenis, kategori (`ringan` / `sedang` / `berat`), **bobot poin**, tindakan baku |
+| **Kejadian pelanggaran** | Murid, jenis, tanggal, pelapor, tindakan yang diambil, catatan pembina |
+
+Pelanggaran dicatat **per kejadian**; poin adalah agregat turunan, bukan entri tersendiri (`DRAFT` MRD-A-04). Katalog dan bobotnya milik Admin Murid SQ, bisa berubah tanpa mengubah kejadian yang sudah tercatat.
+
+### 5.7 Hasil belajar (M4)
+
+| Entitas | Isi |
+| --- | --- |
+| **Periode penilaian** | Tahun ajaran, semester, tanggal terbit |
+| **Rapor** | Murid, periode, jenis (`akademik` / `perkembangan`), berkas PDF, ringkasan nilai opsional, status (`draf` / `terbit` / `ditarik`), penerbit |
+
+Jenis `tahfizh` sengaja tidak ada: itu milik aplikasi vendor (MRD-D-04).
+
+---
+
+## 6. Kontrak data
+
+### 6.1 SPMB SQ → Murid SQ (serah terima)
+
+**Titiknya: "Konfirmasi terdaftar"** — saat panitia menutup daftar ulang, pendaftaran menjadi `Terdaftar` dan kursi menjadi `Pasti` (SPMB-001 §5, §6.4). Ini sudah direncanakan SPMB sebagai R4.
+
+| Diserahkan | Tidak diserahkan |
+| --- | --- |
+| Rujukan anak di Keluarga SQ, rujukan keluarga, program (unit + kelas tujuan + pola fullday/boarding), tahun penerimaan, gelombang, tanggal konfirmasi | NIS (lahir di Murid SQ), identitas anak (milik Keluarga SQ), nilai seleksi, catatan panitia, data ekonomi, keputusan beasiswa (milik SPMB dan Keuangan) |
+
+Murid SQ membuat satu Murid berstatus `calon` dengan mutasi `masuk_baru`, yang menjadi `aktif` pada hari pertama tahun ajaran. Idempoten per rujukan pendaftaran: serah terima yang diulang tidak membuat murid kedua. Pindah program setelah serah terima dikirim SPMB sebagai versi baru, seperti polanya ke Keuangan.
+
+### 6.2 Murid SQ → Keluarga SQ — **kontrak terpenting**
+
+Keputusan owner 14 Desember: **apa pun yang terbit di Murid SQ harus bisa dibaca orang tua** (MRD-D-01). Kontraknya sudah ada dan tidak dirancang ulang — `POST /internal/events` milik Keluarga SQ (KEL-IMPL-001 §6.2), idempoten per sumber + `ref` + `version`.
+
+| `type` | Dipakai Murid SQ untuk | Tahap |
+| --- | --- | --- |
+| `child_status` | Status murid di kartu anak: "Kelas 4B · SDIT Tahfizh" (`info`); "Izin pulang s.d. 20 Des" (`warning`); "Lulus" (`success`) | M1 |
+| `activity` | Izin disetujui, rapor terbit, pelanggaran dicatat, mutasi berlaku | M2–M4 |
+| `action_item` | "Konfirmasi penjemputan", "Rapor siap diambil", "Lengkapi surat izin" | M2 |
+| `bill` | **Tidak dipakai.** Semua tagihan milik Keuangan | — |
+
+Ditambah **API keluarga per domain** sesuai pola KEL-001 §8 (satu UI portal + BFF): Keluarga SQ memanggil Murid SQ dengan akun layanan dan konteks keluarga yang ditandatangani, lalu Murid SQ memeriksa sendiri bahwa anak itu memang milik keluarga tersebut.
+
+| Rute | Isi |
+| --- | --- |
+| Ringkasan per anak | Unit, rombel, status, rekap kehadiran periode berjalan, izin yang sedang berlaku, rapor terakhir |
+| Kehadiran | Rekap bulan berjalan dan riwayat; per sesi bila orang tua membukanya |
+| Perizinan | Riwayat, dan **aksi keluarga**: mengajukan izin pulang |
+| Rapor | Daftar rapor terbit dan berkasnya |
+| Pelanggaran | **Total poin dan kejadian terakhir saja**, tanpa catatan naratif pembina (`DRAFT` MRD-A-04) |
+
+**Dua hal kecil di Keluarga SQ yang harus ikut berubah** sebelum kontrak ini jalan, dan keduanya sudah tertulis sebagai batasan di sana:
+
+1. `POST /internal/events` menolak tautan yang bukan ke origin pengirim (`LINK_NOT_ALLOWED`), dan pemetaan client → sumber baru mengenal `spmb-api` → `spmb`. Perlu ditambah `murid-api` → `murid` dengan origin `murid.sabilulquran.or.id`.
+2. Sasaran Informasi `unit:<u>` saat ini dihitung dari baris `students` hasil impor CSV (asumsi K0-I1 nomor 2). Sumbernya berpindah ke §6.6 API murid aktif.
+
+### 6.3 Murid SQ → Keuangan
+
+KEU-001 §6.8 menyebutnya tanpa ragu: "Sekolah akan menjadi sumber **murid aktif, kelas, dan status keluar/pindah** untuk SPP rutin (R5)." Murid SQ menyediakan daftar murid aktif per unit per tahun ajaran, beserta peristiwa perubahan status, sehingga Keuangan bisa menutup Akun Tagihan murid yang keluar tanpa entri manual. Murid SQ tidak pernah menyentuh nominal.
+
+### 6.4 Murid SQ → Sosial & Dakwah (OTA)
+
+SOS-001 §6 nomor 6: donatur asuh menerima laporan berkala "kehadiran dan capaian hafalan secara ringkas, **tanpa** dokumen ekonomi, alamat, atau rapor mentah". Murid SQ menyediakan **agregat kehadiran per anak asuh per periode** saja. Capaian hafalan tidak tersedia selama tahfizh ada di vendor (§6.6). Nama anak hanya ditampilkan bila orang tua mengizinkan; persetujuan itu dicatat dan dibaca di Keluarga SQ, bukan di sini.
+
+### 6.5 Wajah Laporan untuk Portal Organ
+
+Wajib menurut ADR-0014 D4 karena aplikasi ini memegang data yayasan. Isinya **hanya angka agregat**: jumlah murid aktif per unit dan jenis kelamin, mutasi masuk dan keluar per periode, rata-rata kehadiran per unit, jumlah santri mukim. Tidak ada data per anak, sesuai ADR-0009.
+
+### 6.6 Tahfizh (vendor) — tempat yang disediakan, belum dipakai
+
+Owner menyatakan tahfizh sudah ditangani aplikasi vendor "untuk sekarang". Karena itu:
+
+- Murid SQ **tidak** membangun halaqah, setoran, ujian, atau rapor hafalan.
+- Kartu anak di Keluarga SQ **tidak menjanjikan hafalan**. Kalimat "hafalan terakhir" di KEL-001 §6 dikoreksi oleh dokumen ini.
+- Model data menyediakan tempatnya: rapor berjenis dan kontrak ringkasan per anak bisa menerima sumber tambahan tanpa mengubah bentuk data. Bila vendornya kelak punya API atau diganti, yang ditambah hanya pengisinya.
+
+### 6.7 Pengambilalihan daftar siswa dari Keluarga SQ
+
+KEL-IMPL-005 sudah menuliskan jalan keluarnya sendiri. Urutannya:
+
+| Langkah | Isi |
+| --- | --- |
+| 1 | Murid SQ M1 jalan dan berisi murid semua unit, hasil impor yang **memakai ulang aturan importer KEL-IMPL-005 §4** (baca kolom dari judul, `dryRun` → Terapkan, tautkan ke anak hanya bila NIK **dan** nama cocok, murid yang hilang dari daftar ditandai keluar) |
+| 2 | Kartu Siswa membaca murid aktif dari Murid SQ, bukan dari tabel lokalnya |
+| 3 | Impor CSV di Keluarga SQ **dimatikan**; peran `tata_usaha` di sana menyempit menjadi urusan kartu saja (foto, terbit, cetak, cek) |
+| 4 | Sasaran Informasi `unit:<u>` ikut pindah sumbernya |
+
+**Kartu Siswa sendiri tetap di Keluarga SQ** (MRD-D-10). Alasannya praktis: QR pada kartu yang sudah tercetak menunjuk ke `keluarga.sabilulquran.or.id/cek/<kode>`, dan memindahkan halaman itu berarti mematikan kartu yang sudah ada di tangan murid.
+
+---
+
+## 7. Pola yang dipakai ulang, bukan dibuat baru
+
+| Kebutuhan | Pola yang sudah terbukti | Dari |
+| --- | --- | --- |
+| Kehadiran harian | Fakta ≠ keputusan; satu rekaman kanonik per subjek per tanggal; `source` eksplisit; audit sebelum/sesudah; absennya rekaman bukan berarti alpa | HCIS ATT-001 |
+| Banyak sesi dalam satu hari | Blok Kerja: tiap blok punya penilaian sendiri, hari dengan blok kosong = "tidak lengkap" | HCIS ATT-013 |
+| Penerimaan murid baru dan kenaikan kelas | Checklist bertemplat: pustaka tugas → templat per situasi → *run* saat kejadian, tenggat relatif terhadap tanggal acuan | ADR-0016 |
+| Impor daftar murid | `dryRun` wajib, terapkan dalam satu transaksi, baris ditolak beserta alasan, penautan hanya bila NIK dan nama cocok | KEL-IMPL-005 §4 |
+| Rujukan unit dan pegawai | `hcis:org-node:<uuid>`, `hcis:employee:<uuid>`, *last-known-good projection* | ADR-0007 |
+| Peristiwa ke portal keluarga | `POST /internal/events` idempoten per sumber + `ref` + `version` | KEL-IMPL-001 §6.2 |
+
+Tidak ada mesin presensi baru, tidak ada mesin checklist baru, dan tidak ada master unit atau master anak kedua.
+
+---
+
+## 8. Tahapan
+
+| Tahap | Isi | Mengapa urutannya begitu |
+| --- | --- | --- |
+| **M1 — Induk murid** | Murid, tahun ajaran, rombel, mutasi, kenaikan kelas massal, impor murid lama, serah terima dari SPMB, API murid aktif, `child_status` ke Keluarga SQ, wajah Laporan dasar | Satu-satunya tahap yang menghapus utang di tiga aplikasi lain: impor CSV Kartu Siswa mati, Keuangan R5 terbuka, Sosial punya sumber |
+| **M2 — Kehadiran & perizinan** | Sesi dan daftar hadir, izin pulang/keluar/kunjungan/sakit termasuk pengajuan dari keluarga, rekap ke Keluarga SQ | Dua hal yang ditanya orang tua tiap hari, dan satu alur karena izin adalah alasan ketidakhadiran |
+| **M3 — Asrama** | Kamar dan penempatan, katalog dan kejadian pelanggaran, poin | Hanya SMPIT dan PKBM mukim; paling sedikit penggunanya, paling banyak aturannya |
+| **M4 — Rapor & kalender** | Periode penilaian, rapor terbit dan berkasnya, kalender unit, tampil di Keluarga SQ | Musiman; bentuknya bergantung jawaban Dapodik vs Excel (MRD-A-05) |
+
+**M1 dirilis sendirian dan sederhana.** Dengan tahfizh di luar cakupan, aplikasi ini memang ramping, dan itu disengaja: intinya "siapa murid aktif, hadir atau tidak, dan di mana dia malam ini".
+
+Fase Keluarga SQ yang terbuka karenanya: **K2** (absensi, kalender, rapor) oleh M2 dan M4; **K3** (izin pulang, poin disiplin) oleh M2 dan M3 — uang saku tetap menunggu Keuangan. **K4** (pesan dua arah dengan wali kelas) tetap di luar cakupan dokumen ini.
+
+---
+
+## 9. Peran dan hak akses
+
+| Peran | Jangkauan | Izin |
+| --- | --- | --- |
+| `murid_admin` | Semua unit | Semua, termasuk katalog, tahun ajaran, dan peran |
+| `tu_unit` | Satu unit | Induk, mutasi, impor, rombel, terbit rapor |
+| `wali_kelas` | Rombelnya | Kehadiran, catatan, usul izin |
+| `musyrif` | Kamar asuhannya | Kehadiran asrama, perizinan, pelanggaran |
+| `kepala_unit` | Satu unit | Baca semua; menyetujui mutasi keluar dan pelanggaran berat |
+| `peninjau` | Sesuai pemberian | Baca saja |
+
+Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendapat agregat. Pemberian peran per unit mengikuti pola `tata_usaha` Kartu Siswa yang sudah berjalan. `DRAFT` MRD-A-03.
+
+---
+
+## 10. Privasi, keamanan, audit
+
+- Data murid adalah **data anak**: UU PDP 27/2022 dan arah PP 33/2026 meminta persetujuan orang tua yang terverifikasi. Jalur persetujuan itu milik Keluarga SQ (KEL-001 §10); Murid SQ membacanya dan tidak membuat jalur sendiri.
+- NIK tidak pernah disimpan utuh, tidak pernah masuk URL, log, token, atau audit. Hanya HMAC.
+- Audit mencatat: impor diterapkan, mutasi, koreksi kehadiran (dengan snapshot sebelum/sesudah), keputusan izin, pencatatan dan penghapusan pelanggaran, rapor terbit dan ditarik, serta pembukaan data murid oleh staf. Metadata audit tidak memuat nama, NIK, nomor HP, atau isi nilai.
+- Pelanggaran dan catatan pembina adalah catatan internal. Orang tua melihat total poin dan kejadian terakhir; narasinya tidak dikirim (`DRAFT` MRD-A-04).
+- WhatsApp tetap hanya memberi tahu; catatan resmi ada di portal. Nilai, poin, dan alasan izin tidak pernah dikirim utuh lewat WA. Pengiriman lewat Kirim SQ, tidak pernah memanggil JalurPesan langsung.
+- Retensi mengikuti keputusan Keluarga SQ: data disimpan selamanya dan terikat ke akun keluarga.
+
+---
+
+## 11. Yang tidak termasuk
+
+| Di luar cakupan | Pemiliknya |
+| --- | --- |
+| Tahfizh: halaqah, setoran, ujian, rapor hafalan | Aplikasi vendor (MRD-D-04) |
+| SPP, uang masuk, cicilan, uang saku dan tabungan santri | Keuangan |
+| Mushaf, papan tilawah | Al-Qur'an |
+| Pendaftaran, seleksi, beasiswa | SPMB SQ |
+| Identitas anak, akun keluarga, Kartu Siswa, persetujuan | Keluarga SQ |
+| Pesan dua arah wali kelas ↔ orang tua | Keluarga SQ K4, setelah M4 |
+| Penilaian dan rapor akademik formal | Sistem resmi unit (`DRAFT` MRD-A-05) |
+| Jadwal pelajaran dan administrasi KBM, e-learning, perpustakaan, poliklinik, ujian daring | Belum ada yang meminta |
+| Sinkron otomatis ke Dapodik/EMIS | Tidak dirancang; impor CSV satu arah sudah cukup |
+
+---
+
+## 12. Keputusan
+
+| No | Keputusan | Sumber |
+| --- | --- | --- |
+| **MRD-D-01** | **Laporan ke orang tua wajib.** Apa pun yang terbit di Murid SQ — rapor, rekap kehadiran, izin, poin — harus sampai ke kartu anak di Keluarga SQ lewat kontrak yang sudah ada, bukan lewat kontrak baru | Owner, 2026-12-14 |
+| **MRD-D-02** | **Satu aplikasi untuk empat unit** (TTSQ, SDIT, SMPIT, PKBM) dengan **satu induk murid**; modul asrama hanya menyala untuk unit berasrama, sehingga wajahnya tipis di TTSQ dan SDIT serta tebal di pesantren. Bukan dua aplikasi | Owner, 2026-12-15 |
+| **MRD-D-03** | **Nama aplikasi: Murid SQ.** Menggantikan nama kerja "Sekolah" (ADR-0014 D9 memang menyerahkan nama final ke saat rancangan diterima) dan menarik nama sementara "Kesantrian", yang terkesan hanya pesantren padahal cakupannya empat unit | Owner, 2026-12-15 |
+| **MRD-D-04** | **Tahfizh di luar cakupan** karena sudah ditangani aplikasi vendor. Tidak ada halaqah, setoran, ujian, atau rapor hafalan di sini, dan kartu anak di Keluarga SQ tidak menjanjikan hafalan | Owner, 2026-12-15 |
+| **MRD-D-05** | **Identitas anak tetap milik Keluarga SQ.** Murid SQ menyimpan identitas cadangan hanya selama murid belum tertaut ke anak, dan berhenti memakainya begitu tertaut | KEL-001 §3, STRUKTUR-001 §9 nomor 1 |
+| **MRD-D-06** | **Serah terima dari SPMB pada "Konfirmasi terdaftar"**, bukan pada pengumuman diterima | SPMB-001 §5, §6.4 |
+| **MRD-D-07** | **NIS diberikan Murid SQ**, tidak dibawa dari SPMB | Konsekuensi MRD-D-06 |
+| **MRD-D-08** | **Status murid adalah turunan riwayat mutasi**, bukan kolom yang disunting langsung | Pola employment action HCIS |
+| **MRD-D-09** | **Kehadiran adalah fakta, bukan keputusan disiplin**; keduanya alur terpisah | HCIS ATT-001 prinsip 1 |
+| **MRD-D-10** | **Kartu Siswa tetap di Keluarga SQ**; hanya sumber daftar murid aktifnya yang pindah ke Murid SQ dan impor CSV-nya dimatikan. Memindahkan halaman cek akan mematikan QR pada kartu yang sudah tercetak | KEL-IMPL-005 §1, §6 |
+| **MRD-D-11** | **Program dan database sendiri** (bawaan ADR-0014 D6): datanya data anak dan tumbuh setiap hari sekolah; tidak ada alasan D6 untuk menitipkannya di proses Hub | ADR-0014 D6 |
+| **MRD-D-12** | **Wajah Laporan wajib ada** untuk Portal Organ, berisi agregat saja | ADR-0014 D4, ADR-0009 |
+
+---
+
+## 13. Asumsi `DRAFT`
+
+Diambil agen di bawah instruksi berdiri owner 26–27 Oktober 2026 (ambil default paling masuk akal, catat, jalan terus). Semuanya menunggu tinjauan owner dan boleh diubah tanpa membongkar rancangan.
+
+| No | Asumsi |
+| --- | --- |
+| **MRD-A-01** | Wali kelas dan musyrif mengisi kehadiran **dari ponsel** (PWA), Tata Usaha mengisi induk dan rapor dari komputer. **Tidak ada mesin sidik jari atau kartu untuk murid** di tahap mana pun; `source: integration` disediakan di model data tetapi tidak ada pengisinya |
+| **MRD-A-02** | Mukim adalah **atribut penempatan** (`pola: boarding` + kamar), bukan induk murid terpisah. Menu asrama hanya terlihat di unit berasrama |
+| **MRD-A-03** | Peran dan jangkauan seperti §9, diberikan per unit mengikuti pola `tata_usaha` Kartu Siswa |
+| **MRD-A-04** | Pelanggaran dicatat **per kejadian** dengan bobot poin dari katalog; total poin adalah agregat turunan. Orang tua melihat total poin dan kejadian terakhir, **tanpa** catatan naratif pembina |
+| **MRD-A-05** | **Rapor akademik formal tetap dibuat di sistem resmi unit** (Dapodik/e-Rapor); Murid SQ menyimpan berkas terbit dan ringkasan nilainya untuk ditampilkan ke keluarga. Bila ternyata unit masih memakai Excel, M4 berubah menjadi penilaian penuh dan asumsi ini gugur (§15 nomor 1) |
+| **MRD-A-06** | Aplikasi tahfizh vendor **tidak mengirim apa pun** ke SQ Suite. Tempatnya disediakan di model data, tetapi tidak ada integrasi yang dirancang sebelum vendornya diketahui (§15 nomor 2) |
+| **MRD-A-07** | Tahun ajaran berganti **1 Juli**, dengan tenggang daftar tahun lalu sampai 31 Agustus — sama persis dengan Kartu Siswa, supaya dua aplikasi tidak berbeda tanggal |
+| **MRD-A-08** | Daftar jenis mutasi dan status murid seperti §5.1 dan §5.3 |
+| **MRD-A-09** | Alamat `murid.sabilulquran.or.id`, repo `sabilulquran/murid-sq`, database `sqcore_murid` |
+| **MRD-A-10** | Periode penilaian dua kali setahun (per semester) |
+| **MRD-A-11** | Keluarga tidak pernah masuk ke `murid.`; seluruh wajah keluarga ada di Keluarga SQ |
+
+---
+
+## 14. Risiko
+
+| Risiko | Penanganan |
+| --- | --- |
+| **Kapasitas Mi8.** Satu proses dan satu database lagi di ponsel yang sudah menjalankan belasan layanan | Ukur memori sebelum M1 ditulis spesifikasinya, seperti yang diminta untuk Kerja SQ dan Sosial. Bila tidak muat, M1 ditahan sampai pindah server — bukan dikompromikan menjadi titipan di proses Hub, karena datanya data anak |
+| **Barisnya tumbuh terus.** Kehadiran per murid per sesi per hari adalah tabel yang paling cepat besar di seluruh SQ Suite | Ringkasan periodik disimpan terpisah dari rekaman mentah; retensi rekaman mentah ditinjau saat M2 ditulis |
+| **Murid lama tanpa keluarga di Keluarga SQ.** Sebagian besar murid yang sudah bersekolah sebelum SPMB belum punya data keluarga | `child_ref` boleh kosong dengan identitas cadangan (§5.1); penautan menyusul lewat NIK + nama, memakai aturan yang sudah terbukti di Kartu Siswa |
+| **Dua sumber kebenaran selama peralihan.** Antara M1 jalan dan impor CSV dimatikan, daftar murid ada di dua tempat | Urutan §6.7 dijalankan sebagai satu peralihan berarah, bukan dua sistem paralel; impor CSV dimatikan di langkah yang sama ketika Kartu Siswa mulai membaca dari Murid SQ |
+| **Vendor tahfizh berubah atau berhenti.** "Untuk sekarang" bisa berubah | Model data tidak mengandaikan vendornya ada; bila kelak masuk, yang ditambah hanya pengisi dan satu jenis rapor |
+
+---
+
+## 15. Langkah berikutnya
+
+Tidak ada yang menahan penulisan spesifikasi M1 selain dua pertanyaan di bawah, dan keduanya hanya mengubah M4 dan §6.6 — bukan M1.
+
+1. **Rapor akademik SDIT, SMPIT, dan PKBM sekarang dibuat di e-Rapor Dapodik atau masih Excel?** Default MRD-A-05 mengandaikan sistem resmi. Bila Excel, M4 menjadi penilaian penuh.
+2. **Aplikasi tahfizh vendor itu apa, dan apakah ia bisa mengirim ringkasan hafalan?** Default MRD-A-06 mengandaikan tidak.
+3. Ukur kapasitas Mi8 (§14) sebelum `MRD-IMPL-001` ditulis.
+4. Tambahkan hostname `murid.sabilulquran.or.id` lewat akun Cloudflare yayasan bila MRD-A-09 diterima.
+5. Setelah M1 diterima, Keluarga SQ menulis perubahan kecilnya sendiri (§6.2 nomor 1 dan 2, §6.7) sebagai spesifikasi di repo `keluarga-sq`.
+
+**Tidak ada kode sebelum `MRD-IMPL-001` diterima.**

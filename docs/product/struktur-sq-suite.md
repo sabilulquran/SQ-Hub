@@ -59,7 +59,7 @@ Target. Kolom "Status" dan "Wajah Laporan" di §5.2 menunjukkan mana yang sudah 
 | Aset SQ | "Aset Saya"; Kelola oleh petugas aset | Ringkasan aset | — | — | — |
 | Karir SQ | Kelola oleh panitia; persetujuan kebutuhan tenaga | Ringkasan rekrutmen, keputusan MPP | — | Melamar, pantau status | Daftar lowongan |
 | SPMB SQ | Kelola oleh panitia | Ringkasan pendaftaran | Mendaftar, bayar, lihat hasil | — | Info pendaftaran |
-| Sekolah | Kelola oleh guru dan tata usaha | Laporan akademik | Kehadiran, hafalan, rapor anak | — | — |
+| Murid SQ | Kelola oleh guru dan tata usaha | Jumlah murid, mutasi, kehadiran | Kehadiran, perizinan, rapor anak | — | — |
 | Keuangan | Kelola oleh petugas keuangan | Laporan keuangan | Tagihan dan pembayaran | — | — |
 | Sosial & Dakwah | Kelola oleh tim sosial | Laporan donasi dan beasiswa | — | — | Donasi, info beasiswa |
 | Sekretariat SQ | Surat dan arsip | Ringkasan surat dan SK `DRAFT` | — | — | Cek keaslian surat |
@@ -101,7 +101,7 @@ Status: **Jalan** (dipakai di production) · **Terpasang** (di production, belum
 | Rapat SQ | Rapat, notulen, daftar keputusan | belum ada | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Rancangan | Belum |
 | Keuangan | Tagihan, SPP, kas/bank, anggaran | `keuangan.` | usulan `sq-keuangan` | Program sendiri | Rancangan (KEU-001) | Belum |
 | Sosial & Dakwah | Donasi, beasiswa OTA, bantuan, beranda publik | `sosialdakwah.` | usulan `sq-sosial` | Program sendiri | Rancangan (SOS-001) | Belum |
-| Sekolah | Siswa, kelas, rapor, tahfizh, asrama | belum ada | belum ada | Program sendiri | Disebut | Belum |
+| Murid SQ | Murid, kelas, kehadiran, perizinan, asrama, rapor | usulan `murid.` | usulan `murid-sq` | Program sendiri | Rancangan (MRD-001) | Belum |
 
 "Alasan 1–3" merujuk ADR-0014 D6. Aplikasi beralasan 3 pindah ke program sendiri bila memori server memungkinkan atau datanya makin sensitif.
 
