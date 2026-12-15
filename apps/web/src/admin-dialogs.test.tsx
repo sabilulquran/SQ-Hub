@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { answerStillWanted, findStaffByUsername } from "@/admin-staff-dialog";
-import { AdminCenterPage } from "@/AdminCenterPageView";
+import { ALASAN_KOSONG, AdminCenterPage, tombolAkses } from "@/AdminCenterPageView";
 import { organOverviewFixture } from "@/dev/organFixture";
 import { workspaceFixture } from "@/dev/workspaceFixture";
 import { HcisRolesPage } from "@/HcisRolesPage";
@@ -201,5 +201,37 @@ describe("Registry aplikasi: jenis aplikasi dan WhatsApp lewat Kirim", () => {
     const html = renderToStaticMarkup(<AdminCenterPage workspace={workspaceFixture} previewApplications={applications} />);
     expect(html).toContain('<option value="modul" selected="">Aplikasi platform</option>');
     expect(html).not.toMatch(/<input type="checkbox"[^>]*checked=""/);
+  });
+});
+
+describe("Akses aplikasi: kenapa tombolnya mati", () => {
+  // Owner pernah berhadapan dengan selusin baris bertombol mati tanpa tahu sebabnya: satu-satunya
+  // hal yang menghidupkannya, kolom alasan, sudah tergulung keluar layar HP. Aturan ini dijaga
+  // di sini, dan sebabnya sekarang ditulis di sebelah tombolnya sendiri.
+  it("alasan kosong mematikan keduanya, dan menyebutkan sebabnya", () => {
+    const belum = tombolAkses("none", "   ");
+    expect(belum.berikan).toBe(false);
+    expect(belum.cabut).toBe(false);
+    expect(belum.sebabMati).toBe(ALASAN_KOSONG);
+
+    const aktif = tombolAkses("active", "");
+    expect(aktif.berikan).toBe(false);
+    expect(aktif.cabut).toBe(false);
+    expect(aktif.sebabMati).toBe(ALASAN_KOSONG);
+  });
+
+  it("dengan alasan terisi, hanya tindakan yang masuk akal yang hidup", () => {
+    const belumDiberi = tombolAkses("none", "penugasan operasional");
+    expect(belumDiberi.berikan).toBe(true);
+    expect(belumDiberi.cabut).toBe(false);
+    expect(belumDiberi.sebabMati).toBeNull();
+
+    const sudahAktif = tombolAkses("active", "penugasan operasional");
+    expect(sudahAktif.berikan).toBe(false);
+    expect(sudahAktif.cabut).toBe(true);
+
+    const dicabut = tombolAkses("revoked", "dipulihkan");
+    expect(dicabut.berikan).toBe(true);
+    expect(dicabut.cabut).toBe(false);
   });
 });
