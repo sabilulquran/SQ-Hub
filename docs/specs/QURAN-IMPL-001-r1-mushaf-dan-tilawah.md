@@ -1,6 +1,6 @@
 # QURAN-IMPL-001 — Al-Qur'an R1: mushaf, tanda baca, dan papan tilawah
 
-**Status:** DRAFT (2026-12-15). **Gate lisensi §2 sudah dijalankan dan hasilnya mengubah sumber konten**; dua pertanyaan owner di §17 memblokir potongan Q2–Q4. Potongan Q1 tidak terblokir dan boleh dikerjakan lebih dulu.
+**Status:** DRAFT (2026-12-15). **Gate lisensi §2 sudah dijalankan dan hasilnya mengubah sumber konten**; satu pertanyaan owner di §17 memblokir potongan Q2 ke atas. Potongan Q1 tidak terblokir dan boleh dikerjakan lebih dulu.
 **Produk:** SQ Hub — aplikasi `quran` (Al-Qur'an), berjalan di dalam proses Hub (ADR-0014 D6 alasan 3, kompromi)
 **Owner produk:** Kepala HCM (`quran_admin`, QURAN-001 §15 D-06)
 **Tanggal:** 2026-12-15
@@ -398,7 +398,14 @@ Seluruh layar mengikuti [cek antarmuka Desain C](../design/sq-core-design-system
 
 Dihitung saat dibaca dari Organization Directory, tanpa salinan struktur organisasi. Papan sebuah unit memuat semua orang yang **unit utamanya** adalah unit itu **atau turunannya**. Daftar unit papan skor adalah `quran_scoreboard_units`, daftar eksplisit yang dipelihara `quran_admin` — bukan "tingkat sekian" dalam pohon, karena kedalaman struktur yayasan tidak seragam. Orang yang unit utamanya tidak berada di bawah unit papan skor mana pun tetap ada di papan seluruh yayasan.
 
-Isi awal daftar itu adalah **pertanyaan owner O-2** (§17).
+Isi awal daftar itu: **sepuluh unit** — empat unit sekolah (TTSQ, SDIT TSQ, SMPIT TSQ, PKBM SQ), lima unit operasional (Human Capital Management, General Affair, Keuangan, Marketing Komunikasi & Media, Sosial dan Dakwah), dan **Biro Qur'an**.
+
+Ini mengikuti D-03 ("unit sekolah dan unit operasional yang sama dengan ruang tetap Kerja SQ"), dengan satu tambahan dan satu pengurangan yang disengaja:
+
+- **Biro Qur'an ditambahkan.** D-03 menyebut "unit sekolah dan unit operasional"; Biro Qur'an bukan keduanya dalam taksonomi Kerja SQ §1.3, jadi membaca D-03 secara harfiah akan menjatuhkannya. Unit pelatih Qur'an yang tidak punya papan tilawah sendiri adalah hasil yang jelas tidak dimaksudkan.
+- **Tiga ruang tetap Kerja SQ tidak masuk**: Direksi, Bidang Pendidikan, dan Pesantren. Ketiganya lapisan pimpinan, bukan tempat orang bekerja; Direksi berisi satu orang, yang berarti ia menang di papannya sendiri tiap bulan tanpa ada yang dikalahkan. Orangnya tetap ada di papan seluruh yayasan.
+
+Dicatat sebagai **QURAN-A-05**. Daftar ini dapat diubah `quran_admin` kapan saja dengan audit, jadi mengubahnya tidak memerlukan rilis.
 
 ### 9.2 Snapshot
 
@@ -455,7 +462,7 @@ Delapan butir QURAN-001 §13 terlalu besar untuk satu PR. Dipecah menjadi **semb
 | **Q5** | **Tanda terakhir baca dan perhitungan** | `quran_readers`, `quran_marks`, `quran_daily_scores`, S-01…S-11, `/me/marks`, `/me/summary`, idempotency, migration `0043` | `SQ-Hub` | **Ya** (migration) |
 | **Q6** | **Cadangan otomatis dan mandiri** | Halaman terlihat 40 detik, tawaran sekali, catatan mandiri 2 hari, label di skor | `SQ-Hub` | Tidak |
 | **Q7** | **Bookmark** | Satu ayat dan deretan, 5 warna, nama, catatan, sorot tipis di halaman, urutan mushaf/waktu | `SQ-Hub` | Tidak |
-| **Q8** | **Papan skor dan snapshot** | `quran_scoreboard_units`, papan berjalan, finalisasi pekanan dan bulanan, snapshot, `directory_stale`, migration `0044` | `SQ-Hub` | **Ya** (migration) |
+| **Q8** | **Papan skor dan snapshot** | `quran_scoreboard_units` (sepuluh unit, QURAN-A-05), papan berjalan, finalisasi pekanan dan bulanan, snapshot, `directory_stale`, migration `0044` | `SQ-Hub` | **Ya** (migration) |
 | **Q9** | **API internal untuk HCIS** | `/internal/quran/v1/scoreboards/monthly`, client `sq-hub-quran`, scope, `quran_audit` per pembacaan | `SQ-Hub` | **Ya** (audit) |
 | **Q10** | **Menu "Al-Qur'an" di HCIS** | Tautan ke `quran.sabilulquran.or.id` dengan SSO senyap | `hcisysq` | Tidak |
 
@@ -479,7 +486,7 @@ Q1 ──┬── Q2 ── Q3 ── Q4 ──┬── Q5 ── Q6
                                 └── Q10
 ```
 
-Q1 tidak menunggu apa pun dan **tidak terblokir pertanyaan owner**. Q2 menunggu O-1. Q8 menunggu O-2.
+Q1 tidak menunggu apa pun dan **tidak terblokir pertanyaan owner**. Q2 dan semua yang di atasnya menunggu O-1.
 
 ---
 
@@ -548,13 +555,19 @@ Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum m
 
 ## 17. Pertanyaan owner yang memblokir
 
-Dua, keduanya aturan atau wewenang, bukan pilihan teknis.
+Satu, dan ia soal wewenang, bukan pilihan teknis.
 
-**O-1 — Mendaftar sebagai developer Quran Foundation atas nama yayasan.** Gate lisensi menutup QUL dan KFGQPC. Satu-satunya jalur dengan izin tertulis untuk tata letak 15 baris dan font per halaman adalah Quran Foundation, dan jalur itu menuntut akun Developer Console atas nama yayasan. Yang mendaftar menyatakan punya wewenang mengikat organisasinya, jadi ini keputusan owner, bukan agent.
+**O-1 — Mendaftar sebagai developer Quran Foundation atas nama yayasan, dan menerima syaratnya.**
 
-**O-2 — Unit mana yang punya papan skor sendiri.** Daftar ini juga menjadi cakupan kandidat penghargaan per unit di REWARD-001, jadi ia menentukan siapa yang bisa menang.
+Gate lisensi menutup QUL dan font KFGQPC. Satu-satunya jalur dengan izin tertulis untuk tata letak 15 baris **dan** font per halaman adalah Quran Foundation, dan jalur itu menuntut akun Developer Console atas nama yayasan. Yang mendaftar **menyatakan punya wewenang mengikat organisasinya**, jadi ini keputusan owner. Agent juga tidak membuat akun atas nama yayasan sendiri.
 
-Keduanya disajikan di chat dengan pilihan dan rekomendasi.
+| Pilihan | Yang didapat | Ongkosnya |
+| --- | --- | --- |
+| **A. Daftar dan terima syaratnya** (rekomendasi) | K-04 terpenuhi penuh: Mushaf Madinah 604 halaman, 15 baris, persis seperti cetakan | Yayasan terikat sembilan syarat §2.3, termasuk sinkron mingguan, konten di luar git, dan dua halaman kebijakan publik |
+| B. Tanpa tata letak persis | Teks Uthmani Tanzil yang mengalir, dengan batas halaman saja; bisa seluruhnya milik sendiri, tanpa pihak ketiga mana pun | **Membatalkan K-04.** Baris tidak sama dengan mushaf cetak, yang merusak hafalan visual — alasan ADR-0013 menolak opsi ini |
+| C. Menyurati KFGQPC meminta izin tertulis | Izin langsung dari penerbit aslinya, paling bersih | Tidak ada tenggat yang bisa dijanjikan; R1 berhenti sampai ada jawaban |
+
+Selama O-1 belum dijawab, potongan Q2 ke atas tidak boleh menyentuh production. Q1 tidak terblokir dan sudah berjalan.
 
 ---
 
@@ -566,6 +579,7 @@ Keduanya disajikan di chat dengan pilihan dan rekomendasi.
 | QURAN-A-02 | Skor yang sudah masuk `quran_daily_scores` saat edisi berganti | Tidak dihitung ulang; sudah final sebagai angka (§5.1) |
 | QURAN-A-03 | Ambang kenaikan RSS yang dianggap lolos | Di bawah 25 MiB (§11) |
 | QURAN-A-04 | Interval sinkron dan ambang kedaluwarsa | 144 jam dan 336 jam (§14) |
+| QURAN-A-05 | Unit papan skor (D-03) | Sepuluh: empat unit sekolah, lima unit operasional, dan Biro Qur'an; lapisan pimpinan tidak punya papan sendiri (§9.1) |
 | D-01 | Hitung otomatis masuk skor hanya setelah disetujui pengguna | Ya |
 | D-02 | Catatan mandiri paling lambat | 2 hari |
 | D-04 | Pegawai skor 0 hanya ditampilkan sebagai jumlah | Ya |
@@ -577,7 +591,7 @@ Keduanya disajikan di chat dengan pilihan dan rekomendasi.
 | D-11 | Ambang "melewati akhir mushaf" | 20 halaman |
 | D-12 | Directory tertinggal saat snapshot | Tunda sampai 24 jam, lalu tandai `directory_stale` |
 
-D-03 **tidak** diambil sendiri: ia adalah O-2. D-08 (qari) milik R2 dan tidak disentuh.
+D-03 diambil sendiri sebagai QURAN-A-05, karena QURAN-001 §9.1 sudah memberi defaultnya dan daftarnya bisa diubah `quran_admin` tanpa rilis. D-08 (qari) milik R2 dan tidak disentuh.
 
 ---
 
