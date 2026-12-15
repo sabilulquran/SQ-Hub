@@ -269,8 +269,14 @@ export function safeLogUrl(url: string): string {
   if (url.startsWith(`${SEKRETARIAT_PREFIX}/`) || url.startsWith(SEKRETARIAT_ADMIN_PREFIX) || url.startsWith(SEKRETARIAT_INTERNAL_PREFIX)) {
     return url.split("?", 1)[0] ?? url;
   }
-  // QURAN-IMPL-001 §10: an ayah key, a page number and `at=` are a person's reading record, so
-  // no query string on an Al-Qur'an route ever reaches the log.
-  if (url.startsWith(`${QURAN_PREFIX}/`) || url.startsWith(QURAN_ADMIN_PREFIX)) return url.split("?", 1)[0] ?? url;
+  // QURAN-IMPL-001 §10: an ayah key, a page number and `at=` are a person's reading record. From
+  // Q3 the page number is a path segment, not a query parameter — `/quran/v1/pages/045` says what
+  // someone is reading just as plainly as `?page=45` would — so the path is cut back to the route
+  // itself as well as the query being dropped.
+  if (url.startsWith(`${QURAN_PREFIX}/`) || url.startsWith(QURAN_ADMIN_PREFIX)) {
+    const path = url.split("?", 1)[0] ?? url;
+    const parts = path.split("/");
+    return parts.length > 4 ? parts.slice(0, 4).join("/") : path;
+  }
   return url;
 }

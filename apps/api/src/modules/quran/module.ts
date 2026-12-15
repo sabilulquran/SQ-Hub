@@ -8,6 +8,7 @@ import { HubAuthService, type HubAuthRuntime } from "../hub-auth/service.js";
 import { HubTokenVault } from "../hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { QuranConfig } from "./config.js";
+import { QuranContent } from "./content.js";
 import {
   QURAN_OIDC_TRANSACTION_COOKIE_NAME,
   QURAN_SESSION_COOKIE_NAME,
@@ -22,9 +23,9 @@ export type QuranLog = (entry: Record<string, unknown>, message: string) => void
  * only auth and Application Access from the rest of SQ Hub, so it can be extracted later. No new
  * process on Mi8: the content sync of §5.4 becomes a timer in this API process in Q2.
  *
- * Slice Q1 is the door: OIDC on `quran.sabilulquran.or.id`, the `al-quran` access check, and the
- * administrator table. Nothing here reads, holds or serves Qur'an content — that waits for the
- * licence conditions of §2.3 to be in force, and for the pipeline of §5.
+ * Q1 built the door: OIDC on `quran.sabilulquran.or.id`, the `al-quran` access check and the
+ * administrator table. Q3 adds the content routes, reading the edition the pipeline of §5 built
+ * on disk. Hub never calls Quran Foundation itself: it serves what `verify.mjs` has passed.
  */
 export interface QuranModule {
   register(app: FastifyInstance): void;
@@ -69,6 +70,8 @@ export function createQuranModule(input: {
     new HubTokenVault(config.oidc.clientSecret),
   );
 
+  const content = config.content ? new QuranContent(config.content) : undefined;
+
   return {
     register(app) {
       registerQuranAuthRoutes(app, { auth, publicOrigin: config.publicOrigin });
@@ -77,6 +80,7 @@ export function createQuranModule(input: {
         auth,
         access: input.access,
         publicOrigin: config.publicOrigin,
+        ...(content ? { content } : {}),
         launcher: { applications: workspaceApplications, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) },
         log,
       });
