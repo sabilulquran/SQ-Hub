@@ -1,56 +1,167 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { QuranBeranda } from "@/quran/QuranBeranda";
-import { isQuranHost, resolveQuranRoute } from "@/quran/routes";
+import { Ketentuan, Privasi } from "@/quran/Legal";
+import { TentangMushaf } from "@/quran/TentangMushaf";
+import { cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
+import {
+  HALAMAN_TERAKHIR,
+  geser,
+  isQuranHost,
+  resolveQuranRoute,
+  routeTanpaMasuk,
+  spread,
+} from "@/quran/routes";
 
-describe("Al-Qur'an host routing (QURAN-IMPL-001 §3, potongan Q1)", () => {
+describe("Al-Qur'an host routing (QURAN-IMPL-001 §3)", () => {
   it("claims only the quran. host", () => {
     expect(isQuranHost("quran.sabilulquran.or.id")).toBe(true);
     expect(isQuranHost("quran.localhost")).toBe(true);
     expect(isQuranHost("hub.sabilulquran.or.id")).toBe(false);
     expect(isQuranHost("kerja.sabilulquran.or.id")).toBe(false);
-    expect(isQuranHost("kesiswaan.sabilulquran.or.id")).toBe(false);
   });
 
-  it("serves the landing page at the root and nothing else in R0", () => {
-    expect(resolveQuranRoute("/")).toBe("beranda");
-    expect(resolveQuranRoute("")).toBe("beranda");
-    expect(resolveQuranRoute("/mushaf")).toBe("not-found");
-    expect(resolveQuranRoute("/papan")).toBe("not-found");
+  it("membuka mushaf di akar dan di /halaman/{n}", () => {
+    expect(resolveQuranRoute("/")).toEqual({ name: "mushaf", halaman: null });
+    expect(resolveQuranRoute("/halaman/45")).toEqual({ name: "mushaf", halaman: 45 });
+    expect(resolveQuranRoute("/halaman/604")).toEqual({ name: "mushaf", halaman: 604 });
+  });
+
+  it("menolak nomor halaman di luar 1..604, bukan menjepitnya diam-diam", () => {
+    expect(resolveQuranRoute("/halaman/0").name).toBe("not-found");
+    expect(resolveQuranRoute("/halaman/605").name).toBe("not-found");
+    expect(resolveQuranRoute("/halaman/abc").name).toBe("not-found");
+  });
+
+  it("QF-7: hanya privasi dan ketentuan yang boleh dibuka tanpa masuk", () => {
+    expect(routeTanpaMasuk(resolveQuranRoute("/privasi"))).toBe(true);
+    expect(routeTanpaMasuk(resolveQuranRoute("/ketentuan"))).toBe(true);
+    expect(routeTanpaMasuk(resolveQuranRoute("/"))).toBe(false);
+    expect(routeTanpaMasuk(resolveQuranRoute("/tentang"))).toBe(false);
   });
 });
 
-describe("Al-Qur'an landing page (QURAN-IMPL-001 potongan Q1)", () => {
-  const markup = renderToStaticMarkup(<QuranBeranda />);
-
-  it("says plainly that the application is not open yet", () => {
-    expect(markup).toContain("Sedang dibangun");
-    expect(markup).toContain("Mushafnya belum terbuka");
+describe("§8.4 dua halaman berdampingan, ganjil di kanan", () => {
+  it("satu halaman di HP", () => {
+    expect(spread(45, false)).toEqual([45]);
+    expect(spread(604, false)).toEqual([604]);
   });
 
-  it("names what R1 will hold (QURAN-001 §13)", () => {
-    for (const heading of ["Mushaf Madinah", "Tanda terakhir baca", "Bookmark", "Papan tilawah"]) {
-      expect(markup).toContain(heading);
-    }
+  it("di layar lebar satu bentangan selalu mulai dari halaman genap", () => {
+    // Mushaf cetak terbuka dengan halaman ganjil di kanan, jadi pasangannya genap–ganjil.
+    expect(spread(44, true)).toEqual([44, 45]);
+    expect(spread(45, true)).toEqual([44, 45]);
+    expect(spread(46, true)).toEqual([46, 47]);
   });
 
-  it("says why no ayah is shown yet, which is the licence gate (QURAN-IMPL-001 §2)", () => {
-    expect(markup).toContain("setelah izin tiap sumber tercatat");
+  it("halaman 1 berdiri sendiri, seperti di mushaf cetak", () => {
+    expect(spread(1, true)).toEqual([1]);
   });
 
-  it("shows no Qur'an text at all, because no content is licensed and installed yet", () => {
-    // Arabic letters would mean an ayah, a surah name in Arabic, or a basmalah slipped in.
-    expect(markup).not.toMatch(/[؀-ۿ]/u);
+  it("halaman terakhir tidak memaksa pasangan yang tidak ada", () => {
+    expect(spread(604, true)).toEqual([604]);
+  });
+});
+
+describe("§8.4 geser halaman", () => {
+  it("melangkah dua halaman di layar lebar, satu di HP", () => {
+    expect(geser(44, 1, true)).toBe(46);
+    expect(geser(44, 1, false)).toBe(45);
+    expect(geser(46, -1, true)).toBe(44);
   });
 
-  it("sends families to Keluarga SQ, since this address is for staff first (QURAN-001 §10)", () => {
-    expect(markup).toContain("https://keluarga.sabilulquran.or.id/");
-    expect(markup).toContain("untuk pegawai lebih dulu");
+  it("berhenti di ujung, tidak melewati 1 atau 604", () => {
+    expect(geser(1, -1, true)).toBe(1);
+    expect(geser(HALAMAN_TERAKHIR, 1, true)).toBe(HALAMAN_TERAKHIR);
+  });
+});
+
+const SURAH: Surah[] = [
+  { nomor: 1, nama_arab: "الفاتحة", nama_latin: "Al-Fatihah", arti: "Pembukaan", jumlah_ayat: 7, tempat_turun: "makkiyah", halaman_awal: 1 },
+  { nomor: 2, nama_arab: "البقرة", nama_latin: "Al-Baqarah", arti: "Sapi Betina", jumlah_ayat: 286, tempat_turun: "madaniyah", halaman_awal: 2 },
+  { nomor: 18, nama_arab: "الكهف", nama_latin: "Al-Kahf", arti: "Gua", jumlah_ayat: 110, tempat_turun: "makkiyah", halaman_awal: 293 },
+];
+
+describe("§8.4 pencarian nama surah dalam huruf Latin dan Arab", () => {
+  it("mencari dengan huruf Latin, tanpa peduli huruf besar atau tanda hubung", () => {
+    expect(cariSurah(SURAH, "kahf").map((s) => s.nomor)).toEqual([18]);
+    expect(cariSurah(SURAH, "AL BAQARAH").map((s) => s.nomor)).toEqual([2]);
+    expect(cariSurah(SURAH, "al-fatihah").map((s) => s.nomor)).toEqual([1]);
   });
 
-  it("offers no sign-in and calls no API in R0 (Q1 closes /api/* at the edge)", () => {
-    expect(markup).not.toContain("Masuk dengan Akun SQ<");
+  it("mencari dengan huruf Arab", () => {
+    expect(cariSurah(SURAH, "الكهف").map((s) => s.nomor)).toEqual([18]);
+  });
+
+  it("mencari dengan artinya, karena itu yang diingat sebagian orang", () => {
+    expect(cariSurah(SURAH, "gua").map((s) => s.nomor)).toEqual([18]);
+  });
+
+  it("nomor surah langsung menunjuk satu surah", () => {
+    expect(cariSurah(SURAH, "18").map((s) => s.nomor)).toEqual([18]);
+  });
+});
+
+describe("nama font per halaman", () => {
+  it("satu nama per halaman per edisi, aman dipakai di CSS", () => {
+    expect(namaFont("qcf-v2-1441.v1", 45)).toBe("QCF-qcf-v2-1441-v1-45");
+    expect(namaFont("qcf-v2-1441.v1", 45)).not.toBe(namaFont("qcf-v2-1441.v1", 46));
+  });
+});
+
+const EDISI: Edisi = {
+  edisi: "qcf-v2-1441.v1",
+  mushaf: { nama: "QCF V2", keterangan: "King Fahd Complex Mushaf 1441 hijri print.", halaman: 604, baris_per_halaman: 15, qirat: "Hafs" },
+  jumlah: { halaman: 604, surah: 114, ayat: 6236, font: 604 },
+  navigasi: { juz: [1], hizb: [1] },
+  dibangun_pada: "2026-12-15T07:00:00.000Z",
+  disinkron_pada: "2026-12-15T07:00:00.000Z",
+  quranenc: null,
+  atribusi: "uji",
+};
+
+describe("§8.4 Tentang mushaf ini memuat seluruh atribusi", () => {
+  const markup = renderToStaticMarkup(<TentangMushaf edisi={EDISI} />);
+
+  it("menyebut Tanzil beserta tautannya (syarat L-1)", () => {
+    expect(markup).toContain("Tanzil Project");
+    expect(markup).toContain("https://tanzil.net");
+  });
+
+  it("memakai kalimat yang diminta Quran Foundation, apa adanya (QF-6)", () => {
+    expect(markup).toContain("Quran fonts provided by Quran Foundation.");
+  });
+
+  it("menyebut versi isi dan kapan terakhir disegarkan", () => {
+    expect(markup).toContain("qcf-v2-1441.v1");
+    expect(markup).toContain("15 Desember 2026");
+  });
+
+  it("mengatakan terjemah belum dipasang, bukan diam saja", () => {
+    expect(markup).toContain("Terjemah belum dipasang");
+  });
+
+  it("mengakui kepala surah dan basmalah bukan ukiran mushaf cetaknya", () => {
+    expect(markup).toContain("huruf Arab perangkat Anda");
+  });
+
+  it("tidak pernah menampilkan jam membaca (QURAN-001 §9.2)", () => {
+    expect(markup).not.toMatch(/jam membaca|lama membaca|menit membaca/i);
+  });
+});
+
+describe("QF-7 dua halaman yang bisa dibuka tanpa masuk", () => {
+  it("kebijakan privasi menyebut apa yang tidak disimpan", () => {
+    const markup = renderToStaticMarkup(<Privasi />);
+    expect(markup).toContain("Lama Anda membaca tidak pernah ditampilkan");
+    expect(markup).toContain("tidak masuk ke log server");
+    expect(markup).not.toContain("/api/");
+  });
+
+  it("ketentuan penggunaan melarang menyebarkan ulang isi mushaf", () => {
+    const markup = renderToStaticMarkup(<Ketentuan />);
+    expect(markup).toContain("disebarkan ulang");
+    expect(markup).toContain("Developer Terms");
     expect(markup).not.toContain("/api/");
   });
 });

@@ -82,6 +82,7 @@ export function registerQuranContentRoutes(app: FastifyInstance, deps: QuranCont
         jumlah: m.jumlah,
         dibangun_pada: m.dibangun_pada,
         disinkron_pada: m.sumber.qf_sync_pada,
+        navigasi: m.navigasi ?? null,
         quranenc: m.sumber.quranenc ?? null,
         atribusi: m.atribusi,
         berkas: Object.keys(m.berkas).length,
