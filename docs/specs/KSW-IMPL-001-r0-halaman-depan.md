@@ -1,6 +1,6 @@
 # KSW-IMPL-001 — Kesiswaan SQ R0: halaman depan
 
-**Status:** DRAFT — kontrak implementasi untuk R0 saja. Mengizinkan implementasi di repository. Langkah production (blok edge dan rilis Hub) mengikuti aturan rilis owner 2026-10-27 dan dicatat di §7.
+**Status:** `RELEASED` 2026-12-15 — `hub-09253a26-20261215` hidup di Mi8 sejak 04:58 UTC, blok edge terpasang 05:01 UTC; `kesiswaan.sabilulquran.or.id` menjawab 200. Runbook: `sq-core-ops` `runbooks/release-2026-12-15-kesiswaan-r0.md`. Kontrak implementasi untuk R0 saja. Mengizinkan implementasi di repository. Langkah production (blok edge dan rilis Hub) mengikuti aturan rilis owner 2026-10-27 dan dicatat di §7.
 **Tanggal:** 2026-12-15
 **Rancangan:** [KSW-001](../product/kesiswaan-sq-module-design.md)
 **Terkait:** STRUKTUR-001 §5.2 · ADR-0014 D6 · [Desain C](../design/sq-core-design-system-c.md#cek-antarmuka) · `sq-core-ops` `scripts/mi8/directory-proxy.mjs`
@@ -80,7 +80,7 @@ Tidak ada migration, jadi tidak ada backup database yang diperlukan. Dua langkah
 
 **Rollback:** hapus blok host dari proxy dan muat ulang; alamat kembali 421 dan tidak ada aplikasi lain yang terpengaruh. Tidak ada data yang perlu dipulihkan.
 
-**Sesudah rilis:** perbarui STRUKTUR-001 §5.2 — alamat `kesiswaan.` tidak lagi "usulan", dan statusnya menjadi "Rancangan (KSW-001); halaman depan jalan".
+**Sesudah rilis:** STRUKTUR-001 §5.2 diperbarui — alamat `kesiswaan.` tidak lagi "usulan", dan statusnya menjadi "Halaman depan jalan (KSW-IMPL-001); M1 induk murid belum".
 
 ## 8. Risiko
 
