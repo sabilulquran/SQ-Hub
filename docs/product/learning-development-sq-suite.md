@@ -8,7 +8,7 @@
 - STRUKTUR-001 §4, §5.2, §5.3, §9 · ADR-0014 D2, D6, D9 · ADR-0001 (batas platform) · ADR-0007 (Organization Directory) · ADR-0016 (checklist bertemplat) · ADR-0009 (Ringkasan Yayasan)
 - HCIS: `hcisysq/docs/domain/training-lms-discovery.md` (TRAIN-001, discovery, keputusan owner 2026-10-20), `training.md` (Paket 1), `training-evaluation.md` (R3), `training-online-modules.md` (R4), `employment-administration-package2.md` (EMP-007/EMP-008), `performance-review.md` (PERF-001), `onboarding-exit-checklist.md` (EMP-014), `docs/product/mobile-app-design.md` (MOBILE-001 §1)
 - [`benchmark-microsoft-2026-12.md`](benchmark-microsoft-2026-12.md) baris "Dynamics 365 Human Resources: pelatihan"
-- [`murid-sq-module-design.md`](murid-sq-module-design.md) §2 (batas tanggung jawab murid)
+- [`kesiswaan-sq-module-design.md`](kesiswaan-sq-module-design.md) §2 (batas tanggung jawab murid)
 - [`struktur-sq-suite.md`](struktur-sq-suite.md) §5.3 (modul di dalam HCIS)
 
 ---
@@ -63,8 +63,8 @@ Bukan **"di mana membangun LMS"**, melainkan **"apa yang masih kurang supaya pek
 | Checklist onboarding dan pegawai keluar | **HCIS — EMP-014** (ADR-0016) | Dipakai ulang, tidak digandakan (LND-D-08) |
 | Unit, jabatan, atasan langsung | **HCIS — ORG-004**, diterbitkan lewat Organization Directory | Sasaran penugasan dan pengisi evaluasi penerapan |
 | Tes dan asesmen **pelamar kerja** | **Karir SQ** | Realm eksternal; mesin tes tidak dipakai bersama (LND-A-10) |
-| Hasil belajar, rapor, kehadiran **murid** | **Murid SQ** (MRD-001 §2) | Bukan pelatihan pegawai |
-| Halaqah, setoran, ujian tahfizh | **Aplikasi vendor di luar SQ Suite** (MRD-D-04) | — |
+| Hasil belajar, rapor, kehadiran **murid** | **Kesiswaan SQ** (KSW-001 §2) | Bukan pelatihan pegawai |
+| Halaqah, setoran, ujian tahfizh | **Aplikasi vendor di luar SQ Suite** (KSW-D-04) | — |
 | **Pembelajaran daring untuk murid atau wali** | **tidak ada, dan tidak diklaim siapa pun** | Bila kebutuhannya muncul, ia diputuskan tersendiri (§3.4) |
 | Pengingat WhatsApp | **Kirim SQ** lewat port `WhatsAppSender` | Tidak pernah langsung ke gateway |
 | Penjadwalan dan kalender | **HCIS CAL-001**, dijadwalkan pindah ke **Kerja SQ** (ADR-0015) | Pelatihan tetap di HCIS; Kerja SQ membacanya lewat kontrak |
@@ -77,7 +77,7 @@ Bukan **"di mana membangun LMS"**, melainkan **"apa yang masih kurang supaya pek
 
 **L&D pegawai tetap modul `training` di dalam HCIS.** Bukan aplikasi sendiri, bukan modul baru, tidak ada baris baru di STRUKTUR-001 §5.2, tidak ada repo, alamat, atau database baru.
 
-Ini bukan sekadar mengulang keputusan Product Owner 2026-10-20 nomor 1. Keputusan itu diuji ulang di sini dengan keadaan hari ini, karena dua hal berubah sejak Oktober: modulnya sudah terbangun, dan Murid SQ sudah menjadi rancangan resmi.
+Ini bukan sekadar mengulang keputusan Product Owner 2026-10-20 nomor 1. Keputusan itu diuji ulang di sini dengan keadaan hari ini, karena dua hal berubah sejak Oktober: modulnya sudah terbangun, dan Kesiswaan SQ sudah menjadi rancangan resmi.
 
 ### 3.2 Bukti
 
@@ -87,7 +87,7 @@ Ini bukan sekadar mengulang keputusan Product Owner 2026-10-20 nomor 1. Keputusa
 | **Pemilik data** | Riwayat pelatihan **adalah** data kepegawaian; HCIS pemilik master pegawai | Butuh kontrak sinkron | Memisahkannya berarti empat kontrak untuk satu modul: pegawai, unit, jabatan, dan atasan langsung — semuanya hanya untuk menjawab "siapa wajib ikut apa" |
 | **Keterkaitan** | Langsung ke EMP-008, EMP-014, ORG-004, PERF-001, NOTIF-003/004 | Semuanya lewat API | Lima keterkaitan, dan tiga di antaranya (kompetensi, checklist, atasan) adalah inti L&D, bukan pelengkap |
 | **Pekerjaan yang sudah ada** | Empat migrasi, modul API, dua halaman web, enam berkas tes — sudah di production | Dibuang dan ditulis ulang | Biaya nyata, manfaat nol |
-| **Kapasitas Mi8** | Tidak ada proses baru | Proses dan database ke-sekian di satu ponsel Android | Sebelas layanan sudah berjalan dan Murid SQ sudah mengantre dengan alasan yang jauh lebih kuat (MRD-001 §3) |
+| **Kapasitas Mi8** | Tidak ada proses baru | Proses dan database ke-sekian di satu ponsel Android | Sebelas layanan sudah berjalan dan Kesiswaan SQ sudah mengantre dengan alasan yang jauh lebih kuat (KSW-001 §3) |
 | **ADR-0001 (*exit criteria*)** | Belum ada bukti kebutuhan scaling, isolasi, atau tim terpisah | Satu-satunya alasan kuat: beban video | Lihat §3.3 |
 
 ### 3.3 Beban video — satu-satunya alasan teknis yang kuat, dan jawabannya bukan aplikasi baru
@@ -103,10 +103,10 @@ Discovery §4 menetapkan tiga pemicu peninjauan ulang. Ketiganya diuji ulang har
 | Pemicu | Keadaan 2026-12-15 | Akibat untuk keputusan |
 | --- | --- | --- |
 | Peserta meluas ke non-pegawai (narasumber tamu, relawan, santri, wali) | Belum terjadi. Narasumber luar dicatat sebagai nama, bukan akun (`training.md` §6.2) | Tidak memicu |
-| Yang dibutuhkan ternyata pembelajaran murid | Belum diminta. **Dan tidak ada satu pun aplikasi SQ Suite yang mengklaimnya**: Murid SQ memiliki kehadiran, perizinan, asrama, dan rapor terbit, bukan materi, tugas, atau kelas daring (MRD-001 §2, §11); tahfizh ada di vendor; Al-Qur'an sudah menyingkir dari halaqah dan rapor | Tidak memicu |
+| Yang dibutuhkan ternyata pembelajaran murid | Belum diminta. **Dan tidak ada satu pun aplikasi SQ Suite yang mengklaimnya**: Kesiswaan SQ memiliki kehadiran, perizinan, asrama, dan rapor terbit, bukan materi, tugas, atau kelas daring (KSW-001 §2, §11); tahfizh ada di vendor; Al-Qur'an sudah menyingkir dari halaqah dan rapor | Tidak memicu |
 | Beban video mengganggu layanan HCIS lain | R4 mati; tidak ada video di production | Tidak memicu |
 
-**Dan bila pemicu kedua suatu saat terjadi, jawabannya tetap bukan "satu aplikasi LMS bersama".** Pembelajaran murid berbeda di hampir setiap sumbu yang menentukan penempatan: realm pesertanya `sq-keluarga` atau akun murid, bukan `sq-staff`; pemilik data orangnya Murid SQ dan Keluarga SQ, bukan HCIS; jumlah barisnya berlipat; dan data anak di bawah umur punya aturan privasinya sendiri. Itu aplikasi atau modul tersendiri, diputuskan menurut STRUKTUR-001 §9, yang **memakai ulang polanya — mesin instrumen, kontrol tonton, kredit server — bukan tabelnya**.
+**Dan bila pemicu kedua suatu saat terjadi, jawabannya tetap bukan "satu aplikasi LMS bersama".** Pembelajaran murid berbeda di hampir setiap sumbu yang menentukan penempatan: realm pesertanya `sq-keluarga` atau akun murid, bukan `sq-staff`; pemilik data orangnya Kesiswaan SQ dan Keluarga SQ, bukan HCIS; jumlah barisnya berlipat; dan data anak di bawah umur punya aturan privasinya sendiri. Itu aplikasi atau modul tersendiri, diputuskan menurut STRUKTUR-001 §9, yang **memakai ulang polanya — mesin instrumen, kontrol tonton, kredit server — bukan tabelnya**.
 
 Membangun "aplikasi LMS bersama" hari ini supaya siap untuk murid besok berarti membayar empat kontrak dan satu proses baru untuk kebutuhan yang belum ada dan belum tentu datang. Itu kebalikan dari aturan STRUKTUR-001 §9 nomor 1. Yang dilakukan sebagai gantinya murah: batas modul dijaga bersih sejak sekarang (discovery §7.11), sehingga mesin instrumen dan mesin tonton tidak bergantung pada tabel pegawai di luar lapisan penugasan (LND-A-11).
 
@@ -271,7 +271,7 @@ Sengaja, dengan alasannya:
 | **LND-D-01** | **L&D pegawai tetap modul `training` di dalam HCIS.** Tidak ada aplikasi LMS tersendiri, tidak ada baris baru di STRUKTUR-001 §5.2, tidak ada repo, alamat, atau database baru | Owner 2026-10-20 nomor 1; diuji ulang dengan bukti §3.2–§3.4 pada 2026-12-15 |
 | **LND-D-02** | **Tidak ada pekerjaan "membangun LMS".** Yang dibangun adalah jurang §6, dengan urutan §8. Paket 1, R3, dan R4 tidak ditulis ulang | §1.2 |
 | **LND-D-03** | **Urutan tahap ditentukan angka adopsi, bukan kelengkapan fitur.** L1 harus berguna meski tidak satu pun pegawai masuk aplikasi | MOBILE-001 §1, §1.4 |
-| **LND-D-04** | **Pembelajaran murid atau wali bukan perluasan TRAIN-001.** Bila kebutuhannya muncul, ia aplikasi atau modul tersendiri di realm yang sesuai, memakai ulang **polanya, bukan tabelnya**. Tiga pemicu peninjauan discovery §4 tetap berlaku dan diuji ulang di §3.4 | §3.4, MRD-001 §2, STRUKTUR-001 §9 |
+| **LND-D-04** | **Pembelajaran murid atau wali bukan perluasan TRAIN-001.** Bila kebutuhannya muncul, ia aplikasi atau modul tersendiri di realm yang sesuai, memakai ulang **polanya, bukan tabelnya**. Tiga pemicu peninjauan discovery §4 tetap berlaku dan diuji ulang di §3.4 | §3.4, KSW-001 §2, STRUKTUR-001 §9 |
 | **LND-D-05** | **Matriks kompetensi jabatan menjadi milik TRAIN-001**, menutup celah EMP-008 §2 yang melemparkannya ke "PERF-001 dan TRAIN-001" tanpa ada yang mengambil. Alasannya: yang memakai matriks itu adalah aturan kewajiban pelatihan, bukan siklus penilaian. Lingkupnya dibatasi kompetensi yang benar-benar dipakai aturan kewajiban | §5 nomor 2, L3 |
 | **LND-D-06** | **Hasil pelatihan tidak pernah menulis kompetensi EMP-008 secara otomatis**; ia hanya mengusulkan, dan HC mengonfirmasi secara eksplisit | EMP-008, discovery §10 |
 | **LND-D-07** | **Hasil pelatihan bukan komponen nilai PERF-001**, hanya keterangan. Sambungannya satu arah: hasil kinerja menjadi masukan kebutuhan pelatihan | Owner 2026-10-20 nomor 12 |
