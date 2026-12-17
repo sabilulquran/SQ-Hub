@@ -3,7 +3,7 @@
 # SQ Hub Staff Authentication Policy
 
 **Status:** ACCEPTED
-**Date:** 2026-08-27, amended 11 December 2026 (§6.1)
+**Date:** 2026-08-27, amended 11 December 2026 (§6.1) and 17 December 2026 (§8)
 **Applies to:** internal Staff identities using Akun SQ / Keycloak
 
 ## Goal
@@ -168,8 +168,29 @@ SSO terjadi karena aplikasi mempercayai session Akun SQ, bukan karena semua apli
 
 ## 8. Logout
 - Tombol **Keluar** harus mengakhiri application session dan Akun SQ SSO session.
-- Sebelum aplikasi internal kedua production, global logout antar aplikasi harus diuji menggunakan mekanisme OIDC/Keycloak yang sesuai (termasuk back-channel logout bila dipakai oleh client implementation).
+- Logout dari satu aplikasi harus mengakhiri application session aplikasi lain yang lahir dari
+  SSO session yang sama. Cookie sesi aplikasi hidup sendiri, jadi tanpa ini sesi lama masih bisa
+  dibuka kembali setelah penggunanya keluar.
+- Mekanismenya **OIDC back-channel logout**: klien diberi `backchannel.logout.url` dengan
+  `backchannel.logout.session.required=true`, dan aplikasi mengakhiri sesi milik `sid` di logout
+  token itu saja, bukan seluruh sesi penggunanya.
+- `frontchannelLogout` pada klien yang memakai back-channel logout harus `false`. Diukur pada
+  Keycloak 26.7.2: selama nilainya `true`, logout dari browser tidak pernah memanggil
+  `backchannel.logout.url`, sehingga setelan itu tampak terpasang tetapi tidak berfungsi.
+- Verifikasi logout token wajib asimetris (tolak HS256), mengikat `iss` dan `aud`, menuntut
+  `sid` dan klaim `events` back-channel, menolak `nonce` (itu ciri ID token), dan membatasi umur
+  token.
+- Aplikasi juga harus memeriksa identitas saat pengguna datang dari Akun SQ: bila identitas yang
+  terbukti berbeda dengan sesi aplikasi yang sedang dipegang browser, sesi lama diakhiri sebelum
+  yang baru dibuat. Ini menutup celah yang tersisa ketika pemberitahuan logout tidak sampai.
+- SSO session yang berakhir karena **habis waktu** sengaja tidak mengusir sesi aplikasi: Keycloak
+  tidak mengirim pemberitahuan untuknya, dan orang yang sedang bekerja tidak boleh terlempar keluar.
+  Akibatnya sesi aplikasi dapat hidup lebih lama daripada SSO session asalnya, sampai TTL-nya sendiri.
 - Menutup tab/browser bukan pengganti logout.
+
+Status penerapan (17 Desember 2026): baru klien `hcis` yang memenuhi butir ini
+(HCIS AUTH-016). Klien browser lain di realm `sq-staff` masih `frontchannelLogout=true` tanpa
+`backchannel.logout.url`, jadi masih mungkin punya celah yang sama dan belum diuji satu per satu.
 
 ## 9. Recovery
 - Self-service password recovery hanya melalui channel/flow yang telah diverifikasi.
