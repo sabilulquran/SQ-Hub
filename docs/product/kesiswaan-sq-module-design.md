@@ -80,8 +80,8 @@ Mengikuti bawaan ADR-0014 D6: **program sendiri dan database sendiri**, karena a
 | Aktor | Realm | Melakukan | Tidak bisa |
 | --- | --- | --- | --- |
 | **Tata Usaha unit** | `sq-staff` | Induk murid, mutasi, impor murid lama, rombel, penetapan pembina dan kamar, terbit rapor — hanya unitnya | Melihat unit lain |
-| **Wali kelas** | `sq-staff` | Kehadiran dan catatan rombelnya; mengusulkan izin; **pembina harian** murid yang tidak mondok (§5.8) | Mengubah induk atau mutasi |
-| **Musyrif / pembina asrama** | `sq-staff` | Kehadiran asrama, mutaba'ah, perizinan, pelanggaran — hanya kamar asuhannya; **pembina harian** santri mondok (§5.8) | Nilai dan rapor |
+| **Wali kelas** | `sq-staff` | **Urusan sekolah** semua murid di kelasnya, mondok maupun tidak (§5.8): kehadiran, mutaba'ah di sekolah, catatan; mengusulkan izin | Mengubah induk atau mutasi |
+| **Musyrif / pembina asrama** | `sq-staff` | **Urusan asrama** santri mondok di kamar asuhannya saja (§5.8): kehadiran asrama, mutaba'ah di asrama, kemandirian, perizinan, pelanggaran | Nilai dan rapor |
 | **Kepala unit** | `sq-staff` | Melihat semua di unitnya; menetapkan wali kelas, musyrif, dan kamar; menyetujui mutasi keluar dan pelanggaran berat | Unit lain |
 | **Admin Kesiswaan SQ** | `sq-staff` | Semua unit; katalog pelanggaran, tahun ajaran, peran | — |
 | **Keluarga** | `sq-keluarga` | Melihat kehadiran, perizinan, poin, dan rapor **anaknya sendiri** di Keluarga SQ; mengajukan izin pulang | Membuka `kesiswaan.`; melihat anak lain |
@@ -124,7 +124,7 @@ Riwayat yang menjadi sumber kebenaran status murid. Polanya meniru *employment a
 
 Jenisnya: `masuk_baru` (dari SPMB), `masuk_pindahan`, `naik_kelas`, `tinggal_kelas`, `ganti_pola` (mondok ↔ full day), `cuti`, `kembali`, `pindah_keluar`, `lulus`, `keluar`. Tiap mutasi memuat tanggal berlaku, alasan, dokumen pendukung bila ada, pengaju, dan penyetuju. `DRAFT` KSW-A-08.
 
-**Ganti pola** tidak membuat NIS atau baris murid baru. Mondok → full day mengosongkan tempat tidurnya dan memindahkan pembina hariannya ke wali kelas; full day → mondok menaruhnya di daftar "Belum dapat kamar". Keduanya berlaku pada tanggal yang dipilih, dan catatan sebelum tanggal itu tetap milik pola lama. Perubahannya dikirim ke Keuangan lewat §6.3, karena biayanya bisa berbeda; besarannya urusan Keuangan.
+**Ganti pola** tidak membuat NIS atau baris murid baru. Mondok → full day mengosongkan tempat tidurnya dan mengakhiri pegangan musyrif; wali kelasnya tidak berubah; full day → mondok menaruhnya di daftar "Belum dapat kamar". Keduanya berlaku pada tanggal yang dipilih, dan catatan sebelum tanggal itu tetap milik pola lama. Perubahannya dikirim ke Keuangan lewat §6.3, karena biayanya bisa berbeda; besarannya urusan Keuangan.
 
 **Kenaikan kelas massal** dijalankan per unit per tahun ajaran sebagai satu proses yang **dicoba dulu** lalu diterapkan dalam satu transaksi — pola `dryRun` → **Terapkan** yang sudah terbukti pada impor Kartu Siswa.
 
@@ -173,15 +173,15 @@ Menjawab satu pertanyaan: **anak ini dipegang siapa hari ini?**
 #### Aturan
 
 1. **Guru memegang kelompok, bukan anak satu per satu.** Kelompoknya hanya dua: **kamar** dan **kelas**. Menetapkan satu musyrif untuk satu kamar sudah menetapkan seluruh santri di dalamnya.
-2. **Setiap murid aktif punya tepat satu pembina harian**, dihitung dari polanya, tidak pernah diketik:
+2. **Dibagi menurut urusannya, bukan menurut anaknya** (KSW-D-19):
 
-   | Pola | Pembina harian | Mengikuti |
+   | Urusan | Pemegang | Untuk siapa |
    | --- | --- | --- |
-   | Mondok (`boarding`) | Musyrif | Kamarnya |
-   | Full day dan reguler | Wali kelas | Kelasnya |
+   | **Sekolah** | Wali kelas | Semua murid, mondok maupun tidak |
+   | **Asrama** | Musyrif kamar | Hanya yang mondok |
 
-   Santri mondok tetap punya wali kelas untuk kehadiran di kelas; yang dibedakan hanya siapa yang mengisi pembinaan harian (§5.9).
-3. **Anak pindah kelompok, pembinanya ikut berganti.** Tidak ada langkah kedua.
+   Santri mondok jadi punya dua pembina dengan bagian yang tidak bertumpuk; murid lain cukup wali kelasnya. Keduanya bisa **membaca** catatan satu sama lain tentang anak itu, tetapi hanya mengisi bagiannya sendiri.
+3. **Anak pindah kelas atau kamar, pembinanya ikut berganti.** Tidak ada langkah kedua.
 4. **Semua berlaku per tanggal.** Riwayat pembina tersimpan, dan catatan lama tetap atas nama pengisinya.
 5. **Hak lihat mengikuti penetapan.** Begitu ditetapkan, guru melihat kelompoknya; begitu diganti, aksesnya berakhir. Tidak ada pengaturan peran terpisah per guru.
 6. **Pengganti sementara** memakai tanggal mulai dan selesai, lalu kembali sendiri ke pembina tetap.
@@ -196,7 +196,7 @@ Satu kelompok punya satu pembina utama dan boleh punya pendamping dengan hak isi
 | Kepala unit, Tata Usaha | Menempatkan santri dan menetapkan pembina | **Penetapan** |
 | Musyrif, wali kelas | Melihat dan mengisi anak asuhnya | **Santri saya** / **Murid saya**, layar pertama setelah masuk; tidak perlu memilih kelas atau kamar dulu |
 
-**Penetapan** punya dua bagian, **Mondok** dan **Full day**, masing-masing dengan jumlah anaknya. Unit yang hanya punya satu pola tidak menampilkan pilihan itu.
+**Penetapan** punya dua bagian, **Mondok** dan **Full day**, masing-masing dengan jumlah anaknya. Wali kelas ditetapkan pada kelasnya dan berlaku untuk kedua bagian. Unit yang hanya punya satu pola tidak menampilkan pilihan itu.
 
 | Langkah | Yang terjadi |
 | --- | --- |
@@ -216,17 +216,18 @@ Diambil dari buku kerja musyrif yang ditunjukkan owner pada 2026-12-17. Yang dia
 
 | Catatan | Untuk siapa | Cara isi | Orang tua melihat |
 | --- | --- | --- | --- |
-| **Mutaba'ah harian** | Versi lengkap untuk yang mondok; **versi pendek** untuk SDIT, TTSQ, dan santri full day: hanya amalan yang terlihat guru di sekolah | Per anak per hari, oleh pembina harian | Rekap pekanan |
-| **Kemandirian 40 hari** | Santri mondok yang baru masuk atau baru berpindah dari full day | Per anak, pada hari ke-3, 10, 20, 30, 40 | Ya, kecuali poin bertanda sensitif |
-| **Berat dan tinggi badan** | Semua | Mondok tiap bulan, lainnya tiap semester; naik/turun dihitung sistem | Ya |
-| **Kejadian harian** (sakit, paket, kejadian luar biasa) | Mondok | Per kejadian | Sakit dan kejadian penting |
-| **Catatan pengamatan** | Semua | Teks bertanggal oleh pembina | **Tidak** |
+| **Mutaba'ah di sekolah** (daftar pendek: amalan yang terlihat guru, misalnya dhuha) | Semua murid | Per anak per hari, oleh **wali kelas** | Rekap pekanan |
+| **Mutaba'ah di asrama** (misalnya qiyamullail, zikir petang) | Mondok | Per anak per hari, oleh **musyrif** | Rekap pekanan, digabung dengan yang di sekolah |
+| **Kemandirian 40 hari** | Santri mondok yang baru masuk atau baru berpindah dari full day | Per anak, pada hari ke-3, 10, 20, 30, 40, oleh musyrif | Ya, kecuali poin bertanda sensitif |
+| **Berat dan tinggi badan** | Semua | Mondok tiap bulan oleh musyrif, lainnya tiap semester oleh wali kelas; naik/turun dihitung sistem | Ya |
+| **Kejadian harian** (sakit, paket, kejadian luar biasa) | Semua; paket hanya mondok | Per kejadian, oleh yang menangani: wali kelas di sekolah, musyrif di asrama | Sakit dan kejadian penting |
+| **Catatan pengamatan** | Semua | Teks bertanggal oleh wali kelas atau musyrif | **Tidak** |
 
 Aturannya:
 
 1. **Dicatat per anak, bukan jumlah per kamar.** Buku kertas hanya menulis jumlah santri, yang tidak bisa menjadi laporan ke orang tua. Jumlah per kamar dihitung dari catatan per anak.
 2. **Isi cepat:** tandai semua melaksanakan, lalu ubah yang tidak. Hari yang belum disimpan dibaca **"belum diisi"**, tidak pernah dianggap semua melaksanakan.
-3. **Tidak diisi dua kali.** Shalat berjamaah, kegiatan pagi, dan majelis ilmu dibaca dari daftar hadir (§5.4) bila sesinya ada.
+3. **Tidak diisi dua kali.** Setiap amalan ditandai **sekolah** atau **asrama**, jadi hanya satu orang yang mengisinya. Shalat berjamaah, kegiatan pagi, dan majelis ilmu dibaca dari daftar hadir (§5.4) bila sesinya ada.
 4. Daftar amalan dan poin kemandirian adalah katalog per unit yang bisa diubah kepala unit; perubahan tidak menulis ulang catatan lama.
 5. Infak dan menabung hanya ya/tidak, tanpa nominal. Tilawah harian hanya ya/tidak; jumlah hafalan tetap di vendor (KSW-D-04).
 6. **Tidak ada cap karakter** seperti "pemarah" atau "pendiam". Kebutuhan khusus dicatat terpisah dengan akses terbatas (§10).
@@ -268,7 +269,7 @@ Ditambah **API keluarga per domain** sesuai pola KEL-001 §8 (satu UI portal + B
 | Rapor | Daftar rapor terbit dan berkasnya |
 | Pelanggaran | **Total poin dan kejadian terakhir saja**, tanpa catatan naratif pembina (`DRAFT` KSW-A-04) |
 | Pembinaan | Rekap mutaba'ah pekanan, kemandirian 40 hari tanpa poin sensitif, berat dan tinggi badan, kejadian sakit dan penting (§5.9) |
-| Pembina | Nama pembina harian anak, dari §5.8 |
+| Pembina | Nama wali kelas, dan musyrif bila mondok, dari §5.8 |
 
 **Dua hal kecil di Keluarga SQ yang harus ikut berubah** sebelum kontrak ini jalan, dan keduanya sudah tertulis sebagai batasan di sana:
 
@@ -331,7 +332,7 @@ Tidak ada mesin presensi baru, tidak ada mesin checklist baru, dan tidak ada mas
 | --- | --- | --- |
 | **M1 — Induk murid** | Murid dan polanya, tahun ajaran, rombel, kamar, **penetapan pembina** (§5.8), mutasi, kenaikan kelas massal, impor murid lama, serah terima dari SPMB, API murid aktif, `child_status` ke Keluarga SQ, wajah Laporan dasar | Satu-satunya tahap yang menghapus utang di tiga aplikasi lain: impor CSV Kartu Siswa mati, Keuangan R5 terbuka, Sosial punya sumber |
 | **M2 — Kehadiran & perizinan** | Sesi dan daftar hadir, izin pulang/keluar/kunjungan/sakit termasuk pengajuan dari keluarga, rekap ke Keluarga SQ | Dua hal yang ditanya orang tua tiap hari, dan satu alur karena izin adalah alasan ketidakhadiran |
-| **M3 — Pembinaan** | Mutaba'ah, kemandirian 40 hari, berat dan tinggi badan, kejadian harian, catatan pengamatan (§5.9), katalog dan kejadian pelanggaran, poin | Membaca daftar hadir M2 supaya tidak diisi dua kali; versi lengkapnya hanya untuk santri mondok |
+| **M3 — Pembinaan** | Mutaba'ah, kemandirian 40 hari, berat dan tinggi badan, kejadian harian, catatan pengamatan (§5.9), katalog dan kejadian pelanggaran, poin | Membaca daftar hadir M2 supaya tidak diisi dua kali; bagian asramanya hanya untuk santri mondok |
 | **M4 — Rapor & kalender** | Periode penilaian, rapor terbit dan berkasnya, kalender unit, tampil di Keluarga SQ | Musiman; bentuknya bergantung jawaban Dapodik vs Excel (KSW-A-05) |
 
 **M1 dirilis sendirian dan sederhana.** Dengan tahfizh di luar cakupan, aplikasi ini memang ramping, dan itu disengaja: intinya "siapa murid aktif, hadir atau tidak, dan di mana dia malam ini".
@@ -348,8 +349,8 @@ Fase Keluarga SQ yang terbuka karenanya: **K2** (absensi, kalender, rapor) oleh 
 | --- | --- | --- |
 | `murid_admin` | Semua unit | Semua, termasuk katalog, tahun ajaran, dan peran |
 | `tu_unit` | Satu unit | Induk, mutasi, impor, rombel, kamar, penetapan pembina, terbit rapor |
-| `wali_kelas` | Rombelnya, **dari penetapan §5.8** | Kehadiran, usul izin; pembinaan harian murid yang tidak mondok |
-| `musyrif` | Kamar asuhannya, **dari penetapan §5.8** | Kehadiran asrama, perizinan, pelanggaran, pembinaan harian santri mondok |
+| `wali_kelas` | Rombelnya, **dari penetapan §5.8** | Urusan sekolah: kehadiran, mutaba'ah sekolah, kejadian, catatan, usul izin. Catatan asrama santrinya: baca saja |
+| `musyrif` | Kamar asuhannya, **dari penetapan §5.8** | Urusan asrama: kehadiran asrama, mutaba'ah asrama, kemandirian, perizinan, pelanggaran, kejadian, catatan. Catatan sekolah santrinya: baca saja |
 | `kepala_unit` | Satu unit | Baca semua; penetapan pembina; katalog pembinaan; menyetujui mutasi keluar dan pelanggaran berat |
 | `peninjau` | Sesuai pemberian | Baca saja |
 
@@ -363,8 +364,8 @@ Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendap
 - NIK tidak pernah disimpan utuh, tidak pernah masuk URL, log, token, atau audit. Hanya HMAC.
 - Audit mencatat: impor diterapkan, mutasi termasuk ganti pola, penetapan dan penggantian pembina, penempatan kamar, koreksi kehadiran (dengan snapshot sebelum/sesudah), keputusan izin, pencatatan dan penghapusan pelanggaran, rapor terbit dan ditarik, serta pembukaan data murid oleh staf. Metadata audit tidak memuat nama, NIK, nomor HP, atau isi nilai.
 - Pelanggaran dan catatan pembina adalah catatan internal. Orang tua melihat total poin dan kejadian terakhir; narasinya tidak dikirim (`DRAFT` KSW-A-04).
-- **Catatan pengamatan** hanya dibaca pembina harian anak itu dan kepala unit. Poin kemandirian bertanda sensitif (misalnya mengompol) tidak tampil di Keluarga SQ; pembina menyampaikannya langsung.
-- **Kebutuhan khusus dan kondisi kesehatan** disimpan terpisah dari profil, hanya dibuka oleh kepala unit dan pembina harian anak itu, dan setiap pembukaannya diaudit (`DRAFT` KSW-A-14).
+- **Catatan pengamatan** hanya dibaca wali kelas anak itu, musyrifnya bila mondok, dan kepala unit. Poin kemandirian bertanda sensitif (misalnya mengompol) tidak tampil di Keluarga SQ; pembina menyampaikannya langsung.
+- **Kebutuhan khusus dan kondisi kesehatan** disimpan terpisah dari profil, hanya dibuka oleh kepala unit, wali kelas, dan musyrif anak itu, dan setiap pembukaannya diaudit (`DRAFT` KSW-A-14).
 - WhatsApp tetap hanya memberi tahu; catatan resmi ada di portal. Nilai, poin, dan alasan izin tidak pernah dikirim utuh lewat WA. Pengiriman lewat Kirim SQ, tidak pernah memanggil JalurPesan langsung.
 - Retensi mengikuti keputusan Keluarga SQ: data disimpan selamanya dan terikat ke akun keluarga.
 
@@ -405,9 +406,10 @@ Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendap
 | **KSW-D-12** | **Wajah Laporan wajib ada** untuk Portal Organ, berisi agregat saja | ADR-0014 D4, ADR-0009 |
 | **KSW-D-14** | **Mondok atau full day dipilih per anak** di SMPIT dan PKBM, karena keduanya juga punya program full day. Menu dan catatan asrama menyala menurut **pola anak**, bukan menurut unit; ini mempertegas KSW-D-02 | Owner, 2026-12-17 |
 | **KSW-D-15** | **Penetapan santri ke guru adalah bagian sistem dan harus mudah dipakai.** Rancangannya §5.8 | Owner, 2026-12-17 |
-| **KSW-D-16** | **Mutaba'ah dicatat per anak**, lengkap untuk yang mondok dan versi pendek untuk SDIT dan TTSQ. Amalan di rumah yang diisi orang tua menyusul, belum dirancang | Owner, 2026-12-17 |
+| **KSW-D-16** | **Mutaba'ah dicatat per anak.** Daftar pendek di sekolah untuk semua murid, ditambah daftar asrama untuk yang mondok. Amalan di rumah yang diisi orang tua menyusul, belum dirancang | Owner, 2026-12-17 |
 | **KSW-D-17** | **Tidak ada cap karakter pada anak.** Diganti catatan pengamatan bertanggal yang hanya dibaca pembina; kebutuhan khusus dicatat terpisah dengan akses terbatas | Owner, 2026-12-17 |
 | **KSW-D-18** | **Dari buku kerja musyrif hanya catatan tentang santri yang diambil**, dengan pembagian §5.9. Catatan diri musyrif, ciri fisik, dan jumlah hafalan tidak masuk | Owner, 2026-12-17 |
+| **KSW-D-19** | **Urusan sekolah semua murid dipegang wali kelas; urusan asrama santri mondok dipegang musyrif.** Dibagi menurut urusannya, bukan menurut anaknya | Owner, 2026-12-17 |
 
 KSW-D-13 (halaman depan sementara di proses Hub) ada di [KSW-IMPL-001](../specs/KSW-IMPL-001-r0-halaman-depan.md) §3.
 
@@ -430,9 +432,9 @@ Diambil agen di bawah instruksi berdiri owner 26–27 Oktober 2026 (ambil defaul
 | **KSW-A-09** | Alamat `kesiswaan.sabilulquran.or.id`, repo `sabilulquran/kesiswaan-sq`, database `sqcore_kesiswaan` |
 | **KSW-A-10** | Periode penilaian dua kali setahun (per semester) |
 | **KSW-A-11** | Keluarga tidak pernah masuk ke `kesiswaan.`; seluruh wajah keluarga ada di Keluarga SQ |
-| **KSW-A-12** | Pembina harian dihitung dari kelompok: musyrif kamar untuk yang mondok, wali kelas untuk full day dan reguler. Satu pembina utama per kelompok, boleh ada pendamping |
+| **KSW-A-12** | Wali kelas dan musyrif bisa membaca catatan satu sama lain tentang anak yang sama, tetapi hanya mengisi bagiannya. Satu pemegang utama per kelas atau kamar, boleh ada pendamping |
 | **KSW-A-13** | Penetapan dilakukan kepala unit atau Tata Usaha unit itu, tanpa persetujuan bertingkat. Kamar dipisah putra/putri dan tidak boleh melebihi kapasitas |
-| **KSW-A-14** | Santri full day SMPIT dan PKBM memakai mutaba'ah versi pendek. Kebutuhan khusus dan catatan pengamatan dibaca pembina harian dan kepala unit saja |
+| **KSW-A-14** | Amalan mana yang termasuk sekolah dan mana yang asrama ditetapkan kepala unit di katalog. Kebutuhan khusus dan catatan pengamatan hanya dibaca wali kelas, musyrif bila mondok, dan kepala unit |
 
 ---
 
