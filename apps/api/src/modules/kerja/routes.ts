@@ -200,6 +200,22 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
     }
   });
 
+  // sq-core-app-shell.md: the account menu is shown in every state, the refusal screen included,
+  // so a reader always sees which account they are signed in as and can sign out of it. The
+  // application-access check is deliberately not run here: someone Kerja refuses still has a
+  // session, and hiding whose it is was what made a correct refusal look like a broken app.
+  app.get(`${KERJA_PREFIX}/sesi`, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const record = await deps.auth.getSession(readCookie(request.headers.cookie, KERJA_SESSION_COOKIE_NAME));
+      // Display name and username only: never the NIP, the NIK or anything else about the person.
+      return reply.send({ displayName: record.displayName, username: record.username });
+    } catch (error) {
+      if (error instanceof HubAuthError) return sendKerjaError(reply, 401, "unauthenticated", "Sesi Kerja tidak ada atau sudah berakhir.");
+      return sendKerjaError(reply, 503, "kerja_unavailable", "Kerja sedang tidak tersedia.");
+    }
+  });
+
   const launcher = deps.launcher;
   if (launcher) {
     // HUB-IMPL-022 §5, as in Kirim SQ: the signed-in person's own applications; a failed read

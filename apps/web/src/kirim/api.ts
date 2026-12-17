@@ -235,6 +235,26 @@ export async function kirimFetch<T>(path: string, init: { method?: "GET" | "POST
 }
 
 /**
+ * Who this browser is signed in as, whatever Kirim SQ then decides about them (sq-core-app-shell.md).
+ * Read from the session alone, so the account menu and the refusal screen can name the account
+ * even when `/context` answers 403. Display name and username only — never the NIP or the NIK.
+ */
+export interface SesiKirim {
+  displayName: string;
+  username: string | null;
+}
+
+/** Null when nobody is signed in or the session cannot be read; then no account menu is shown. */
+export async function loadKirimSesi(): Promise<SesiKirim | null> {
+  try {
+    const body = await kirimFetch<SesiKirim>("/sesi");
+    return typeof body.displayName === "string" ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * HUB-IMPL-022: the signed-in person's applications for the header launcher. Any failure
  * (no session, SQ Hub list unavailable, network) returns null, and the launcher shows Kirim SQ only.
  */

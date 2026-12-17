@@ -1,3 +1,5 @@
+import type { WorkspaceApplication } from "@/types";
+
 /** Browser contract for `/api/quran/v1/*` (QURAN-IMPL-001 §8.1). */
 
 export class QuranRequestError extends Error {
@@ -81,6 +83,36 @@ async function quranFetch<T>(path: string): Promise<T> {
     throw new QuranRequestError(response.status, code, message);
   }
   return (await response.json()) as T;
+}
+
+/**
+ * Who this browser is signed in as, whatever Al-Qur'an then decides about them
+ * (sq-core-app-shell.md). Read from the session alone, so the account menu stands on the refusal
+ * screen too. Display name and username only — never the NIP or the NIK.
+ */
+export interface SesiQuran {
+  displayName: string;
+  username: string | null;
+}
+
+/** Null when nobody is signed in or the session cannot be read; then no account menu is shown. */
+export async function muatSesi(): Promise<SesiQuran | null> {
+  try {
+    const body = await quranFetch<SesiQuran>("/sesi");
+    return typeof body.displayName === "string" ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/** HUB-IMPL-022: any failure returns null and the launcher shows the Al-Qur'an tile only. */
+export async function muatPeluncur(): Promise<WorkspaceApplication[] | null> {
+  try {
+    const body = await quranFetch<{ applications: WorkspaceApplication[] | null }>("/launcher");
+    return Array.isArray(body.applications) ? body.applications : null;
+  } catch {
+    return null;
+  }
 }
 
 export const muatContext = () => quranFetch<QuranContext>("/context");

@@ -200,6 +200,26 @@ export function berkasUrl(id: string, unduh = false): string {
   return `/api/sekretariat/berkas/${encodeURIComponent(id)}${unduh ? "?unduh=1" : ""}`;
 }
 
+/**
+ * Who this browser is signed in as, whatever Sekretariat then decides about them (sq-core-app-shell.md).
+ * Read from the session alone, so the account menu and the refusal screen can name the account
+ * even when `/context` answers 403. Display name and username only — never the NIP or the NIK.
+ */
+export interface SesiSekretariat {
+  displayName: string;
+  username: string | null;
+}
+
+/** Null when nobody is signed in or the session cannot be read; then no account menu is shown. */
+export async function loadSekretariatSesi(): Promise<SesiSekretariat | null> {
+  try {
+    const body = await sekretariatFetch<SesiSekretariat>("/sesi");
+    return typeof body.displayName === "string" ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 /** HUB-IMPL-022: any failure returns null and the launcher shows the Sekretariat tile only. */
 export async function loadSekretariatLauncher(): Promise<WorkspaceApplication[] | null> {
   try {

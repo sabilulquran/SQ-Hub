@@ -133,6 +133,22 @@ export function registerKirimAdminRoutes(
     displayName,
     capabilities: { nomor: true, antrean: true, jangan_hubungi: true, aktivitas: true, impor_riwayat: Boolean(input.history) },
   }));
+  // sq-core-app-shell.md: the account menu is shown in every state, the refusal screen included,
+  // so a reader always sees which account they are signed in as and can sign out of it. Neither
+  // the Application Access check nor the `kirim_admins` check runs here: someone Kirim SQ refuses
+  // still has a session, and hiding whose it is was what made a correct refusal look broken.
+  app.get(`${KIRIM_ADMIN_PREFIX}/sesi`, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await input.auth.getSession(readCookie(request.headers.cookie, KIRIM_SESSION_COOKIE_NAME));
+      // Display name and username only: never the NIP, the NIK or anything else about the person.
+      return reply.send({ displayName: session.displayName, username: session.username });
+    } catch (error) {
+      if (error instanceof HubAuthError) return sendKirimError(reply, 401, "unauthenticated", "Sesi Kirim SQ tidak ada atau sudah berakhir.");
+      return sendKirimError(reply, 503, "kirim_unavailable", "Kirim SQ sedang tidak tersedia.");
+    }
+  });
+
   const launcher = input.launcher;
   if (launcher) {
     // HUB-IMPL-022 §5: Kirim SQ runs in the Hub API process, so it reads the list directly.

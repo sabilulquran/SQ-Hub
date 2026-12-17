@@ -107,6 +107,7 @@ Untuk perubahan visual, mulai dari §8.
 - Jangan membuat shared package sebelum ada consumer/reuse nyata dan distribution strategy yang diterima.
 
 ## 8. Design system
+- Aplikasi baru: jalankan [daftar periksa aplikasi baru](docs/development/daftar-periksa-aplikasi-baru.md). Rangkanya wajib memasang peluncur aplikasi dan menu akun di header, di semua keadaan layar termasuk layar muat dan layar tolak ([sq-core-app-shell.md](docs/design/sq-core-app-shell.md)); `apps/web/src/app-shell.test.ts` menggagalkan CI bila tidak.
 - Ikuti [cek antarmuka Desain C](docs/design/sq-core-design-system-c.md#cek-antarmuka) sejak spesifikasi untuk aplikasi baru dan perubahan antarmuka.
 - [Snapshot HCIS](docs/design/hcis-baseline.md) mencatat baseline awal dari ADR-0004.
 - SQ Identity/Keycloak harus ditheme mengikuti SQ design language; jangan menerima default provider UI sebagai final product experience.

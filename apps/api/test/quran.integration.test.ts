@@ -187,6 +187,19 @@ describe("QURAN-IMPL-001 §8.3 pintu dan akses", () => {
     expect(response.body.error).toBe("quran_access_denied");
   });
 
+  it("/sesi menyebut akun yang sedang masuk meski aksesnya ditolak (sq-core-app-shell.md)", async () => {
+    // Menu akun harus tampil di layar tolak juga: tanpa itu pembaca tidak tahu akun mana yang
+    // ditolak dan tidak bisa keluar darinya.
+    const response = await call(TANPA_AKSES, "GET", "/quran/v1/sesi");
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ displayName: NAMES[TANPA_AKSES], username: null });
+  });
+
+  it("/sesi tetap menolak yang belum masuk sama sekali", async () => {
+    const response = await call(null, "GET", "/quran/v1/sesi");
+    expect(response.status).toBe(401);
+  });
+
   it("tidak pernah menyimpan jawaban rute Al-Qur'an di cache peramban", async () => {
     const response = await call(PEMBACA, "GET", "/quran/v1/context");
     expect(response.raw.headers["cache-control"]).toBe("no-store");

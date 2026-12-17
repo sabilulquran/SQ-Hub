@@ -70,13 +70,17 @@ function navKey(route: KirimRoute): NavKey | null {
 export function KirimShell({
   active,
   displayName,
+  accountRoleLabel,
   launcherApplications,
   launcherPreviewOpen = false,
   onLogout,
   children,
 }: {
   active: KirimRoute;
+  /** The signed-in account, from the Kirim SQ session; absent only when nobody is signed in. */
   displayName?: string;
+  /** Shown under the name when the Kirim SQ role is not known yet, or will never be known. */
+  accountRoleLabel?: string;
   /** HUB-IMPL-022: the user's applications from SQ Hub; null or absent shows Kirim SQ only. */
   launcherApplications?: WorkspaceApplication[] | null;
   launcherPreviewOpen?: boolean;
@@ -101,8 +105,8 @@ export function KirimShell({
             {displayName ? (
               <AccountMenu
                 user={{ displayName, initials: initials(displayName), contextLabel: "Pengiriman pesan Yayasan Sabilul Qur'an" }}
-                /* Everyone who reaches this shell holds a `kirim_admins` row; the API refuses the rest. */
-                roleLabel="Pengelola Kirim"
+                /* A reader the API admits holds a `kirim_admins` row; the rest see the plain account. */
+                roleLabel={accountRoleLabel ?? "Pengelola Kirim"}
                 accountHref={HUB_ACCOUNT_URL}
                 {...(onLogout ? { onLogout } : {})}
               />

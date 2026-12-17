@@ -71,6 +71,7 @@ function buildGroups(pengelola: boolean, persetujuan: number, active: NavKey | n
 export function KerjaShell({
   route,
   displayName,
+  accountRoleLabel,
   pengelola = false,
   persetujuan = 0,
   launcherApplications,
@@ -79,7 +80,10 @@ export function KerjaShell({
   children,
 }: {
   route: KerjaRoute;
+  /** The signed-in account, from the Kerja session; absent only when nobody is signed in. */
   displayName?: string;
+  /** Shown under the name when Kerja's own role is not known yet, or will never be known. */
+  accountRoleLabel?: string;
   pengelola?: boolean;
   /** KERJA-IMPL-006 §4: versions waiting for my decision; the entry shows only when there are some. */
   persetujuan?: number;
@@ -108,7 +112,7 @@ export function KerjaShell({
             {displayName ? (
               <AccountMenu
                 user={{ displayName, initials: initials(displayName), contextLabel: "Ruang kerja Yayasan Sabilul Qur'an" }}
-                roleLabel={pengelola ? "Pengelola Kerja" : "Pegawai"}
+                roleLabel={accountRoleLabel ?? (pengelola ? "Pengelola Kerja" : "Pegawai")}
                 accountHref={HUB_ACCOUNT_URL}
                 {...(onLogout ? { onLogout } : {})}
               />

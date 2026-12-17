@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, ChevronLeft, ChevronRight, Info, Search } from "lucide-react";
 
 import { AccountMenu } from "@/components/AccountMenu";
+import { AppLauncher } from "@/components/AppLauncher";
 import { BrandLockup } from "@/components/BrandLockup";
 import { AyatSheet } from "@/quran/AyatSheet";
 import { Ketentuan, Privasi } from "@/quran/Legal";
@@ -14,9 +15,12 @@ import {
   muatContext,
   muatEdisi,
   muatFont,
+  muatPeluncur,
+  muatSesi,
   muatSurah,
   type Edisi,
   type QuranContext,
+  type SesiQuran,
   type Surah,
 } from "@/quran/api";
 import {
@@ -29,6 +33,13 @@ import {
   spread,
   type QuranRoute,
 } from "@/quran/routes";
+
+import type { WorkspaceApplication } from "@/types";
+
+/** Al-Qur'an's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
+const QURAN_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "al-quran", name: "Al-Qur'an", canonicalUrl: "/" };
+/** Al-Qur'an lives on its own host, so Akun SQ is SQ Hub's page (sq-core-app-shell.md item 5). */
+const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 
 function inisial(nama: string): string {
   return nama.split(/\s+/).filter(Boolean).slice(0, 2).map((bagian) => bagian[0]?.toUpperCase() ?? "").join("") || "?";
@@ -94,6 +105,10 @@ export function QuranApp() {
     return awal.name === "mushaf" && awal.halaman ? awal.halaman : HALAMAN_PERTAMA;
   });
   const [dua, setDua] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  // sq-core-app-shell.md: both are read apart from the access check, so the way back to SQ Hub
+  // and the account menu stand on every screen — the refusal and "Memuat…" included.
+  const [sesi, setSesi] = useState<SesiQuran | null>(null);
+  const [peluncur, setPeluncur] = useState<WorkspaceApplication[] | null>(null);
   const [lompat, setLompat] = useState(false);
   const [ayat, setAyat] = useState<string | null>(null);
 
@@ -147,7 +162,19 @@ export function QuranApp() {
   useEffect(() => {
     if (routeTanpaMasuk(route)) return;
     void muat();
+    void muatSesi().then(setSesi);
+    void muatPeluncur().then(setPeluncur);
   }, [muat, route]);
+
+  const keluar = useCallback(async () => {
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } });
+      const body = response.ok ? ((await response.json()) as { logoutUrl?: string | null }) : {};
+      window.location.assign(body.logoutUrl || "/");
+    } catch {
+      window.location.assign("/");
+    }
+  }, []);
 
   const pindah = useCallback((tujuan: number) => {
     setAyat(null);
@@ -170,27 +197,38 @@ export function QuranApp() {
   if (route.name === "privasi") return <Privasi />;
   if (route.name === "ketentuan") return <Ketentuan />;
 
-  if (state.status === "memuat") return <Pesan judul="Memuat…" />;
+  // Every screen below carries the same header, so the launcher — the way back to SQ Hub — and
+  // the account menu never disappear, not while access is being checked and not when it is
+  // refused (sq-core-app-shell.md: "An app without the launcher" is in Not allowed).
+  const kepala = <Kepala sesi={sesi} peluncur={peluncur} onKeluar={keluar} />;
+
+  if (state.status === "memuat") return <Layar kepala={kepala}><Pesan judul="Memuat…" polos /></Layar>;
   if (state.status === "ditolak") {
     return (
-      <Pesan
-        judul="Belum bisa dibuka"
-        isi={state.pesan}
-        catatan="Akses aplikasi Al-Qur'an diberikan lewat Admin SQ. Hubungi Sekretariat bila Anda merasa seharusnya punya akses."
-      />
+      <Layar kepala={kepala}>
+        <Pesan
+          judul="Belum bisa dibuka"
+          isi={`${akunKalimat(sesi)}${state.pesan}`}
+          catatan="Akses aplikasi Al-Qur'an diberikan lewat Admin SQ. Hubungi Sekretariat bila Anda merasa seharusnya punya akses."
+          polos
+        />
+      </Layar>
     );
   }
   if (state.status === "belum") {
     return (
-      <Pesan
-        judul={PESAN_BELUM.judul}
-        isi={PESAN_BELUM.isi}
-        catatan={PESAN_BELUM.catatan}
-        tautan={[...PESAN_BELUM.tautan]}
-      />
+      <Layar kepala={kepala}>
+        <Pesan
+          judul={PESAN_BELUM.judul}
+          isi={PESAN_BELUM.isi}
+          catatan={PESAN_BELUM.catatan}
+          tautan={[...PESAN_BELUM.tautan]}
+          polos
+        />
+      </Layar>
     );
   }
-  if (state.status === "gagal") return <Pesan judul="Belum bisa dibuka" isi={state.pesan} />;
+  if (state.status === "gagal") return <Layar kepala={kepala}><Pesan judul="Belum bisa dibuka" isi={state.pesan} polos /></Layar>;
 
   const { context, edisi, surah } = state;
 
@@ -206,20 +244,19 @@ export function QuranApp() {
   // mushaf ini) still scrolls, because those are documents, not pages.
   return (
     <div className={`flex bg-background ${mushaf ? "h-dvh flex-col overflow-hidden" : "min-h-dvh flex-col"}`}>
-      <header className="z-30 shrink-0 border-b border-border/70 bg-surface-raised/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
-          <BrandLockup appName="Al-Qur'an" />
-          <nav className="ml-auto flex items-center gap-1">
+      <Kepala
+        sesi={sesi}
+        peluncur={peluncur}
+        onKeluar={keluar}
+        nama={context.displayName}
+        peran={context.pengelola ? "Pengelola Al-Qur'an" : "Pegawai"}
+        tab={
+          <>
             <Tab aktif={route.name === "mushaf"} href="/" ikon={BookOpen} label="Mushaf" />
             <Tab aktif={route.name === "tentang"} href="/tentang" ikon={Info} label="Tentang mushaf ini" />
-          </nav>
-          <AccountMenu
-            user={{ displayName: context.displayName, initials: inisial(context.displayName), contextLabel: "Al-Qur'an Yayasan Sabilul Qur'an" }}
-            roleLabel={context.pengelola ? "Pengelola Al-Qur'an" : "Pegawai"}
-            accountHref="https://hub.sabilulquran.or.id/account"
-          />
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <main
         className={
@@ -324,6 +361,78 @@ export function QuranApp() {
       </footer>
     </div>
   );
+}
+
+/**
+ * The one header of Al-Qur'an, on every screen. The mushaf is a full-screen reader, so the row is
+ * slim — but the order on its right is the shell's own (sq-core-app-shell.md): launcher, then the
+ * account menu. Al-Qur'an has no notifications, so that slot stays empty.
+ *
+ * `nama` and `peran` come from Al-Qur'an's context once it has one; before that, and when access
+ * is refused, the name comes from the session, so the reader can always see which account they
+ * are signed in as and leave it.
+ */
+export function Kepala({
+  sesi,
+  peluncur,
+  onKeluar,
+  nama,
+  peran,
+  tab,
+}: {
+  sesi: SesiQuran | null;
+  peluncur: WorkspaceApplication[] | null;
+  onKeluar: () => void | Promise<void>;
+  nama?: string;
+  peran?: string;
+  tab?: React.ReactNode;
+}) {
+  const displayName = nama ?? sesi?.displayName;
+  return (
+    <header className="z-30 shrink-0 border-b border-border/70 bg-surface-raised/95 backdrop-blur">
+      <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
+        <BrandLockup appName="Al-Qur'an" />
+        <div className="ml-auto flex items-center gap-1">
+          {tab ? <nav className="flex items-center gap-1">{tab}</nav> : null}
+          <AppLauncher
+            applications={peluncur ?? []}
+            current={peluncur?.find((aplikasi) => aplikasi.key === QURAN_LAUNCHER_APPLICATION.key) ?? QURAN_LAUNCHER_APPLICATION}
+          />
+          {displayName ? (
+            <AccountMenu
+              user={{ displayName, initials: inisial(displayName), contextLabel: "Al-Qur'an Yayasan Sabilul Qur'an" }}
+              roleLabel={peran ?? "Akun SQ"}
+              accountHref={HUB_ACCOUNT_URL}
+              onLogout={onKeluar}
+            />
+          ) : null}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+/** A message screen that keeps the header: the page scrolls, the header does not disappear. */
+function Layar({ kepala, children }: { kepala: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-background">
+      {kepala}
+      <main className="mx-auto flex w-full max-w-xl flex-1 items-center px-5 py-10">
+        <div className="w-full">{children}</div>
+      </main>
+    </div>
+  );
+}
+
+/**
+ * Which account was refused, and how to change it. Two accounts can live in one browser at once —
+ * an SSO cookie for one, an application session for another — and a refusal that never says whose
+ * it is reads as a broken application rather than a correct answer. Name and username only.
+ */
+function akunKalimat(sesi: SesiQuran | null): string {
+  if (!sesi) return "";
+  const akun = sesi.username ? `${sesi.displayName} (${sesi.username})` : sesi.displayName;
+  return `Anda masuk sebagai ${akun}. `;
 }
 
 function Tab({ aktif, href, ikon: Ikon, label }: { aktif: boolean; href: string; ikon: typeof BookOpen; label: string }) {

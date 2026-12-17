@@ -54,6 +54,7 @@ function activeKey(route: SekretariatRoute, defaultKotakId: string | null): stri
 export function SekretariatShell({
   route,
   displayName,
+  accountRoleLabel,
   pengelola = false,
   kotak,
   launcherApplications,
@@ -61,7 +62,10 @@ export function SekretariatShell({
   children,
 }: {
   route: SekretariatRoute;
+  /** The signed-in account, from the Sekretariat session; absent only when nobody is signed in. */
   displayName?: string;
+  /** Shown under the name when the Sekretariat role is not known yet, or will never be known. */
+  accountRoleLabel?: string;
   pengelola?: boolean;
   kotak?: KotakRingkas[] | null;
   launcherApplications?: WorkspaceApplication[] | null;
@@ -87,7 +91,7 @@ export function SekretariatShell({
             {displayName ? (
               <AccountMenu
                 user={{ displayName, initials: initialsOf(displayName), contextLabel: "Sekretariat Yayasan Sabilul Qur'an" }}
-                roleLabel={pengelola ? "Pengelola Sekretariat" : "Petugas Sekretariat"}
+                roleLabel={accountRoleLabel ?? (pengelola ? "Pengelola Sekretariat" : "Petugas Sekretariat")}
                 accountHref={HUB_ACCOUNT_URL}
                 {...(onLogout ? { onLogout } : {})}
               />

@@ -114,6 +114,19 @@ export function registerQuranRoutes(app: FastifyInstance, deps: QuranRouteDeps) 
     }
   });
 
+  // sq-core-app-shell.md: the account menu is shown in every state, the refusal screen included.
+  // Gate 1's access check is deliberately not run here — see the Kerja route of the same name.
+  app.get(`${QURAN_PREFIX}/sesi`, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const record = await deps.auth.getSession(readCookie(request.headers.cookie, QURAN_SESSION_COOKIE_NAME));
+      return reply.send({ displayName: record.displayName, username: record.username });
+    } catch (error) {
+      if (error instanceof HubAuthError) return sendQuranError(reply, 401, "unauthenticated", "Sesi Al-Qur'an tidak ada atau sudah berakhir.");
+      return sendQuranError(reply, 503, "quran_unavailable", "Al-Qur'an sedang tidak tersedia.");
+    }
+  });
+
   const launcher = deps.launcher;
   if (launcher) {
     app.get(`${QURAN_PREFIX}/launcher`, async (request, reply) => {
