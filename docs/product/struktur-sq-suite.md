@@ -103,7 +103,7 @@ Status: **Jalan** (dipakai di production) · **Terpasang** (di production, belum
 | Rapat SQ | Rapat, notulen, daftar keputusan | belum ada | `SQ-Hub` | Proses Hub (alasan 3, kompromi) | Rancangan | Belum |
 | Keuangan | Tagihan, SPP, kas/bank, anggaran | `keuangan.` | usulan `sq-keuangan` | Program sendiri | Rancangan (KEU-001) | Belum |
 | Sosial & Dakwah | Donasi, beasiswa OTA, bantuan, beranda publik | `sosialdakwah.` | usulan `sq-sosial` | Program sendiri | Rancangan (SOS-001) | Belum |
-| Kesiswaan SQ | Murid, kelas, kehadiran, perizinan, asrama, rapor | `kesiswaan.` | `kesiswaan-sq` | Program sendiri sejak M1; halaman depan R0 di proses Hub (KSW-D-13) | Halaman depan jalan (KSW-IMPL-001); M1 induk murid, kamar, dan penetapan pembina **Dibangun** (KSW-IMPL-002), belum dinyalakan | Belum |
+| Kesiswaan SQ | Murid, kelas, kehadiran, perizinan, asrama, rapor | `kesiswaan.` | `kesiswaan-sq` | Program dan database sendiri sejak M1 (KSW-D-11); halaman depan R0 di proses Hub sudah digantikan | **M1 jalan** sejak 17 Des 2026 (KSW-IMPL-002): induk murid, rombel, kamar, penetapan pembina, dan masuk staf. M2 kehadiran belum | Belum |
 
 "Alasan 1–3" merujuk ADR-0014 D6. Aplikasi beralasan 3 pindah ke program sendiri bila memori server memungkinkan atau datanya makin sensitif.
 
