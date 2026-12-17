@@ -1,8 +1,8 @@
 # Kesiswaan SQ — Rancangan aplikasi (KSW-001)
 
-**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi, perubahan production, atau pembuatan repo. Keputusan owner 14–15 Desember 2026 ada di §12; butir bertanda `DRAFT` di §13 adalah default yang diambil agen dan belum dikonfirmasi owner.
-**Spesifikasi:** KSW-001. Belum ada spesifikasi implementasi.
-**Tanggal:** 2026-12-15 (revisi 0) · 2026-12-15 (revisi 1: nama aplikasi menjadi Kesiswaan SQ, §12 KSW-D-03)
+**Status:** DRAFT / DISCOVERY. Dokumen ini tidak mengizinkan implementasi, perubahan production, atau pembuatan repo. Keputusan owner 14–17 Desember 2026 ada di §12; butir bertanda `DRAFT` di §13 adalah default yang diambil agen dan belum dikonfirmasi owner.
+**Spesifikasi:** KSW-001. Spesifikasi implementasi yang ada baru halaman depan, [KSW-IMPL-001](../specs/KSW-IMPL-001-r0-halaman-depan.md); M1 belum punya.
+**Tanggal:** 2026-12-15 (revisi 0) · 2026-12-15 (revisi 1: nama aplikasi menjadi Kesiswaan SQ, §12 KSW-D-03) · 2026-12-17 (revisi 2: pola mondok/full day per anak, penetapan pembina §5.8, pencatatan pembinaan §5.9)
 **Menggantikan:** baris **"Sekolah"** di [STRUKTUR-001](struktur-sq-suite.md) §4 dan §5.2 — nama kerja yang menurut ADR-0014 D9 ditetapkan saat rancangannya diterima. Dua nama yang sempat dipakai selama pembahasan 14–15 Desember juga ditarik: "Kesantrian" dan "Murid SQ" (§12 KSW-D-03).
 **Terkait:**
 - STRUKTUR-001 §4, §5.2, §9 (aturan menambah aplikasi) · ADR-0014 D4, D6, D9 · ADR-0007 (Organization Directory) · ADR-0009 (Ringkasan Yayasan) · ADR-0010 (realm keluarga) · ADR-0016 (checklist bertemplat) · ADR-0017 + DIM-001 (dimensi bersama)
@@ -34,7 +34,7 @@ Dari sudut unit: kehadiran harian dicatat di buku dan grup WhatsApp, izin pulang
 
 ### 1.2 Yang diputuskan owner
 
-Pembahasan 14–15 Desember 2026 menutup tiga hal yang menentukan bentuk aplikasi ini: laporan ke orang tua wajib, cakupannya empat unit dengan modul asrama hanya untuk yang berasrama, dan tahfizh **tidak** termasuk. Rinciannya di §12.
+Pembahasan 14–15 Desember 2026 menutup tiga hal yang menentukan bentuk aplikasi ini: laporan ke orang tua wajib, cakupannya empat unit dengan modul asrama hanya untuk yang berasrama, dan tahfizh **tidak** termasuk. Pembahasan 17 Desember menambah tiga hal: mondok atau full day dipilih per anak, penetapan santri ke guru menjadi bagian sistem, dan jenis catatan pembinaan yang diambil dari buku kerja musyrif. Rinciannya di §12.
 
 ---
 
@@ -64,7 +64,7 @@ Mengikuti bawaan ADR-0014 D6: **program sendiri dan database sendiri**, karena a
 
 | Hal | Usulan | Status |
 | --- | --- | --- |
-| Alamat | `kesiswaan.sabilulquran.or.id` | `DRAFT` KSW-A-09; DNS belum ada, ditambahkan pemilik akun Cloudflare yayasan |
+| Alamat | `kesiswaan.sabilulquran.or.id` | Hidup sejak 2026-12-15, baru halaman depan (KSW-IMPL-001) |
 | Repo | `sabilulquran/kesiswaan-sq` | `DRAFT` KSW-A-09 |
 | Database | `sqcore_kesiswaan` (PostgreSQL, pola nama lama ADR-0014 D7) | `DRAFT` KSW-A-09 |
 | Stack | ADR-0006: Fastify, React/Vite/Tailwind, PostgreSQL, migrasi SQL | Sama dengan aplikasi lain |
@@ -79,10 +79,10 @@ Mengikuti bawaan ADR-0014 D6: **program sendiri dan database sendiri**, karena a
 
 | Aktor | Realm | Melakukan | Tidak bisa |
 | --- | --- | --- | --- |
-| **Tata Usaha unit** | `sq-staff` | Induk murid, mutasi, impor murid lama, rombel, terbit rapor — hanya unitnya | Melihat unit lain |
-| **Wali kelas** | `sq-staff` | Kehadiran dan catatan rombelnya; mengusulkan izin | Mengubah induk atau mutasi |
-| **Musyrif / pembina asrama** | `sq-staff` | Kehadiran asrama, perizinan, pelanggaran, penempatan kamar — hanya kamar/halaqah asuhannya | Nilai dan rapor |
-| **Kepala unit** | `sq-staff` | Melihat semua di unitnya; menyetujui mutasi keluar dan pelanggaran berat | Unit lain |
+| **Tata Usaha unit** | `sq-staff` | Induk murid, mutasi, impor murid lama, rombel, penetapan pembina dan kamar, terbit rapor — hanya unitnya | Melihat unit lain |
+| **Wali kelas** | `sq-staff` | **Urusan sekolah** semua murid di kelasnya, mondok maupun tidak (§5.8): kehadiran, mutaba'ah di sekolah, catatan; mengusulkan izin | Mengubah induk atau mutasi |
+| **Musyrif / pembina asrama** | `sq-staff` | **Urusan asrama** santri mondok di kamar asuhannya saja (§5.8): kehadiran asrama, mutaba'ah di asrama, kemandirian, perizinan, pelanggaran | Nilai dan rapor |
+| **Kepala unit** | `sq-staff` | Melihat semua di unitnya; menetapkan wali kelas, musyrif, dan kamar; menyetujui mutasi keluar dan pelanggaran berat | Unit lain |
 | **Admin Kesiswaan SQ** | `sq-staff` | Semua unit; katalog pelanggaran, tahun ajaran, peran | — |
 | **Keluarga** | `sq-keluarga` | Melihat kehadiran, perizinan, poin, dan rapor **anaknya sendiri** di Keluarga SQ; mengajukan izin pulang | Membuka `kesiswaan.`; melihat anak lain |
 | **Organ yayasan** | `sq-staff` (keanggotaan organ) | Wajah Laporan: angka agregat per unit (§6.5) | Data per anak |
@@ -100,7 +100,8 @@ Satu baris per anak per unit per jenjang. Pindah jenjang (SDIT → SMPIT) berart
 | `child_ref` | Rujukan anak di Keluarga SQ. **Boleh kosong** untuk murid lama yang keluarganya belum ada di Keluarga SQ |
 | `nis` | Unik per unit. **Diberikan Kesiswaan SQ**, bukan SPMB (KSW-D-07) |
 | `unit_ref` | `hcis:org-node:<uuid>` dari Organization Directory |
-| `pola` | `fullday` / `boarding`. Hanya SMPIT dan PKBM boleh `boarding` |
+| `pola` | `fullday` / `boarding` / `reguler`, nilai yang sama dengan program SPMB. SMPIT dan PKBM: **dipilih per anak**, `boarding` atau `fullday`. SDIT selalu `fullday`, TTSQ selalu `reguler`. Berlaku per tanggal: pola yang sekarang dibaca dari mutasi terakhir (KSW-D-14) |
+| Profil | Asal, jumlah saudara, pekerjaan orang tua, potensi dan bakat, kelebihan, cita-cita. Yang sudah ada di Keluarga SQ atau SPMB dirujuk, tidak diketik ulang; potensi dan cita-cita ditinjau tiap semester |
 | `status` | `calon`, `aktif`, `cuti`, `lulus`, `pindah`, `keluar` — **turunan dari mutasi terakhir**, bukan kolom yang disunting (KSW-D-08) |
 | `tahun_masuk`, `tanggal_masuk`, `tanggal_keluar` | — |
 | Identitas cadangan: `nama`, `nik_hmac`, `jenis_kelamin` | **Hanya dipakai selama `child_ref` kosong**, ditandai `identitas_sementara`. Begitu tertaut, Kesiswaan SQ berhenti memakainya dan membaca dari Keluarga SQ (KSW-D-05) |
@@ -114,12 +115,16 @@ NIK tidak pernah disimpan utuh; hanya HMAC-nya, dengan pepper yang sama dengan `
 | **Tahun ajaran** | Kode 4 digit (`2728`), tanggal mulai dan selesai, status (`rencana` / `berjalan` / `tutup`) | Berganti 1 Juli, mengikuti KEL-IMPL-005 §3.1 (`DRAFT` KSW-A-07) |
 | **Rombel** | Unit, tahun ajaran, tingkat, nama (`4B`), wali kelas (`hcis:employee:<uuid>`), kapasitas | "Kelas" di sini **bukan** dimensi Program ADR-0017 |
 | **Keanggotaan rombel** | Murid × rombel × periode | Satu murid satu rombel aktif per tahun ajaran |
+| **Kamar** | Gedung, nama, kapasitas, putra/putri, musyrif penanggung jawab (`hcis:employee:<uuid>`) | Hanya di unit berasrama |
+| **Penempatan kamar** | Murid × kamar × periode | Hanya murid berpola `boarding`; satu murid satu kamar aktif |
 
 ### 5.3 Mutasi
 
 Riwayat yang menjadi sumber kebenaran status murid. Polanya meniru *employment action* HCIS: satu kejadian dicatat dalam satu transaksi, status adalah hasil pembacaan riwayat.
 
-Jenisnya: `masuk_baru` (dari SPMB), `masuk_pindahan`, `naik_kelas`, `tinggal_kelas`, `cuti`, `kembali`, `pindah_keluar`, `lulus`, `keluar`. Tiap mutasi memuat tanggal berlaku, alasan, dokumen pendukung bila ada, pengaju, dan penyetuju. `DRAFT` KSW-A-08.
+Jenisnya: `masuk_baru` (dari SPMB), `masuk_pindahan`, `naik_kelas`, `tinggal_kelas`, `ganti_pola` (mondok ↔ full day), `cuti`, `kembali`, `pindah_keluar`, `lulus`, `keluar`. Tiap mutasi memuat tanggal berlaku, alasan, dokumen pendukung bila ada, pengaju, dan penyetuju. `DRAFT` KSW-A-08.
+
+**Ganti pola** tidak membuat NIS atau baris murid baru. Mondok → full day mengosongkan tempat tidurnya dan mengakhiri pegangan musyrif; wali kelasnya tidak berubah; full day → mondok menaruhnya di daftar "Belum dapat kamar". Keduanya berlaku pada tanggal yang dipilih, dan catatan sebelum tanggal itu tetap milik pola lama. Perubahannya dikirim ke Keuangan lewat §6.3, karena biayanya bisa berbeda; besarannya urusan Keuangan.
 
 **Kenaikan kelas massal** dijalankan per unit per tahun ajaran sebagai satu proses yang **dicoba dulu** lalu diterapkan dalam satu transaksi — pola `dryRun` → **Terapkan** yang sudah terbukti pada impor Kartu Siswa.
 
@@ -141,12 +146,12 @@ Izin pulang, izin keluar, kunjungan wali, dan sakit. Satu alur: diajukan (oleh k
 
 **Perizinan dan kehadiran adalah satu hal, bukan dua.** Izin yang disetujui langsung mengisi alasan ketidakhadiran pada sesi yang tercakup, sehingga santri yang izin pulang tidak pernah terbaca alpa.
 
-### 5.6 Asrama (M3)
+### 5.6 Pelanggaran (M3)
+
+Kamar dan penempatannya ada di §5.2, karena sudah dibutuhkan sejak M1.
 
 | Entitas | Isi |
 | --- | --- |
-| **Kamar** | Gedung, nama kamar, kapasitas, musyrif penanggung jawab (`hcis:employee:<uuid>`) |
-| **Penempatan** | Murid × kamar × periode |
 | **Katalog pelanggaran** | Jenis, kategori (`ringan` / `sedang` / `berat`), **bobot poin**, tindakan baku |
 | **Kejadian pelanggaran** | Murid, jenis, tanggal, pelapor, tindakan yang diambil, catatan pembina |
 
@@ -160,6 +165,74 @@ Pelanggaran dicatat **per kejadian**; poin adalah agregat turunan, bukan entri t
 | **Rapor** | Murid, periode, jenis (`akademik` / `perkembangan`), berkas PDF, ringkasan nilai opsional, status (`draf` / `terbit` / `ditarik`), penerbit |
 
 Jenis `tahfizh` sengaja tidak ada: itu milik aplikasi vendor (KSW-D-04).
+
+### 5.8 Penetapan pembina (M1)
+
+Menjawab satu pertanyaan: **anak ini dipegang siapa hari ini?**
+
+#### Aturan
+
+1. **Guru memegang kelompok, bukan anak satu per satu.** Kelompoknya hanya dua: **kamar** dan **kelas**. Menetapkan satu musyrif untuk satu kamar sudah menetapkan seluruh santri di dalamnya.
+2. **Dibagi menurut urusannya, bukan menurut anaknya** (KSW-D-19):
+
+   | Urusan | Pemegang | Untuk siapa |
+   | --- | --- | --- |
+   | **Sekolah** | Wali kelas | Semua murid, mondok maupun tidak |
+   | **Asrama** | Musyrif kamar | Hanya yang mondok |
+
+   Santri mondok jadi punya dua pembina dengan bagian yang tidak bertumpuk; murid lain cukup wali kelasnya. Keduanya bisa **membaca** catatan satu sama lain tentang anak itu, tetapi hanya mengisi bagiannya sendiri.
+3. **Anak pindah kelas atau kamar, pembinanya ikut berganti.** Tidak ada langkah kedua.
+4. **Semua berlaku per tanggal.** Riwayat pembina tersimpan, dan catatan lama tetap atas nama pengisinya.
+5. **Hak lihat mengikuti penetapan.** Begitu ditetapkan, guru melihat kelompoknya; begitu diganti, aksesnya berakhir. Tidak ada pengaturan peran terpisah per guru.
+6. **Pengganti sementara** memakai tanggal mulai dan selesai, lalu kembali sendiri ke pembina tetap.
+7. **Yang kosong harus terlihat.** Murid tanpa kamar, kamar tanpa musyrif, kelas tanpa wali, dan kelompok yang pembinanya sudah tidak aktif di HCIS muncul paling atas, tidak pernah diam-diam hilang.
+
+Satu kelompok punya satu pembina utama dan boleh punya pendamping dengan hak isi yang sama (`DRAFT` KSW-A-12). Kapasitas kamar menahan penempatan berlebih; kamar putra dan putri tidak bisa tertukar (`DRAFT` KSW-A-13). Penetapan ini milik Kesiswaan SQ; HCIS tetap pemilik data pegawai dan jabatannya.
+
+#### Layar
+
+| Pengguna | Tugas utama | Layar |
+| --- | --- | --- |
+| Kepala unit, Tata Usaha | Menempatkan santri dan menetapkan pembina | **Penetapan** |
+| Musyrif, wali kelas | Melihat dan mengisi anak asuhnya | **Santri saya** / **Murid saya**, layar pertama setelah masuk; tidak perlu memilih kelas atau kamar dulu |
+
+**Penetapan** punya dua bagian, **Mondok** dan **Full day**, masing-masing dengan jumlah anaknya. Wali kelas ditetapkan pada kelasnya dan berlaku untuk kedua bagian. Unit yang hanya punya satu pola tidak menampilkan pilihan itu.
+
+| Langkah | Yang terjadi |
+| --- | --- |
+| 1. Buka | Yang belum ditempatkan ada paling atas dengan jumlahnya; di bawahnya kartu tiap kamar: nama, musyrif, terisi/kapasitas |
+| 2. Pilih | Centang satu, beberapa, atau **Pilih semua**; bisa disaring per kelas dan nama |
+| 3. Tujuan | **Pilih kamar** menampilkan kamar beserta sisa tempatnya; yang tidak cukup tidak bisa dipilih |
+| 4. Selesai | Langsung tersimpan dengan pesan hasil dan **Urungkan**. Tanggal berlaku bawaannya hari ini dan bisa diubah |
+
+- Mengganti musyrif: buka kartu kamar, pilih nama dari daftar pegawai HCIS.
+- **Jadikan full day** dan **Jadikan mondok** ada di tempat yang sama, untuk satu atau banyak anak.
+- Awal tahun ajaran: kelas mengikuti proses kenaikan kelas (§5.3). Kamar dan musyrif dapat disalin dari tahun lalu, dicoba dulu lalu diterapkan.
+- Tidak ada seret-dan-lepas: cara itu sulit di ponsel dan tidak bisa dipakai lewat papan ketik. Semua aksi lewat centang dan tombol, setinggi 44–48 px.
+
+### 5.9 Pembinaan (M3)
+
+Diambil dari buku kerja musyrif yang ditunjukkan owner pada 2026-12-17. Yang diambil adalah **jenis catatannya**; daftar dan kalimatnya disusun sendiri oleh yayasan.
+
+| Catatan | Untuk siapa | Cara isi | Orang tua melihat |
+| --- | --- | --- | --- |
+| **Mutaba'ah di sekolah** (daftar pendek: amalan yang terlihat guru, misalnya dhuha) | Semua murid | Per anak per hari, oleh **wali kelas** | Rekap pekanan |
+| **Mutaba'ah di asrama** (misalnya qiyamullail, zikir petang) | Mondok | Per anak per hari, oleh **musyrif** | Rekap pekanan, digabung dengan yang di sekolah |
+| **Kemandirian 40 hari** | Santri mondok yang baru masuk atau baru berpindah dari full day | Per anak, pada hari ke-3, 10, 20, 30, 40, oleh musyrif | Ya, kecuali poin bertanda sensitif |
+| **Berat dan tinggi badan** | Semua | Mondok tiap bulan oleh musyrif, lainnya tiap semester oleh wali kelas; naik/turun dihitung sistem | Ya |
+| **Kejadian harian** (sakit, paket, kejadian luar biasa) | Semua; paket hanya mondok | Per kejadian, oleh yang menangani: wali kelas di sekolah, musyrif di asrama | Sakit dan kejadian penting |
+| **Catatan pengamatan** | Semua | Teks bertanggal oleh wali kelas atau musyrif | **Tidak** |
+
+Aturannya:
+
+1. **Dicatat per anak, bukan jumlah per kamar.** Buku kertas hanya menulis jumlah santri, yang tidak bisa menjadi laporan ke orang tua. Jumlah per kamar dihitung dari catatan per anak.
+2. **Isi cepat:** tandai semua melaksanakan, lalu ubah yang tidak. Hari yang belum disimpan dibaca **"belum diisi"**, tidak pernah dianggap semua melaksanakan.
+3. **Tidak diisi dua kali.** Setiap amalan ditandai **sekolah** atau **asrama**, jadi hanya satu orang yang mengisinya. Shalat berjamaah, kegiatan pagi, dan majelis ilmu dibaca dari daftar hadir (§5.4) bila sesinya ada.
+4. Daftar amalan dan poin kemandirian adalah katalog per unit yang bisa diubah kepala unit; perubahan tidak menulis ulang catatan lama.
+5. Infak dan menabung hanya ya/tidak, tanpa nominal. Tilawah harian hanya ya/tidak; jumlah hafalan tetap di vendor (KSW-D-04).
+6. **Tidak ada cap karakter** seperti "pemarah" atau "pendiam". Kebutuhan khusus dicatat terpisah dengan akses terbatas (§10).
+
+**Tidak diambil dari buku itu:** catatan diri musyrif (laporan per setengah jam, rencana pekanan, target pribadi, target baca, jadwal mengajar, biodata, kontrol keaktifan), karena itu urusan pegawai; dan latihan mengenal ciri fisik santri, karena bukan data yang perlu disimpan.
 
 ---
 
@@ -195,6 +268,8 @@ Ditambah **API keluarga per domain** sesuai pola KEL-001 §8 (satu UI portal + B
 | Perizinan | Riwayat, dan **aksi keluarga**: mengajukan izin pulang |
 | Rapor | Daftar rapor terbit dan berkasnya |
 | Pelanggaran | **Total poin dan kejadian terakhir saja**, tanpa catatan naratif pembina (`DRAFT` KSW-A-04) |
+| Pembinaan | Rekap mutaba'ah pekanan, kemandirian 40 hari tanpa poin sensitif, berat dan tinggi badan, kejadian sakit dan penting (§5.9) |
+| Pembina | Nama wali kelas, dan musyrif bila mondok, dari §5.8 |
 
 **Dua hal kecil di Keluarga SQ yang harus ikut berubah** sebelum kontrak ini jalan, dan keduanya sudah tertulis sebagai batasan di sana:
 
@@ -203,7 +278,7 @@ Ditambah **API keluarga per domain** sesuai pola KEL-001 §8 (satu UI portal + B
 
 ### 6.3 Kesiswaan SQ → Keuangan
 
-KEU-001 §6.8 menyebutnya tanpa ragu: "Sekolah akan menjadi sumber **murid aktif, kelas, dan status keluar/pindah** untuk SPP rutin (R5)." Kesiswaan SQ menyediakan daftar murid aktif per unit per tahun ajaran, beserta peristiwa perubahan status, sehingga Keuangan bisa menutup Akun Tagihan murid yang keluar tanpa entri manual. Kesiswaan SQ tidak pernah menyentuh nominal.
+KEU-001 §6.8 menyebutnya tanpa ragu: "Sekolah akan menjadi sumber **murid aktif, kelas, dan status keluar/pindah** untuk SPP rutin (R5)." Kesiswaan SQ menyediakan daftar murid aktif per unit per tahun ajaran beserta **polanya (mondok/full day)**, beserta peristiwa perubahan status, sehingga Keuangan bisa menutup Akun Tagihan murid yang keluar tanpa entri manual. Kesiswaan SQ tidak pernah menyentuh nominal.
 
 ### 6.4 Kesiswaan SQ → Sosial & Dakwah (OTA)
 
@@ -211,7 +286,7 @@ SOS-001 §6 nomor 6: donatur asuh menerima laporan berkala "kehadiran dan capaia
 
 ### 6.5 Wajah Laporan untuk Portal Organ
 
-Wajib menurut ADR-0014 D4 karena aplikasi ini memegang data yayasan. Isinya **hanya angka agregat**: jumlah murid aktif per unit dan jenis kelamin, mutasi masuk dan keluar per periode, rata-rata kehadiran per unit, jumlah santri mukim. Tidak ada data per anak, sesuai ADR-0009.
+Wajib menurut ADR-0014 D4 karena aplikasi ini memegang data yayasan. Isinya **hanya angka agregat**: jumlah murid aktif per unit dan jenis kelamin, mutasi masuk dan keluar per periode, rata-rata kehadiran per unit, jumlah santri mondok dan full day. Tidak ada data per anak, sesuai ADR-0009.
 
 ### 6.6 Tahfizh (vendor) — tempat yang disediakan, belum dipakai
 
@@ -255,12 +330,14 @@ Tidak ada mesin presensi baru, tidak ada mesin checklist baru, dan tidak ada mas
 
 | Tahap | Isi | Mengapa urutannya begitu |
 | --- | --- | --- |
-| **M1 — Induk murid** | Murid, tahun ajaran, rombel, mutasi, kenaikan kelas massal, impor murid lama, serah terima dari SPMB, API murid aktif, `child_status` ke Keluarga SQ, wajah Laporan dasar | Satu-satunya tahap yang menghapus utang di tiga aplikasi lain: impor CSV Kartu Siswa mati, Keuangan R5 terbuka, Sosial punya sumber |
+| **M1 — Induk murid** | Murid dan polanya, tahun ajaran, rombel, kamar, **penetapan pembina** (§5.8), mutasi, kenaikan kelas massal, impor murid lama, serah terima dari SPMB, API murid aktif, `child_status` ke Keluarga SQ, wajah Laporan dasar | Satu-satunya tahap yang menghapus utang di tiga aplikasi lain: impor CSV Kartu Siswa mati, Keuangan R5 terbuka, Sosial punya sumber |
 | **M2 — Kehadiran & perizinan** | Sesi dan daftar hadir, izin pulang/keluar/kunjungan/sakit termasuk pengajuan dari keluarga, rekap ke Keluarga SQ | Dua hal yang ditanya orang tua tiap hari, dan satu alur karena izin adalah alasan ketidakhadiran |
-| **M3 — Asrama** | Kamar dan penempatan, katalog dan kejadian pelanggaran, poin | Hanya SMPIT dan PKBM mukim; paling sedikit penggunanya, paling banyak aturannya |
+| **M3 — Pembinaan** | Mutaba'ah, kemandirian 40 hari, berat dan tinggi badan, kejadian harian, catatan pengamatan (§5.9), katalog dan kejadian pelanggaran, poin | Membaca daftar hadir M2 supaya tidak diisi dua kali; bagian asramanya hanya untuk santri mondok |
 | **M4 — Rapor & kalender** | Periode penilaian, rapor terbit dan berkasnya, kalender unit, tampil di Keluarga SQ | Musiman; bentuknya bergantung jawaban Dapodik vs Excel (KSW-A-05) |
 
 **M1 dirilis sendirian dan sederhana.** Dengan tahfizh di luar cakupan, aplikasi ini memang ramping, dan itu disengaja: intinya "siapa murid aktif, hadir atau tidak, dan di mana dia malam ini".
+
+Kamar masuk M1, bukan M3: di M2 musyrif sudah mengisi kehadiran kamar asuhannya, sehingga kamar dan pemegangnya harus ada lebih dulu.
 
 Fase Keluarga SQ yang terbuka karenanya: **K2** (absensi, kalender, rapor) oleh M2 dan M4; **K3** (izin pulang, poin disiplin) oleh M2 dan M3 — uang saku tetap menunggu Keuangan. **K4** (pesan dua arah dengan wali kelas) tetap di luar cakupan dokumen ini.
 
@@ -271,10 +348,10 @@ Fase Keluarga SQ yang terbuka karenanya: **K2** (absensi, kalender, rapor) oleh 
 | Peran | Jangkauan | Izin |
 | --- | --- | --- |
 | `murid_admin` | Semua unit | Semua, termasuk katalog, tahun ajaran, dan peran |
-| `tu_unit` | Satu unit | Induk, mutasi, impor, rombel, terbit rapor |
-| `wali_kelas` | Rombelnya | Kehadiran, catatan, usul izin |
-| `musyrif` | Kamar asuhannya | Kehadiran asrama, perizinan, pelanggaran |
-| `kepala_unit` | Satu unit | Baca semua; menyetujui mutasi keluar dan pelanggaran berat |
+| `tu_unit` | Satu unit | Induk, mutasi, impor, rombel, kamar, penetapan pembina, terbit rapor |
+| `wali_kelas` | Rombelnya, **dari penetapan §5.8** | Urusan sekolah: kehadiran, mutaba'ah sekolah, kejadian, catatan, usul izin. Catatan asrama santrinya: baca saja |
+| `musyrif` | Kamar asuhannya, **dari penetapan §5.8** | Urusan asrama: kehadiran asrama, mutaba'ah asrama, kemandirian, perizinan, pelanggaran, kejadian, catatan. Catatan sekolah santrinya: baca saja |
+| `kepala_unit` | Satu unit | Baca semua; penetapan pembina; katalog pembinaan; menyetujui mutasi keluar dan pelanggaran berat |
 | `peninjau` | Sesuai pemberian | Baca saja |
 
 Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendapat agregat. Pemberian peran per unit mengikuti pola `tata_usaha` Kartu Siswa yang sudah berjalan. `DRAFT` KSW-A-03.
@@ -285,8 +362,10 @@ Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendap
 
 - Data murid adalah **data anak**: UU PDP 27/2022 dan arah PP 33/2026 meminta persetujuan orang tua yang terverifikasi. Jalur persetujuan itu milik Keluarga SQ (KEL-001 §10); Kesiswaan SQ membacanya dan tidak membuat jalur sendiri.
 - NIK tidak pernah disimpan utuh, tidak pernah masuk URL, log, token, atau audit. Hanya HMAC.
-- Audit mencatat: impor diterapkan, mutasi, koreksi kehadiran (dengan snapshot sebelum/sesudah), keputusan izin, pencatatan dan penghapusan pelanggaran, rapor terbit dan ditarik, serta pembukaan data murid oleh staf. Metadata audit tidak memuat nama, NIK, nomor HP, atau isi nilai.
+- Audit mencatat: impor diterapkan, mutasi termasuk ganti pola, penetapan dan penggantian pembina, penempatan kamar, koreksi kehadiran (dengan snapshot sebelum/sesudah), keputusan izin, pencatatan dan penghapusan pelanggaran, rapor terbit dan ditarik, serta pembukaan data murid oleh staf. Metadata audit tidak memuat nama, NIK, nomor HP, atau isi nilai.
 - Pelanggaran dan catatan pembina adalah catatan internal. Orang tua melihat total poin dan kejadian terakhir; narasinya tidak dikirim (`DRAFT` KSW-A-04).
+- **Catatan pengamatan** hanya dibaca wali kelas anak itu, musyrifnya bila mondok, dan kepala unit. Poin kemandirian bertanda sensitif (misalnya mengompol) tidak tampil di Keluarga SQ; pembina menyampaikannya langsung.
+- **Kebutuhan khusus dan kondisi kesehatan** disimpan terpisah dari profil, hanya dibuka oleh kepala unit, wali kelas, dan musyrif anak itu, dan setiap pembukaannya diaudit (`DRAFT` KSW-A-14).
 - WhatsApp tetap hanya memberi tahu; catatan resmi ada di portal. Nilai, poin, dan alasan izin tidak pernah dikirim utuh lewat WA. Pengiriman lewat Kirim SQ, tidak pernah memanggil JalurPesan langsung.
 - Retensi mengikuti keputusan Keluarga SQ: data disimpan selamanya dan terikat ke akun keluarga.
 
@@ -297,6 +376,7 @@ Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendap
 | Di luar cakupan | Pemiliknya |
 | --- | --- |
 | Tahfizh: halaqah, setoran, ujian, rapor hafalan | Aplikasi vendor (KSW-D-04) |
+| Catatan kerja musyrif dan guru tentang dirinya sendiri | Urusan pegawai (§5.9) |
 | SPP, uang masuk, cicilan, uang saku dan tabungan santri | Keuangan |
 | Mushaf, papan tilawah | Al-Qur'an |
 | Pendaftaran, seleksi, beasiswa | SPMB SQ |
@@ -324,6 +404,14 @@ Nilai dan catatan per anak tidak pernah terlihat lintas unit. Organ hanya mendap
 | **KSW-D-10** | **Kartu Siswa tetap di Keluarga SQ**; hanya sumber daftar murid aktifnya yang pindah ke Kesiswaan SQ dan impor CSV-nya dimatikan. Memindahkan halaman cek akan mematikan QR pada kartu yang sudah tercetak | KEL-IMPL-005 §1, §6 |
 | **KSW-D-11** | **Program dan database sendiri** (bawaan ADR-0014 D6): datanya data anak dan tumbuh setiap hari sekolah; tidak ada alasan D6 untuk menitipkannya di proses Hub | ADR-0014 D6 |
 | **KSW-D-12** | **Wajah Laporan wajib ada** untuk Portal Organ, berisi agregat saja | ADR-0014 D4, ADR-0009 |
+| **KSW-D-14** | **Mondok atau full day dipilih per anak** di SMPIT dan PKBM, karena keduanya juga punya program full day. Menu dan catatan asrama menyala menurut **pola anak**, bukan menurut unit; ini mempertegas KSW-D-02 | Owner, 2026-12-17 |
+| **KSW-D-15** | **Penetapan santri ke guru adalah bagian sistem dan harus mudah dipakai.** Rancangannya §5.8 | Owner, 2026-12-17 |
+| **KSW-D-16** | **Mutaba'ah dicatat per anak.** Daftar pendek di sekolah untuk semua murid, ditambah daftar asrama untuk yang mondok. Amalan di rumah yang diisi orang tua menyusul, belum dirancang | Owner, 2026-12-17 |
+| **KSW-D-17** | **Tidak ada cap karakter pada anak.** Diganti catatan pengamatan bertanggal yang hanya dibaca pembina; kebutuhan khusus dicatat terpisah dengan akses terbatas | Owner, 2026-12-17 |
+| **KSW-D-18** | **Dari buku kerja musyrif hanya catatan tentang santri yang diambil**, dengan pembagian §5.9. Catatan diri musyrif, ciri fisik, dan jumlah hafalan tidak masuk | Owner, 2026-12-17 |
+| **KSW-D-19** | **Urusan sekolah semua murid dipegang wali kelas; urusan asrama santri mondok dipegang musyrif.** Dibagi menurut urusannya, bukan menurut anaknya | Owner, 2026-12-17 |
+
+KSW-D-13 (halaman depan sementara di proses Hub) ada di [KSW-IMPL-001](../specs/KSW-IMPL-001-r0-halaman-depan.md) §3.
 
 ---
 
@@ -334,7 +422,7 @@ Diambil agen di bawah instruksi berdiri owner 26–27 Oktober 2026 (ambil defaul
 | No | Asumsi |
 | --- | --- |
 | **KSW-A-01** | Wali kelas dan musyrif mengisi kehadiran **dari ponsel** (PWA), Tata Usaha mengisi induk dan rapor dari komputer. **Tidak ada mesin sidik jari atau kartu untuk murid** di tahap mana pun; `source: integration` disediakan di model data tetapi tidak ada pengisinya |
-| **KSW-A-02** | Mukim adalah **atribut penempatan** (`pola: boarding` + kamar), bukan induk murid terpisah. Menu asrama hanya terlihat di unit berasrama |
+| **KSW-A-02** | Mondok adalah **atribut murid** (`pola: boarding` + kamar), bukan induk murid terpisah. Bagian "menu asrama menurut unit" sudah digantikan KSW-D-14 |
 | **KSW-A-03** | Peran dan jangkauan seperti §9, diberikan per unit mengikuti pola `tata_usaha` Kartu Siswa |
 | **KSW-A-04** | Pelanggaran dicatat **per kejadian** dengan bobot poin dari katalog; total poin adalah agregat turunan. Orang tua melihat total poin dan kejadian terakhir, **tanpa** catatan naratif pembina |
 | **KSW-A-05** | **Rapor akademik formal tetap dibuat di sistem resmi unit** (Dapodik/e-Rapor); Kesiswaan SQ menyimpan berkas terbit dan ringkasan nilainya untuk ditampilkan ke keluarga. Bila ternyata unit masih memakai Excel, M4 berubah menjadi penilaian penuh dan asumsi ini gugur (§15 nomor 1) |
@@ -344,6 +432,9 @@ Diambil agen di bawah instruksi berdiri owner 26–27 Oktober 2026 (ambil defaul
 | **KSW-A-09** | Alamat `kesiswaan.sabilulquran.or.id`, repo `sabilulquran/kesiswaan-sq`, database `sqcore_kesiswaan` |
 | **KSW-A-10** | Periode penilaian dua kali setahun (per semester) |
 | **KSW-A-11** | Keluarga tidak pernah masuk ke `kesiswaan.`; seluruh wajah keluarga ada di Keluarga SQ |
+| **KSW-A-12** | Wali kelas dan musyrif bisa membaca catatan satu sama lain tentang anak yang sama, tetapi hanya mengisi bagiannya. Satu pemegang utama per kelas atau kamar, boleh ada pendamping |
+| **KSW-A-13** | Penetapan dilakukan kepala unit atau Tata Usaha unit itu, tanpa persetujuan bertingkat. Kamar dipisah putra/putri dan tidak boleh melebihi kapasitas |
+| **KSW-A-14** | Amalan mana yang termasuk sekolah dan mana yang asrama ditetapkan kepala unit di katalog. Kebutuhan khusus dan catatan pengamatan hanya dibaca wali kelas, musyrif bila mondok, dan kepala unit |
 
 ---
 
@@ -356,6 +447,8 @@ Diambil agen di bawah instruksi berdiri owner 26–27 Oktober 2026 (ambil defaul
 | **Murid lama tanpa keluarga di Keluarga SQ.** Sebagian besar murid yang sudah bersekolah sebelum SPMB belum punya data keluarga | `child_ref` boleh kosong dengan identitas cadangan (§5.1); penautan menyusul lewat NIK + nama, memakai aturan yang sudah terbukti di Kartu Siswa |
 | **Dua sumber kebenaran selama peralihan.** Antara M1 jalan dan impor CSV dimatikan, daftar murid ada di dua tempat | Urutan §6.7 dijalankan sebagai satu peralihan berarah, bukan dua sistem paralel; impor CSV dimatikan di langkah yang sama ketika Kartu Siswa mulai membaca dari Kesiswaan SQ |
 | **Vendor tahfizh berubah atau berhenti.** "Untuk sekarang" bisa berubah | Model data tidak mengandaikan vendornya ada; bila kelak masuk, yang ditambah hanya pengisi dan satu jenis rapor |
+| **Mutaba'ah diisi asal centang** karena "tandai semua" terlalu mudah | Hari yang belum disimpan dibaca "belum diisi"; kepala unit melihat kelengkapan isian per pembina; daftar amalan dibuat pendek |
+| **Pola dari SPMB salah.** Data pendaftar 2026/2027 ke atas masuk sebagai boarding lebih dulu dan yang full day dipindahkan panitia satu per satu | Impor M1 menampilkan jumlah mondok dan full day per kelas untuk dicek Tata Usaha sebelum **Terapkan**; salah pola dibetulkan massal di layar Penetapan |
 
 ---
 
@@ -365,8 +458,8 @@ Tidak ada yang menahan penulisan spesifikasi M1 selain dua pertanyaan di bawah, 
 
 1. **Rapor akademik SDIT, SMPIT, dan PKBM sekarang dibuat di e-Rapor Dapodik atau masih Excel?** Default KSW-A-05 mengandaikan sistem resmi. Bila Excel, M4 menjadi penilaian penuh.
 2. **Aplikasi tahfizh vendor itu apa, dan apakah ia bisa mengirim ringkasan hafalan?** Default KSW-A-06 mengandaikan tidak.
-3. Ukur kapasitas Mi8 (§14) sebelum `KSW-IMPL-001` ditulis.
-4. Tambahkan hostname `kesiswaan.sabilulquran.or.id` lewat akun Cloudflare yayasan bila KSW-A-09 diterima.
+3. Kapasitas Mi8 diukur 2026-12-15: MemAvailable ±1,37 GB, tetapi swap terpakai ±1,96 dari 2,3 GB; satu proses Node ±70–90 MB. Ukur ulang tepat sebelum spesifikasi M1 ditulis.
+4. Hostname `kesiswaan.sabilulquran.or.id` sudah hidup (KSW-IMPL-001).
 5. Setelah M1 diterima, Keluarga SQ menulis perubahan kecilnya sendiri (§6.2 nomor 1 dan 2, §6.7) sebagai spesifikasi di repo `keluarga-sq`.
 
-**Tidak ada kode sebelum `KSW-IMPL-001` diterima.**
+**Tidak ada kode M1 sebelum spesifikasi implementasinya (`KSW-IMPL-002`) diterima.**
