@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { BENTUK_PEMBUKA, JUMLAH_HALAMAN, periksaBarisKosong, petaAyat, susunHalaman } from "./edisi.mjs";
 import { tolakJikaDalamGit } from "./fetch-qf.mjs";
+import { TERJEMAH } from "./fetch-enc.mjs";
 
 /**
  * Steps 4 and 5 of QURAN-IMPL-001 §5.2: turn <root>/raw into one complete, checksummed edition
@@ -73,6 +74,11 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   writeFileSync(join(tujuan, "surahs.json"), JSON.stringify({ edisi: EDISI, jumlah_surah: surahs.length, items: surahs }));
   if (bedaHalamanAwal.length) lapor(`halaman awal surah berbeda dari Tanzil pada ${bedaHalamanAwal.length} surah (QURAN-A-07)`);
 
+  // The ayahs this edition actually carries, read off the built pages — the same set gate C-11
+  // holds the translation to, so build and gate cannot disagree about what is missing.
+  const kunciEdisi = new Set(halaman.flatMap((h) => h.ayat));
+  const terjemah = salinTerjemah({ root, tujuan, kunciEdisi, lapor });
+
   const asalFont = join(root, "raw", "fonts", "v2");
   let font = 0;
   if (existsSync(asalFont)) {
@@ -105,13 +111,77 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
     lengkap: halaman.length === JUMLAH_HALAMAN && font === JUMLAH_HALAMAN,
     jumlah: { halaman: halaman.length, surah: surahs.length, ayat: ayatMeta.size, font },
     dibangun_pada: new Date().toISOString(),
-    sumber: { qf_sync_pada: waktuSinkron(rawQf), qf_schema: mushaf.schema_version ?? null },
+    sumber: {
+      qf_sync_pada: waktuSinkron(rawQf),
+      qf_schema: mushaf.schema_version ?? null,
+      // QuranEnc condition 3: the version number travels with the text, from here to the manifest
+      // to `/edition` to the reader's screen. An edition built without a translation says so with
+      // `null` rather than leaving the field out, so a missing translation cannot read as "not
+      // recorded yet".
+      quranenc: terjemah ? { [terjemah.id]: terjemah.versi } : null,
+    },
     atribusi: "Layout and fonts: Quran Foundation. Verse text cross-checked against Tanzil (CC BY 3.0).",
     berkas,
   };
   writeFileSync(join(tujuan, "manifest.json"), JSON.stringify(manifest, null, 2));
   lapor(`edisi ${EDISI}: ${halaman.length} halaman, ${surahs.length} surah, ${ayatMeta.size} ayat, ${font} font`);
-  return { tujuan, manifest, bedaHalamanAwal, bentuk };
+  return { tujuan, manifest, bedaHalamanAwal, bentuk, terjemah };
+}
+
+/**
+ * The translation, copied into the edition one file per surah.
+ *
+ * Copied, not processed: QuranEnc condition 1 forbids modification, addition and deletion, so the
+ * text and its footnotes go through untouched and the only thing this adds is the bookkeeping the
+ * other conditions require — publisher, source and version, in every file.
+ *
+ * An edition can be built without it. The translation is a second source with its own release
+ * cycle, and a mushaf with no translation is still a mushaf; a build that refused would mean one
+ * unreachable upstream takes the Arabic down with it.
+ */
+function salinTerjemah({ root, tujuan, kunciEdisi, lapor }) {
+  const asal = join(root, "raw", "quranenc", TERJEMAH.id);
+  const jalurMeta = join(asal, "meta.json");
+  if (!existsSync(jalurMeta)) {
+    lapor(`terjemah ${TERJEMAH.id} belum diambil; edisi dibangun tanpa terjemah`);
+    return null;
+  }
+  const meta = JSON.parse(readFileSync(jalurMeta, "utf-8"));
+  const dir = join(tujuan, "translations", TERJEMAH.id);
+  mkdirSync(dir, { recursive: true });
+
+  let surah = 0;
+  let ayat = 0;
+  for (let n = 1; n <= 114; n += 1) {
+    const nama = `${String(n).padStart(3, "0")}.json`;
+    const berkas = join(asal, nama);
+    if (!existsSync(berkas)) continue;
+    const isi = JSON.parse(readFileSync(berkas, "utf-8"));
+    // Only ayahs this edition actually has. A fixture edition carries four pages, and a
+    // translation file for a surah that is not in it would fail C-11 for being unmatched.
+    const items = (isi.ayat ?? []).filter((a) => kunciEdisi.has(a.ayat));
+    if (items.length === 0) continue;
+    writeFileSync(
+      join(dir, nama),
+      JSON.stringify({
+        surah: n,
+        id: meta.id,
+        versi: meta.versi,
+        penerbit: meta.penerbit,
+        sumber: meta.sumber,
+        jumlah_ayat: items.length,
+        items,
+      }),
+    );
+    surah += 1;
+    ayat += items.length;
+  }
+  if (surah === 0) {
+    lapor(`terjemah ${TERJEMAH.id} tidak memuat satu pun ayat edisi ini; edisi dibangun tanpa terjemah`);
+    return null;
+  }
+  lapor(`terjemah ${TERJEMAH.id} versi ${meta.versi}: ${surah} surah, ${ayat} ayat`);
+  return { id: meta.id, versi: meta.versi, surah, ayat };
 }
 
 /**

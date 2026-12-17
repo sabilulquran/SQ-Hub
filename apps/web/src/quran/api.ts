@@ -88,6 +88,42 @@ export const muatEdisi = () => quranFetch<Edisi>("/edition");
 export const muatSurah = () => quranFetch<{ edisi: string; items: Surah[] }>("/surahs");
 export const muatHalaman = (nomor: number) => quranFetch<Halaman>(`/pages/${nomor}`);
 
+export interface Terjemah {
+  surah: number;
+  id: string;
+  /** QuranEnc condition 3: shown wherever the translation is shown, never only in a manifest. */
+  versi: string;
+  penerbit: string;
+  sumber: string;
+  items: { ayat: string; teks: string; catatan: string }[];
+}
+
+/**
+ * One surah's translation, kept once it has been fetched.
+ *
+ * A reader taps ayah after ayah down the same page, and those ayahs are nearly always from the
+ * same surah; fetching the file each time would be the same bytes over and over on a connection
+ * that may be paying for them by the megabyte. The cache is per load, not stored: a new edition
+ * means a new page load anyway.
+ */
+const terjemahTersimpan = new Map<number, Promise<Terjemah>>();
+
+export function muatTerjemah(surah: number): Promise<Terjemah> {
+  const ada = terjemahTersimpan.get(surah);
+  if (ada) return ada;
+  const janji = quranFetch<Terjemah>(`/surahs/${surah}/translation`).catch((kegagalan: unknown) => {
+    // A failure must not be remembered: the next tap should ask again, not replay the error.
+    terjemahTersimpan.delete(surah);
+    throw kegagalan;
+  });
+  terjemahTersimpan.set(surah, janji);
+  return janji;
+}
+
+export function lupakanTerjemah(): void {
+  terjemahTersimpan.clear();
+}
+
 /**
  * §8.4: the font of a page is loaded on its own and cached by the browser, and the pages either
  * side are loaded ahead. The URL carries the edition, so the bytes at it never change and the

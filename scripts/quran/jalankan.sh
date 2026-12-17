@@ -25,6 +25,8 @@ set +a
 export QURAN_CONTENT_ROOT=/srv/sq-hub/quran-content
 echo "=== 1-2: ambil dari Quran Foundation ==="
 node scripts/quran/fetch-qf.mjs --root "$QURAN_CONTENT_ROOT"
+echo "=== 3: terjemah QuranEnc (syarat 6: ikut disegarkan, bukan sekali unduh) ==="
+node scripts/quran/fetch-enc.mjs --root "$QURAN_CONTENT_ROOT"
 echo "=== 4-5: bangun edisi ==="
 node scripts/quran/build.mjs --root "$QURAN_CONTENT_ROOT"
 echo "=== 6-7: gate konten, lalu tukar current bila lolos ==="

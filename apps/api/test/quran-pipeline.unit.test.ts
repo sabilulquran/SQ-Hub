@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ import { HALAMAN_FIXTURE, bangunFixture } from "../../../scripts/quran/sumber/fi
 import { lepasBasmalah, potongAwalanBasmalah, samakan } from "../../../scripts/quran/normalisasi.mjs";
 import { tolakJikaDalamGit } from "../../../scripts/quran/fetch-qf.mjs";
 import { tukarCurrent, verifikasi } from "../../../scripts/quran/verify.mjs";
+import { rapikanAyat } from "../../../scripts/quran/fetch-enc.mjs";
 import { QuranContent } from "../src/modules/quran/content.js";
 
 /**
@@ -119,5 +120,58 @@ describe("manifest yang dibangun pipeline bisa dipakai penyaji konten", () => {
       manifest: { ...index.manifest, berkas: { "surahs.json": { sha256: "a".repeat(64) } as never } },
     };
     expect(() => content.berkas(rusak, "surahs.json")).toThrow(/edisi_rusak|tidak lengkap/i);
+  });
+});
+
+describe("terjemah QuranEnc (L-7, tujuh syarat di §2.4)", () => {
+  const baris = { id: "1", sura: "1", aya: "2", arabic_text: "…", translation: "Segala puji bagi Allah", footnotes: "" };
+
+  it("menyalin teks dan catatan apa adanya", () => {
+    // Syarat 1 melarang mengubah, menambah, dan menghapus. Jadi yang diuji di sini bukan rapi
+    // atau tidaknya, melainkan bahwa tidak ada yang disentuh — termasuk spasi di ujung.
+    const tegang = { ...baris, translation: "  Segala puji  bagi Allah  ", footnotes: "Lihat QS 2:1." };
+    expect(rapikanAyat(tegang, 1)).toEqual({
+      ayat: "1:2",
+      teks: "  Segala puji  bagi Allah  ",
+      catatan: "Lihat QS 2:1.",
+    });
+  });
+
+  it("menyimpan catatan kosong sebagai string kosong, bukan membuangnya", () => {
+    // Syarat 4. Kalau fieldnya hilang, pembaca tidak bisa membedakan "tidak ada catatan" dari
+    // "catatannya hilang di jalan".
+    expect(rapikanAyat(baris, 1).catatan).toBe("");
+  });
+
+  it("menolak ayat tanpa terjemah daripada mengisinya sendiri", () => {
+    expect(() => rapikanAyat({ ...baris, translation: "" }, 1)).toThrow(/tidak punya terjemah/);
+    expect(() => rapikanAyat({ ...baris, translation: "   " }, 1)).toThrow(/tidak punya terjemah/);
+  });
+
+  it("menolak baris yang bukan milik surah yang diminta", () => {
+    expect(() => rapikanAyat(baris, 2)).toThrow(/tidak masuk akal/);
+    expect(() => rapikanAyat({ ...baris, aya: "0" }, 1)).toThrow(/tidak masuk akal/);
+  });
+});
+
+describe("C-11 benar-benar menolak terjemah yang bolong", () => {
+  it("gagal ketika satu surah kehilangan terjemahnya", () => {
+    const sendiri = mkdtempSync(join(tmpdir(), "quran-c11-"));
+    try {
+      bangunFixture({ root: sendiri });
+      bangunEdisi({ root: sendiri, lapor: () => {} });
+      const dir = join(sendiri, EDISI, "translations", "id-kemenag");
+      const satu = readdirSync(dir)[0];
+      expect(satu).toBeDefined();
+      unlinkSync(join(dir, satu));
+
+      const gate = verifikasi({ root: sendiri, lapor: () => {} });
+      const c11 = gate.hasil.find((h) => h.id === "C-11");
+      expect(c11?.lulus).toBe(false);
+      expect(c11?.pesan).toMatch(/ayat tanpa terjemah/);
+      expect(gate.lulus).toBe(false);
+    } finally {
+      rmSync(sendiri, { recursive: true, force: true });
+    }
   });
 });

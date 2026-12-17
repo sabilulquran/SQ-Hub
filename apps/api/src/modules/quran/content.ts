@@ -157,6 +157,9 @@ export function namaBerkasFont(halaman: number): string {
   return `fonts/v2/p${halaman}.woff2`;
 }
 
-export function namaBerkasTerjemah(surah: number): string {
-  return `translations/${String(surah).padStart(3, "0")}.json`;
+/** R1 ships one translation; the id is in the path so a second one need not move the first. */
+export const TERJEMAH_BAWAAN = "id-kemenag";
+
+export function namaBerkasTerjemah(surah: number, id: string = TERJEMAH_BAWAAN): string {
+  return `translations/${id}/${String(surah).padStart(3, "0")}.json`;
 }
