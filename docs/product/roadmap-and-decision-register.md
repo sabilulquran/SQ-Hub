@@ -197,7 +197,7 @@ Microsoft benchmark reached the same reading independently and rates that row **
 sudah dibangun**.
 
 **Decision (LND-D-01, ADR-0018): the domain leaves HCIS and becomes its own application —
-`DRAFT` name **Itqan SQ**, its own program, database, repository and address.** The owner asked
+`DRAFT` name **SQ Learning Center**, its own program, database, repository and address.** The owner asked
 on 2026-12-15 for the fundamentals to be laid out again, was shown three options with their
 measured costs, and chose extraction. This supersedes the Product Owner decision of 2026-10-20
 nomor 1 and LND-D-01 as first published the same day, which had re-tested that decision and
@@ -222,7 +222,7 @@ ADR-0018: the scheduling-conflict guarantee drops from a database constraint to 
 contract, busy facts end up spread across three applications, six contracts exist where none
 did — two of them real work, K2 supervisor-of-record and K3 kesibukan — and L1 is delayed by
 the whole of stage E. **LND-D-12:** one kesibukan contract shape implemented by HCIS, Kerja SQ
-and Itqan SQ, fail-closed, rather than six bespoke endpoints. **LND-D-04 stands:** learning for
+and SQ Learning Center, fail-closed, rather than six bespoke endpoints. **LND-D-04 stands:** learning for
 students or guardians is not an extension of this application, and **LND-D-13** reserves the
 name "Belajar SQ" for it.
 

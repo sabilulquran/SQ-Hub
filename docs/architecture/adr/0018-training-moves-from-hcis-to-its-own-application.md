@@ -39,7 +39,7 @@ A connector audit of the HCIS repository, in the manner ADR-0015 D9 made standar
 | HCIS file | How it touches training | What happens |
 | --- | --- | --- |
 | `app.ts` | `registerTrainingRoutes` | Removed last |
-| `modules/meetings/domain.ts`, `modules/meetings/service.ts` | read the view `training_employee_busy` for CAL-001 time blocking | **This consumer is leaving HCIS anyway** under ADR-0015; it becomes a Kerja SQ → Itqan SQ contract call, not an HCIS one |
+| `modules/meetings/domain.ts`, `modules/meetings/service.ts` | read the view `training_employee_busy` for CAL-001 time blocking | **This consumer is leaving HCIS anyway** under ADR-0015; it becomes a Kerja SQ → SQ Learning Center contract call, not an HCIS one |
 | `modules/reports/routes.ts` (RPT) | HR report joins `training_records` to `employees` for yearly training hours per employee | Moves to the new application's own report (D6) |
 | `apps/web/src/router.tsx`, 2 pages, 6 components, employee detail popup | screens | Removed after the new application serves them |
 
@@ -59,38 +59,46 @@ The domain leaves HCIS: programmes, sessions, participants, attendance, evaluati
 
 What does **not** leave HCIS: the employee master, education and qualifications (EMP-007), the competencies a person **holds** (EMP-008), performance (PERF-001), onboarding and exit checklists (EMP-014), leave, trips, field assignment, and the working calendar.
 
-### D2 Name: **Itqan SQ** (`DRAFT`)
+### D2 Name: **SQ Learning Center** (`DRAFT`)
 
-Follows the ADR-0014 D9 pattern "<Nama> SQ". The owner rejected two proposals on 2026-12-15 —
-"Diklat SQ" as dated, "Itqan SQ" as weak — and asked for a name with Arabic or Islamic
-character. There is precedent in the suite: **Al-Qur'an** is already an application name.
+Decided by the owner on 2026-12-17, after rejecting three proposals from this ADR — "Diklat SQ"
+as dated, "Tumbuh SQ" as weak, "SQ Learning Center" after asking for and seeing the Arabic candidates. The
+owner's reasons, in their words: plain, professional, easily recognised, and flexible enough to
+hold several kinds of learning and staff-development programme. Subtitle: *Sabilul Qur'an Learning
+& Development Center*. Address `learn.sabilulquran.or.id`, repository `sq-learning-center`,
+database `sqcore_learning`.
 
-**Itqan** (إتقان) is mastery: doing a thing thoroughly and well. It is the word of the hadith
-about *work* — *"Allah loves that when one of you does a work, he does it with itqan"* — which is
-the single most exact Islamic expression of what staff development is for. It is also the title of
-as-Suyuti's *Al-Itqan fi 'Ulum al-Qur'an*, which gives a foundation named Sabilul Qur'an a
-resonance no other candidate has.
+ADR-0014 D9 makes names the owner's, so this decision stands. It departs from the house pattern in
+two ways, and both are recorded here as accepted consequences rather than left for a later session
+to "correct".
 
-It satisfies the two tests the earlier names failed. It names the **purpose** (mastery of one's
-work), not the event, which is where "Diklat" failed. And it covers **both halves** of the domain —
-training, and the competencies and development plans EMP-007/EMP-008 left orphaned — because
-mastery is a standard of capability, not a count of courses attended.
+**1. It is the first application named `SQ <X>` rather than `<Nama> SQ`.** Today that prefix form
+belongs only to ecosystem and platform things — SQ Suite, SQ Hub, and the retired SQ Core — while
+every application takes the suffix: Aset SQ, Kirim SQ, Kerja SQ, Kesiswaan SQ. A reader who knows
+the convention will first read "SQ Learning Center" as a platform service of the Hub rather than
+an application that owns its own data. D9 already carries exceptions kept by decision (**HCIS**,
+**Portal Organ**, **Al-Qur'an**); this becomes the fourth, and the first one in the prefix form.
+D9 should be amended to say so, so the convention is not read as broken by accident.
 
-| Candidate | Why not |
+**2. It is the first application named in English.** Every other application name is Indonesian.
+This does not change what staff see inside the application: the menu and screens stay
+**"Pelatihan"** (LND-A-04), because 74 of the 81 staff with accounts have never signed in to
+anything and the launcher tile is the first word they meet.
+
+**One boundary to watch.** "Learning" is the general word, and this application is staff-only. The
+reservation in LND-D-13 still stands: a future student or guardian LMS is a separate application
+under STRUKTUR-001 §9 and takes its own name. LND-001 §3.5 and STRUKTUR-001 §5.3 both state the
+boundary in text; with a general name, that text is now the only thing holding it.
+
+Candidates this ADR proposed and the owner rejected, kept for the record:
+
+| Candidate | Outcome |
 | --- | --- |
-| **Tarbiyah SQ** | The familiar choice, and the runner-up. Two objections: in Indonesia *tarbiyah* leans towards educating the young (Fakultas Tarbiyah), which sits awkwardly beside Kesiswaan SQ on a launcher tile; and *gerakan tarbiyah* is a specific movement label the foundation may not wish to carry |
-| **Ta'lim SQ** | *Majelis taklim* is a community religious study circle for laypeople. Reads as devotional study, not professional capability |
-| **Daurah SQ** | Familiar in pesantren for an intensive course, but names the **event**, which is the same failure as "Diklat" |
-| **Tadrib SQ** · **Tanmiyah SQ** · **Tatwir SQ** | Exactly right in modern Arabic (*training*, *development*). Unknown in Indonesian usage, so they carry the Arabic character without carrying any meaning to the 97 staff who must read the tile |
-| **Kafa'ah SQ** | *Competence* — apt, but in Indonesia the word is met first in the fiqh of marriage. Also needs an apostrophe in its address |
-| **Iqra' SQ** | Famous, but every Indonesian Muslim meets *Iqro'* as the six-volume primer for children learning Arabic letters. Reads as beginners' material |
-| **Mahir SQ** | Arabic in origin and instantly understood, but absorbed into Indonesian so completely that it no longer reads as Arabic at all |
-| **Nahdhah SQ** | Would read as a statement of organisational affiliation |
-| **Madrasah SQ** · **Ma'had SQ** | Collide with the foundation's own schools and pesantren |
-| **Belajar SQ** | Reads as learning for students; stays reserved for a student LMS (LND-D-13) |
-
-Address `itqan.`, repository `itqan-sq`, database `sqcore_itqan` — none taken in STRUKTUR-001 §5.2,
-and none needs an apostrophe. The name is `DRAFT` under ADR-0014 D9, where names are the owner's.
+| **Diklat SQ** | Rejected 2026-12-15: dated, Badan Diklat vocabulary; also names the event, not the purpose |
+| **Tumbuh SQ** | Rejected 2026-12-15: weak |
+| **SQ Learning Center** | Rejected 2026-12-17. *Itqan* (إتقان), mastery, from the hadith on work and as-Suyuti's *Al-Itqan fi 'Ulum al-Qur'an*; runner-up **Tarbiyah SQ** |
+| Ta'lim · Daurah · Tadrib · Tanmiyah · Tatwir · Kafa'ah · Iqra' · Mahir · Nahdhah · Madrasah · Ma'had SQ | Considered and set aside; see the 2026-12-17 revision of this file in git history for the objection to each |
+| **Belajar SQ** | Not proposed: reserved for a student LMS (LND-D-13) |
 
 ### D3 Placement: its own program and its own database
 
@@ -98,9 +106,9 @@ The ADR-0014 D6 default, for two reasons that each suffice: it holds personal da
 
 | Hal | Usulan | Status |
 | --- | --- | --- |
-| Alamat | `itqan.sabilulquran.or.id` | `DRAFT`; DNS belum ada, ditambahkan pemilik akun Cloudflare yayasan |
-| Repo | `sabilulquran/itqan-sq` | `DRAFT` |
-| Database | `sqcore_itqan` (pola nama lama ADR-0014 D7) | `DRAFT` |
+| Alamat | `learn.sabilulquran.or.id` | `DRAFT`; DNS belum ada, ditambahkan pemilik akun Cloudflare yayasan |
+| Repo | `sabilulquran/sq-learning-center` | `DRAFT` |
+| Database | `sqcore_learning` (pola nama lama ADR-0014 D7) | `DRAFT` |
 | Stack | ADR-0006: Fastify, React/Vite/Tailwind, PostgreSQL, migrasi SQL | Sama dengan aplikasi lain |
 | Login staf | Client di realm `sq-staff` lewat Application Access Admin SQ | Pola aplikasi lain |
 
@@ -120,7 +128,7 @@ Not three bespoke APIs. The shape that ADR-0015 D3 introduced for Kerja SQ becom
 GET /internal/v1/<app>/kesibukan?employee=hcis:employee:<uuid>&from=…&to=…
 ```
 
-implemented by **HCIS** (cuti, perjalanan dinas, penugasan lapangan, kalender kerja), **Kerja SQ** (agenda), and **Itqan SQ** (sesi pelatihan, replacing the view `training_employee_busy`). Whoever is scheduling asks the other two. Each direction uses a dedicated service identity (AGENTS.md §5); none reuses a human credential.
+implemented by **HCIS** (cuti, perjalanan dinas, penugasan lapangan, kalender kerja), **Kerja SQ** (agenda), and **SQ Learning Center** (sesi pelatihan, replacing the view `training_employee_busy`). Whoever is scheduling asks the other two. Each direction uses a dedicated service identity (AGENTS.md §5); none reuses a human credential.
 
 **Failure behaviour is fail-closed** (`DRAFT`, matching ADR-0015 D3 and the fail-closed rule in AGENTS.md §5): when a source cannot be reached, scheduling is refused rather than booked and reconciled later. The guarantee that a database constraint enforces today becomes a guarantee a network contract enforces, and it has to be proven again across services, as CAL-001-F was.
 
@@ -128,12 +136,12 @@ implemented by **HCIS** (cuti, perjalanan dinas, penugasan lapangan, kalender ke
 
 | # | Contract | Direction | Needed by | Note |
 | --- | --- | --- | --- | --- |
-| K1 | Pegawai, jabatan, unit | Directory → Itqan SQ | E | Organization Directory already publishes this (ADR-0007); no new work expected |
-| K2 | Atasan langsung | Directory → Itqan SQ | L2 | **Not fully published today.** The EMP-014 handover already flagged that unit-leader positions differ between Hub and HCIS. This is real work, not a lookup |
+| K1 | Pegawai, jabatan, unit | Directory → SQ Learning Center | E | Organization Directory already publishes this (ADR-0007); no new work expected |
+| K2 | Atasan langsung | Directory → SQ Learning Center | L2 | **Not fully published today.** The EMP-014 handover already flagged that unit-leader positions differ between Hub and HCIS. This is real work, not a lookup |
 | K3 | Kesibukan, both directions | mutual | E | D5 |
-| K4 | Usulan kompetensi | Itqan SQ → HCIS EMP-008 | L3 | Proposal only; HC confirms in HCIS. Never a direct write (LND-D-06) |
-| K5 | Penyelesaian tugas checklist | Itqan SQ → HCIS EMP-014 | L3 | Same shape as the Aset SQ clearance signal that closes "Kembalikan aset" |
-| K6 | Riwayat pelatihan pegawai | Itqan SQ → HCIS | E | So the HCIS employee profile keeps showing training. Read-only summary; the record itself never returns to HCIS |
+| K4 | Usulan kompetensi | SQ Learning Center → HCIS EMP-008 | L3 | Proposal only; HC confirms in HCIS. Never a direct write (LND-D-06) |
+| K5 | Penyelesaian tugas checklist | SQ Learning Center → HCIS EMP-014 | L3 | Same shape as the Aset SQ clearance signal that closes "Kembalikan aset" |
+| K6 | Riwayat pelatihan pegawai | SQ Learning Center → HCIS | E | So the HCIS employee profile keeps showing training. Read-only summary; the record itself never returns to HCIS |
 
 K1, K3 and K6 are prerequisites of the extraction itself. K2, K4 and K5 arrive with the stage that needs them.
 
@@ -184,7 +192,7 @@ Learning for students or guardians. This ADR gives the staff domain its own appl
 | Alternative | Why not |
 | --- | --- |
 | **Keep it a module in HCIS** (LND-D-01 as published) | The analysis that recommended it is in LND-001 §3 and its facts are not disputed: one user group, one realm, training history that is employment data, five live links into HCIS. The owner chose extraction over it on 2026-12-15 after seeing the measured cost of both |
-| **Keep the module, give it its own address** — `itqan.` served by the existing HCIS processes, as `adms.` already is, and as Kirim SQ, Kerja SQ and Sekretariat SQ are served by the Hub processes (ADR-0011) | The cheapest option and the established pattern of this ecosystem: an address of its own, no new process, no contracts, no weakened guarantee. It gives the domain a front door but not an independent release, an independent backup policy, or a path to a second audience. Put to the owner on 2026-12-15 as the recommendation; not chosen |
+| **Keep the module, give it its own address** — `learn.` served by the existing HCIS processes, as `adms.` already is, and as Kirim SQ, Kerja SQ and Sekretariat SQ are served by the Hub processes (ADR-0011) | The cheapest option and the established pattern of this ecosystem: an address of its own, no new process, no contracts, no weakened guarantee. It gives the domain a front door but not an independent release, an independent backup policy, or a path to a second audience. Put to the owner on 2026-12-15 as the recommendation; not chosen |
 | **Extract later, after L1 proves the domain is used** | Defensible on product grounds and the opposite of affordable on engineering grounds: L1 is exactly what fills the 18 empty tables. Extraction after L1 is a data migration; extraction now is not |
 | **Run it inside the SQ Hub process** (ADR-0014 D6 reason 3, the Kerja SQ compromise) | Rejected by D6 itself: it holds personal data about employees, and video on the Hub process would put large-file serving next to Akun SQ and Admin SQ |
 | **Push a busy projection to the Hub**, like the Organization Directory | Rejected for the same reason ADR-0015 rejected it: the Directory tolerates staleness because an old unit name harms nobody, while an old busy list double-books a person |

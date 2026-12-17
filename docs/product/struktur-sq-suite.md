@@ -56,7 +56,7 @@ Target. Kolom "Status" dan "Wajah Laporan" di §5.2 menunjukkan mana yang sudah 
 | Aplikasi | Portal Pegawai | Portal Organ | Portal Keluarga | Portal Pelamar | Publik |
 | --- | --- | --- | --- | --- | --- |
 | HCIS | Layanan mandiri semua pegawai; Kelola oleh HC | Ringkasan SDM, daftar pegawai, persetujuan cuti | — | — | — |
-| Itqan SQ | Layanan mandiri semua pegawai; Kelola oleh HC | Penyelesaian pelatihan wajib dan jam pelatihan per unit | — | — | — |
+| SQ Learning Center | Layanan mandiri semua pegawai; Kelola oleh HC | Penyelesaian pelatihan wajib dan jam pelatihan per unit | — | — | — |
 | Aset SQ | "Aset Saya"; Kelola oleh petugas aset | Ringkasan aset | — | — | — |
 | Karir SQ | Kelola oleh panitia; persetujuan kebutuhan tenaga | Ringkasan rekrutmen, keputusan MPP | — | Melamar, pantau status | Daftar lowongan |
 | SPMB SQ | Kelola oleh panitia | Ringkasan pendaftaran | Mendaftar, bayar, lihat hasil | — | Info pendaftaran |
@@ -90,7 +90,7 @@ Status: **Jalan** (dipakai di production) · **Terpasang** (di production, belum
 | Aplikasi | Bidang | Alamat | Repo | Jalan di | Status | Wajah Laporan |
 | --- | --- | --- | --- | --- | --- | --- |
 | HCIS | Kepegawaian | `hcis.` (mesin presensi: `adms.`) | `hcisysq` | Program sendiri | Terpasang; belum dibuka ke pegawai | Ada |
-| Itqan SQ | Pelatihan dan pengembangan pegawai | usulan `itqan.` | usulan `itqan-sq` | Program sendiri | Rancangan (LND-001, ADR-0018); kodenya ada sebagai modul `training` di HCIS dan pindah pada tahap E | Belum |
+| SQ Learning Center [^lc] | Pelatihan dan pengembangan pegawai | usulan `learn.` | usulan `sq-learning-center` | Program sendiri | Rancangan (LND-001, ADR-0018); kodenya ada sebagai modul `training` di HCIS dan pindah pada tahap E | Belum |
 | Aset SQ | Aset dan serah terima | `aset.` | `Aset-SQ` | Program sendiri | Jalan | Ada |
 | Karir SQ | Rekrutmen | `karir.` | `karir-sq` | Program sendiri | Jalan | Ada (kartu belum dicek di portal) |
 | SPMB SQ | Penerimaan murid baru, termasuk aplikasi CS Android | `spmb.` | `spmb-sq` | Program sendiri | Jalan untuk panitia (peminat, kotak masuk WhatsApp); pendaftaran keluarga terpasang, pembukaannya `TBD` (catatan ops terakhir, 26 Okt 2026: belum dibuka) | Belum |
@@ -111,9 +111,11 @@ Status: **Jalan** (dipakai di production) · **Terpasang** (di production, belum
 
 Presensi (ATT) · Cuti dan mesin persetujuan (LEAVE, APR) · Payroll (PAY) · Reimbursement dan pinjaman (REIMB, LOAN) · Kinerja (PERF) · Penghargaan (REWARD) · Administrasi kepegawaian (EMP) · Dokumen HR (DOC) · Perjalanan dinas (TRIP) · Aset pegawai (ASSET) · Notifikasi dan pengumuman (NOTIF) · Struktur organisasi (ORG) · Laporan (RPT) · Pusat bantuan (HELP). Rinciannya ada di `docs/product/hcis-capability-map.md` pada repo HCIS.
 
-**Pelatihan (TRAIN) sudah tidak ada dalam daftar itu.** Keputusan owner 2026-12-15 ([ADR-0018](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md), [LND-001](learning-development-sq-suite.md) §3) mengeluarkan pelatihan dan pengembangan pegawai dari HCIS menjadi aplikasi sendiri, **Itqan SQ** (§5.2). Kodenya masih berada di HCIS sebagai modul `training` sampai tahap E selesai; barisnya sudah dipindahkan di sini supaya daftar modul HCIS tidak menyatakan kepemilikan yang sudah berpindah. Yang **tetap** di HCIS: kompetensi dan sertifikat yang dimiliki pegawai (EMP-008), pendidikan formal (EMP-007), kinerja (PERF), dan checklist onboarding (EMP-014).
+**Pelatihan (TRAIN) sudah tidak ada dalam daftar itu.** Keputusan owner 2026-12-15 ([ADR-0018](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md), [LND-001](learning-development-sq-suite.md) §3) mengeluarkan pelatihan dan pengembangan pegawai dari HCIS menjadi aplikasi sendiri, **SQ Learning Center** (§5.2). Kodenya masih berada di HCIS sebagai modul `training` sampai tahap E selesai; barisnya sudah dipindahkan di sini supaya daftar modul HCIS tidak menyatakan kepemilikan yang sudah berpindah. Yang **tetap** di HCIS: kompetensi dan sertifikat yang dimiliki pegawai (EMP-008), pendidikan formal (EMP-007), kinerja (PERF), dan checklist onboarding (EMP-014).
 
-Pembelajaran daring untuk **murid atau wali** bukan bagian Itqan SQ; bila kebutuhan itu muncul, ia diputuskan tersendiri menurut §9, dan nama "Belajar SQ" sengaja disisakan untuknya.
+[^lc]: **Satu-satunya aplikasi yang bernama `SQ <X>`, bukan `<Nama> SQ`.** Keputusan owner 2026-12-17; ADR-0014 D9 menyerahkan nama kepada owner, dan D9 sudah memuat pengecualian yang dipertahankan dengan keputusan (HCIS, Portal Organ, Al-Qur'an). Ini yang keempat, dan yang pertama berbentuk awalan. Awalan `SQ ` selebihnya tetap milik hal tingkat ekosistem dan platform: SQ Suite dan SQ Hub. Alasan dan akibatnya di [ADR-0018 D2](../architecture/adr/0018-training-moves-from-hcis-to-its-own-application.md).
+
+Pembelajaran daring untuk **murid atau wali** bukan bagian SQ Learning Center; bila kebutuhan itu muncul, ia diputuskan tersendiri menurut §9, dan nama "Belajar SQ" sengaja disisakan untuknya.
 
 ## 6. Di luar SQ Suite
 
