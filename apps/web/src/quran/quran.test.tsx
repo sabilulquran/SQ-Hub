@@ -5,6 +5,7 @@ import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import { QuranRequestError, cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
 import { PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
+import { potongPerAyat, skalaBaris } from "@/quran/MushafHalaman";
 import {
   HALAMAN_TERAKHIR,
   geser,
@@ -189,5 +190,51 @@ describe("kegagalan muat pertama dibedakan menurut apa yang bisa pembaca lakukan
     expect(klasifikasiKegagalan(new QuranRequestError(403, "FORBIDDEN", "x"))).toBe("ditolak");
     expect(klasifikasiKegagalan(new QuranRequestError(503, "content_stale", "x"))).toBe("basi");
     expect(klasifikasiKegagalan(new TypeError("jaringan putus"))).toBe("gagal");
+  });
+});
+
+describe("baris mushaf dipotong per ayat, bukan per kata", () => {
+  const kata = (glyph: string, ayat: string, posisi: number) =>
+    ({ glyph, ayat, posisi, jenis: "kata" }) as const;
+
+  it("menyatukan kata berurutan dari ayat yang sama", () => {
+    const potongan = potongPerAyat([kata("ﭑ", "2:1", 1), kata("ﭒ", "2:1", 2), kata("ﭓ", "2:2", 1)]);
+    expect(potongan).toEqual([
+      { ayat: "2:1", glyph: "ﭑ ﭒ" },
+      { ayat: "2:2", glyph: "ﭓ" },
+    ]);
+  });
+
+  it("memisahkan lagi kalau ayatnya kembali muncul setelah ayat lain", () => {
+    // Tidak terjadi dalam satu baris mushaf, tapi aturannya harus tetap jujur pada datanya:
+    // menggabungkan yang terpisah akan memindahkan kata ke tempat yang salah di baris.
+    const potongan = potongPerAyat([kata("ﭑ", "2:1", 1), kata("ﭒ", "2:2", 1), kata("ﭓ", "2:1", 2)]);
+    expect(potongan.map((p) => p.ayat)).toEqual(["2:1", "2:2", "2:1"]);
+  });
+
+  it("baris kosong tidak menghasilkan potongan", () => {
+    expect(potongPerAyat([])).toEqual([]);
+  });
+});
+
+describe("ukuran baris dipaskan ke lebar halaman", () => {
+  it("tidak mengubah apa pun kalau baris terlebar sudah muat", () => {
+    expect(skalaBaris([300, 280, 310], 320)).toBe(1);
+    expect(skalaBaris([320], 320)).toBe(1);
+  });
+
+  it("mengecilkan sesuai baris terlebar, bukan rata-rata", () => {
+    // Satu baris yang terlalu lebar menentukan ukuran seluruh halaman: mushaf diset satu ukuran,
+    // dan baris yang mengecil sendiri-sendiri akan terlihat seperti halaman yang goyah.
+    expect(skalaBaris([200, 400], 300)).toBeCloseTo(0.75, 5);
+  });
+
+  it("tidak pernah membesarkan halaman yang memang diset sempit", () => {
+    expect(skalaBaris([100, 120], 400)).toBe(1);
+  });
+
+  it("aman saat belum ada yang bisa diukur", () => {
+    expect(skalaBaris([], 320)).toBe(1);
+    expect(skalaBaris([300], 0)).toBe(1);
   });
 });
