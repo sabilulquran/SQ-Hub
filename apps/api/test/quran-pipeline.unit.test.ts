@@ -4,11 +4,11 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { bangunEdisi, EDISI } from "../../../scripts/quran/build.mjs";
+import { bangunEdisi, bangunanTerbaru, daftarBangunan, EDISI } from "../../../scripts/quran/build.mjs";
 import { HALAMAN_FIXTURE, bangunFixture } from "../../../scripts/quran/sumber/fixture.mjs";
 import { lepasBasmalah, potongAwalanBasmalah, samakan } from "../../../scripts/quran/normalisasi.mjs";
 import { tolakJikaDalamGit } from "../../../scripts/quran/fetch-qf.mjs";
-import { tukarCurrent, verifikasi } from "../../../scripts/quran/verify.mjs";
+import { bersihkanBangunanLama, tukarCurrent, verifikasi } from "../../../scripts/quran/verify.mjs";
 import { rapikanAyat } from "../../../scripts/quran/fetch-enc.mjs";
 import { QuranContent } from "../src/modules/quran/content.js";
 
@@ -97,8 +97,8 @@ describe("normalisasi N-1 sampai N-4 (§5.7)", () => {
  */
 describe("manifest yang dibangun pipeline bisa dipakai penyaji konten", () => {
   // Langkah terakhir pipeline: `current` menunjuk edisi yang gate-nya lolos. Penyaji membaca
-  // lewat tautan itu, bukan lewat nama edisi, persis seperti di server.
-  tukarCurrent(root, EDISI);
+  // lewat tautan itu, bukan lewat nama direktorinya, persis seperti di server.
+  tukarCurrent(root);
   const content = new QuranContent({ root, staleHours: 336 });
 
   it("tiap catatan berkas memuat checksum dan ukuran yang benar", async () => {
@@ -160,7 +160,7 @@ describe("C-11 benar-benar menolak terjemah yang bolong", () => {
     try {
       bangunFixture({ root: sendiri });
       bangunEdisi({ root: sendiri, lapor: () => {} });
-      const dir = join(sendiri, EDISI, "translations", "id-kemenag");
+      const dir = join(sendiri, bangunanTerbaru(sendiri)!, "translations", "id-kemenag");
       const satu = readdirSync(dir)[0];
       expect(satu).toBeDefined();
       unlinkSync(join(dir, satu));
@@ -170,6 +170,32 @@ describe("C-11 benar-benar menolak terjemah yang bolong", () => {
       expect(c11?.lulus).toBe(false);
       expect(c11?.pesan).toMatch(/ayat tanpa terjemah/);
       expect(gate.lulus).toBe(false);
+    } finally {
+      rmSync(sendiri, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("satu bangunan tidak pernah menimpa yang sedang dilayani", () => {
+  it("membangun di sebelahnya, lalu menukar current, lalu membuang yang lama", () => {
+    const sendiri = mkdtempSync(join(tmpdir(), "quran-atomik-"));
+    try {
+      bangunFixture({ root: sendiri });
+      const pertama = bangunEdisi({ root: sendiri, lapor: () => {} });
+      tukarCurrent(sendiri, pertama.dir);
+      expect(readdirSync(sendiri)).toContain(pertama.dir);
+
+      // Bangunan kedua: yang pertama HARUS masih utuh selama ini, karena itulah yang sedang
+      // dibaca orang. Dulu direktorinya dihapus lebih dulu, jadi mushafnya hilang selama build.
+      const kedua = bangunEdisi({ root: sendiri, lapor: () => {}, saat: new Date(Date.now() + 60_000) });
+      expect(kedua.dir).not.toBe(pertama.dir);
+      expect(readdirSync(sendiri)).toContain(pertama.dir);
+      expect(verifikasi({ root: sendiri, lapor: () => {} }).edisi).toBe(kedua.dir);
+
+      tukarCurrent(sendiri, kedua.dir);
+      const dibuang = bersihkanBangunanLama(sendiri, kedua.dir);
+      expect(dibuang).toContain(pertama.dir);
+      expect(daftarBangunan(sendiri)).toEqual([kedua.dir]);
     } finally {
       rmSync(sendiri, { recursive: true, force: true });
     }

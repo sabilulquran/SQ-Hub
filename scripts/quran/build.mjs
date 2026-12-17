@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, existsSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BENTUK_PEMBUKA, JUMLAH_HALAMAN, periksaBarisKosong, petaAyat, susunHalaman } from "./edisi.mjs";
@@ -23,7 +23,7 @@ const NAMA_MUSHAF = "QCF V2";
 const TAHUN_CETAK = "1441";
 const surahIdPath = fileURLToPath(new URL("../../content/surah-id.json", import.meta.url));
 
-export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPath, "utf-8")), lapor = console.log }) {
+export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPath, "utf-8")), lapor = console.log, saat = new Date() }) {
   tolakJikaDalamGit(root);
   const rawQf = join(root, "raw", "qf");
   const core = JSON.parse(readFileSync(join(rawQf, "quran_core-1.json"), "utf-8"));
@@ -47,7 +47,15 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
     throw new Error(`bentuk pembuka surah berubah: ${JSON.stringify(bentuk)} vs ${JSON.stringify(BENTUK_PEMBUKA)}`);
   }
 
-  const tujuan = join(root, EDISI);
+  // Built beside the edition that is being served, never on top of it.
+  //
+  // This used to delete the edition directory first and write into the hole. Two things follow
+  // from that, and the sync timer of §5.4 turns both from unlikely into scheduled: for the minute
+  // or two of a build nobody can read the mushaf, and a build that throws halfway leaves `current`
+  // pointing at a half-deleted edition until a person notices. Now `current` keeps pointing at the
+  // old copy until `verify.mjs --tukar` moves it, and a failed build leaves nothing but a stray
+  // directory the next successful one clears away.
+  const tujuan = join(root, namaBangunan(saat));
   if (existsSync(tujuan)) rmSync(tujuan, { recursive: true });
   mkdirSync(join(tujuan, "pages"), { recursive: true });
   mkdirSync(join(tujuan, "fonts", "v2"), { recursive: true });
@@ -125,7 +133,31 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   };
   writeFileSync(join(tujuan, "manifest.json"), JSON.stringify(manifest, null, 2));
   lapor(`edisi ${EDISI}: ${halaman.length} halaman, ${surahs.length} surah, ${ayatMeta.size} ayat, ${font} font`);
-  return { tujuan, manifest, bedaHalamanAwal, bentuk, terjemah };
+  return { tujuan, dir: basename(tujuan), manifest, bedaHalamanAwal, bentuk, terjemah };
+}
+
+/** A build directory: the edition name, then the moment it was built. */
+export function namaBangunan(saat = new Date()) {
+  return `${EDISI}.${saat.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`;
+}
+
+/**
+ * Every directory in `root` that holds a build of this edition, newest name last. The plain
+ * edition name is included: editions built before builds were timestamped sit there, and they
+ * are still perfectly good editions.
+ */
+export function daftarBangunan(root) {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && (e.name === EDISI || e.name.startsWith(`${EDISI}.`)))
+    .map((e) => e.name)
+    .sort();
+}
+
+/** The one a gate should be run against: the newest build on disk. */
+export function bangunanTerbaru(root) {
+  const semua = daftarBangunan(root);
+  return semua.length === 0 ? null : semua[semua.length - 1];
 }
 
 /**

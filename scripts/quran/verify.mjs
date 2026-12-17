@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, symlinkSync, rmSync, statSync } 
 import { join, resolve } from "node:path";
 
 import { BARIS_PER_HALAMAN, BEDA_HALAMAN_TANZIL, JUMLAH_HALAMAN, petaAyat } from "./edisi.mjs";
-import { daftarBerkas, EDISI } from "./build.mjs";
+import { bangunanTerbaru, daftarBangunan, daftarBerkas, EDISI } from "./build.mjs";
 import { lepasBasmalah, samakan } from "./normalisasi.mjs";
 import { bacaMetadata, bacaTeksUthmani } from "./tanzil.mjs";
 
@@ -20,7 +20,7 @@ import { bacaMetadata, bacaTeksUthmani } from "./tanzil.mjs";
  */
 const TANDA_WOFF2 = Buffer.from("wOF2");
 
-export function verifikasi({ root, edisi = EDISI, teksTanzil = null }) {
+export function verifikasi({ root, edisi = bangunanTerbaru(root) ?? EDISI, teksTanzil = null }) {
   const dir = join(root, edisi);
   const hasil = [];
   const catat = (id, lulus, pesan) => hasil.push({ id, lulus, pesan });
@@ -182,7 +182,7 @@ export function verifikasi({ root, edisi = EDISI, teksTanzil = null }) {
   return { lulus: hasil.every((h) => h.lulus), hasil, lengkap, edisi };
 }
 
-export function tukarCurrent(root, edisi = EDISI) {
+export function tukarCurrent(root, edisi = bangunanTerbaru(root) ?? EDISI) {
   const tautan = join(root, "current");
   if (existsSync(tautan)) rmSync(tautan, { recursive: true, force: true });
   // A relative "dir" symlink is what Mi8 gets, so `current/` resolves without the edition name
@@ -191,6 +191,23 @@ export function tukarCurrent(root, edisi = EDISI) {
   if (process.platform === "win32") symlinkSync(resolve(root, edisi), tautan, "junction");
   else symlinkSync(edisi, tautan, "dir");
   return tautan;
+}
+
+/**
+ * The older builds, removed only after `current` already points at the new one.
+ *
+ * Order matters more than tidiness here: a reader whose request landed on the old directory keeps
+ * reading from an open file handle, while every request after the swap goes to the new one. Doing
+ * this before the swap would be the old behaviour under another name.
+ */
+export function bersihkanBangunanLama(root, edisiAktif) {
+  const dibuang = [];
+  for (const nama of daftarBangunan(root)) {
+    if (nama === edisiAktif) continue;
+    rmSync(join(root, nama), { recursive: true, force: true });
+    dibuang.push(nama);
+  }
+  return dibuang;
 }
 
 if (process.argv[1]?.endsWith("verify.mjs")) {
@@ -204,11 +221,15 @@ if (process.argv[1]?.endsWith("verify.mjs")) {
     process.exit(2);
   }
   try {
-    const { lulus, hasil, lengkap, edisi } = verifikasi({ root, edisi: arg("--edisi", EDISI) });
+    const { lulus, hasil, lengkap, edisi } = verifikasi({ root, edisi: arg("--edisi", bangunanTerbaru(root) ?? EDISI) });
     for (const h of hasil) console.log(`${h.lulus ? (h.dilewati ? "LEWAT" : "LULUS") : "GAGAL"}  ${h.id}  ${h.pesan}`);
     console.log(`\nedisi ${edisi}, ${lengkap ? "lengkap" : "fixture"}: ${lulus ? "gate lolos" : "GATE GAGAL"}`);
     if (!lulus) process.exit(1);
-    if (process.argv.includes("--tukar")) console.log(`current -> ${tukarCurrent(root, edisi)}`);
+    if (process.argv.includes("--tukar")) {
+      console.log(`current -> ${tukarCurrent(root, edisi)} (${edisi})`);
+      const dibuang = bersihkanBangunanLama(root, edisi);
+      if (dibuang.length) console.log(`bangunan lama dibuang: ${dibuang.join(", ")}`);
+    }
   } catch (e) {
     console.error(`gagal: ${e.message}`);
     process.exit(1);
