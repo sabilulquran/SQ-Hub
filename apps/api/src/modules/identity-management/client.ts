@@ -129,6 +129,11 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     // with nobody able to sign in to it and nothing saying why. linkEmployee has always verified
     // this; creation did not, which is the only reason the gap could stay invisible.
     if (identity.employeeId !== input.employeeId) this.unavailable("create-employee-link", 502);
+    // sendPasswordInitialization demands both the employee link and this action, so verifying one
+    // and assuming the other leaves the same gap half open. A missing UPDATE_PASSWORD does not
+    // even fail loudly on its own: provisioning reads it as "already_complete", reports success,
+    // sends no e-mail and writes no failure anywhere.
+    if (!identity.requiredActions?.includes("UPDATE_PASSWORD")) this.unavailable("create-password-action", 502);
     return identity;
   }
 

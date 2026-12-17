@@ -307,7 +307,14 @@ export class StaffLifecycleService {
         action: "staff_identity.provision",
         targetHint: parsed.username,
         outcome: "failed",
-        payload: { staffType: parsed.staffType, reason: parsed.reason, stage: "identity_create" },
+        // The cause travels here too: a realm that drops the employee link now fails inside
+        // createStaff, so this is the branch that sees it. Code only, never the message.
+        payload: {
+          staffType: parsed.staffType,
+          reason: parsed.reason,
+          stage: "identity_create",
+          cause: error instanceof IdentityManagementError ? error.code : "UNEXPECTED",
+        },
       });
       throw error;
     }

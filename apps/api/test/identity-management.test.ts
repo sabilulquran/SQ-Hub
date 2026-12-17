@@ -23,7 +23,7 @@ describe("KeycloakIdentityManagement", () => {
       if (target.endsWith("/protocol/openid-connect/token")) return new Response(JSON.stringify({ access_token: "opaque-admin-token", expires_in: 60 }), { status: 200 });
       if (target.includes("/users?username=") || target.includes("/users?email=")) return new Response("[]", { status: 200 });
       if (target.endsWith("/admin/realms/staff/users") && init?.method === "POST") return new Response(null, { status: 201, headers: { location: `${target}/subject-001` } });
-      if (target.endsWith("/users/subject-001") && !init?.method) return new Response(JSON.stringify({ id: "subject-001", username: "19870001", email: "staff@example.test", emailVerified: true, firstName: "Synthetic", lastName: "Staff", enabled: true, attributes: { hcisEmployeeId: ["hcis:employee:00000000-0000-4000-8000-000000000001"] } }), { status: 200 });
+      if (target.endsWith("/users/subject-001") && !init?.method) return new Response(JSON.stringify({ id: "subject-001", username: "19870001", email: "staff@example.test", emailVerified: true, firstName: "Synthetic", lastName: "Staff", enabled: true, requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD"], attributes: { hcisEmployeeId: ["hcis:employee:00000000-0000-4000-8000-000000000001"] } }), { status: 200 });
       throw new Error(`unexpected request ${target}`);
     }));
     const client = new KeycloakIdentityManagement(config);
@@ -52,7 +52,23 @@ describe("KeycloakIdentityManagement", () => {
     }));
     const client = new KeycloakIdentityManagement(config);
     await expect(client.createStaff({ username: "19870001", email: "staff@example.test", employeeId: "hcis:employee:00000000-0000-4000-8000-000000000001", firstName: "Synthetic", lastName: "Staff", enabled: true }))
-      .rejects.toMatchObject({ code: "IDENTITY_MANAGEMENT_UNAVAILABLE" });
+      .rejects.toMatchObject({ code: "IDENTITY_MANAGEMENT_UNAVAILABLE", message: expect.stringContaining("create-employee-link") });
+  });
+
+  it("refuses a created identity the realm left without the password action", async () => {
+    // Nothing else catches this one: provisioning reads a missing UPDATE_PASSWORD as
+    // "already_complete", so the account would be reported ready while no e-mail was ever sent.
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/protocol/openid-connect/token")) return new Response(JSON.stringify({ access_token: "opaque", expires_in: 60 }), { status: 200 });
+      if (target.includes("/users?username=") || target.includes("/users?email=")) return new Response("[]", { status: 200 });
+      if (target.endsWith("/admin/realms/staff/users") && init?.method === "POST") return new Response(null, { status: 201, headers: { location: `${target}/subject-001` } });
+      if (target.endsWith("/users/subject-001") && !init?.method) return new Response(JSON.stringify({ id: "subject-001", username: "19870001", email: "staff@example.test", emailVerified: false, firstName: "Synthetic", lastName: "Staff", enabled: true, requiredActions: ["VERIFY_EMAIL"], attributes: { hcisEmployeeId: ["hcis:employee:00000000-0000-4000-8000-000000000001"] } }), { status: 200 });
+      throw new Error(`unexpected request ${target}`);
+    }));
+    const client = new KeycloakIdentityManagement(config);
+    await expect(client.createStaff({ username: "19870001", email: "staff@example.test", employeeId: "hcis:employee:00000000-0000-4000-8000-000000000001", firstName: "Synthetic", lastName: "Staff", enabled: true }))
+      .rejects.toMatchObject({ message: expect.stringContaining("create-password-action") });
   });
 
   it("rejects duplicate email before user creation", async () => {
