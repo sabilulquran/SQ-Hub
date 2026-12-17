@@ -1,6 +1,6 @@
 # ADR-0019: Identitas Tetap Saat Pindah Aplikasi, dan Lebih dari Satu Akun SQ di Satu Peramban
 
-**Status:** ACCEPTED (keputusan teknis, 2026-12-18) atas permintaan Product Owner, dengan asumsi `DRAFT` yang ditandai di D9. Permintaan owner, kata-katanya sendiri: *"Kalau sekalian bisa add account kaya google aja bisa ngga? Tapi pastiin perpindahan dari aplikasi ke aplikasinya mulus ngga mengubah sesi. Misalnya ada 2 sesi, ketika dari hcis imad ke kerja bgga berubah ke sysadmin."*
+**Status:** ACCEPTED (keputusan teknis, 2026-12-18; revisi 2 hari yang sama setelah review keamanan independen) atas permintaan Product Owner, dengan asumsi `DRAFT` yang ditandai di D9. Permintaan owner, kata-katanya sendiri: *"Kalau sekalian bisa add account kaya google aja bisa ngga? Tapi pastiin perpindahan dari aplikasi ke aplikasinya mulus ngga mengubah sesi. Misalnya ada 2 sesi, ketika dari hcis imad ke kerja bgga berubah ke sysadmin."*
 **Date:** 2026-12-18
 **Specification:** HUB-IMPL-025 (lapis 1, kontrak untuk semua aplikasi). Lapis 2 mendapat spesifikasinya sendiri (HUB-IMPL-026) sebelum dibangun.
 **Amends:** `docs/security/staff-authentication-policy.md` §8, butir "Aplikasi juga harus memeriksa identitas saat pengguna datang dari Akun SQ" — lihat D5.
@@ -71,7 +71,7 @@ Setiap aplikasi menerima `akun` di dua tempat:
 | Sesi aplikasi di peramban ini | Yang dilakukan rute mulai |
 | --- | --- |
 | Ada, sidiknya **sama** dengan `akun` | Langsung masuk. Tidak ada OIDC. |
-| Ada, sidiknya **berbeda** | **Tidak dipakai diam-diam.** Tampilkan layar "Akun berbeda" (D6), pilihan: lanjut dengan akun yang sudah masuk di aplikasi ini, atau pakai akun dari aplikasi sebelumnya. |
+| Ada, sidiknya **berbeda** | **Tidak dipakai diam-diam, dan tidak diakhiri oleh tautan.** Tampilkan layar "Akun berbeda" (D6), pilihan: lanjut dengan akun yang sudah masuk di aplikasi ini, atau pakai akun dari aplikasi sebelumnya. |
 | Tidak ada | Mulai OIDC biasa (tanpa `prompt`), dan simpan `akun` di transaksi OIDC sebagai **sidik yang diharapkan**. |
 
 Di callback, bila transaksinya membawa sidik yang diharapkan:
@@ -79,11 +79,11 @@ Di callback, bila transaksinya membawa sidik yang diharapkan:
 | Akun yang kembali dari Keycloak | Yang dilakukan callback |
 | --- | --- |
 | Sidiknya **sama** | Buat sesi seperti biasa. |
-| Sidiknya **berbeda** | **Jangan buat sesi.** Simpan catatan singkat (sekali pakai, paling lama 10 menit, terikat cookie host-only) berisi nama tampilan akun yang kembali dan sidik yang diminta, lalu tampilkan layar "Akun berbeda". |
+| Sidiknya **berbeda** | **Jangan buat sesi.** Simpan catatan singkat (paling lama 10 menit, terikat cookie `__Host-`) berisi nama tampilan dan sidik akun yang kembali serta sidik yang diminta, lalu tampilkan layar "Akun berbeda". |
 
 Tanpa parameter `akun` perilaku tetap seperti sekarang: orang yang membuka aplikasi langsung dari bookmark masuk dengan akun SSO yang ada. Itu bukan pergantian diam-diam, karena tidak ada akun lain yang dimaksud.
 
-Rute mulai juga menerima **`ganti=1`** bersama `akun`: artinya pengguna sendiri baru memilih akun itu (dari layar "Akun berbeda" atau, di lapis 2, dari pemilih akun). Dengan `ganti=1`, sesi lokal yang sidiknya berbeda diakhiri tanpa layar, lalu OIDC dimulai dengan sidik yang diharapkan. Callback tetap memeriksa sidiknya.
+Tidak ada parameter tautan yang mengakhiri sesi. Draf pertama ADR ini memuat `ganti=1` untuk itu; review keamanan menunjukkan bahwa rute `GET` yang mengakhiri sesi adalah logout paksa lewat tautan, jadi parameter itu dihapus. Sesi hanya diakhiri oleh tindakan `POST` di layar aplikasi itu sendiri (D6), atau, di lapis 2, diganti secara atomik di callback setelah akun yang kembali terbukti sama dengan yang dipilih.
 
 ### D5 Mengubah aturan §8 kebijakan autentikasi
 
@@ -96,17 +96,17 @@ Rute mulai juga menerima **`ganti=1`** bersama `akun`: artinya pengguna sendiri 
 Satu layar, isinya sama di semua aplikasi (teks persisnya di HUB-IMPL-025):
 
 - Judul: **"Akun berbeda"**.
-- Kalimat: *"Anda membuka {Aplikasi} dari aplikasi lain dengan akun yang berbeda. Akun SQ di peramban ini sedang masuk sebagai {Nama akun yang tersedia}."*
-- Nama akun yang diminta **ditampilkan hanya bila aplikasi tujuan sudah mengenal pemilik sidik itu dari datanya sendiri** (misalnya HCIS mengenal pegawainya). Bila tidak, tulis "akun yang Anda pakai di aplikasi sebelumnya". Aplikasi tidak bertanya ke mana pun untuk mencari nama itu.
+- Kalimat: *"Anda membuka {Aplikasi} dari aplikasi lain dengan akun yang berbeda. Akun SQ di peramban ini sedang masuk sebagai {Nama akun yang tersedia} ({nama pengguna disamarkan})."* Nama pengguna yang disamarkan ikut ditampilkan karena akun pribadi dan akun admin orang yang sama sering bernama tampilan sama.
+- Akun yang diminta disebut "akun yang Anda pakai di aplikasi sebelumnya", tanpa nama. Menampilkan namanya berarti setiap orang yang memegang sidik bisa memakai layar ini untuk mencari nama pemiliknya. Di lapis 2 namanya datang dari daftar akun peramban itu sendiri.
 - Tiga tindakan:
-  1. **"Masuk dengan akun yang tadi"** (utama). Mengakhiri sesi SSO yang sedang aktif di Akun SQ lewat logout OIDC, lalu kembali ke rute mulai dengan `akun` yang sama. Layar menyebutkan akibatnya: *"{Nama akun yang tersedia} akan dikeluarkan dari Akun SQ di peramban ini."* Di lapis 2, bila akun yang tadi ada di daftar akun peramban ini, tindakan ini menjadi pindah akun tanpa kata sandi (D8).
-  2. **"Lanjut sebagai {Nama akun yang tersedia}"**. Pilihan sadar. Rute mulai dijalankan ulang tanpa `akun`.
-  3. **"Batal"** — kembali ke SQ Hub.
+  1. **"Masuk dengan akun yang tadi"** (utama). Mengakhiri sesi SSO yang sedang aktif di Akun SQ lewat logout OIDC, lalu kembali ke rute mulai dengan `akun` yang sama. Layar menyebutkan akibatnya: *"{Nama akun yang tersedia} akan dikeluarkan dari Akun SQ dan dari aplikasi lain yang memakai akun itu di peramban ini."* (back-channel logout mengakhiri sesi akun itu di aplikasi lain). Di lapis 2, bila akun yang tadi ada di daftar akun peramban ini, tindakan ini menjadi pindah akun tanpa kata sandi (D8).
+  2. **"Lanjut sebagai {Nama akun yang tersedia}"**. Pilihan sadar. Rute mulai dijalankan ulang dengan `akun` = sidik akun yang **ditampilkan**, sehingga bila sesi SSO berganti di antara menampilkan dan mengetuk, aplikasi berhenti lagi alih-alih menjadi akun ketiga.
+  3. **"Batal"** — kembali ke SQ Hub dengan `akun` = sidik yang diminta, supaya SQ Hub pun tidak menjadi akun lain.
 - Tindakan 1 dan 2 dikirim dengan `POST` dan diperiksa asal permintaannya (`Origin` sama dengan aplikasi itu), seperti rute Akun SQ yang mengubah keadaan.
 
 ### D7 Naik verifikasi (step-up) terikat akun yang sedang dipakai
 
-Permintaan naik verifikasi (Portal Organ, ADR-0012 D4, dan aplikasi lain yang kelak memakainya) selalu membawa sidik sesi yang sedang dipakai sebagai sidik yang diharapkan. Bila Keycloak menjawab dengan akun lain, callback **menolak** (tanpa layar pilihan): keputusan tidak boleh diambil oleh akun yang berbeda dari akun yang memulainya. Hari ini Portal Organ memulai step-up tanpa sidik apa pun, sehingga akun lain yang sedang memegang SSO bisa menyelesaikan step-up dan menjadi sesi Portal Organ; celah itu ditutup oleh lapis 1.
+Permintaan naik verifikasi (Portal Organ, ADR-0012 D4, dan aplikasi lain yang kelak memakainya) hanya bisa dimulai dari sesi yang sah, mengabaikan `akun`, dan mengikat `issuer` + `sub` sesi itu di server. Bila berhasil, sesi lama diganti secara atomik. Bila Keycloak menjawab dengan akun lain, callback **menolak** (tanpa layar pilihan): keputusan tidak boleh diambil oleh akun yang berbeda dari akun yang memulainya. Hari ini Portal Organ memulai step-up tanpa sidik apa pun, sehingga akun lain yang sedang memegang SSO bisa menyelesaikan step-up dan menjadi sesi Portal Organ; celah itu ditutup oleh lapis 1.
 
 ### D8 Lapis 2: SQ Hub sebagai pialang akun
 
@@ -119,12 +119,15 @@ Permintaan naik verifikasi (Portal Organ, ADR-0012 D4, dan aplikasi lain yang ke
 
 - **Kunci lanjut per akun.** Setiap login penuh yang berhasil menulis satu cookie `SQ_AKUN_<8 hex hash user>` di host Akun SQ (HttpOnly, Secure, path realm, umur = umur sesi SSO), berisi nilai acak yang hash-nya dicatat di user session. Inilah yang membuat satu peramban bisa "memegang" beberapa sesi: sesi Keycloak masing-masing akun tetap hidup di server, dan peramban menyimpan kunci untuk melanjutkannya.
 - **Tiket pindah** dibuat SQ Hub saat pengguna memilih akun: JWS bertanda tangan kunci SQ Hub (Keycloak memegang kunci publiknya), umur 60 detik, sekali pakai (`jti` dicatat di penyimpanan sekali-pakai Keycloak), berisi `sub` dan `sid` sesi Keycloak akun tujuan, klien yang meminta, dan hash `state` permintaan otorisasi ini.
-- Autentikator menerima tiket hanya bila: tanda tangan dan umur sah, `jti` belum pernah dipakai, klien dan `state` cocok, user session `sid` masih hidup dan milik `sub`, dan **peramban ini membawa kunci lanjut yang cocok untuk sesi itu**. Bila semuanya cocok, ia melekatkan sesi akun tujuan dan Keycloak menulis ulang `KEYCLOAK_IDENTITY` ke sesi itu. Sesi akun yang lama tidak diakhiri. Bila satu syarat gagal, autentikator mundur ("attempted") dan alur berlanjut ke formulir masuk dengan `login_hint` akun tujuan: pengguna mengetik kata sandi, bukan menjadi akun lain.
+- Autentikator menerima tiket hanya bila: tanda tangan dan umur sah, `jti` belum pernah dipakai, klien dan `state` cocok, user session `sid` masih hidup dan milik `sub`, dan **peramban ini membawa kunci lanjut yang cocok untuk sesi itu**. Syarat tambahan: penggunanya aktif, sesi itu lolos `AuthenticationManager.isSessionValid`, `notBefore` pengguna dan realm dihormati, tidak ada required action yang tertunda, dan permintaan **tidak** membawa `prompt=login`, `max_age`, atau `acr_values` — permintaan seperti itu (naik verifikasi) tidak pernah dijawab dengan sesi lama. Bila semuanya cocok, ia melekatkan sesi akun tujuan dan Keycloak menulis ulang `KEYCLOAK_IDENTITY` ke sesi itu. Sesi akun yang lama tidak diakhiri.
+- **Bila satu syarat gagal, ia tidak boleh sekadar mundur.** Mundur ("attempted") akan membuat autentikator cookie berikutnya memasukkan peramban sebagai pemegang SSO sekarang — justru pergantian diam-diam yang ingin dicegah. Jadi kegagalan menjalankan reset yang sama dengan mode tambah (sesi otentikasi baru, cookie identitas dikosongkan, user session lama tetap hidup), lalu menampilkan formulir masuk dengan `login_hint` akun tujuan. Callback SQ Hub tetap memeriksa `sub` yang kembali terhadap `sub` tiket (`expectedIssuer`/`expectedSubject` yang sudah ada); tidak sama → ditolak, tidak ada pergantian.
 - Tiket yang dicuri tidak berguna tanpa kunci lanjut di peramban yang sama, dan kunci lanjut tidak berguna tanpa tiket yang ditandatangani SQ Hub untuk `state` transaksi yang sedang berjalan.
+- Tiket hanya untuk klien SQ Hub (hanya SQ Hub yang tahu `state`-nya), membawa `iss` SQ Hub, `aud` issuer realm, `typ` sendiri, dan `kid` untuk rotasi kunci. `sid` tiap akun disimpan di `hub_browser_accounts` dari klaim `sid` ID token.
+- Nama cookie kunci lanjut bukan hash tetap per pengguna (itu label yang bisa dilacak) melainkan HMAC dengan rahasia realm atas pengguna dan peramban. Untuk akun yang wajib MFA (kebijakan §4), kunci lanjut berumur sesi peramban saja dan pindah ke akun itu setelah 4 jam tidak dipakai meminta kata sandi lagi (`DRAFT`).
 - **Mode tambah.** Tiket berjenis `tambah` membuat autentikator mengakhiri cookie identitas dan sesi otentikasi peramban ini **tanpa** mengakhiri user session yang lama, lalu memulai ulang alur sehingga formulir masuk kosong muncul. Ini menghindari penolakan "*already authenticated as different user*".
 - Perangkat tepercaya (HUB-IMPL-012) diubah agar mengingat lebih dari satu akun per peramban; sekarang satu cookie `SQ_TRUSTED_DEVICE` hanya untuk satu pengguna, sehingga masuk sebagai akun kedua menghapus kepercayaan akun pertama.
 
-**Pemilih akun di SQ Hub** (`/akun/pilih?untuk=<aplikasi>&kembali=<url>`): daftar akun di peramban ini (nama, nama pengguna yang disamarkan, tanda "Sedang dipakai" atau "Sudah keluar"), tombol "Tambah akun", dan "Kelola akun di perangkat ini". Memilih akun → SQ Hub membuat tiket → Keycloak melekatkan sesi akun itu → SQ Hub mengarahkan kembali ke rute mulai aplikasi asal dengan `akun=<sidik>&ganti=1`.
+**Pemilih akun di SQ Hub** (`/akun/pilih?untuk=<aplikasi>&kembali=<url>`): daftar akun di peramban ini (nama, nama pengguna yang disamarkan, tanda "Sedang dipakai" atau "Sudah keluar"), tombol "Tambah akun", dan "Kelola akun di perangkat ini". Memilih akun (`POST` dengan pemeriksaan `Origin`) → SQ Hub membuat tiket → Keycloak melekatkan sesi akun itu → SQ Hub memastikan `sub` yang kembali sama → SQ Hub mengarahkan kembali ke aplikasi asal dengan `akun=<sidik>`. `kembali` harus beralamat `https` dengan origin yang persis sama dengan `canonicalUrl` sebuah aplikasi di Registry. Aplikasi asal yang masih memegang sesi akun lama menampilkan layar "Akun berbeda" jenis `sesi-lokal`; spesifikasi lapis 2 boleh menggantinya dengan penggantian atomik di callback setelah sidik terbukti sama, tetapi tidak lewat parameter tautan.
 
 **Menu akun di semua aplikasi** mendapat "Pindah akun" (membuka pemilih akun SQ Hub untuk aplikasi ini) dan "Tambah akun". Pindah akun mengganti sesi aplikasi **itu saja**; aplikasi lain tetap memakai akun yang sedang dipakainya, karena sesi tiap aplikasi berdiri sendiri. Itulah yang membuat "dua sesi" owner bisa berdampingan: HCIS sebagai A dan Kesiswaan sebagai B. Lapis 1 menjaga perpindahan di antara keduanya.
 
@@ -135,7 +138,7 @@ Permintaan naik verifikasi (Portal Organ, ADR-0012 D4, dan aplikasi lain yang ke
 | Tindakan | Akibat |
 | --- | --- |
 | "Keluar" di menu akun aplikasi (lapis 1 dan 2) | Seperti sekarang (§8): sesi aplikasi dan sesi SSO akun itu berakhir; aplikasi lain yang lahir dari sesi SSO yang sama diakhiri lewat back-channel logout. Di lapis 2 akun itu ditandai "Sudah keluar" di daftar dan kunci lanjutnya dihapus. Akun lain di daftar tidak tersentuh. |
-| "Keluar dari semua akun" (lapis 2, pemilih akun) | SQ Hub mengakhiri setiap sesi Keycloak di daftar (logout dengan refresh token yang dipegangnya, sehingga back-channel logout berjalan untuk tiap akun), menghapus semua kunci lanjut, dan mengosongkan daftar. |
+| "Keluar dari semua akun" (lapis 2, pemilih akun) | SQ Hub mengakhiri setiap sesi Keycloak di daftar menurut `sid`-nya lewat klien admin yang sudah ada (sehingga back-channel logout berjalan untuk tiap akun), menghapus semua kunci lanjut, dan mengosongkan daftar. |
 | "Hapus dari perangkat ini" | Seperti keluar, lalu barisnya dihapus dari daftar. |
 
 **Back-channel logout** tidak berubah bentuknya: logout token membawa `sid`, dan aplikasi mengakhiri sesi milik `sid` itu saja. Pindah akun **tidak** mengirim logout untuk akun yang ditinggalkan, karena sesinya memang tidak berakhir.
@@ -152,7 +155,9 @@ Permintaan naik verifikasi (Portal Organ, ADR-0012 D4, dan aplikasi lain yang ke
 
 | Risiko | Penangkal |
 | --- | --- |
-| **Pengalihan identitas lewat tautan buatan orang lain** (tautan berisi `akun` milik orang lain) | D2: petunjuk hanya mempersempit. Sidik orang lain membuat korban melihat layar "Akun berbeda", bukan masuk sebagai orang lain. Nama akun yang diminta hanya ditampilkan bila aplikasi sudah mengenalnya dari datanya sendiri. `ganti=1` paling jauh mengakhiri sesi aplikasi korban dan memintanya masuk lagi dengan akun SSO miliknya sendiri. |
+| **Pengalihan identitas lewat tautan buatan orang lain** (tautan berisi `akun` milik orang lain) | D2: petunjuk hanya mempersempit. Sidik orang lain membuat korban melihat layar "Akun berbeda", bukan masuk sebagai orang lain. Nama akun yang diminta tidak ditampilkan. Tidak ada parameter tautan yang mengakhiri sesi. |
+| **Cookie catatan ditanam dari subdomain saudara** | Semua cookie baru memakai awalan `__Host-` (tanpa `Domain`, `Path=/`, `Secure`), sehingga tidak bisa ditanam dari `*.sabilulquran.or.id` lain. |
+| **Pengalihan terbuka lewat alamat kembali** | Satu aturan validasi dengan vektor uji untuk semua repo (HUB-IMPL-025 §6), dijalankan sebelum disimpan dan sebelum dipakai. |
 | **Logout paksa lewat tautan** | Tindakan yang mengakhiri sesi SSO hanya lewat `POST` dengan `Origin` sendiri dari layar aplikasi, bukan dari parameter tautan. |
 | **Kebocoran nama akun lain di perangkat bersama** | D9: batas 5 akun, kedaluwarsa 30/7 hari, nama pengguna disamarkan, "Hapus dari perangkat ini", "Keluar dari semua akun". Daftar terikat cookie host-only di `hub.` dan tidak bisa dibaca aplikasi lain. |
 | **CSRF pada pindah akun** | Pemilih akun memakai `POST` dengan pemeriksaan `Origin` dan token formulir; tiket pindah terikat `state` transaksi OIDC milik peramban itu, dan callback SQ Hub menolak tanpa cookie transaksinya. Sasaran pindah selalu akun yang sudah ada di daftar peramban itu sendiri. |
