@@ -3,7 +3,7 @@
 **Status:** ACCEPTED by the Product Owner on 2026-11-16 (decisions made in chat that day). Items marked `DRAFT` are agent defaults awaiting confirmation.
 **Date:** 2026-11-16
 **Living map:** [`docs/product/struktur-sq-suite.md`](../../product/struktur-sq-suite.md) (STRUKTUR-001). That document is the single source for the list of applications, their portals, and their status.
-**Amends:** ADR-0001 (placement rule, D6 below). **Related:** ADR-0002, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013.
+**Amends:** ADR-0001 (placement rule, D6 below). **Amended by:** ADR-0018 D2 (D9, fourth name exception, 2026-12-17). **Related:** ADR-0002, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013.
 
 ## Context
 
@@ -107,7 +107,13 @@ Accepted ADRs, specifications, release records, and runbooks are history and are
 Living documents (README, AGENTS, vision, glossary, ownership table, roadmap, the specification index, and text shown to users) use the new terms.
 
 ### D9 Names
-Applications follow the pattern **"<Nama> SQ"**. Exceptions kept by decision: **HCIS**, **Portal Organ**, and **Al-Qur'an** (ADR-0013). `DRAFT`: HCIS and Portal Organ keep their names rather than becoming "SDM SQ" or "Organ SQ"; **Keuangan**, **Sekolah**, and **Sosial & Dakwah** are working names of applications that are not built yet, and get their final names when their designs are accepted.
+Applications follow the pattern **"<Nama> SQ"**. The prefix form **"SQ <X>"** belongs to the ecosystem and the platform — **SQ Suite**, **SQ Hub**, and the retired **SQ Core** — so that a name says at a glance whether a thing owns its own data or is a shared service.
+
+Exceptions kept by decision: **HCIS**, **Portal Organ**, **Al-Qur'an** (ADR-0013), and **SQ Learning Center** (ADR-0018 D2, owner's decision 2026-12-17). The fourth is the first application to take the prefix form, and the first named in English; both departures, and the boundary they put at risk, are recorded in ADR-0018 D2 and footnoted in STRUKTUR-001 §5.2. It is an exception, not a change of pattern: a new application still takes "<Nama> SQ" unless the owner decides otherwise for it too.
+
+Names are the owner's. An agent proposes and states its objections; it does not refuse a name, and it does not quietly restore a pattern the owner has departed from.
+
+`DRAFT`: HCIS and Portal Organ keep their names rather than becoming "SDM SQ" or "Organ SQ"; **Keuangan**, **Sekolah**, and **Sosial & Dakwah** are working names of applications that are not built yet, and get their final names when their designs are accepted.
 
 ## Consequences
 
