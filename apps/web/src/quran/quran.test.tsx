@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import { QuranRequestError, cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
-import { PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
+import { Kepala, PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
 import {
   TINGGI_HALAMAN_CQI,
   barisDirata,
@@ -197,6 +197,30 @@ describe("kegagalan muat pertama dibedakan menurut apa yang bisa pembaca lakukan
     expect(klasifikasiKegagalan(new QuranRequestError(403, "FORBIDDEN", "x"))).toBe("ditolak");
     expect(klasifikasiKegagalan(new QuranRequestError(503, "content_stale", "x"))).toBe("basi");
     expect(klasifikasiKegagalan(new TypeError("jaringan putus"))).toBe("gagal");
+  });
+});
+
+describe("rangka Al-Qur'an: peluncur dan menu akun (sq-core-app-shell.md)", () => {
+  const sesi = { displayName: "Pembaca Mushaf", username: "pembaca" };
+
+  it("memasang peluncur di baris kanan header, jadi jalan kembali ke SQ Hub tidak hilang", () => {
+    const html = renderToStaticMarkup(<Kepala sesi={sesi} peluncur={null} onKeluar={() => undefined} />);
+    expect(html).toContain('aria-label="Buka peluncur aplikasi"');
+    expect(html).toContain('aria-label="Menu akun Pembaca Mushaf"');
+    // Urutan yang ditetapkan: peluncur dulu, menu akun sesudahnya.
+    expect(html.indexOf("Buka peluncur aplikasi")).toBeLessThan(html.indexOf("Menu akun"));
+  });
+
+  it("header yang sama dipakai saat belum ada context: nama diambil dari sesi", () => {
+    const html = renderToStaticMarkup(<Kepala sesi={sesi} peluncur={null} onKeluar={() => undefined} />);
+    expect(html).toContain("Pembaca Mushaf");
+    expect(html).toContain("Akun SQ");
+  });
+
+  it("tanpa sesi: peluncur tetap ada, menu akun tidak dipaksakan", () => {
+    const html = renderToStaticMarkup(<Kepala sesi={null} peluncur={null} onKeluar={() => undefined} />);
+    expect(html).toContain('aria-label="Buka peluncur aplikasi"');
+    expect(html).not.toContain("Menu akun");
   });
 });
 

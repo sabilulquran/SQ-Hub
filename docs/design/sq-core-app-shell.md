@@ -57,6 +57,38 @@ Fixed order on the right of the header: **Notifications → Launcher → Account
 
 Aset SQ and SQ Hub's ordinary users get the same header without the switcher (artboard 5e). Platform administration in SQ Hub follows the admin-area rules and uses the switcher once its Admin Center is reached from the Hub shell.
 
+## Wajib untuk aplikasi baru
+
+Dua hal di bawah ini berlaku untuk **setiap** aplikasi web SQ Suite, termasuk aplikasi yang baru
+dibuat dan aplikasi di repositori lain (Kesiswaan SQ, HCIS). Keduanya diperiksa otomatis di
+repositori SQ-Hub oleh `apps/web/src/app-shell.test.ts`; repositori lain menyimpan pemeriksaan
+serupa miliknya sendiri. Daftar periksa pembuatan aplikasi baru:
+[`docs/development/daftar-periksa-aplikasi-baru.md`](../development/daftar-periksa-aplikasi-baru.md).
+
+1. **Peluncur (`AppLauncher`) dan menu akun (`AccountMenu`) ada di baris kanan header**, berurutan
+   Notifikasi → Peluncur → Menu akun. Aplikasi tidak membuat menu akun sendiri dan tidak menaruh
+   tombol Keluar di tempat lain.
+2. **Keduanya tampil di semua keadaan layar, bukan hanya saat sesi sah**: saat memuat ("Memeriksa
+   akses …"), saat akses ditolak, dan saat aplikasi gagal dibuka. Peluncur tidak bergantung pada
+   hasil pemeriksaan akses sama sekali. Menu akun boleh absen hanya bila benar-benar tidak ada
+   sesi (belum masuk).
+
+**Layar tolak menyebut akun yang sedang dipakai** — nama tampilan, dan username bila ada — lalu
+cara pindah akun (keluar lewat menu akun, masuk lagi). Jangan menampilkan NIP atau NIK di sana.
+Alasannya nyata: pada 18 Desember 2026 pemilik membuka Kerja dan mengira akunnya ditolak keliru,
+padahal sesi Kerja yang terbentuk milik akun lain yang memang tidak punya akses — dua akun hidup
+berdampingan di satu peramban (cookie SSO milik yang satu, cookie sesi aplikasi milik yang lain).
+Penolakannya benar; yang salah adalah layar yang tidak pernah menyebut akun mana yang ditolak dan
+tidak menyediakan jalan keluar darinya.
+
+Supaya identitas itu tersedia walau akses ditolak, setiap aplikasi menyediakan satu rute
+`GET /api/<aplikasi>/sesi` yang hanya membaca cookie sesi — tanpa pemeriksaan Application Access —
+dan menjawab `{ displayName, username }` saja. 401 bila tidak ada sesi.
+
+Bila sebuah layar memang sah tanpa peluncur dan menu akun (misalnya halaman depan publik tanpa
+sesi, atau portal lain dengan jenis akun yang berbeda), tulis pengecualiannya secara eksplisit
+beserta alasannya di dalam uji itu, jangan dilewati diam-diam.
+
 ## Phones (below 768 px)
 
 | Element | Rule |
@@ -95,6 +127,9 @@ Still allowed in place: editing a single field inline, dropdown menus and popove
 - Info or explanation boxes in the sidebar.
 - Admin entry or exit controls anywhere except the space switcher.
 - An app without the launcher, which is the way back to SQ Hub.
+- A launcher or an account menu that disappears while access is being checked or after it is
+  refused ("Wajib untuk aplikasi baru" above).
+- A refusal screen that does not say which account was refused.
 - A second, app-specific account menu.
 
 ## States and accessibility

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { AdminPage } from "@/kerja/AdminPage";
-import { kerjaFetch, KerjaRequestError, loadKerjaLauncher, type KerjaContext } from "@/kerja/api";
+import { kerjaFetch, KerjaRequestError, loadKerjaLauncher, loadKerjaSesi, type KerjaContext, type SesiKerja } from "@/kerja/api";
 import { CetakanPage } from "@/kerja/CetakanPage";
 import { PengumumanPage } from "@/kerja/PengumumanPage";
 import { KalenderPage } from "@/kerja/KalenderPage";
@@ -40,6 +40,9 @@ export function KerjaApp() {
   });
   const [route, setRoute] = useState<KerjaRoute>(() => resolveKerjaRoute(window.location.pathname));
   const [launcherApplications, setLauncherApplications] = useState<WorkspaceApplication[] | null>(null);
+  // sq-core-app-shell.md: read apart from the access check, so the account menu and the refusal
+  // screen can say whose session this is even when Kerja refuses it.
+  const [sesi, setSesi] = useState<SesiKerja | null>(null);
 
   const load = useCallback(async () => {
     setState({ status: "loading" });
@@ -71,6 +74,7 @@ export function KerjaApp() {
     if (!startupError()) {
       void load();
       void loadKerjaLauncher().then(setLauncherApplications);
+      void loadKerjaSesi().then(setSesi);
     }
     return () => window.removeEventListener("popstate", sync);
   }, [load]);
@@ -85,18 +89,21 @@ export function KerjaApp() {
     }
   }, []);
 
-  return <KerjaAppView state={state} route={route} launcherApplications={launcherApplications} onLogout={logout} onRetry={() => { window.history.replaceState({}, "", window.location.pathname); void load(); }} />;
+  return <KerjaAppView state={state} route={route} sesi={sesi} launcherApplications={launcherApplications} onLogout={logout} onRetry={() => { window.history.replaceState({}, "", window.location.pathname); void load(); }} />;
 }
 
 export function KerjaAppView({
   state,
   route,
+  sesi,
   launcherApplications,
   onLogout,
   onRetry,
 }: {
   state: AppState;
   route: KerjaRoute;
+  /** The signed-in account, read from the session alone (sq-core-app-shell.md). */
+  sesi?: SesiKerja | null;
   launcherApplications?: WorkspaceApplication[] | null;
   onLogout?: () => void | Promise<void>;
   onRetry?: () => void;
@@ -104,6 +111,10 @@ export function KerjaAppView({
   const ready = state.status === "ready" ? state.context : null;
   // Someone with access but no Directory person can sign out, but has no tasks or rooms.
   const usable = ready !== null && ready.orang !== null;
+  // The account menu belongs on every screen, Memeriksa akses and the refusal included: without
+  // it nobody can see which of their accounts Kerja is answering, or leave it. The name comes
+  // from Kerja's own context when it has one, and from the session when it does not.
+  const displayName = ready?.displayName ?? sesi?.displayName;
   return (
     <KerjaShell
       route={route}
@@ -111,11 +122,18 @@ export function KerjaAppView({
       persetujuan={ready?.persetujuanMenunggu ?? 0}
       launcherApplications={launcherApplications ?? null}
       showNotifications={usable}
-      {...(ready ? { displayName: ready.displayName } : {})}
-      {...(ready && onLogout ? { onLogout } : {})}
+      {...(displayName ? { displayName } : {})}
+      {...(!ready ? { accountRoleLabel: "Akun SQ" } : {})}
+      {...(displayName && onLogout ? { onLogout } : {})}
     >
       {state.status === "loading" ? <StateCard kind="loading" title="Memeriksa akses Kerja" /> : null}
-      {state.status === "forbidden" ? <StateCard kind="forbidden" title={state.code === "kerja_access_denied" ? "Anda belum punya akses aplikasi Kerja" : "Akses Kerja ditolak"} body={state.code === "kerja_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Kerja." : state.message} /> : null}
+      {state.status === "forbidden" ? (
+        <StateCard
+          kind="forbidden"
+          title={state.code === "kerja_access_denied" ? "Anda belum punya akses aplikasi Kerja" : "Akses Kerja ditolak"}
+          body={`${akunKalimat(sesi)}${state.code === "kerja_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Kerja." : state.message}`}
+        />
+      ) : null}
       {state.status === "error" ? <StateCard kind="error" title="Kerja belum dapat dibuka" body={state.message} action={onRetry ? <button type="button" className={secondaryButton} onClick={onRetry}>Coba lagi</button> : undefined} /> : null}
       {ready && !usable && route.name !== "admin" ? (
         <StateCard kind="forbidden" title="Akun Anda belum tercatat di Organization Directory" body={ready.directoryTersedia ? "Kerja memakai data pegawai dari HCIS. Hubungi HCM agar akun Anda ditautkan ke data kepegawaian Anda." : "Organization Directory belum tersedia. Coba lagi beberapa saat."} />
@@ -123,6 +141,17 @@ export function KerjaAppView({
       {usable || (ready && route.name === "admin") ? <ViewerContext.Provider value={ready.orang?.id ?? null}><WaContext.Provider value={ready.waTersedia}><Page route={route} /></WaContext.Provider></ViewerContext.Provider> : null}
     </KerjaShell>
   );
+}
+
+/**
+ * Which account was refused, and how to change it. Two accounts can live in one browser at once —
+ * an SSO cookie for one, a Kerja session for another — and a refusal that never says whose it is
+ * reads as a broken application rather than a correct answer. Display name and username only.
+ */
+function akunKalimat(sesi?: SesiKerja | null): string {
+  if (!sesi) return "";
+  const akun = sesi.username ? `${sesi.displayName} (${sesi.username})` : sesi.displayName;
+  return `Anda masuk sebagai ${akun}. Bila akses Kerja Anda ada pada akun lain, keluar lewat menu akun di kanan atas, lalu masuk lagi dengan akun itu. `;
 }
 
 function Page({ route }: { route: KerjaRoute }) {

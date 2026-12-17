@@ -5,7 +5,7 @@ import { DokumentasiApiPage } from "@/kirim/DokumentasiApiPage";
 import { AntreanPage, type AntreanState } from "@/kirim/AntreanPage";
 import { ImporPage, type ImporState } from "@/kirim/ImporPage";
 import { JanganHubungiPage, type JanganHubungiState } from "@/kirim/JanganHubungiPage";
-import { kirimFetch, KirimRequestError, loadKirimLauncher, type KirimContext } from "@/kirim/api";
+import { kirimFetch, KirimRequestError, loadKirimLauncher, loadKirimSesi, type KirimContext, type SesiKirim } from "@/kirim/api";
 import { KirimShell, secondaryButton, StateCard } from "@/kirim/KirimShell";
 import { resolveKirimRoute } from "@/kirim/routes";
 import { NomorPage, type NomorState } from "@/kirim/NomorPage";
@@ -37,6 +37,9 @@ export function KirimApp() {
   });
   const route = resolveKirimRoute(window.location.pathname);
   const [launcherApplications, setLauncherApplications] = useState<WorkspaceApplication[] | null>(null);
+  // sq-core-app-shell.md: read apart from the access check, so the account menu and the refusal
+  // screen can say whose session this is even when Kirim SQ refuses it.
+  const [sesi, setSesi] = useState<SesiKirim | null>(null);
 
   const load = useCallback(async () => {
     setState({ status: "loading" });
@@ -63,6 +66,7 @@ export function KirimApp() {
     void load();
     // HUB-IMPL-022: independent of the access check, so the way back to SQ Hub shows on every screen.
     void loadKirimLauncher().then(setLauncherApplications);
+    void loadKirimSesi().then(setSesi);
   }, [load, route]);
 
   const logout = useCallback(async () => {
@@ -79,6 +83,7 @@ export function KirimApp() {
     <KirimAppView
       state={state}
       route={route}
+      sesi={sesi}
       launcherApplications={launcherApplications}
       onLogout={logout}
       onRetry={() => {
@@ -89,9 +94,21 @@ export function KirimApp() {
   );
 }
 
+/**
+ * Which account was refused, and how to change it. Two accounts can live in one browser at once —
+ * an SSO cookie for one, an application session for another — and a refusal that never says whose
+ * it is reads as a broken application rather than a correct answer. Name and username only.
+ */
+function akunKalimat(sesi: { displayName: string; username: string | null } | null | undefined): string {
+  if (!sesi) return "";
+  const akun = sesi.username ? `${sesi.displayName} (${sesi.username})` : sesi.displayName;
+  return `Anda masuk sebagai ${akun}. Bila akses Anda ada pada akun lain, keluar lewat menu akun di kanan atas, lalu masuk lagi dengan akun itu. `;
+}
+
 export function KirimAppView({
   state,
   route,
+  sesi,
   launcherApplications,
   onLogout,
   onRetry,
@@ -99,24 +116,33 @@ export function KirimAppView({
 }: {
   state: AppState;
   route: ReturnType<typeof resolveKirimRoute>;
+  /** The signed-in account, read from the session alone (sq-core-app-shell.md). */
+  sesi?: SesiKirim | null;
   launcherApplications?: WorkspaceApplication[] | null;
   onLogout?: () => void | Promise<void>;
   onRetry?: () => void;
   preview?: { nomor?: NomorState; antrean?: AntreanState; janganHubungi?: JanganHubungiState; aktivitas?: AktivitasState; impor?: ImporState };
 }) {
-  const displayName = state.status === "ready" ? state.context.displayName : undefined;
+  // The account menu belongs on every screen, the refusal included: without it nobody can see
+  // which of their accounts Kirim SQ is answering, or leave it.
+  const displayName = state.status === "ready" ? state.context.displayName : sesi?.displayName;
+  const akun = {
+    ...(displayName ? { displayName } : {}),
+    ...(state.status === "ready" ? {} : { accountRoleLabel: "Akun SQ" }),
+    ...(displayName && onLogout ? { onLogout } : {}),
+  };
   if (route === "dokumentasi-api") {
     return (
-      <KirimShell active={route} launcherApplications={launcherApplications ?? null} {...(displayName ? { displayName } : {})} {...(state.status === "ready" && onLogout ? { onLogout } : {})}>
+      <KirimShell active={route} launcherApplications={launcherApplications ?? null} {...akun}>
         <DokumentasiApiPage />
       </KirimShell>
     );
   }
   return (
-    <KirimShell active={route} launcherApplications={launcherApplications ?? null} {...(displayName ? { displayName } : {})} {...(state.status === "ready" && onLogout ? { onLogout } : {})}>
+    <KirimShell active={route} launcherApplications={launcherApplications ?? null} {...akun}>
       {state.status === "loading" ? <StateCard kind="loading" title="Memeriksa akses Kirim SQ" /> : null}
       {state.status === "forbidden" ? (
-        <StateCard kind="forbidden" title={FORBIDDEN_TEXT[state.code] ?? "Akses Kirim SQ ditolak"} body="Hubungi Kepala HCM bila Anda perlu mengelola nomor WhatsApp yayasan." />
+        <StateCard kind="forbidden" title={FORBIDDEN_TEXT[state.code] ?? "Akses Kirim SQ ditolak"} body={`${akunKalimat(sesi)}Hubungi Kepala HCM bila Anda perlu mengelola nomor WhatsApp yayasan.`} />
       ) : null}
       {state.status === "error" ? (
         <StateCard kind="error" title="Kirim SQ belum dapat dibuka" body={state.message} action={onRetry ? <button type="button" className={secondaryButton} onClick={onRetry}>Coba lagi</button> : undefined} />

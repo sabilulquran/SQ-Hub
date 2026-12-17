@@ -264,6 +264,13 @@ describe("KERJA-IMPL-001 access (§7, §10, §12)", () => {
     allowed.delete(`sub-${TU_SMP.slice(-4)}`);
     expect((await call(TU_SMP, "GET", "/ruang")).status).toBe(403);
     expect((await call(TU_SMP, "GET", "/context")).status).toBe(403);
+    // sq-core-app-shell.md: a refused session is still a session, and the screen must be able to
+    // say whose it is, so the account menu and the refusal can name it. Name and username only.
+    const sesi = await call(TU_SMP, "GET", "/sesi");
+    expect(sesi.status).toBe(200);
+    expect(Object.keys(sesi.body).sort()).toEqual(["displayName", "username"]);
+    expect(sesi.body.displayName).toBe(NAMES[TU_SMP]?.[0]);
+    expect((await call("tanpa-sesi", "GET", "/sesi")).status).toBe(401);
     accessFails = true;
     const failed = await call(KEPALA_SMP, "GET", "/ruang");
     expect(failed.status).toBe(503);

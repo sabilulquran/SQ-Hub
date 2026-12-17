@@ -424,6 +424,19 @@ describe("KIRIM-IMPL-002 §12 screens", () => {
   });
 });
 
+describe("menu akun dan peluncur di semua keadaan Kirim SQ (sq-core-app-shell.md)", () => {
+  const sesi = { displayName: "Kepala HCM", username: "hcm" };
+
+  it("menampilkan menu akun saat memeriksa akses dan saat ditolak, beserta akun yang dipakai", () => {
+    const memuat = renderToStaticMarkup(<KirimAppView state={{ status: "loading" }} route="nomor" sesi={sesi} onLogout={noop} />);
+    expect(memuat).toContain('aria-label="Menu akun Kepala HCM"');
+    const ditolak = renderToStaticMarkup(<KirimAppView state={{ status: "forbidden", code: "kirim_admin_required" }} route="nomor" sesi={sesi} onLogout={noop} />);
+    expect(ditolak).toContain("Anda masuk sebagai Kepala HCM (hcm)");
+    expect(ditolak).toContain('aria-label="Menu akun Kepala HCM"');
+    expect(ditolak).toContain('aria-label="Buka peluncur aplikasi"');
+  });
+});
+
 describe("Kirim SQ header launcher (HUB-IMPL-022)", () => {
   const applications = [
     { key: "aset-sq", name: "Aset SQ", canonicalUrl: "https://aset.sabilulquran.or.id" },

@@ -678,6 +678,13 @@ describe("Admin API (§6.4, §7.2)", () => {
     const noAccess = await admin("GET", "/devices", { session: "no-access" });
     expect(noAccess.statusCode).toBe(403);
     expect(noAccess.json().error.code).toBe("kirim_access_denied");
+    // sq-core-app-shell.md: a refused session is still a session. /sesi answers it so the account
+    // menu and the refusal can name the account; it never names anything but display name and
+    // username.
+    const sesiDitolak = await admin("GET", "/sesi", { session: "no-access" });
+    expect(sesiDitolak.statusCode).toBe(200);
+    expect(Object.keys(sesiDitolak.json()).sort()).toEqual(["displayName", "username"]);
+    expect((await admin("GET", "/sesi", { session: "nobody" })).statusCode).toBe(401);
     await adminAs("no-role", { admin: false });
     const noRole = await admin("GET", "/devices", { session: "no-role" });
     expect(noRole.statusCode).toBe(403);

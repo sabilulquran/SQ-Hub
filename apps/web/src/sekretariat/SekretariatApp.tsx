@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BukuPage } from "@/sekretariat/AdminPages";
-import { loadSekretariatLauncher, sekretariatFetch, SekretariatRequestError, type KotakRingkas, type SekretariatContext } from "@/sekretariat/api";
+import { loadSekretariatLauncher, loadSekretariatSesi, sekretariatFetch, SekretariatRequestError, type KotakRingkas, type SekretariatContext, type SesiSekretariat } from "@/sekretariat/api";
 import { BerandaPage, KotakPage, SuratKeluarPage, SuratMasukRedirect } from "@/sekretariat/KotakPages";
 import { PengaturanPage } from "@/sekretariat/PengaturanPages";
 import { resolveSekretariatRoute, type SekretariatRoute } from "@/sekretariat/routes";
@@ -32,6 +32,9 @@ export function SekretariatApp() {
   const [route, setRoute] = useState<SekretariatRoute>(() => resolveSekretariatRoute(window.location.pathname));
   const [launcherApplications, setLauncherApplications] = useState<WorkspaceApplication[] | null>(null);
   const [kotak, setKotak] = useState<KotakRingkas[] | null>(null);
+  // sq-core-app-shell.md: read apart from the access check, so the account menu and the refusal
+  // screen can say whose session this is even when Sekretariat refuses it.
+  const [sesi, setSesi] = useState<SesiSekretariat | null>(null);
   const [kotakGagal, setKotakGagal] = useState(false);
   const pathRef = useRef(window.location.pathname);
 
@@ -78,12 +81,16 @@ export function SekretariatApp() {
     if (!startupError()) {
       void load();
       void loadSekretariatLauncher().then(setLauncherApplications);
+      void loadSekretariatSesi().then(setSesi);
     }
     return () => window.removeEventListener("popstate", sync);
   }, [load]);
 
   const ready = state.status === "ready" ? state.context : null;
   const usable = ready !== null && ready.orang !== null;
+  // The account menu belongs on every screen, the refusal included: without it nobody can see
+  // which of their accounts Sekretariat is answering, or leave it.
+  const displayName = ready?.displayName ?? sesi?.displayName;
 
   useEffect(() => {
     if (usable) void loadKotak();
@@ -105,15 +112,16 @@ export function SekretariatApp() {
       pengelola={ready?.pengelola ?? false}
       kotak={kotak}
       launcherApplications={launcherApplications}
-      {...(ready ? { displayName: ready.displayName } : {})}
-      {...(ready ? { onLogout: logout } : {})}
+      {...(displayName ? { displayName } : {})}
+      {...(ready ? {} : { accountRoleLabel: "Akun SQ" })}
+      {...(displayName ? { onLogout: logout } : {})}
     >
       {state.status === "loading" ? <StateCard kind="loading" title="Memeriksa akses Sekretariat" /> : null}
       {state.status === "forbidden" ? (
         <StateCard
           kind="forbidden"
           title={state.code === "sekretariat_access_denied" ? "Anda belum punya akses aplikasi Sekretariat" : "Akses Sekretariat ditolak"}
-          body={state.code === "sekretariat_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Sekretariat." : state.message}
+          body={`${akunKalimat(sesi)}${state.code === "sekretariat_access_denied" ? "Hubungi Kepala HCM bila Anda seharusnya memakai Sekretariat." : state.message}`}
         />
       ) : null}
       {state.status === "error" ? (
@@ -141,6 +149,17 @@ export function SekretariatApp() {
       ) : usable ? <Page route={route} context={ready} kotak={kotak} onChanged={() => void loadKotak()} /> : null}
     </SekretariatShell>
   );
+}
+
+/**
+ * Which account was refused, and how to change it. Two accounts can live in one browser at once —
+ * an SSO cookie for one, an application session for another — and a refusal that never says whose
+ * it is reads as a broken application rather than a correct answer. Name and username only.
+ */
+function akunKalimat(sesi: { displayName: string; username: string | null } | null | undefined): string {
+  if (!sesi) return "";
+  const akun = sesi.username ? `${sesi.displayName} (${sesi.username})` : sesi.displayName;
+  return `Anda masuk sebagai ${akun}. Bila akses Anda ada pada akun lain, keluar lewat menu akun di kanan atas, lalu masuk lagi dengan akun itu. `;
 }
 
 function Page({ route, context, kotak, onChanged }: { route: SekretariatRoute; context: SekretariatContext; kotak: KotakRingkas[] | null; onChanged: () => void }) {
