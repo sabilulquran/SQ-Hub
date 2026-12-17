@@ -78,11 +78,12 @@ export function SekretariatApp() {
       }
     };
     window.addEventListener("popstate", sync);
-    if (!startupError()) {
-      void load();
-      void loadSekretariatLauncher().then(setLauncherApplications);
-      void loadSekretariatSesi().then(setSesi);
-    }
+    // Both stand apart from the access check and from a failed sign-in: even on the startup
+    // error screen the reader should see the way back to SQ Hub and, if a session is still
+    // there, which account it belongs to.
+    void loadSekretariatLauncher().then(setLauncherApplications);
+    void loadSekretariatSesi().then(setSesi);
+    if (!startupError()) void load();
     return () => window.removeEventListener("popstate", sync);
   }, [load]);
 

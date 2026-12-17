@@ -60,13 +60,14 @@ export function KirimApp() {
 
   useEffect(() => {
     document.title = route === "dokumentasi-api" ? "Dokumentasi API Kirim · Yayasan Sabilul Qur'an" : "Kirim SQ · Yayasan Sabilul Qur'an";
-    if (startupError()) return;
     // The API guide is public: no session check, no redirect to sign-in.
     if (route === "dokumentasi-api") return;
-    void load();
-    // HUB-IMPL-022: independent of the access check, so the way back to SQ Hub shows on every screen.
+    // HUB-IMPL-022: independent of the access check, and of a failed sign-in, so the way back to
+    // SQ Hub and the account menu show on every screen.
     void loadKirimLauncher().then(setLauncherApplications);
     void loadKirimSesi().then(setSesi);
+    if (startupError()) return;
+    void load();
   }, [load, route]);
 
   const logout = useCallback(async () => {
