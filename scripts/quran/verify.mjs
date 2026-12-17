@@ -120,8 +120,41 @@ export function verifikasi({ root, edisi = EDISI, teksTanzil = null }) {
   if (lengkap) catat("C-10", font.length === JUMLAH_HALAMAN && namaSalah.length === 0 && rusak.length === 0, `${font.length} font, ${namaSalah.length} nama salah, ${rusak.length} tidak terbaca sebagai woff2`);
   else catat("C-10", namaSalah.length === 0 && rusak.length === 0, `fixture: ${font.length} font, ${namaSalah.length} nama salah, ${rusak.length} tidak terbaca sebagai woff2`);
 
-  // C-11: translations arrive in a later slice; declared here so the list stays honest.
-  lewati("C-11", "terjemah QuranEnc belum dipasang (potongan Q2c)");
+  // C-11: the translation. Three things are checked, and the third is the one that matters: not
+  // that files exist, but that every ayah this edition carries has a translation. A file that is
+  // present but short leaves a reader with blank verses and nothing in any log.
+  const dirTerjemah = join(dir, "translations");
+  if (!existsSync(dirTerjemah)) {
+    lewati("C-11", "terjemah QuranEnc belum dipasang pada edisi ini");
+  } else {
+    const id = readdirSync(dirTerjemah).filter((n) => statSync(join(dirTerjemah, n)).isDirectory());
+    const masalah = [];
+    let diperiksa = 0;
+    let versi = null;
+    const adaTerjemah = new Set();
+    for (const t of id) {
+      for (const nama of readdirSync(join(dirTerjemah, t))) {
+        const isi = JSON.parse(readFileSync(join(dirTerjemah, t, nama), "utf-8"));
+        if (!isi.versi) masalah.push(`${t}/${nama}: tanpa nomor versi (syarat 3 QuranEnc)`);
+        else if (versi && versi !== isi.versi) masalah.push(`${t}/${nama}: versi ${isi.versi} berbeda dari ${versi}`);
+        else versi = isi.versi;
+        if (!isi.penerbit || !isi.sumber) masalah.push(`${t}/${nama}: tanpa penerbit atau sumber (syarat 2)`);
+        for (const a of isi.items ?? []) {
+          diperiksa += 1;
+          adaTerjemah.add(a.ayat);
+          if (typeof a.teks !== "string" || a.teks.trim() === "") masalah.push(`${t}/${nama}: ${a.ayat} kosong`);
+          if (typeof a.catatan !== "string") masalah.push(`${t}/${nama}: ${a.ayat} tanpa catatan (syarat 4)`);
+        }
+      }
+    }
+    const tanpaTerjemah = [...rentang.keys()].filter((k) => !adaTerjemah.has(k));
+    const jumlahSurahOk = !lengkap || id.every((t) => readdirSync(join(dirTerjemah, t)).length === 114);
+    catat(
+      "C-11",
+      masalah.length === 0 && tanpaTerjemah.length === 0 && jumlahSurahOk && diperiksa > 0,
+      `${id.join(", ") || "tidak ada"} versi ${versi ?? "?"}: ${diperiksa} ayat, ${tanpaTerjemah.length} ayat tanpa terjemah, ${masalah.length} masalah${masalah.length ? ` (${masalah.slice(0, 3).join("; ")})` : ""}`,
+    );
+  }
 
   // C-12: the Arabic text, against Tanzil, after the four normalisations of §5.7. The text is
   // read from the raw snapshot, which stays outside git with the rest of the licensed copy.

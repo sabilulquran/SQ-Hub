@@ -162,7 +162,53 @@ export function bangunFixture({ root, halamanDipilih = HALAMAN_FIXTURE }) {
   mkdirSync(dirFont, { recursive: true });
   for (const nomor of halamanDipilih) writeFileSync(join(dirFont, `p${nomor}.woff2`), WOFF2);
 
-  return { halaman: halamanDipilih, kata: kataRec.length, ayat: verses.length };
+  // The ayahs these pages actually carry — the same set C-11 will hold the translation to.
+  const kunciDipakai = new Set(
+    kataRec.map((k) => {
+      const a = ayatOrdinal.get(k.verse_id);
+      return `${a.surah}:${a.ayat}`;
+    }),
+  );
+  const terjemah = tulisTerjemahFixture({ root, kunciAyat: kunciDipakai });
+
+  return { halaman: halamanDipilih, kata: kataRec.length, ayat: verses.length, terjemah };
+}
+
+/**
+ * A stand-in translation, in QuranEnc's shape, so gate C-11 has real work to do in CI.
+ *
+ * The words are visibly not a translation of anything. The Kemenag text is a second party's work
+ * under its own conditions (§2.4) and does not belong in a public repository any more than the
+ * mushaf layout does; what CI needs is the *shape*, and a line that announces itself as a fixture
+ * can never be mistaken for scripture if one ever escapes into a screenshot.
+ */
+export function tulisTerjemahFixture({ root, kunciAyat }) {
+  const dir = join(root, "raw", "quranenc", "id-kemenag");
+  mkdirSync(dir, { recursive: true });
+  const perSurah = new Map();
+  for (const kunci of kunciAyat) {
+    const [surah] = kunci.split(":").map(Number);
+    if (!perSurah.has(surah)) perSurah.set(surah, []);
+    perSurah.get(surah).push({ ayat: kunci, teks: `(terjemah fixture ${kunci})`, catatan: "" });
+  }
+  for (const [surah, ayat] of perSurah) {
+    ayat.sort((a, b) => Number(a.ayat.split(":")[1]) - Number(b.ayat.split(":")[1]));
+    writeFileSync(join(dir, `${String(surah).padStart(3, "0")}.json`), JSON.stringify({ surah, versi: "fixture-1.0.1", ayat }));
+  }
+  writeFileSync(
+    join(dir, "meta.json"),
+    JSON.stringify({
+      id: "id-kemenag",
+      kunci: "indonesian_affairs",
+      versi: "fixture-1.0.1",
+      judul: "Fixture, bukan terjemah sungguhan",
+      penerbit: "Fixture",
+      sumber: "Fixture",
+      diambil_pada: "2026-12-17T00:00:00.000Z",
+      jumlah_surah: perSurah.size,
+    }),
+  );
+  return { surah: perSurah.size, ayat: kunciAyat.size };
 }
 
 function cariNomor(daftar, meta, a) {

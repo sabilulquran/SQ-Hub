@@ -91,6 +91,10 @@ Dikutip lengkap dari dialog "Terms and Policies" di halaman terjemah itu:
 
 Syarat 3 dan 6 juga bukan sekadar atribusi: nomor versi QuranEnc (`version`, misalnya `1.0.x`, tersedia di `GET /api/v1/translations/list`) **wajib ditampilkan**, dan terjemahnya **wajib diperbarui** mengikuti rilis terbaru. Jadi terjemah ikut ke dalam timer sinkron §5.4, bukan sekali unduh.
 
+**Diperiksa ulang 17 Des 2026 saat `fetch-enc.mjs` ditulis:** kunci `indonesian_affairs` masih terbit, versi **1.0.1**, judul "Indonesian Translation - Ministry of Religious Affairs". Dua terjemah Indonesia lain ada di QuranEnc (`indonesian_sabiq` 1.1.3, `indonesian_complex` 1.0.1); yang dipakai tetap `indonesian_affairs`, sesuai QURAN-001.
+
+Ketujuh syarat dibawa oleh kode, bukan ditinggal di dokumen ini: syarat 1 dengan menyalin teks dan `footnotes` apa adanya (ada tes yang menjaga spasi di ujung tidak dirapikan), syarat 2 dan 3 dengan menulis penerbit, sumber, dan nomor versi ke **setiap berkas terjemah** dan menampilkannya di layar tempat terjemahnya dibaca, syarat 4 dengan menyimpan `catatan` walau kosong, syarat 6 dengan menempatkan `fetch-enc.mjs` di dalam `jalankan.sh` dan timer §5.4. Syarat 5 (memberi tahu QuranEnc bila ada catatan atas terjemahnya) adalah pekerjaan orang, bukan kode. Syarat 7 terpenuhi karena tidak ada iklan di mana pun di aplikasi ini.
+
 ### 2.5 Pengganti untuk L-8: nama surah Indonesia
 
 Nama dan arti surah di QURAN-001 §5.1 diambil dari Quran.com API. Jalur itu tertutup seperti ditulis (L-8). Tiga pengganti ditimbang:
@@ -664,6 +668,7 @@ Mengikuti aturan rilis owner 2026-10-27: dry-run dulu, backup database sebelum m
 2. Q1 rilis: blok host, client Keycloak, aplikasi `al-quran`, migration `0042`. Setelah ini `quran.` menjawab halaman, bukan 421. Edge masih menutup `/api/*`, jadi rute §8 ada di kode tetapi belum bisa dijangkau dari luar; `/api/*` dibuka (prefiks dipotong, `/internal/*` tetap 404) bersama Q3, saat ada yang dilayani.
 3. Quran ID dan aplikasi Backend/server didaftarkan **oleh owner** (O-1, langkahnya di §17.1), kredensialnya masuk `shared/final.env` sebagai `QURAN_QF_CLIENT_ID` dan `QURAN_QF_CLIENT_SECRET`. Tidak ada antrean persetujuan untuk izin baca Content, jadi langkah 4 bisa menyusul langsung.
 4. Q2–Q3 rilis dengan `QURAN_CONTENT_SOURCE=qf`; `verify.mjs` penuh dijalankan; gate konten, memori, dan disk dilaporkan. **Selesai 15 Des 2026.**
+4b. Q2c rilis: `fetch-enc.mjs`, terjemah `id-kemenag` masuk edisi, C-11 hidup, terjemah tampil di layar ayat dengan penerbit, sumber, dan nomor versinya. Edisi di Mi8 **harus dibangun ulang** sesudahnya, karena edisi yang terpasang sebelumnya tidak memuat terjemah.
 5. Q4 rilis, lalu modulnya dinyalakan: `quran-kcadm-login.sh` dijalankan owner (kcadm meminta sandi master, jadi hanya owner yang bisa), lalu `quran-keycloak.sh clients` + `hub` + `grant <email>` + `cleanup` di `sq-core-ops/scripts/mi8/`. Client secret dibaca langsung dari Keycloak ke `final.env` tanpa pernah ditampilkan. **Selesai 15 Des 2026.** Q5–Q7 menyusul.
 6. Pemberian akses `al-quran` massal sekali untuk seluruh pegawai aktif oleh admin (D-07).
 7. Q8–Q9 rilis; snapshot bulanan pertama menunggu tanggal 3 bulan berikutnya.

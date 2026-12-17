@@ -65,6 +65,17 @@ function pasangEdisi() {
   writeFileSync(join(dir, "pages", "045.json"), halaman);
   writeFileSync(join(dir, "fonts", "v2", "p45.woff2"), font);
   writeFileSync(join(dir, "surahs.json"), JSON.stringify({ edisi: EDISI, items: [] }));
+  mkdirSync(join(dir, "translations", "id-kemenag"), { recursive: true });
+  const terjemah = JSON.stringify({
+    surah: 18,
+    id: "id-kemenag",
+    versi: "1.0.1",
+    penerbit: "Kementerian Agama Republik Indonesia",
+    sumber: "QuranEnc.com",
+    jumlah_ayat: 1,
+    items: [{ ayat: "18:1", teks: "Segala puji bagi Allah…", catatan: "" }],
+  });
+  writeFileSync(join(dir, "translations", "id-kemenag", "018.json"), terjemah);
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({
     edisi: EDISI,
     lengkap: true,
@@ -75,6 +86,7 @@ function pasangEdisi() {
     atribusi: "uji",
     berkas: {
       "surahs.json": { sha256: "c".repeat(64), ukuran: Buffer.byteLength(JSON.stringify({ edisi: EDISI, items: [] })) },
+      "translations/id-kemenag/018.json": { sha256: "d".repeat(64), ukuran: Buffer.byteLength(terjemah) },
       "pages/045.json": { sha256: SHA_HALAMAN, ukuran: Buffer.byteLength(halaman) },
       "fonts/v2/p45.woff2": { sha256: SHA_FONT, ukuran: Buffer.byteLength(font) },
     },
@@ -299,8 +311,19 @@ describe("QURAN-IMPL-001 §8.1 rute konten (potongan Q3)", () => {
     expect(response.body.error).toBe("tidak_ditemukan");
   });
 
-  it("terjemah menjawab jujur bahwa ia belum dipasang (potongan Q2c)", async () => {
+  it("terjemah dilayani dengan penerbit, sumber, dan nomor versinya", async () => {
     const response = await call(PEMBACA, "GET", "/quran/v1/surahs/18/translation");
+    expect(response.status).toBe(200);
+    // Syarat 2 dan 3 QuranEnc (§2.4): ketiganya ikut ke pembaca, bukan hanya tersimpan di
+    // manifest. Rute yang mengirim teksnya saja akan membuat layar melanggar syaratnya.
+    expect(response.body.penerbit).toContain("Kementerian Agama");
+    expect(response.body.sumber).toBe("QuranEnc.com");
+    expect(response.body.versi).toBe("1.0.1");
+    expect(response.body.items[0]).toMatchObject({ ayat: "18:1", catatan: "" });
+  });
+
+  it("surah yang terjemahnya belum dipasang menjawab jujur, bukan kosong", async () => {
+    const response = await call(PEMBACA, "GET", "/quran/v1/surahs/19/translation");
     expect(response.status).toBe(404);
     expect(response.body.error).toBe("terjemah_belum_dipasang");
   });
@@ -309,7 +332,7 @@ describe("QURAN-IMPL-001 §8.1 rute konten (potongan Q3)", () => {
     const response = await call(PEMBACA, "GET", "/quran/v1/package");
     expect(response.status).toBe(200);
     expect(response.body.edisi).toBe(EDISI);
-    expect(response.body.jumlah_berkas).toBe(3);
+    expect(response.body.jumlah_berkas).toBe(4);
     const font = response.body.berkas.find((b: { nama: string }) => b.nama === "fonts/v2/p45.woff2");
     expect(font.url).toBe(`/api/quran/v1/content/${EDISI}/fonts/v2/p45.woff2`);
     expect(font.sha256).toBe(SHA_FONT);

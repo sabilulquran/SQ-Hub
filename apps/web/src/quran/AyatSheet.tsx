@@ -1,21 +1,49 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Check, Copy, X } from "lucide-react";
 
-import type { Surah } from "@/quran/api";
+import { QuranRequestError, muatTerjemah, type Surah, type Terjemah } from "@/quran/api";
 
 /**
- * §8.4: tapping an ayah opens a sheet about that ayah. In Q4 it can name the ayah and copy its
- * reference; "Tandai terakhir baca" arrives with Q5, bookmarks with Q7, the translation with
- * Q2c, and audio is R2. Each is listed as not here yet rather than shown as a dead button.
+ * §8.4: tapping an ayah opens a sheet about that ayah — its reference, its translation, and a way
+ * to copy the reference. "Tandai terakhir baca" arrives with Q5, bookmarks with Q7, audio is R2.
+ * Each is listed as not here yet rather than shown as a dead button.
  *
  * The Arabic text of the ayah is not in this sheet: a page carries glyph codes for its own font,
  * not letters, so copying "the text" from here would copy a row of private-use codepoints that
  * paste as tofu anywhere else. Copying the reference is a promise this screen can keep.
  */
+type Isi =
+  | { status: "memuat" }
+  | { status: "ada"; terjemah: Terjemah; teks: string; catatan: string }
+  | { status: "belum" }
+  | { status: "gagal" };
+
 export function AyatSheet({ ayat, surah, onTutup }: { ayat: string; surah: Surah[]; onTutup: () => void }) {
   const [disalin, setDisalin] = useState(false);
+  const [isi, setIsi] = useState<Isi>({ status: "memuat" });
   const [nomorSurah, nomorAyat] = ayat.split(":");
+
+  useEffect(() => {
+    let batal = false;
+    setIsi({ status: "memuat" });
+    void muatTerjemah(Number(nomorSurah))
+      .then((terjemah) => {
+        if (batal) return;
+        const baris = terjemah.items.find((item) => item.ayat === ayat);
+        // Present but missing this ayah is not the same as not installed, and the gate C-11 exists
+        // so that it never happens. If it ever does, say so rather than show an empty space.
+        setIsi(baris ? { status: "ada", terjemah, teks: baris.teks, catatan: baris.catatan } : { status: "gagal" });
+      })
+      .catch((kegagalan: unknown) => {
+        if (batal) return;
+        const belum = kegagalan instanceof QuranRequestError && kegagalan.status === 404;
+        setIsi({ status: belum ? "belum" : "gagal" });
+      });
+    return () => {
+      batal = true;
+    };
+  }, [ayat, nomorSurah]);
   const s = surah.find((item) => item.nomor === Number(nomorSurah));
   const rujukan = s ? `QS. ${s.nama_latin} (${s.nomor}):${nomorAyat}` : `QS. ${ayat}`;
 
@@ -57,10 +85,31 @@ export function AyatSheet({ ayat, surah, onTutup }: { ayat: string; surah: Surah
           </button>
         </div>
 
-        <p className="text-xs leading-5 text-muted-foreground">
-          Menandai bacaan terakhir, bookmark, dan terjemah ayat belum ada di tahap ini.
-        </p>
+        <Terjemahan isi={isi} />
+
+        <p className="text-xs leading-5 text-muted-foreground">Menandai bacaan terakhir dan bookmark belum ada di tahap ini.</p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The translation, with the three things QuranEnc's conditions ask for wherever it is shown:
+ * publisher, source and version number (§2.4, conditions 2 and 3). They are not a footnote to be
+ * tucked into an About page — this is the only screen where the text itself appears.
+ */
+function Terjemahan({ isi }: { isi: Isi }) {
+  if (isi.status === "memuat") return <p className="text-sm text-muted-foreground">Memuat terjemah…</p>;
+  if (isi.status === "belum") return <p className="text-sm text-muted-foreground">Terjemah belum dipasang pada edisi ini.</p>;
+  if (isi.status === "gagal") return <p className="text-sm text-muted-foreground">Terjemah ayat ini belum dapat dimuat.</p>;
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
+      <p className="text-[0.95rem] leading-7 text-foreground">{isi.teks}</p>
+      {isi.catatan ? <p className="text-xs leading-6 text-muted-foreground">{isi.catatan}</p> : null}
+      <p className="text-[11px] leading-5 text-muted-foreground">
+        Terjemah: {isi.terjemah.penerbit} · {isi.terjemah.sumber} · versi {isi.terjemah.versi}
+      </p>
     </div>
   );
 }
