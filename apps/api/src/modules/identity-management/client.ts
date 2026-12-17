@@ -123,6 +123,17 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     if (!subject) this.unavailable("create-location", response.status);
     const identity = await this.inspect(subject);
     if (!identity) this.unavailable("create-inspect", 502);
+    // The realm's user profile silently drops attributes it does not declare: Keycloak answers
+    // 201 and keeps everything except hcisEmployeeId. An identity without it cannot be sent a
+    // password e-mail (sendPasswordInitialization below refuses it), so the account would exist
+    // with nobody able to sign in to it and nothing saying why. linkEmployee has always verified
+    // this; creation did not, which is the only reason the gap could stay invisible.
+    if (identity.employeeId !== input.employeeId) this.unavailable("create-employee-link", 502);
+    // sendPasswordInitialization demands both the employee link and this action, so verifying one
+    // and assuming the other leaves the same gap half open. A missing UPDATE_PASSWORD does not
+    // even fail loudly on its own: provisioning reads it as "already_complete", reports success,
+    // sends no e-mail and writes no failure anywhere.
+    if (!identity.requiredActions?.includes("UPDATE_PASSWORD")) this.unavailable("create-password-action", 502);
     return identity;
   }
 
