@@ -37,7 +37,26 @@ const BASMALAH = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَ�
 const LEBAR_HALAMAN = "min(34rem, 100%)";
 
 /** Line height as a share of the column, so fifteen lines keep an even rhythm at any width. */
-const TINGGI_BARIS = "9.2cqi";
+const BARIS_PER_HALAMAN = 15;
+const TINGGI_BARIS_CQI = 9.2;
+const TINGGI_BARIS = `${TINGGI_BARIS_CQI}cqi`;
+
+/**
+ * The page's proportions, in the same unit as everything inside it.
+ *
+ * A mushaf page is about half again as tall as it is wide, and that used to mean the page simply
+ * ran off the bottom of the screen: the reader had to scroll to finish a page and scroll back to
+ * turn it. Now the page is given the height that is actually free and takes its width from that,
+ * so a spread and its navigation sit on one screen whatever the screen is.
+ *
+ * Every piece of that height is written in `cqi` — a share of the page's own width — so this
+ * ratio is exact rather than a guess that drifts as the page resizes.
+ */
+const PADDING_ATAS_CQI = 2.5;
+const PADDING_BAWAH_CQI = 1.5;
+const KAKI_CQI = 7;
+export const TINGGI_HALAMAN_CQI =
+  PADDING_ATAS_CQI + BARIS_PER_HALAMAN * TINGGI_BARIS_CQI + KAKI_CQI + PADDING_BAWAH_CQI;
 
 /** Starting size for a line of ayah text, before it is fitted to the measure below. */
 const UKURAN_DASAR = 5.6;
@@ -97,6 +116,26 @@ export function skalaBaris(lebarAlami: number[], lebarUkur: number, isiPenuh = f
   return Math.min(isiPenuh ? SKALA_MAKS : 1, Math.max(SKALA_MIN, pas));
 }
 
+type Fit = { skala: number; lebar: Map<number, number>; ukur: number };
+
+const FIT_AWAL: Fit = { skala: 1, lebar: new Map(), ukur: 0 };
+
+/**
+ * Whether a fresh measurement says anything new. Returning the old object instead of an equal new
+ * one is what stops the measure-and-apply loop above: React sees the same state and does not
+ * render again.
+ */
+export function fitSama(a: Fit, b: Fit): boolean {
+  if (a.ukur !== b.ukur) return false;
+  if (Math.abs(a.skala - b.skala) > 0.002) return false;
+  if (a.lebar.size !== b.lebar.size) return false;
+  for (const [nomor, lebar] of b.lebar) {
+    const lama = a.lebar.get(nomor);
+    if (lama === undefined || Math.abs(lama - lebar) > 0.5) return false;
+  }
+  return true;
+}
+
 export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }: MushafHalamanProps) {
   const [state, setState] = useState<State>({ status: "memuat" });
 
@@ -119,13 +158,13 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
 
   // The fit, plus what it was measured from: the per-line widths decide line by line whether a
   // line is full enough to justify, and the measure they were compared against.
-  const [fit, setFit] = useState<{ skala: number; lebar: Map<number, number>; ukur: number }>({
-    skala: 1,
-    lebar: new Map(),
-    ukur: 0,
-  });
+  const [fit, setFit] = useState<Fit>(FIT_AWAL);
   const skala = fit.skala;
   const wadah = useRef<HTMLDivElement | null>(null);
+  const fitKini = useRef(fit);
+  fitKini.current = fit;
+  const putaran = useRef(0);
+  const rata = barisDirata(nomor);
 
   // Measured on the real glyphs, once the page is on screen.
   //
@@ -139,12 +178,10 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   //
   // What is on screen is already scaled, so each width is divided back out before it is compared.
   // Measuring the scaled page against the same measure would move it again, and again.
-  const skalaKini = useRef(1);
-  skalaKini.current = skala;
-  const pas = useCallback((rata: boolean) => {
+  const pas = useCallback(() => {
     const el = wadah.current;
     if (!el) return;
-    const dipakai = skalaKini.current || 1;
+    const dipakai = fitKini.current.skala || 1;
     const baris = Array.from(el.querySelectorAll<HTMLElement>("[data-baris-ayat]"));
     if (baris.length === 0) return;
 
@@ -162,31 +199,61 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
       b.style.textAlignLast = semula[i] ?? "";
     });
 
-    const ukur = el.clientWidth;
-    setFit({
+    // The measure is the line's own width, not the container's.
+    //
+    // `clientWidth` counts padding, so asking the container how wide it is returns the content
+    // box plus whatever padding sits around it — and the fit then hands the page a measure it
+    // does not have. In the harness that put every line past the margin by exactly twice the
+    // padding. A line has no padding of its own, so its width is the honest number, and it stays
+    // honest whatever the page is padded with later.
+    const ukur = baris[0]!.clientWidth || el.clientWidth;
+    const berikut: Fit = {
       skala: skalaBaris(diukur.map((d) => d.lebar), ukur, rata),
       lebar: new Map(diukur.map((d) => [d.nomor, d.lebar])),
       ukur,
-    });
-  }, []);
+    };
+    setFit((lama) => (fitSama(lama, berikut) ? lama : berikut));
+  }, [rata]);
 
-  const rata = barisDirata(nomor);
   const ukur = useCallback(
     (el: HTMLDivElement | null) => {
       wadah.current = el;
-      if (el) pas(rata);
+      if (el) pas();
     },
-    [pas, rata],
+    [pas],
   );
 
-  // A new page is a new set of glyph widths, so the fit is taken again. Width alone does not need
-  // one: the type is sized in `cqi`, so line and page grow together and the ratio holds.
+  // Measure, apply, measure again — until it stops moving.
+  //
+  // One pass was not enough, and the page the reader saw was cut off at the margin. A first
+  // measurement can land before the page font is the one actually being laid out, and a scale
+  // chosen from fallback metrics is wrong in whichever direction the fallback is narrower or
+  // wider. Because the measurement divides out the scale already applied, feeding the result back
+  // converges in a pass or two and then returns the same object, which is what ends this effect:
+  // `fit` stops changing, so the effect stops running. `putaran` is the belt for the case where
+  // it would not settle at all.
   useLayoutEffect(() => {
-    setFit({ skala: 1, lebar: new Map(), ukur: 0 });
+    if (state.status !== "siap") return;
+    if (putaran.current > 4) return;
+    putaran.current += 1;
+    pas();
+  }, [state, pas, fit]);
+
+  // A page whose box changes — the window resized, the spread went from two pages to one — has to
+  // be fitted again. Without this the type kept the size it was given for a box that is gone.
+  useLayoutEffect(() => {
+    putaran.current = 0;
   }, [nomor]);
   useEffect(() => {
-    if (state.status === "siap") pas(rata);
-  }, [state, pas, rata]);
+    const el = wadah.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const pengamat = new ResizeObserver(() => {
+      putaran.current = 0;
+      pas();
+    });
+    pengamat.observe(el);
+    return () => pengamat.disconnect();
+  }, [pas, state]);
 
   // The frame is the same whether the page is loading, failed or read: turning a page must not
   // make the layout jump, and on a slow link it was jumping on every turn.
@@ -237,15 +304,36 @@ function Bingkai({
 }) {
   return (
     <article
-      className="mx-auto w-full rounded-2xl border border-border/70 bg-surface-raised px-3 py-5 shadow-[var(--shadow-raised)] sm:px-5"
+      className="mx-auto flex h-full flex-col justify-center overflow-hidden rounded-2xl border border-border/70 bg-surface-raised shadow-[var(--shadow-raised)]"
       // `inline-size` makes every cqi below a share of this page, not of the window. Without it
       // the type was sized from the viewport and a wide screen gave a narrow block of text adrift
       // in a wide column.
-      style={{ maxWidth: LEBAR_HALAMAN, containerType: "inline-size" }}
+      //
+      // The aspect ratio is what keeps the page on one screen: height comes from the space that
+      // is free, width follows from it, and `max-width` stops a tall window from making the page
+      // wider than a book. No horizontal padding here on purpose — a container query's `cqi` is a
+      // share of the content box, so padding would put the ratio and the units slightly out of
+      // step. The margins live inside instead.
+      style={{
+        aspectRatio: `100 / ${TINGGI_HALAMAN_CQI}`,
+        maxWidth: LEBAR_HALAMAN,
+        containerType: "inline-size",
+      }}
       aria-label={`Halaman ${nomor}`}
     >
-      <div style={{ minHeight: `calc(15 * ${TINGGI_BARIS})` }}>{children}</div>
-      <footer className="mt-5 flex items-center justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
+      <div
+        style={{
+          height: `${BARIS_PER_HALAMAN * TINGGI_BARIS_CQI}cqi`,
+          marginTop: `${PADDING_ATAS_CQI}cqi`,
+          paddingInline: "2.5cqi",
+        }}
+      >
+        {children}
+      </div>
+      <footer
+        className="flex items-center justify-between border-t border-border/60 text-[2.4cqi] text-muted-foreground"
+        style={{ height: `${KAKI_CQI}cqi`, marginBottom: `${PADDING_BAWAH_CQI}cqi`, paddingInline: "2.5cqi" }}
+      >
         <span>{juz ? `Juz ${juz.join(", ")}` : ""}</span>
         <span className="font-semibold text-brand-heading">{nomor}</span>
         <span>{hizb ? `Hizb ${hizb.join(", ")}` : ""}</span>

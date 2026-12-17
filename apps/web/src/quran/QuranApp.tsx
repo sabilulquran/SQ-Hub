@@ -194,10 +194,20 @@ export function QuranApp() {
 
   const { context, edisi, surah } = state;
 
+  const mushaf = route.name === "mushaf" && !!edisi;
+
+  // One screen, wherever it is opened.
+  //
+  // The mushaf used to sit in an ordinary scrolling page, and a page of the mushaf is about half
+  // again as tall as it is wide: the reader had to scroll down to finish a page and back up to
+  // turn it, and the navigation was below the fold. Here the shell is exactly the viewport, the
+  // header and the toolbar take what they need, and the spread is given the rest — so the page
+  // sizes itself to the space that is free instead of overflowing it. Every other screen (Tentang
+  // mushaf ini) still scrolls, because those are documents, not pages.
   return (
-    <div className="min-h-screen bg-background pb-24">
-      <header className="sticky top-0 z-30 border-b border-border/70 bg-surface-raised/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
+    <div className={`flex bg-background ${mushaf ? "h-dvh flex-col overflow-hidden" : "min-h-dvh flex-col"}`}>
+      <header className="z-30 shrink-0 border-b border-border/70 bg-surface-raised/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
           <BrandLockup appName="Al-Qur'an" />
           <nav className="ml-auto flex items-center gap-1">
             <Tab aktif={route.name === "mushaf"} href="/" ikon={BookOpen} label="Mushaf" />
@@ -211,7 +221,13 @@ export function QuranApp() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <main
+        className={
+          mushaf
+            ? "mx-auto flex w-full min-h-0 max-w-6xl flex-1 flex-col px-3 pb-3 pt-3 sm:px-6"
+            : "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6"
+        }
+      >
         {route.name === "tentang" ? (
           <TentangMushaf edisi={edisi} />
         ) : !edisi ? (
@@ -222,20 +238,39 @@ export function QuranApp() {
           />
         ) : (
           <>
-            <div className="mb-4 flex items-center gap-2">
+            {/* Navigation lives in one row above the spread, not below it: anything under the
+                pages is off the screen on a laptop, and the reader asked to see it. */}
+            <div className="mb-2 flex shrink-0 items-center gap-2">
+              <Geser
+                arah={-1}
+                label="Sebelumnya"
+                ikon={ChevronRight}
+                onKlik={() => pindah(geser(halaman, -1, dua))}
+                mati={halaman <= HALAMAN_PERTAMA}
+              />
               <button
                 type="button"
                 onClick={() => setLompat(true)}
-                className="inline-flex min-h-11 flex-1 items-center gap-2 rounded-xl border border-border bg-surface-raised px-4 text-sm text-muted-foreground hover:bg-brand-primary-pale/40"
+                className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-surface-raised px-3 text-sm text-muted-foreground hover:bg-brand-primary-pale/40 sm:px-4"
               >
-                <Search className="h-4 w-4" aria-hidden="true" />
-                Lompat ke surah, juz, hizb, atau halaman
+                <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Lompat ke surah, juz, hizb, atau halaman</span>
+                <span className="ml-auto hidden shrink-0 tabular-nums text-xs sm:inline">
+                  {spread(halaman, dua).join("–")} / {HALAMAN_TERAKHIR}
+                </span>
               </button>
+              <Geser
+                arah={1}
+                label="Berikutnya"
+                ikon={ChevronLeft}
+                onKlik={() => pindah(geser(halaman, 1, dua))}
+                mati={halaman >= HALAMAN_TERAKHIR}
+              />
             </div>
 
             {/* Arabic reads right to left, so the newer page sits to the left and "next" moves left. */}
             <div
-              className="flex flex-col gap-4 lg:flex-row-reverse lg:gap-5"
+              className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row-reverse lg:gap-5"
               onTouchStart={(event) => {
                 sentuh.current = event.changedTouches[0]?.clientX ?? null;
               }}
@@ -248,7 +283,9 @@ export function QuranApp() {
               }}
             >
               {spread(halaman, dua).map((nomor) => (
-                <div key={nomor} className="flex-1">
+                // `min-h-0` is what lets the page shrink to the row instead of pushing it taller:
+                // without it a flex child keeps its content height and the shell overflows again.
+                <div key={nomor} className="flex min-h-0 flex-1 justify-center">
                   <MushafHalaman
                     edisi={edisi.edisi}
                     nomor={nomor}
@@ -258,14 +295,6 @@ export function QuranApp() {
                   />
                 </div>
               ))}
-            </div>
-
-            <div className="mt-5 flex items-center justify-between gap-3">
-              <Geser arah={-1} label="Sebelumnya" ikon={ChevronRight} onKlik={() => pindah(geser(halaman, -1, dua))} mati={halaman <= HALAMAN_PERTAMA} />
-              <span className="text-sm text-muted-foreground">
-                Halaman {spread(halaman, dua).join("–")} dari {HALAMAN_TERAKHIR}
-              </span>
-              <Geser arah={1} label="Berikutnya" ikon={ChevronLeft} onKlik={() => pindah(geser(halaman, 1, dua))} mati={halaman >= HALAMAN_TERAKHIR} />
             </div>
           </>
         )}
@@ -284,8 +313,10 @@ export function QuranApp() {
       ) : null}
       {ayat ? <AyatSheet ayat={ayat} surah={surah} onTutup={() => setAyat(null)} /> : null}
 
-      <footer className="border-t border-border/70">
-        <div className="mx-auto max-w-6xl px-4 py-5 text-xs text-muted-foreground sm:px-6">
+      {/* QF-6 and the Tanzil terms want the attribution on the page the text is read on, so it
+          stays — but on one compact line, because every pixel here is a pixel off the mushaf. */}
+      <footer className="shrink-0 border-t border-border/70">
+        <div className="mx-auto max-w-6xl truncate px-4 py-2 text-[0.7rem] text-muted-foreground sm:px-6">
           Quran fonts provided by Quran Foundation · Teks diperiksa silang dengan Tanzil Project ·{" "}
           <a className="underline" href="/privasi">Kebijakan Privasi</a> ·{" "}
           <a className="underline" href="/ketentuan">Ketentuan Penggunaan</a>
@@ -327,10 +358,11 @@ function Geser({
       type="button"
       onClick={onKlik}
       disabled={mati}
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border px-4 text-sm font-bold text-brand-primary-deep transition hover:bg-brand-primary-pale disabled:opacity-40"
+      aria-label={label}
+      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-bold text-brand-primary-deep transition hover:bg-brand-primary-pale disabled:opacity-40 sm:px-4"
     >
       <Ikon className="h-4 w-4" aria-hidden="true" />
-      {label}
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 }

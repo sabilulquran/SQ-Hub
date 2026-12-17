@@ -5,7 +5,14 @@ import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import { QuranRequestError, cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
 import { PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
-import { barisDirata, barisPenuh, potongPerAyat, skalaBaris } from "@/quran/MushafHalaman";
+import {
+  TINGGI_HALAMAN_CQI,
+  barisDirata,
+  barisPenuh,
+  fitSama,
+  potongPerAyat,
+  skalaBaris,
+} from "@/quran/MushafHalaman";
 import {
   HALAMAN_TERAKHIR,
   geser,
@@ -292,5 +299,41 @@ describe("baris yang terlalu pendek tidak direntangkan", () => {
     expect(barisPenuh(undefined, 1, 544)).toBe(false);
     expect(barisPenuh(500, 1, 0)).toBe(false);
     expect(barisPenuh(Number.NaN, 1, 544)).toBe(false);
+  });
+});
+
+describe("halaman dipaskan ke tinggi layar", () => {
+  it("proporsinya adalah jumlah seluruh bagian tingginya, bukan angka kira-kira", () => {
+    // 2,5 (margin atas) + 15 x 9,2 (baris) + 7 (kaki) + 1,5 (margin bawah).
+    expect(TINGGI_HALAMAN_CQI).toBeCloseTo(149, 5);
+  });
+
+  it("lebih tinggi daripada lebar, seperti halaman mushaf cetak", () => {
+    // Inilah sebabnya halaman harus mengambil ukurannya dari tinggi yang tersedia: dipaskan ke
+    // lebar saja, ia selalu lebih tinggi dari layar dan pembaca harus menggulir untuk menamatkan
+    // satu halaman lalu menggulir balik untuk membaliknya.
+    expect(TINGGI_HALAMAN_CQI).toBeGreaterThan(100);
+  });
+});
+
+describe("pengukuran berhenti saat tidak ada yang berubah", () => {
+  const fit = (skala: number, lebar: [number, number][], ukur: number) => ({
+    skala,
+    lebar: new Map(lebar),
+    ukur,
+  });
+
+  it("hasil yang sama menghentikan putaran ukur-pasang", () => {
+    // Mengembalikan state lama, bukan salinan yang setara, adalah yang menghentikan putaran:
+    // React melihat state yang sama dan tidak merender ulang.
+    expect(fitSama(fit(1.2, [[1, 500]], 540), fit(1.2, [[1, 500]], 540))).toBe(true);
+    expect(fitSama(fit(1.2, [[1, 500]], 540), fit(1.2009, [[1, 500.3]], 540))).toBe(true);
+  });
+
+  it("perubahan yang berarti tidak diabaikan", () => {
+    expect(fitSama(fit(1.2, [[1, 500]], 540), fit(1.05, [[1, 500]], 540))).toBe(false);
+    expect(fitSama(fit(1.2, [[1, 500]], 540), fit(1.2, [[1, 500]], 320))).toBe(false);
+    expect(fitSama(fit(1.2, [[1, 500]], 540), fit(1.2, [[1, 500], [2, 480]], 540))).toBe(false);
+    expect(fitSama(fit(1.2, [[1, 500]], 540), fit(1.2, [[2, 500]], 540))).toBe(false);
   });
 });
