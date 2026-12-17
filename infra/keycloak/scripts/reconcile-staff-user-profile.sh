@@ -117,10 +117,12 @@ jq -e --arg name "${ATTRIBUTE}" '
   and ([.attributes[] | select(.name == $name) | .permissions.edit] | all(. == ["admin"]))
 ' >/dev/null <<<"${verified}" || fail "${ATTRIBUTE} did not converge"
 
-missing="$(jq -r --argjson before "$(jq '[.attributes[].name]' <<<"${current}")" '
-  ($before - [.attributes[].name]) | join(",")
-' <<<"${verified}")"
-[[ -z "${missing}" ]] || fail "the update removed attributes: ${missing}"
+jq -e --argjson before "$(jq -c . <<<"${current}")" --arg name "${ATTRIBUTE}" '
+  (.attributes | map(select(.name != $name)) | sort_by(.name))
+    == ($before.attributes | map(select(.name != $name)) | sort_by(.name))
+  and (.groups // null) == ($before.groups // null)
+  and (.unmanagedAttributePolicy // null) == ($before.unmanagedAttributePolicy // null)
+' >/dev/null <<<"${verified}" || fail "the update changed something other than ${ATTRIBUTE}"
 
 echo "STAFF_USER_PROFILE_AFTER attributes=$(jq -r '[.attributes[].name] | sort | join(",")' <<<"${verified}")"
 echo "STAFF_USER_PROFILE_PASS"
