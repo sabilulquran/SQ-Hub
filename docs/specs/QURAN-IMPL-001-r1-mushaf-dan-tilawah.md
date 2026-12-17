@@ -247,10 +247,12 @@ Langkah 7 adalah satu-satunya langkah yang membuat konten baru terlihat. **Konte
 
 ### 5.3 Letak di Mi8
 
+Tiap bangunan masuk direktori sendiri bernama edisi + waktu bangun, dan `current` baru dipindahkan setelah gate lolos. Jadi edisi yang sedang dibaca tidak pernah ditimpa, dan build yang gagal tidak meninggalkan apa pun selain satu direktori yang dibuang bangunan berikutnya. Nama direktori bukan nama edisi: yang dipakai di URL dan dibandingkan klien adalah `manifest.edisi`.
+
 ```text
 /srv/sq-hub/quran-content/
-  current -> qcf-v2-1441.v1
-  qcf-v2-1441.v1/
+  current -> qcf-v2-1441.v1.20261217T041500Z
+  qcf-v2-1441.v1.20261217T041500Z/
     manifest.json
     surahs.json
     pages/001.json … 604.json
