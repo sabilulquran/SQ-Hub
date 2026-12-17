@@ -456,6 +456,7 @@ Fail-closed: Application Access yang tidak bisa dibaca dijawab 403, bukan diizin
 Shell `quran.sabilulquran.or.id`: **Mushaf** (bawaan), **Terjemah**, **Bookmark**, **Papan skor**, **Tentang mushaf ini**, dan untuk `quran_admin` sebuah layar **Kelola**.
 
 - HP satu halaman; layar lebar dua halaman berdampingan, **ganjil di kanan**. Geser ke kanan untuk halaman berikutnya.
+- **Satu layar, di mana pun dibuka.** Kerangka layar mushaf setinggi viewport, tidak menggulir. Halaman mengambil tinggi yang tersisa dan menentukan lebarnya dari situ (rasio 100 : 149, dihitung dari jumlah seluruh bagian tingginya), dibatasi `min(34rem, 100%)`. Navigasi halaman ada di satu baris **di atas** mushaf, bukan di bawahnya — apa pun yang berada di bawah halaman berarti di luar layar. Layar lain (Tentang mushaf ini, Privasi, Ketentuan) tetap menggulir seperti dokumen biasa.
 - Lompat ke halaman, surah, juz, hizb; pencarian nama surah dalam huruf Latin dan Arab.
 - Halaman dibuka di posisi terakhir baca. Font diunduh per halaman dan di-cache peramban; halaman sebelum dan sesudahnya dimuat lebih dulu.
 - Ketuk ayat → lembar bawah: **Tandai terakhir baca**, terjemah dan catatan kaki, bookmark/mulai deretan, salin teks ayat beserta rujukannya. (Butir "putar audio" baru ada di R2.)
