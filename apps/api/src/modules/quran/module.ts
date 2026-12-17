@@ -9,6 +9,7 @@ import { HubTokenVault } from "../hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { QuranConfig } from "./config.js";
 import { QuranContent } from "./content.js";
+import { buatTimerSinkron } from "./sync-timer.js";
 import {
   QURAN_OIDC_TRANSACTION_COOKIE_NAME,
   QURAN_SESSION_COOKIE_NAME,
@@ -71,6 +72,7 @@ export function createQuranModule(input: {
   );
 
   const content = config.content ? new QuranContent(config.content) : undefined;
+  const timer = config.sinkron ? buatTimerSinkron({ pool, config: config.sinkron, log }) : null;
 
   return {
     register(app) {
@@ -84,6 +86,13 @@ export function createQuranModule(input: {
         launcher: { applications: workspaceApplications, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) },
         log,
       });
+      if (timer) {
+        // Started with the server, stopped with it. The first run is not fired here: a release
+        // restarts this process, and a sync that began the moment a release finished would put a
+        // hundred megabytes of file work next to a deployment that is still settling.
+        app.addHook("onReady", async () => timer.mulai());
+        app.addHook("onClose", async () => timer.berhenti());
+      }
     },
   };
 }

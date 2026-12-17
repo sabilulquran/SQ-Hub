@@ -12,6 +12,12 @@ export interface QuranConfig {
   oidc: { clientId: string; clientSecret: string };
   publicOrigin: string;
   content: { root: string; staleHours: number } | null;
+  /**
+   * §5.4. Null when `QURAN_SYNC_COMMAND` is unset: there is then no timer at all, rather than a
+   * timer that wakes every six hours to discover it has nothing to run. The pipeline lives outside
+   * the release bundle (`/srv/sq-hub/quran-tools`), so its path is configuration, not a constant.
+   */
+  sinkron: { perintah: string; selangJam: number } | null;
 }
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
@@ -25,6 +31,9 @@ const envSchema = z.object({
   QURAN_PUBLIC_ORIGIN: optionalNonempty(z.string().url()),
   QURAN_CONTENT_ROOT: optionalNonempty(z.string().trim().min(1)),
   QURAN_SYNC_STALE_HOURS: z.coerce.number().int().min(1).prefault(336),
+  QURAN_SYNC_COMMAND: optionalNonempty(z.string().trim().min(1)),
+  // 144 hours = 6 days, deliberately inside the seven the Developer Terms allow (§5.4).
+  QURAN_SYNC_INTERVAL_HOURS: z.coerce.number().int().min(1).max(168).prefault(144),
 });
 
 /** Returns null when QURAN_ENABLED is not true: no route, no timer, no launcher tile. */
@@ -42,5 +51,10 @@ export function loadQuranConfig(env: NodeJS.ProcessEnv = process.env): QuranConf
     content: parsed.QURAN_CONTENT_ROOT
       ? { root: parsed.QURAN_CONTENT_ROOT, staleHours: parsed.QURAN_SYNC_STALE_HOURS }
       : null,
+    // A sync with nowhere to write is not a sync, so the timer follows the content root.
+    sinkron:
+      parsed.QURAN_SYNC_COMMAND && parsed.QURAN_CONTENT_ROOT
+        ? { perintah: parsed.QURAN_SYNC_COMMAND, selangJam: parsed.QURAN_SYNC_INTERVAL_HOURS }
+        : null,
   };
 }
