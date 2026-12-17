@@ -33,6 +33,7 @@ function fixture(options: { failApplication?: string; failEmail?: boolean; order
     ["sipaya", "active"],
   ]);
   const audits: string[] = [];
+  const auditPayloads: Array<{ action: string; payload: Record<string, unknown> }> = [];
   const order = options.order ?? [];
   const identityManagement: IdentityManagement = {
     issuer,
@@ -127,6 +128,7 @@ function fixture(options: { failApplication?: string; failEmail?: boolean; order
     write: async (event) => {
       order.push(`audit:${event.action}:${event.outcome}`);
       audits.push(`${event.action}:${event.outcome}`);
+      auditPayloads.push({ action: event.action, payload: (event.payload ?? {}) as Record<string, unknown> });
     },
   };
   let operation: LifecycleOperation = { id: "00000000-0000-4000-8000-000000000999", status: "IN_PROGRESS", steps: [] };
@@ -156,6 +158,7 @@ function fixture(options: { failApplication?: string; failEmail?: boolean; order
       operations,
     ),
     audits,
+    auditPayloads,
     access,
     currentIdentity: () => identity,
     operation: () => operation,
@@ -254,6 +257,25 @@ describe("StaffLifecycleService", () => {
       .rejects.toMatchObject({ code: "PLATFORM_ADMIN_CREDENTIAL_FORBIDDEN", message: expect.stringContaining("konsol Keycloak") });
     expect(order).not.toContain("identity:send-email");
     expect(audits).toEqual(["staff_identity.password_initialization:failed"]);
+  });
+
+  it("records why the password e-mail never went out, not just that it did not", async () => {
+    // Every cause reads as "required_action_pending" in the invitation result, so the audit trail
+    // is the only place the difference can survive. Without the code, a realm dropping an
+    // attribute and an unreachable Keycloak are indistinguishable after the fact -- which is how
+    // an activation that could never succeed looked like one worth retrying.
+    const { service, auditPayloads, setPlatformAdmin } = fixture({ failEmail: true });
+    setPlatformAdmin(false);
+    const result = await service.provision({
+      staffType: "employee", employeeNumber: "19870001", username: "19870001",
+      firstName: "Synthetic", lastName: "Staff", email: "staff@example.test",
+      enabled: true, reason: "Synthetic onboarding",
+    }, actor);
+    expect(result.credentialInitialization).toBe("required_action_pending");
+    const failure = auditPayloads.find((entry) => entry.action === "staff_identity.password_initialization");
+    expect(failure?.payload.cause).toBe("UNEXPECTED");
+    // The message may name the person or the realm; only the code is kept.
+    expect(JSON.stringify(failure?.payload)).not.toContain("synthetic mail failure");
   });
 
   it("sends no password e-mail while provisioning an existing Platform Administrator account (H-10)", async () => {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ApplicationAccessService } from "../application-access/service.js";
 import type { ActorRef, IdentityRef } from "../application-access/types.js";
 import type { IdentityManagement, ManagedStaffIdentity } from "../identity-management/client.js";
+import { IdentityManagementError } from "../identity-management/client.js";
 import type { PlatformAdminService } from "../platform-admin/service.js";
 import type { LifecycleAuditWriter } from "./audit.js";
 import type { VerifiedEmployee, VerifyEmployee } from "./hcis-client.js";
@@ -328,14 +329,23 @@ export class StaffLifecycleService {
       } else {
         await this.identityManagement.sendPasswordInitialization(identity.subject);
       }
-    } catch {
+    } catch (error) {
       credentialInitialization = "required_action_pending";
       await this.audit.write({
         actor,
         action: "staff_identity.password_initialization",
         identity: toRef(identity),
         outcome: "failed",
-        payload: { reason: parsed.reason, state: "required_action_pending" },
+        // Why the cause is recorded: this branch is the only trace that the password e-mail never
+        // went out, and without it every cause looks identical in the audit trail -- an unreachable
+        // Keycloak, a refused action and a dropped attribute all read as "required_action_pending".
+        // The code is enough to tell them apart; the message is not recorded, as it may carry
+        // identifying detail.
+        payload: {
+          reason: parsed.reason,
+          state: "required_action_pending",
+          cause: error instanceof IdentityManagementError ? error.code : "UNEXPECTED",
+        },
       });
     }
 
