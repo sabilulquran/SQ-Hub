@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { muatFont, muatHalaman, namaFont, type Baris, type Halaman, type Kata, type Surah } from "@/quran/api";
 
@@ -43,22 +43,58 @@ const TINGGI_BARIS = "9.2cqi";
 const UKURAN_DASAR = 5.6;
 
 /**
- * How much the ayah lines must shrink to sit inside the page.
+ * Pages 1 and 2 are not set like the rest of the mushaf.
+ *
+ * Al-Fatihah and the opening of Al-Baqarah are printed inside a medallion frame, their lines short
+ * and centred. From page 3 every line runs the full measure, flush at both margins, all fifteen of
+ * them — that is the Madinah mushaf's defining look, and centring those lines was wrong.
+ */
+export function barisDirata(nomor: number): boolean {
+  return nomor > 2;
+}
+
+/** Bounds on the fit below, so one odd page can never blow the type up or crush it. */
+const SKALA_MIN = 0.4;
+const SKALA_MAKS = 1.35;
+
+/**
+ * How short a line may be and still be justified, as a share of the measure.
+ *
+ * On a real page of the Madinah mushaf this never fires: QCF cuts every line of a page to one
+ * width, so after the fit above they all sit at nearly the full measure. It is there for the line
+ * that is not like the others — a page whose data we read wrong, a surah ending somewhere the
+ * printed page does not. Stretching such a line across the measure opens chasms between its
+ * words; centring it looks like what a typesetter would have done, and keeps the damage to one
+ * line instead of making the page look deliberate.
+ */
+const AMBANG_RATA = 0.7;
+
+export function barisPenuh(lebarAlami: number | undefined, skala: number, lebarUkur: number): boolean {
+  if (!lebarUkur || !lebarAlami || !Number.isFinite(lebarAlami)) return false;
+  return (lebarAlami * skala) / lebarUkur >= AMBANG_RATA;
+}
+
+/**
+ * One size for the whole page, chosen so the widest line meets the measure.
  *
  * QCF cuts each page's glyphs to one measure, but that measure is the printed page's, not ours,
  * and it differs from page to page. Guessing one size for all 604 pages puts some lines past both
- * edges — which is most of what "tidak rapi" was. So the page is measured once, after its font has
- * loaded, and every line takes the same size: all fifteen shrink together or none does, because a
- * mushaf page is set in one size.
+ * edges. So the page is measured once, after its font has loaded, and every line takes the same
+ * size: all fifteen move together or none does, because a mushaf page is set in one size.
  *
- * Only shrinks. Growing a short page to fill the measure would stretch a page the calligrapher set
- * narrow, and the reader would see two facing pages in two different sizes.
+ * On a justified page the fit may also grow the type. That is the point: QCF gives every line of
+ * a page the same cut width, so bringing the widest line **to** the measure brings all of them,
+ * and justification is then left with slivers to close rather than holes to fill. Pages 1 and 2
+ * are centred and only ever shrink — growing a page the calligrapher set narrow would leave the
+ * reader with two facing pages in two different sizes.
  */
-export function skalaBaris(lebarAlami: number[], lebarUkur: number): number {
+export function skalaBaris(lebarAlami: number[], lebarUkur: number, isiPenuh = false): number {
   if (!lebarUkur || lebarAlami.length === 0) return 1;
   const terlebar = Math.max(...lebarAlami);
-  if (!Number.isFinite(terlebar) || terlebar <= lebarUkur) return 1;
-  return lebarUkur / terlebar;
+  if (!Number.isFinite(terlebar) || terlebar <= 0) return 1;
+  const pas = lebarUkur / terlebar;
+  if (!Number.isFinite(pas)) return 1;
+  return Math.min(isiPenuh ? SKALA_MAKS : 1, Math.max(SKALA_MIN, pas));
 }
 
 export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }: MushafHalamanProps) {
@@ -81,43 +117,76 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
     };
   }, [edisi, nomor]);
 
-  const [skala, setSkala] = useState(1);
+  // The fit, plus what it was measured from: the per-line widths decide line by line whether a
+  // line is full enough to justify, and the measure they were compared against.
+  const [fit, setFit] = useState<{ skala: number; lebar: Map<number, number>; ukur: number }>({
+    skala: 1,
+    lebar: new Map(),
+    ukur: 0,
+  });
+  const skala = fit.skala;
   const wadah = useRef<HTMLDivElement | null>(null);
 
   // Measured on the real glyphs, once the page is on screen.
   //
-  // The width is read off the run of words itself, not off the line that holds it. A centred line
-  // spills past both edges, and `scrollWidth` only counts the far one: measuring the line made the
-  // page look fitted while half the overflow was still there. The run never shrinks, so its own
-  // width is the honest number.
+  // Justification is switched off for the measurement and back on straight after, inside one
+  // layout pass. A justified line always reports the full measure — that is what justifying it
+  // did — so measuring it would say every page already fits and the fit would never move.
+  //
+  // The width comes from a Range over the line's contents, not from `scrollWidth`: a block's
+  // scrollWidth is never smaller than the block, so a line that falls short of the measure reads
+  // as exactly full. That silently hid every page that needed growing.
+  //
   // What is on screen is already scaled, so each width is divided back out before it is compared.
-  // Measuring the scaled page against the same measure would shrink it again, and again.
+  // Measuring the scaled page against the same measure would move it again, and again.
   const skalaKini = useRef(1);
   skalaKini.current = skala;
-  const pas = useCallback(() => {
+  const pas = useCallback((rata: boolean) => {
     const el = wadah.current;
     if (!el) return;
     const dipakai = skalaKini.current || 1;
-    const isi = Array.from(el.querySelectorAll<HTMLElement>("[data-baris-isi]"));
-    setSkala(skalaBaris(isi.map((b) => b.offsetWidth / dipakai), el.clientWidth));
+    const baris = Array.from(el.querySelectorAll<HTMLElement>("[data-baris-ayat]"));
+    if (baris.length === 0) return;
+
+    const semula = baris.map((b) => b.style.textAlignLast);
+    for (const b of baris) b.style.textAlignLast = "start";
+    const diukur = baris.map((b) => {
+      const rentang = document.createRange();
+      rentang.selectNodeContents(b);
+      return {
+        nomor: Number(b.dataset.barisAyat),
+        lebar: rentang.getBoundingClientRect().width / dipakai,
+      };
+    });
+    baris.forEach((b, i) => {
+      b.style.textAlignLast = semula[i] ?? "";
+    });
+
+    const ukur = el.clientWidth;
+    setFit({
+      skala: skalaBaris(diukur.map((d) => d.lebar), ukur, rata),
+      lebar: new Map(diukur.map((d) => [d.nomor, d.lebar])),
+      ukur,
+    });
   }, []);
 
+  const rata = barisDirata(nomor);
   const ukur = useCallback(
     (el: HTMLDivElement | null) => {
       wadah.current = el;
-      if (el) pas();
+      if (el) pas(rata);
     },
-    [pas],
+    [pas, rata],
   );
 
   // A new page is a new set of glyph widths, so the fit is taken again. Width alone does not need
   // one: the type is sized in `cqi`, so line and page grow together and the ratio holds.
   useLayoutEffect(() => {
-    setSkala(1);
+    setFit({ skala: 1, lebar: new Map(), ukur: 0 });
   }, [nomor]);
   useEffect(() => {
-    if (state.status === "siap") pas();
-  }, [state, pas]);
+    if (state.status === "siap") pas(rata);
+  }, [state, pas, rata]);
 
   // The frame is the same whether the page is loading, failed or read: turning a page must not
   // make the layout jump, and on a slow link it was jumping on every turn.
@@ -144,6 +213,7 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
             key={baris.nomor}
             baris={baris}
             font={font}
+            rata={rata && barisPenuh(fit.lebar.get(baris.nomor), fit.skala, fit.ukur)}
             surah={surah}
             onPilihAyat={onPilihAyat}
             ayatTerpilih={ayatTerpilih}
@@ -205,12 +275,14 @@ export function potongPerAyat(kata: Kata[]): { ayat: string; glyph: string }[] {
 function BarisMushaf({
   baris,
   font,
+  rata,
   surah,
   onPilihAyat,
   ayatTerpilih,
 }: {
   baris: Baris;
   font: string;
+  rata: boolean;
   surah: Surah[];
   onPilihAyat: (ayat: string) => void;
   ayatTerpilih: string | null;
@@ -248,36 +320,61 @@ function BarisMushaf({
     );
   }
 
-  // §8.4. QCF cuts each page's glyphs so that a full line fills the measure at its own size: the
-  // spacing is already in the letters. So the line is centred and never stretched — stretching is
-  // what threw three-word lines to opposite edges of the page.
+  // §8.4. The Madinah mushaf's defining look: from page 3 every line runs the full measure and
+  // starts and ends exactly where the line above it did. The spacing is in the letters — QCF cuts
+  // each page's glyphs so a line fills its measure at its own size — so the fit above does nearly
+  // all the work, and justification only closes what is left.
+  //
+  // It is a block with `text-align-last`, not a flex row. Flex would put the slack in the gaps
+  // between ayah groups: a line of two ayahs would open one chasm in the middle while every other
+  // word stayed put. Justification spreads it across every space in the line, the ones inside an
+  // ayah included, which is what a typesetter does.
   return (
     <div
-      style={{ ...tinggi, fontFamily: `"${font}", serif` }}
-      className="flex items-center justify-center overflow-hidden whitespace-nowrap leading-none"
+      data-baris-ayat={baris.nomor}
+      style={{
+        height: TINGGI_BARIS,
+        // The line box is the whole line, so the glyphs sit centred in it without a flex wrapper.
+        lineHeight: TINGGI_BARIS,
+        fontFamily: `"${font}", serif`,
+        textAlign: "justify",
+        textAlignLast: rata ? "justify" : "center",
+      }}
+      className="overflow-hidden whitespace-nowrap"
     >
-      {/* `shrink-0` is what makes the measurement above true: the run keeps its natural width
-          instead of being squeezed to fit, so what is measured is what would have overflowed. */}
-      <span data-baris-isi="" className="flex shrink-0 items-center">
-      {potongPerAyat(baris.kata).map((potong) => {
+      {potongPerAyat(baris.kata).map((potong, i) => {
         const terpilih = ayatTerpilih === potong.ayat;
         return (
-          <button
-            key={`${potong.ayat}-${potong.glyph.length}`}
-            type="button"
-            onClick={() => onPilihAyat(potong.ayat)}
-            // Tapping a word selects its ayah (§8.4). The whole ayah highlights, not the word:
-            // the sheet that opens is about the ayah, and a one-word highlight would mislead.
-            className={`rounded transition-colors ${
-              terpilih ? "bg-brand-primary-pale text-brand-primary-deep" : "hover:bg-brand-primary-pale/50"
-            }`}
-            aria-label={`Ayat ${potong.ayat}`}
-          >
-            {potong.glyph}
-          </button>
+          <Fragment key={`${potong.ayat}-${i}`}>
+            {/* A real space between ayahs, not a gap property: justification can only stretch
+                what is an actual space in the text. */}
+            {i > 0 ? " " : null}
+            <span
+              // A span, not a button. A button's text sits in its own formatting context, so the
+              // spaces inside it never stretch: the whole slack of the line piled into the one
+              // gap between ayahs and the line came out looking broken in a new way. An inline
+              // span shares the line's context, so every space in it takes its share.
+              role="button"
+              tabIndex={0}
+              onClick={() => onPilihAyat(potong.ayat)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onPilihAyat(potong.ayat);
+                }
+              }}
+              // Tapping a word selects its ayah (§8.4). The whole ayah highlights, not the word:
+              // the sheet that opens is about the ayah, and a one-word highlight would mislead.
+              className={`cursor-pointer rounded transition-colors ${
+                terpilih ? "bg-brand-primary-pale text-brand-primary-deep" : "hover:bg-brand-primary-pale/50"
+              }`}
+              aria-label={`Ayat ${potong.ayat}`}
+            >
+              {potong.glyph}
+            </span>
+          </Fragment>
         );
       })}
-      </span>
     </div>
   );
 }
