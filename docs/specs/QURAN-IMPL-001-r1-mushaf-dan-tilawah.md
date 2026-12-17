@@ -57,7 +57,7 @@ Satu-satunya jalur yang ditemukan dengan izin **tertulis, terbit hari ini, dan m
 
 | Yang dibutuhkan | Jalur berizin | Pernyataan |
 | --- | --- | --- |
-| Tata letak 604 halaman × 15 baris edisi QCF V2 (1421 H) | Content Sync, grup `mushafs:1` | *"mushafs — Mushaf metadata, page mappings, and positioned words."* |
+| Tata letak 604 halaman × 15 baris edisi QCF V2 (1441 H; `mushafs:1` menyebut dirinya "King Fahd Complex Mushaf 1441 hijri print") | Content Sync, grup `mushafs:1` | *"mushafs — Mushaf metadata, page mappings, and positioned words."* |
 | Teks dan metadata surah kanonik | Content Sync, grup `quran_core:1` | *"canonical Uthmani verse text, …, Surah metadata, and Juz/Hizb/Rub-el-Hizb boundaries"* |
 | Font glyph per halaman QCF V2 | CDN `verses.quran.foundation/fonts/quran/hafs/v2/woff2/p{1..604}.woff2` | *"Local font caching and bundling font files with your application are also allowed if both of these conditions are met: You maintain an active account in the Developer Console. You credit Quran Foundation somewhere reasonably accessible…"* |
 
@@ -463,7 +463,17 @@ Shell `quran.sabilulquran.or.id`: **Mushaf** (bawaan), **Terjemah**, **Bookmark*
 - Dua halaman statis **Kebijakan Privasi** dan **Ketentuan Penggunaan** yang bisa dibuka tanpa masuk (QF-7).
 - Jam membaca **tidak pernah ditampilkan** (QURAN-001 §9.2).
 
-Seluruh layar mengikuti [cek antarmuka Desain C](../design/sq-core-design-system-c.md#cek-antarmuka) sejak specification ini, sebagaimana diwajibkan AGENTS.md §8 dan STRUKTUR-001 §9 butir 6. Satu pengecualian yang disengaja: **halaman mushaf itu sendiri** mengikuti tata letak cetak edisi 1421 H, bukan grid design system — bingkai, kepala surah, baris basmalah, dan penanda juz dan hizb adalah bagian dari halaman, bukan komponen. Design system berlaku penuh untuk kerangka di sekelilingnya (header, navigasi, lembar bawah, papan skor, Kelola).
+**Tata letak baris mushaf Madinah.** Halaman 1 dan 2 dicetak di dalam bingkai medali: barisnya pendek dan **ditengahkan**. Mulai halaman 3 tiap baris **rata penuh di kedua tepi** — mulai dan berakhir di tempat yang sama, kelima belasnya. Itu tanda pengenal mushaf Madinah, bukan selera tata letak.
+
+Tiga aturan yang menjaganya:
+
+1. **Satu ukuran huruf untuk seluruh halaman**, dipilih supaya baris terlebar menyentuh lebar halaman. Pada halaman yang dirata ukurannya boleh membesar, karena QCF memotong tiap baris satu halaman ke lebar yang sama: membawa yang terlebar ke tepi membawa semuanya, dan perataan tinggal menutup sisa yang tipis. Pada halaman 1 dan 2 ukurannya hanya boleh mengecil.
+2. **Perataan memakai `text-align-last`, bukan flex.** Flex menaruh seluruh renggang di celah antar potongan ayat: satu baris berisi dua ayat akan membuka satu jurang di tengah sementara kata lain tidak bergerak. Potongan ayat karenanya `<span>`, bukan `<button>` — teks di dalam `<button>` berada di konteks format sendiri, sehingga spasi di dalamnya tidak pernah ikut melar.
+3. **Baris yang jauh lebih pendek dari lebar halaman ditengahkan, tidak direntangkan.** Pada halaman mushaf yang benar ini tidak pernah terjadi; ia menjaga satu baris yang tidak seperti yang lain agar tidak membuka jurang antar katanya.
+
+Ornamen cetak — bingkai berukir, medali kepala surah, hiasan tepi — **tidak ditiru**. Yang diikuti adalah irama barisnya.
+
+Seluruh layar mengikuti [cek antarmuka Desain C](../design/sq-core-design-system-c.md#cek-antarmuka) sejak specification ini, sebagaimana diwajibkan AGENTS.md §8 dan STRUKTUR-001 §9 butir 6. Satu pengecualian yang disengaja: **halaman mushaf itu sendiri** mengikuti tata letak cetak edisi 1441 H, bukan grid design system — bingkai, kepala surah, baris basmalah, dan penanda juz dan hizb adalah bagian dari halaman, bukan komponen. Design system berlaku penuh untuk kerangka di sekelilingnya (header, navigasi, lembar bawah, papan skor, Kelola).
 
 ---
 

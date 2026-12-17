@@ -5,7 +5,7 @@ import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import { QuranRequestError, cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
 import { PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
-import { potongPerAyat, skalaBaris } from "@/quran/MushafHalaman";
+import { barisDirata, barisPenuh, potongPerAyat, skalaBaris } from "@/quran/MushafHalaman";
 import {
   HALAMAN_TERAKHIR,
   geser,
@@ -229,12 +229,68 @@ describe("ukuran baris dipaskan ke lebar halaman", () => {
     expect(skalaBaris([200, 400], 300)).toBeCloseTo(0.75, 5);
   });
 
-  it("tidak pernah membesarkan halaman yang memang diset sempit", () => {
+  it("halaman yang ditengahkan tidak pernah dibesarkan", () => {
+    // Halaman 1 dan 2 memang diset sempit di dalam bingkai medali. Membesarkannya akan membuat
+    // dua halaman berdampingan tampil dalam dua ukuran.
     expect(skalaBaris([100, 120], 400)).toBe(1);
+  });
+
+  it("halaman yang dirata dibesarkan sampai baris terlebar menyentuh ukuran", () => {
+    // Inilah yang membuat perataan nyaris tak terasa: QCF memberi tiap baris satu halaman lebar
+    // potong yang sama, jadi membawa baris terlebar ke tepi membawa semuanya.
+    expect(skalaBaris([380, 400], 440, true)).toBeCloseTo(1.1, 5);
+    expect(skalaBaris([400], 300, true)).toBeCloseTo(0.75, 5);
+  });
+
+  it("tidak pernah melewati batas atas dan bawah", () => {
+    // 500/250 = 2 kalau tidak dibatasi; satu halaman aneh tidak boleh meledakkan hurufnya.
+    expect(skalaBaris([200, 250], 500, true)).toBe(1.35);
+    expect(skalaBaris([10_000], 320, true)).toBeGreaterThanOrEqual(0.4);
+    expect(skalaBaris([10_000], 320)).toBeGreaterThanOrEqual(0.4);
   });
 
   it("aman saat belum ada yang bisa diukur", () => {
     expect(skalaBaris([], 320)).toBe(1);
     expect(skalaBaris([300], 0)).toBe(1);
+  });
+});
+
+describe("mushaf Madinah: halaman mana yang dirata", () => {
+  it("halaman 1 dan 2 ditengahkan, bukan dirata", () => {
+    // Al-Fatihah dan awal Al-Baqarah dicetak di dalam bingkai medali: barisnya pendek dan
+    // ditengahkan. Merata keduanya akan merentangkan baris tiga kata ke seluruh lebar halaman.
+    expect(barisDirata(1)).toBe(false);
+    expect(barisDirata(2)).toBe(false);
+  });
+
+  it("halaman 3 ke atas dirata penuh", () => {
+    // Tanda pengenal mushaf Madinah: tiap baris mulai dan berakhir di tempat yang sama.
+    expect(barisDirata(3)).toBe(true);
+    expect(barisDirata(255)).toBe(true);
+    expect(barisDirata(604)).toBe(true);
+  });
+});
+
+describe("baris yang terlalu pendek tidak direntangkan", () => {
+  it("baris yang sudah hampir penuh tetap dirata", () => {
+    // Keadaan normal sebuah halaman mushaf: QCF memotong tiap baris satu halaman ke lebar yang
+    // sama, jadi setelah dipaskan semuanya duduk di dekat tepi.
+    expect(barisPenuh(500, 1.08, 544)).toBe(true);
+    expect(barisPenuh(544, 1, 544)).toBe(true);
+    expect(barisPenuh(381, 1, 544)).toBe(true);
+  });
+
+  it("baris yang jauh lebih pendek ditengahkan, bukan direnggangkan", () => {
+    // 214 dari 544: merentangkannya membuka jurang di antara katanya. Satu baris yang tidak
+    // seperti yang lain lebih baik terlihat ditengahkan daripada membuat seluruh halaman
+    // tampak sengaja dibuat begitu.
+    expect(barisPenuh(214, 1, 544)).toBe(false);
+    expect(barisPenuh(380, 1, 544)).toBe(false);
+  });
+
+  it("aman sebelum ada yang terukur", () => {
+    expect(barisPenuh(undefined, 1, 544)).toBe(false);
+    expect(barisPenuh(500, 1, 0)).toBe(false);
+    expect(barisPenuh(Number.NaN, 1, 544)).toBe(false);
   });
 });
