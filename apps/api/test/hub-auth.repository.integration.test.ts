@@ -214,3 +214,70 @@ describe("ORGAN-IMPL-001 §4.2 step-up survives the redirect", () => {
     expect(stored?.transaction.stepUp).toBeUndefined();
   });
 });
+
+/**
+ * HUB-IMPL-025 §4.6 and §7. One Akun SQ session stands behind every SQ Suite browser session in
+ * the same browser, so the back-channel announcement must end all of them, whatever client they
+ * belong to, and leave another `sid` untouched.
+ */
+describe("HUB-IMPL-025 back-channel logout sweeps every client", () => {
+  const sid = "f1a2b3c4-0000-4000-8000-000000000001";
+  const otherSid = "3c4d5e6f-0000-4000-8000-000000000002";
+  const clients = ["sq-hub", "sq-kerja", "sq-kirim", "sq-sekretariat", "sq-quran", "sq-organ"];
+
+  it("ends every row of that sid once, and only those", async () => {
+    for (const [index, clientId] of clients.entries()) {
+      await repository.createSession({
+        tokenHash: `${index}`.repeat(64),
+        identity,
+        accountRefreshTokenCiphertext: "sealed",
+        expiresAt: new Date(Date.now() + 3_600_000),
+        clientId,
+        oidcSid: sid,
+        context,
+      });
+    }
+    await repository.createSession({
+      tokenHash: "9".repeat(64),
+      identity,
+      accountRefreshTokenCiphertext: "sealed",
+      expiresAt: new Date(Date.now() + 3_600_000),
+      clientId: "sq-hub",
+      oidcSid: otherSid,
+      context,
+    });
+
+    expect(await repository.revokeSessionsOfOidcSid(sid)).toBe(clients.length);
+    // Announced twice (Keycloak retries): the second sweep finds nothing left to end.
+    expect(await repository.revokeSessionsOfOidcSid(sid)).toBe(0);
+
+    const left = await pool.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM hub_sessions WHERE revoked_at IS NULL",
+    );
+    expect(left.rows[0]?.count).toBe("1");
+    expect(await repository.getSession("9".repeat(64), 3600, { clientId: "sq-hub", acceptLegacy: false }))
+      .toMatchObject({ oidcSid: otherSid });
+
+    const audit = await pool.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM platform_audit_events WHERE action = 'hub.auth.session.backchannel_logout'",
+    );
+    expect(audit.rows[0]?.count).toBe(String(clients.length));
+  });
+
+  it("keeps the sid out of the audit payload", async () => {
+    await repository.createSession({
+      tokenHash: "8".repeat(64),
+      identity,
+      accountRefreshTokenCiphertext: null,
+      expiresAt: new Date(Date.now() + 3_600_000),
+      clientId: "sq-hub",
+      oidcSid: sid,
+      context,
+    });
+    await repository.revokeSessionsOfOidcSid(sid);
+    const audit = await pool.query<{ payload: unknown }>(
+      "SELECT payload FROM platform_audit_events WHERE action = 'hub.auth.session.backchannel_logout'",
+    );
+    expect(JSON.stringify(audit.rows[0]?.payload)).not.toContain(sid);
+  });
+});

@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { listLauncherApplications } from "../application-access/launcher.js";
 import type { ApplicationAccessService } from "../application-access/service.js";
-import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubAuthError, HubGateSilentRefusal, hubBrowserCookies, oidcCallbackRefusalCode, type HubAuthRuntime } from "../hub-auth/service.js";
 import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { Viewer } from "./access.js";
 import type { KerjaAppreciations } from "./apresiasi.js";
@@ -94,7 +94,7 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   async function session(request: FastifyRequest): Promise<SessionContext> {
     let record;
     try {
-      record = await deps.auth.getSession(readCookie(request.headers.cookie, KERJA_SESSION_COOKIE_NAME));
+      record = await deps.auth.getSession(hubBrowserCookies(request.headers.cookie));
     } catch (error) {
       if (error instanceof HubAuthError) throw new KerjaError(401, "unauthenticated", "Sesi Kerja tidak ada atau sudah berakhir.");
       throw error;
@@ -207,7 +207,7 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   app.get(`${KERJA_PREFIX}/sesi`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const record = await deps.auth.getSession(readCookie(request.headers.cookie, KERJA_SESSION_COOKIE_NAME));
+      const record = await deps.auth.getSession(hubBrowserCookies(request.headers.cookie));
       // Display name and username only: never the NIP, the NIK or anything else about the person.
       return reply.send({ displayName: record.displayName, username: record.username });
     } catch (error) {
@@ -224,7 +224,7 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
       reply.header("Cache-Control", "no-store");
       let identity;
       try {
-        const record = await deps.auth.getSession(readCookie(request.headers.cookie, KERJA_SESSION_COOKIE_NAME));
+        const record = await deps.auth.getSession(hubBrowserCookies(request.headers.cookie));
         identity = { issuer: record.issuer, subject: record.subject };
       } catch (error) {
         if (error instanceof HubAuthError) return sendKerjaError(reply, 401, "unauthenticated", "Sesi Kerja tidak ada atau sudah berakhir.");
@@ -586,11 +586,13 @@ export function registerKerjaAuthRoutes(app: FastifyInstance, input: { auth: Hub
   const host = new RegExp(`^${origin.hostname.replace(/\./g, "\\.")}(:\\d+)?$`);
   const constraints = { host };
 
-  app.get("/auth/oidc/start", { constraints }, async (_request, reply) => {
+  // HUB-IMPL-025 §4.1: `periksa=1` makes this one silent `prompt=none` check instead of a
+  // sign-in page. No other parameter, and none of them ends a session.
+  app.get<{ Querystring: { periksa?: string } }>("/auth/oidc/start", { constraints }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const result = await input.auth.beginLogin(undefined, "/");
-      reply.header("Set-Cookie", result.setCookie);
+      const result = await input.auth.beginLogin(request.query.periksa === "1" ? { silent: true } : {});
+      reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect(result.authorizationUrl.href);
     } catch {
       return reply.redirect("/?authError=identity_unavailable");
@@ -603,12 +605,18 @@ export function registerKerjaAuthRoutes(app: FastifyInstance, input: { auth: Hub
     try {
       const result = await input.auth.completeLogin(
         callbackUrl,
-        readCookie(request.headers.cookie, KERJA_OIDC_TRANSACTION_COOKIE_NAME),
+        hubBrowserCookies(request.headers.cookie),
         { ipAddress: request.ip || null, userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null },
       );
       reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect("/");
     } catch (error) {
+      // HUB-IMPL-025 §4.2 step 3: the silent check found no Akun SQ session. No screen — the
+      // cookies go and the person carries straight on to the ordinary sign-in.
+      if (error instanceof HubGateSilentRefusal) {
+        reply.raw.setHeader("Set-Cookie", error.clearCookies);
+        return reply.redirect("/api/auth/oidc/start");
+      }
       app.log.warn({ event: "oidc_callback_refused", client: "kerja", code: oidcCallbackRefusalCode(error) }, "OIDC callback refused");
       reply.header("Set-Cookie", input.auth.clearTransactionCookie());
       return reply.redirect("/?authError=oidc_failed");
@@ -620,11 +628,11 @@ export function registerKerjaAuthRoutes(app: FastifyInstance, input: { auth: Hub
     if (request.headers.origin !== input.publicOrigin) {
       return sendKerjaError(reply, 403, "origin_forbidden", "Permintaan harus dari halaman Kerja.");
     }
-    const result = await input.auth.logout(readCookie(request.headers.cookie, KERJA_SESSION_COOKIE_NAME), {
+    const result = await input.auth.logout(hubBrowserCookies(request.headers.cookie), {
       ipAddress: request.ip || null,
       userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null,
     });
-    reply.header("Set-Cookie", result.clearCookie);
+    reply.raw.setHeader("Set-Cookie", result.clearCookies);
     return reply.send({ logoutUrl: result.logoutUrl?.href ?? null });
   });
 }

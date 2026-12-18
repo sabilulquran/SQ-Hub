@@ -6,8 +6,9 @@ import { createKeycloakMachineTokenVerifier } from "./modules/application-access
 import { PgApplicationAccessRepository } from "./modules/application-access/repository.js";
 import { ApplicationAccessService } from "./modules/application-access/service.js";
 import { HubOidcProvider } from "./modules/hub-auth/oidc-provider.js";
+import { createLogoutTokenVerifier } from "./modules/hub-auth/logout-token.js";
 import { PgHubAuthRepository } from "./modules/hub-auth/repository.js";
-import { HubAuthService } from "./modules/hub-auth/service.js";
+import { HUB_COOKIE_PREFIX, HubAuthService } from "./modules/hub-auth/service.js";
 import { HubTokenVault } from "./modules/hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository } from "./modules/hub-auth/workspace-repository.js";
 import { KeycloakIdentityDirectory } from "./modules/identity-directory/client.js";
@@ -139,6 +140,8 @@ const hubOidcProvider = new HubOidcProvider({
   postLogoutRedirectUri: config.hubOidcPostLogoutRedirectUri,
 });
 const accountSelfService = new KeycloakAccountSelfService(config.keycloakIssuer);
+// HUB-IMPL-025 §4.3: `gate.recheck_suppressed` and nothing else; bound once the app exists.
+let gateLog: (entry: Record<string, unknown>) => void = () => undefined;
 const hubAuth = new HubAuthService(
   new PgHubAuthRepository(pool),
   hubOidcProvider,
@@ -151,6 +154,9 @@ const hubAuth = new HubAuthService(
     // ORGAN-IMPL-001 §1.2: sessions are bound to their client; rows from before the column are Hub's.
     sessionClientId: config.hubOidcClientId,
     acceptLegacySessions: true,
+    // HUB-IMPL-025 §3 / §7: SQ Hub's own cookie prefix.
+    cookiePrefix: HUB_COOKIE_PREFIX,
+    log: (entry) => gateLog(entry),
     ...(organPortalConfig ? { organPortalUrl: `${organPortalConfig.publicOrigin}/` } : {}),
   },
   new HubTokenVault(config.hubOidcClientSecret),
@@ -164,7 +170,7 @@ let governanceLog: (entry: { applicationKey: string; status: unknown; latencyMs:
 const governance = new GovernanceService({
   memberships: organMembershipStore,
   applications: new PgGovernanceApplicationSource(pool),
-  userAccessToken: async (sessionToken) => (await hubAuth.getAccountAccess(sessionToken)).accessToken,
+  userAccessToken: async (cookies) => (await hubAuth.getAccountAccess(cookies)).accessToken,
   exchanger: new KeycloakTokenExchanger({
     issuer: config.keycloakIssuer,
     clientId: config.hubOidcClientId,
@@ -179,7 +185,7 @@ const governance = new GovernanceService({
 let roleAdministrationLog: (entry: RoleAdministrationLogEntry) => void = () => undefined;
 const roleAdministration = new RoleAdministrationService({
   authorize: (session) => platformAdmin.authorize(session),
-  userAccessToken: async (sessionToken) => (await hubAuth.getAccountAccess(sessionToken)).accessToken,
+  userAccessToken: async (cookies) => (await hubAuth.getAccountAccess(cookies)).accessToken,
   exchanger: new KeycloakTokenExchanger({
     issuer: config.keycloakIssuer,
     clientId: config.hubOidcClientId,
@@ -298,6 +304,11 @@ const app = buildApp({
   verifyMachineToken,
   hubAuth,
   hubRedirectUri: config.hubOidcRedirectUri,
+  // HUB-IMPL-025 §7: Keycloak posts here when the Akun SQ session ends.
+  hubLogoutTokenVerifier: createLogoutTokenVerifier({
+    issuer: config.keycloakIssuer,
+    clientId: config.hubOidcClientId,
+  }),
   adminAllowedOrigin: hubOrigin,
   launcher: { applications: workspaceApplications, hubOrigin },
   platformAdmin,
@@ -322,6 +333,7 @@ const app = buildApp({
   ...(quran ? { quran } : {}),
   ...(organPortal ? { organPortal } : {}),
 });
+gateLog = (entry) => app.log.info(entry, "sq gate");
 organLog = (entry) => app.log.info({ event: "organ.summary", ...entry }, "organ portal summary request");
 kirimLog = (entry, message) => app.log.info(entry, message);
 kerjaLog = (entry, message) => app.log.info(entry, message);

@@ -56,6 +56,29 @@ export interface HubOidcAuthorizationTransaction {
   expectedIssuer?: string;
   expectedSubject?: string;
   stepUp?: HubOidcStepUp;
+  /**
+   * HUB-IMPL-025 §4.1: this round trip is a silent check (`prompt=none`). It has to survive the
+   * redirect, or the callback cannot tell a silent `login_required` from a real sign-in failure.
+   */
+  silent?: boolean;
+}
+
+/**
+ * HUB-IMPL-025 §4.2 step 3: the authorization endpoint answered with an error rather than a code.
+ * `login_required` and `interaction_required` are the two a silent check must act on; every other
+ * code is an ordinary refusal.
+ */
+export class HubOidcAuthorizationError extends Error {
+  constructor(public readonly error: string) {
+    super(error);
+    this.name = "HubOidcAuthorizationError";
+  }
+}
+
+/** The two codes that mean "there is no SSO session here to borrow" (measured: Keycloak 26.7.2). */
+export function isSilentCheckRefusal(error: unknown): boolean {
+  return error instanceof HubOidcAuthorizationError
+    && (error.error === "login_required" || error.error === "interaction_required");
 }
 
 export interface HubOidcIdentity {
@@ -74,10 +97,22 @@ export interface HubOidcCompletion {
   acr: string | null;
   /** `auth_time` in seconds, the moment the realm says the person actually authenticated. */
   authTime: number | null;
+  /**
+   * HUB-IMPL-025 §4.2: the `sid` claim, the identifier of the SSO session this login came from.
+   * Null when the realm did not send one, which the service refuses (`OIDC_SID_MISSING`).
+   */
+  sid: string | null;
+  /** The raw ID token, kept only to be handed back as `id_token_hint` at sign-out (§4.5). */
+  idToken: string | null;
 }
 
 export interface HubOidcProviderLike {
-  createAuthorizationRequest(action?: HubOidcAction, stepUp?: HubOidcStepUp): Promise<{
+  createAuthorizationRequest(
+    action?: HubOidcAction,
+    stepUp?: HubOidcStepUp,
+    /** HUB-IMPL-025 §4.1: ask with `prompt=none` and never show a page. */
+    silent?: boolean,
+  ): Promise<{
     url: URL;
     transaction: HubOidcAuthorizationTransaction;
   }>;
@@ -89,7 +124,8 @@ export interface HubOidcProviderLike {
     accessToken: string;
     refreshToken: string | null;
   }>;
-  buildLogoutUrl(): Promise<URL>;
+  /** HUB-IMPL-025 §4.5: without `id_token_hint` Keycloak only shows a confirmation page. */
+  buildLogoutUrl(idTokenHint?: string | null): Promise<URL>;
 }
 
 export class HubOidcProvider implements HubOidcProviderLike {
@@ -100,7 +136,7 @@ export class HubOidcProvider implements HubOidcProviderLike {
     this.issuer = options.issuer.replace(/\/$/, "");
   }
 
-  async createAuthorizationRequest(action?: HubOidcAction, stepUp?: HubOidcStepUp): Promise<{
+  async createAuthorizationRequest(action?: HubOidcAction, stepUp?: HubOidcStepUp, silent?: boolean): Promise<{
     url: URL;
     transaction: HubOidcAuthorizationTransaction;
   }> {
@@ -122,11 +158,14 @@ export class HubOidcProvider implements HubOidcProviderLike {
       // and `acr_values` asks for the level TOTP reaches. Both are requests; the callback is
       // where they are enforced, because a realm is free to answer with less.
       ...(stepUp ? { acr_values: stepUp.acr, max_age: String(stepUp.maxAgeSeconds) } : {}),
+      // HUB-IMPL-025 §4.1: measured on Keycloak 26.7.2 — `prompt=none` answers with a code while
+      // the SSO session is alive and with `error=login_required` when it is not. Nothing is shown.
+      ...(silent ? { prompt: "none" } : {}),
     });
 
     return {
       url,
-      transaction: { state, codeVerifier, nonce, ...(stepUp ? { stepUp } : {}) },
+      transaction: { state, codeVerifier, nonce, ...(stepUp ? { stepUp } : {}), ...(silent ? { silent: true } : {}) },
     };
   }
 
@@ -134,6 +173,12 @@ export class HubOidcProvider implements HubOidcProviderLike {
     currentUrl: URL,
     transaction: HubOidcAuthorizationTransaction,
   ): Promise<HubOidcCompletion> {
+    // HUB-IMPL-025 §4.2 step 3: a silent check that found no SSO session comes back as
+    // `?error=login_required`, not as a code. Read before the grant so the code is surfaced
+    // rather than buried in a generic "completion failed".
+    const authorizationError = currentUrl.searchParams.get("error");
+    if (authorizationError) throw new HubOidcAuthorizationError(authorizationError);
+
     const configuration = await this.getConfiguration();
     const tokens = await oidc.authorizationCodeGrant(configuration, currentUrl, {
       pkceCodeVerifier: transaction.codeVerifier,
@@ -179,6 +224,10 @@ export class HubOidcProvider implements HubOidcProviderLike {
       },
       acr: typeof claimValues.acr === "string" ? claimValues.acr : null,
       authTime: typeof claimValues.auth_time === "number" ? claimValues.auth_time : null,
+      // §4.2 step 2: `backchannel.logout.session.required=true` makes Keycloak always send it.
+      // A realm that does not is refused by the service rather than quietly let through.
+      sid: typeof claimValues.sid === "string" && claimValues.sid ? claimValues.sid : null,
+      idToken: typeof tokens.id_token === "string" && tokens.id_token ? tokens.id_token : null,
       refreshToken:
         typeof tokens.refresh_token === "string" && tokens.refresh_token
           ? tokens.refresh_token
@@ -205,10 +254,14 @@ export class HubOidcProvider implements HubOidcProviderLike {
     };
   }
 
-  async buildLogoutUrl(): Promise<URL> {
+  async buildLogoutUrl(idTokenHint?: string | null): Promise<URL> {
     const configuration = await this.getConfiguration();
     return oidc.buildEndSessionUrl(configuration, {
       post_logout_redirect_uri: this.options.postLogoutRedirectUri,
+      // §4.5: with the hint Keycloak ends the SSO session outright; without it (a session from
+      // before this release) it shows its own confirmation page. That is the transition, not the
+      // design, so `client_id` is sent to at least name the application on that page.
+      ...(idTokenHint ? { id_token_hint: idTokenHint } : { client_id: this.options.clientId }),
     });
   }
 

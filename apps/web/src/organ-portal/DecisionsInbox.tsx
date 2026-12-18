@@ -2,6 +2,7 @@ import { LoaderCircle } from "lucide-react";
 
 import { requestIdFor, type DecisionDirection } from "@/organ-portal/decisions";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { goToSignIn, refusalCode } from "@/gate";
 
 /**
  * ORGAN-IMPL-001 §4.2 (R2) — deciding inside the portal.
@@ -71,7 +72,8 @@ export function DecisionsInbox() {
     try {
       const response = await fetch("/api/organ/decisions", { credentials: "same-origin", headers: { Accept: "application/json" } });
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response));
         return;
       }
       if (response.status === 403) {
@@ -228,7 +230,8 @@ function DecisionDialog({
       // The session ended, or Akun SQ wants the member to sign in again. Sending them back to
       // the sign-in is the only way out; leaving the message on screen is a dead end.
       if (response.status === 401 || response.status === 428) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(response.status === 401 ? body.error : null);
         return;
       }
       if (response.status === 503 && body.error === "decision_not_sent") {

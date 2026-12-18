@@ -32,6 +32,7 @@ import type {
   AccountSnapshot,
   WorkspaceSnapshot,
 } from "@/types";
+import { goToSignIn, refusalCode } from "@/gate";
 
 type AccountSection =
   | "profile"
@@ -163,7 +164,8 @@ export function AccountPage({
         headers: { Accept: "application/json" },
       });
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start?returnTo=account");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response), "account");
         return;
       }
       if (!response.ok) {
@@ -217,11 +219,13 @@ export function AccountPage({
           authorizationUrl?: string;
         };
         if (response.status === 401) {
-          window.location.assign("/api/auth/oidc/start?returnTo=account");
+          // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+          goToSignIn(body.error, "account");
           return;
         }
         if (response.status === 428 || body.error === "ACCOUNT_REAUTH_REQUIRED") {
-          window.location.assign("/api/auth/oidc/start?returnTo=account");
+          // HUB-IMPL-005: a fresh Akun SQ sign-in, not a gate refusal — the ordinary start route.
+          goToSignIn(null, "account");
           return;
         }
         if (!response.ok) {

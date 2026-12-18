@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
 import type { IdentityRef } from "../application-access/types.js";
-import { HUB_SESSION_COOKIE_NAME, HubAuthError, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubAuthError, hubBrowserCookies, type HubAuthRuntime } from "../hub-auth/service.js";
 import { IdentityDirectoryError, type IdentityDirectory } from "../identity-directory/client.js";
 import { PlatformAdminProposalError, type PlatformAdminProposal } from "./proposals.js";
 import type { PlatformAdminMembership } from "./repository.js";
@@ -48,7 +48,7 @@ export function registerPlatformAdministratorRoutes(
   },
 ) {
   async function authorized(cookie: string | undefined) {
-    const session = await input.hubAuth.getSession(readCookie(cookie, HUB_SESSION_COOKIE_NAME));
+    const session = await input.hubAuth.getSession(hubBrowserCookies(cookie));
     await input.service.authorize(session);
     return session;
   }

@@ -196,11 +196,11 @@ Uji regresi untuk butir 3 harus dibuktikan gagal bila pemeriksaan gerbang dimati
 | Aplikasi | klien Keycloak | rute mulai | rute callback | penerima back-channel | prefix cookie |
 | --- | --- | --- | --- | --- | --- |
 | SQ Hub | `sq-hub` | `/auth/oidc/start` | `/auth/callback` | `/auth/oidc/backchannel-logout` | `sq_hub` |
-| Kerja SQ | klien modul Kerja | `/api/kerja/auth/mulai` | `/api/kerja/auth/callback` | `/api/kerja/auth/oidc/backchannel-logout` | `sq_kerja` |
-| Kirim SQ | klien modul Kirim | `/api/admin/kirim/auth/mulai` | … | `/api/admin/kirim/auth/oidc/backchannel-logout` | `sq_kirim` |
-| Sekretariat SQ | `sekretariat-sq` | rute modul | … | `…/auth/oidc/backchannel-logout` | `sq_sekretariat` |
-| Al-Qur'an | klien modul Qur'an | rute modul | … | `…/auth/oidc/backchannel-logout` | `sq_quran` |
-| Portal Organ | klien Portal Organ | rute modul | … | `…/auth/oidc/backchannel-logout` | `sq_organ` |
+| Kerja SQ | klien modul Kerja | `/auth/oidc/start` (host Kerja) | `/auth/callback` (host Kerja) | `/internal/backchannel-logout/kerja` | `sq_kerja` |
+| Kirim SQ | klien admin Kirim | `/auth/oidc/start` (host Kirim) | `/auth/callback` (host Kirim) | `/internal/backchannel-logout/kirim` | `sq_kirim` |
+| Sekretariat SQ | `sekretariat-sq` | `/auth/oidc/start` (host Sekretariat) | `/auth/callback` (host Sekretariat) | `/internal/backchannel-logout/sekretariat` | `sq_sekretariat` |
+| Al-Qur'an | klien modul Qur'an | `/auth/oidc/start` (host Al-Qur'an) | `/auth/callback` (host Al-Qur'an) | `/internal/backchannel-logout/quran` | `sq_quran` |
+| Portal Organ | klien Portal Organ | `/auth/oidc/start` (host Organ) | `/auth/callback` (host Organ) | `/internal/backchannel-logout/organ` | `sq_organ` |
 | HCIS | `hcis` | `/api/auth/oidc/start` | `/api/auth/callback` | `/api/auth/oidc/backchannel-logout` (sudah ada) | `hcis` |
 | Kesiswaan SQ | `kesiswaan-sq` | `/auth/login` | `/auth/callback` | `/auth/oidc/backchannel-logout` | `kesiswaan_staff` |
 | Aset SQ | `aset-sq` | `/auth/login` | `/auth/callback` | `/auth/oidc/backchannel-logout` | `aset_sq` |
@@ -210,6 +210,18 @@ Uji regresi untuk butir 3 harus dibuktikan gagal bila pemeriksaan gerbang dimati
 
 Nama rute mulai dan callback yang sudah ada di tiap repo menang bila berbeda dari tabel ini; PR
 yang menemukan perbedaan menuliskannya.
+
+**Revisi 3 (18 Des 2026), penerima back-channel lima modul SQ Hub.** Rancangan pertama memberi
+tiap modul jalur di bawah awalan jalurnya sendiri (`/api/kerja/auth/oidc/backchannel-logout` dan
+seterusnya). Itu tidak bisa dipakai: kelima modul SQ Hub dipisahkan oleh *host constraint* Fastify,
+bukan awalan jalur — masing-masing melayani `/auth/oidc/start` di hostnya sendiri. Keycloak
+memanggil penerima lewat loopback (`http://127.0.0.1:3302/...`) tanpa header `Host` yang berarti,
+jadi jalur ber-constraint tidak akan pernah cocok, sedangkan jalur lewat hostname publik membuat
+keluar dari aplikasi bergantung pada terowongan Cloudflare. Karena itu tiap klien mendapat jalur
+sendiri **tanpa constraint** di API SQ Hub, seperti pada tabel di atas. Tiap jalur memeriksa token
+dengan id kliennya sendiri sebagai audience, lalu mengakhiri **setiap** baris `hub_sessions`
+dengan `sid` itu — keenam klien sekaligus, karena semuanya berasal dari satu sesi SSO. Jalur-jalur
+itu tidak membaca dan tidak menulis cookie apa pun.
 
 ## 8. Urutan penerapan
 

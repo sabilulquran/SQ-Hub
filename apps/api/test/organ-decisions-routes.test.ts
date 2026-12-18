@@ -33,7 +33,7 @@ class MemoryStore implements HubAuthStore {
     this.transactions.delete(tokenHash);
     return found;
   }
-  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; clientId?: string | null; steppedUpAt?: Date | null }) {
+  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; clientId?: string | null; steppedUpAt?: Date | null; oidcSid?: string | null }) {
     const record = {
       ...input.identity,
       sessionId: `s${this.sessions.size + 1}`,
@@ -41,6 +41,7 @@ class MemoryStore implements HubAuthStore {
       createdAt: new Date(),
       expiresAt: input.expiresAt,
       steppedUpAt: input.steppedUpAt ?? null,
+      oidcSid: input.oidcSid ?? null,
       clientId: input.clientId ?? null,
     };
     this.sessions.set(input.tokenHash, record);
@@ -52,9 +53,22 @@ class MemoryStore implements HubAuthStore {
     if (client && found.clientId !== client.clientId && !(client.acceptLegacy && found.clientId === null)) return null;
     return found;
   }
+  async peekSessionIdentity(tokenHash: string) {
+    const found = this.sessions.get(tokenHash);
+    return found ? { issuer: found.issuer, subject: found.subject } : null;
+  }
   async updateAccountRefreshToken() {}
   async revokeSession(tokenHash: string) {
     this.sessions.delete(tokenHash);
+  }
+  async revokeSessionsOfOidcSid(sid: string) {
+    let ended = 0;
+    for (const [hash, record] of this.sessions) {
+      if (record.oidcSid !== sid) continue;
+      this.sessions.delete(hash);
+      ended += 1;
+    }
+    return ended;
   }
 }
 
@@ -75,6 +89,8 @@ function provider(seen: { stepUp?: HubOidcStepUp | undefined }, completion: { ac
         refreshToken: null,
         acr: completion.acr ?? null,
         authTime: completion.authTime ?? null,
+        sid: "f1a2b3c4-0000-4000-8000-000000000001",
+        idToken: "synthetic.id.token",
       };
     },
     async refreshAccountAccess() {
@@ -99,6 +115,7 @@ function setup(options: { decisions?: Partial<OrganDecisionService>; completion?
       transactionTtlMinutes: 10,
       secureCookies: true,
       cookieNames: { session: ORGAN_SESSION_COOKIE_NAME, transaction: ORGAN_OIDC_TRANSACTION_COOKIE_NAME },
+      cookiePrefix: "sq_organ",
       sessionClientId: "sq-organ",
     },
     new HubTokenVault("organ-secret"),
@@ -132,7 +149,11 @@ async function signIn(app: ReturnType<typeof Fastify>, url = "/auth/oidc/start")
   return {
     start,
     callback,
-    cookie: cookies.find((cookie) => cookie.startsWith(`${ORGAN_SESSION_COOKIE_NAME}=`) && !cookie.includes("Max-Age=0"))?.split(";")[0],
+    // HUB-IMPL-025 §4.3: send back every cookie the sign-in set, gate marker included.
+    cookie: cookies
+      .filter((cookie) => !cookie.includes("Max-Age=0"))
+      .map((cookie) => cookie.split(";")[0])
+      .join("; "),
   };
 }
 

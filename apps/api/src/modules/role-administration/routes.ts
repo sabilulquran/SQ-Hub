@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
-import { HUB_SESSION_COOKIE_NAME, HubAuthError, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubAuthError, hubBrowserCookies, type HubAuthRuntime } from "../hub-auth/service.js";
 import { IdentityDirectoryError, type IdentityDirectory } from "../identity-directory/client.js";
 import { PlatformAdminAuthorizationError, type PlatformAdminService } from "../platform-admin/service.js";
 import { RoleAdministrationError, type RoleAdministrationService } from "./service.js";
@@ -53,10 +53,10 @@ export function registerRoleAdministrationRoutes(
   },
 ) {
   async function authorized(cookie: string | undefined) {
-    const sessionToken = readCookie(cookie, HUB_SESSION_COOKIE_NAME);
-    const session = await input.hubAuth.getSession(sessionToken);
+    const cookies = hubBrowserCookies(cookie);
+    const session = await input.hubAuth.getSession(cookies);
     await input.platformAdmin.authorize(session);
-    return { session, sessionToken };
+    return { session, cookies };
   }
 
   function requireSameOrigin(origin: string | undefined) {
@@ -72,8 +72,8 @@ export function registerRoleAdministrationRoutes(
   app.get(`${HCIS_ROLES_PREFIX}/catalog`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, sessionToken } = await authorized(request.headers.cookie);
-      return reply.send(await input.service.catalog(session, sessionToken));
+      const { session, cookies } = await authorized(request.headers.cookie);
+      return reply.send(await input.service.catalog(session, cookies));
     } catch (error) {
       return sendError(reply, error);
     }
@@ -82,11 +82,11 @@ export function registerRoleAdministrationRoutes(
   app.get(`${HCIS_ROLES_PREFIX}/staff/:subject`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, sessionToken } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request.headers.cookie);
       const params = staffParamsSchema.parse(request.params);
       const query = pageQuerySchema.parse(request.query);
       const person = await staff(params.subject);
-      const lookup = await input.service.lookup(session, sessionToken, person.identity, query.page);
+      const lookup = await input.service.lookup(session, cookies, person.identity, query.page);
       return reply.send({
         staff: { subject: person.identity.subject, displayName: person.displayName, username: person.username },
         ...lookup,
@@ -99,12 +99,12 @@ export function registerRoleAdministrationRoutes(
   app.post(`${HCIS_ROLES_PREFIX}/staff/:subject/assignments`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, sessionToken } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request.headers.cookie);
       requireSameOrigin(request.headers.origin);
       const params = staffParamsSchema.parse(request.params);
       const body = grantBodySchema.parse(request.body);
       const person = await staff(params.subject);
-      const created = await input.service.grant(session, sessionToken, person.identity, {
+      const created = await input.service.grant(session, cookies, person.identity, {
         requestId: body.requestId,
         roleId: body.roleId,
         scopeType: body.scopeType,
@@ -122,12 +122,12 @@ export function registerRoleAdministrationRoutes(
   app.delete(`${HCIS_ROLES_PREFIX}/staff/:subject/assignments/:assignmentId`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, sessionToken } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request.headers.cookie);
       requireSameOrigin(request.headers.origin);
       const params = assignmentParamsSchema.parse(request.params);
       const body = revokeBodySchema.parse(request.body);
       const person = await staff(params.subject);
-      await input.service.revoke(session, sessionToken, person.identity, { assignmentId: params.assignmentId, requestId: body.requestId });
+      await input.service.revoke(session, cookies, person.identity, { assignmentId: params.assignmentId, requestId: body.requestId });
       return reply.status(204).send();
     } catch (error) {
       return sendError(reply, error);

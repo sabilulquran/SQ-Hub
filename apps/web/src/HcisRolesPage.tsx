@@ -5,6 +5,7 @@ import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
 import type { AdminStaff, HcisAccountLookup, HcisRoleCatalogEntry, WorkspaceSnapshot } from "@/types";
+import { goToSignIn } from "@/gate";
 
 interface Props {
   workspace: WorkspaceSnapshot;
@@ -95,7 +96,8 @@ export function HcisRolesPage({ workspace, onLogout, onAuthorizationDenied }: Pr
     });
     const body = (response.status === 204 ? {} : await response.json().catch(() => ({}))) as T & { error?: string; message?: string };
     if (response.status === 401) {
-      window.location.assign("/api/auth/oidc/start");
+      // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+      goToSignIn(body.error);
       throw new RequestError("REDIRECTING");
     }
     if (response.status === 403 && (body.error === "ADMIN_FORBIDDEN" || body.error === "ADMIN_REAUTH_REQUIRED")) {

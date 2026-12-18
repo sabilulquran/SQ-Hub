@@ -7,6 +7,7 @@ import { GovernanceChartView } from "@/governance/GovernanceChartView";
 import { changeTone, formatChange, formatValue, lineSegments } from "@/governance/chartModel";
 import { organBadge } from "@/organ";
 import type { GovernanceCard, GovernanceMetric, GovernanceSnapshot, GovernanceSummary, WorkspaceSnapshot } from "@/types";
+import { goToSignIn, refusalCode } from "@/gate";
 
 export type GovernanceViewState =
   | { status: "loading" }
@@ -27,7 +28,8 @@ export function GovernanceRoute({ workspace, onLogout }: { workspace: WorkspaceS
     try {
       const response = await fetch("/api/governance/summaries", { credentials: "same-origin", headers: { Accept: "application/json" } });
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response));
         return;
       }
       if (response.status === 403) {

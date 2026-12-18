@@ -11,7 +11,13 @@ import {
   GovernanceUnavailableError,
   type GovernanceService,
 } from "../governance/service.js";
-import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
+import {
+  HubAuthError,
+  HubGateSilentRefusal,
+  hubBrowserCookies,
+  oidcCallbackRefusalCode,
+  type HubAuthRuntime,
+} from "../hub-auth/service.js";
 import {
   DecisionApplicationUnknownError,
   DecisionNotSentError,
@@ -80,15 +86,17 @@ export function registerOrganAuthRoutes(
     // §4.2 step 2: `?stepUp=1` asks the realm for the TOTP Level of Authentication and a
     // fresh authentication. The callback refuses anything less, so this cannot be used to
     // mint a step-up the member did not actually perform.
-    const stepUp = (request.query as { stepUp?: unknown } | undefined)?.stepUp === "1";
+    const query = request.query as { stepUp?: unknown; periksa?: unknown } | undefined;
+    const stepUp = query?.stepUp === "1";
+    // HUB-IMPL-025 §4.1. A step-up is the opposite of silent — it exists to make Keycloak ask —
+    // so `periksa=1` only counts when no step-up was asked for.
+    const silent = !stepUp && query?.periksa === "1";
     try {
-      const result = await input.auth.beginLogin(
-        undefined,
-        "/",
-        null,
-        ...(stepUp ? [{ acr: ORGAN_STEP_UP_ACR, maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS }] as const : []),
-      );
-      reply.header("Set-Cookie", result.setCookie);
+      const result = await input.auth.beginLogin({
+        ...(stepUp ? { stepUp: { acr: ORGAN_STEP_UP_ACR, maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS } } : {}),
+        ...(silent ? { silent: true } : {}),
+      });
+      reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect(result.authorizationUrl.href);
     } catch {
       return reply.redirect("/?authError=identity_unavailable");
@@ -101,8 +109,13 @@ export function registerOrganAuthRoutes(
     const callbackUrl = new URL(`/api/auth/callback${query}`, input.publicOrigin);
     let result;
     try {
-      result = await input.auth.completeLogin(callbackUrl, readCookie(request.headers.cookie, ORGAN_OIDC_TRANSACTION_COOKIE_NAME), context(request));
+      result = await input.auth.completeLogin(callbackUrl, hubBrowserCookies(request.headers.cookie), context(request));
     } catch (error) {
+      // HUB-IMPL-025 §4.2 step 3: no SSO session to borrow; on to the ordinary sign-in.
+      if (error instanceof HubGateSilentRefusal) {
+        reply.raw.setHeader("Set-Cookie", error.clearCookies);
+        return reply.redirect("/api/auth/oidc/start");
+      }
       const code = oidcCallbackRefusalCode(error);
       app.log.warn({ event: "oidc_callback_refused", client: "organ", code }, "OIDC callback refused");
       reply.header("Set-Cookie", input.auth.clearTransactionCookie());
@@ -112,14 +125,16 @@ export function registerOrganAuthRoutes(
       return reply.redirect(code === "OIDC_STEP_UP_FAILED" ? "/?authError=organ_step_up_failed" : "/?authError=oidc_failed");
     }
 
-    // §1.2: no session for anyone the gate refuses. The new session is revoked at once.
-    const sessionToken = readCookie(result.setCookies.map((cookie) => cookie.split(";")[0]).join("; "), ORGAN_SESSION_COOKIE_NAME);
+    // §1.2: no session for anyone the gate refuses. The new session is revoked at once. The
+    // cookies just minted are read back as if the browser had already sent them, so the gate
+    // check of HUB-IMPL-025 §4.3 sees the marker that belongs to this very session.
+    const minted = hubBrowserCookies(result.setCookies.map((cookie) => cookie.split(";")[0]).join("; "));
     try {
-      const session = await input.auth.getSession(sessionToken);
+      const session = await input.auth.getSession(minted);
       await admit(input.gate, { issuer: session.issuer, subject: session.subject });
     } catch (error) {
-      const ended = await input.auth.logout(sessionToken, context(request)).catch(() => null);
-      reply.raw.setHeader("Set-Cookie", [ended?.clearCookie ?? "", input.auth.clearTransactionCookie()].filter(Boolean));
+      const ended = await input.auth.logout(minted, context(request)).catch(() => null);
+      reply.raw.setHeader("Set-Cookie", [...(ended?.clearCookies ?? []), input.auth.clearTransactionCookie()].filter(Boolean));
       const code = error instanceof OrganPortalError ? error.code : "oidc_failed";
       return reply.redirect(`/?authError=${code}`);
     }
@@ -132,8 +147,8 @@ export function registerOrganAuthRoutes(
     if (request.headers.origin !== input.publicOrigin) {
       return reply.status(403).send({ error: "origin_forbidden" });
     }
-    const result = await input.auth.logout(readCookie(request.headers.cookie, ORGAN_SESSION_COOKIE_NAME), context(request));
-    reply.header("Set-Cookie", result.clearCookie);
+    const result = await input.auth.logout(hubBrowserCookies(request.headers.cookie), context(request));
+    reply.raw.setHeader("Set-Cookie", result.clearCookies);
     return reply.send({ logoutUrl: result.logoutUrl?.href ?? null });
   });
 }
@@ -153,16 +168,18 @@ export function registerOrganRoutes(
   const constraints = hostConstraint(input.publicOrigin);
 
   async function member(request: FastifyRequest) {
-    const sessionToken = readCookie(request.headers.cookie, ORGAN_SESSION_COOKIE_NAME);
+    const cookies = hubBrowserCookies(request.headers.cookie);
     let session;
     try {
-      session = await input.auth.getSession(sessionToken);
+      session = await input.auth.getSession(cookies);
     } catch (error) {
-      if (error instanceof HubAuthError) throw new OrganPortalError(401, "unauthenticated");
+      // HUB-IMPL-025 §4.3: the gate's own refusals carry their code to the browser, which turns
+      // `GERBANG_PERLU_DIPERIKSA` into a silent check instead of a sign-in page.
+      if (error instanceof HubAuthError) throw new OrganPortalError(401, gateCode(error));
       throw error;
     }
     const membership = await admit(input.gate, { issuer: session.issuer, subject: session.subject });
-    return { session, sessionToken, membership };
+    return { session, cookies, membership };
   }
 
   app.get("/organ/session", { constraints }, async (request, reply) => {
@@ -184,8 +201,8 @@ export function registerOrganRoutes(
   app.get("/organ/summaries", { constraints }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, sessionToken } = await member(request);
-      return reply.send(await input.governance.snapshot(session, sessionToken));
+      const { session, cookies } = await member(request);
+      return reply.send(await input.governance.snapshot(session, cookies));
     } catch (error) {
       return fail(reply, error);
     }
@@ -198,8 +215,8 @@ export function registerOrganRoutes(
     try {
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
       const query = employeeListQuerySchema.parse(request.query);
-      const { session, sessionToken } = await member(request);
-      return reply.send(await input.governance.employees(session, sessionToken, params.applicationKey, query));
+      const { session, cookies } = await member(request);
+      return reply.send(await input.governance.employees(session, cookies, params.applicationKey, query));
     } catch (error) {
       return fail(reply, error);
     }
@@ -211,8 +228,8 @@ export function registerOrganRoutes(
     reply.header("Cache-Control", "no-store");
     if (!input.decisions) return reply.status(404).send({ error: "not_found" });
     try {
-      const { session, sessionToken } = await member(request);
-      return reply.send(await input.decisions.list(session, sessionToken));
+      const { session, cookies } = await member(request);
+      return reply.send(await input.decisions.list(session, cookies));
     } catch (error) {
       return fail(reply, error);
     }
@@ -232,8 +249,8 @@ export function registerOrganRoutes(
         stepId: z.string().trim().min(1).max(255),
       }).parse(request.params);
       const command = decisionCommandSchema.parse(request.body);
-      const { session, sessionToken } = await member(request);
-      return reply.send(await input.decisions.decide(session, sessionToken, params.applicationKey, params.stepId, command));
+      const { session, cookies } = await member(request);
+      return reply.send(await input.decisions.decide(session, cookies, params.applicationKey, params.stepId, command));
     } catch (error) {
       return fail(reply, error);
     }
@@ -244,13 +261,24 @@ export function registerOrganRoutes(
     reply.header("Cache-Control", "no-store");
     try {
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
-      const { session, sessionToken } = await member(request);
-      const snapshot = await input.governance.snapshot(session, sessionToken, { only: params.applicationKey });
+      const { session, cookies } = await member(request);
+      const snapshot = await input.governance.snapshot(session, cookies, { only: params.applicationKey });
       return reply.send({ card: snapshot.cards[0] ?? null, generatedAt: snapshot.generatedAt });
     } catch (error) {
       return fail(reply, error);
     }
   });
+}
+
+/**
+ * HUB-IMPL-025 §4.4: the portal keeps its own vocabulary for refusals, but the two gate codes
+ * have to reach the browser unchanged — they are what tells it whether to run a silent check or
+ * go to the sign-in page.
+ */
+function gateCode(error: HubAuthError): string {
+  return error.code === "GERBANG_PERLU_DIPERIKSA" || error.code === "GERBANG_BERUBAH"
+    ? error.code
+    : "unauthenticated";
 }
 
 function fail(reply: FastifyReply, error: unknown) {

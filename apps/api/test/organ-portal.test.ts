@@ -31,8 +31,8 @@ class MemoryStore implements HubAuthStore {
     this.transactions.delete(tokenHash);
     return found;
   }
-  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; clientId?: string | null }) {
-    const record = { ...input.identity, sessionId: `s${this.sessions.size + 1}`, accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: input.expiresAt, clientId: input.clientId ?? null };
+  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; clientId?: string | null; oidcSid?: string | null }) {
+    const record = { ...input.identity, sessionId: `s${this.sessions.size + 1}`, accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: input.expiresAt, steppedUpAt: null, oidcSid: input.oidcSid ?? null, clientId: input.clientId ?? null };
     this.sessions.set(input.tokenHash, record);
     return record;
   }
@@ -42,9 +42,22 @@ class MemoryStore implements HubAuthStore {
     if (client && found.clientId !== client.clientId && !(client.acceptLegacy && found.clientId === null)) return null;
     return found;
   }
+  async peekSessionIdentity(tokenHash: string) {
+    const found = this.sessions.get(tokenHash);
+    return found ? { issuer: found.issuer, subject: found.subject } : null;
+  }
   async updateAccountRefreshToken() {}
   async revokeSession(tokenHash: string) {
     this.sessions.delete(tokenHash);
+  }
+  async revokeSessionsOfOidcSid(sid: string) {
+    let ended = 0;
+    for (const [hash, record] of this.sessions) {
+      if (record.oidcSid !== sid) continue;
+      this.sessions.delete(hash);
+      ended += 1;
+    }
+    return ended;
   }
 }
 
@@ -54,7 +67,14 @@ function provider(subject: string): HubOidcProviderLike {
       return { url: new URL("https://login.example/realms/sq-staff/auth?client_id=sq-organ"), transaction: { state: "s", codeVerifier: "v", nonce: "n" } };
     },
     async completeAuthorization() {
-      return { identity: { issuer: ISSUER, subject, displayName: "Anggota Sintetis", username: null, email: null, emailVerified: null }, refreshToken: null };
+      return {
+        identity: { issuer: ISSUER, subject, displayName: "Anggota Sintetis", username: null, email: null, emailVerified: null },
+        refreshToken: null,
+        acr: null,
+        authTime: null,
+        sid: "f1a2b3c4-0000-4000-8000-000000000001",
+        idToken: "synthetic.id.token",
+      };
     },
     async refreshAccountAccess() {
       throw new Error("unused");
@@ -79,6 +99,7 @@ function setup(options: { subject?: string; members?: Set<string>; access?: Set<
       transactionTtlMinutes: 10,
       secureCookies: true,
       cookieNames: { session: ORGAN_SESSION_COOKIE_NAME, transaction: ORGAN_OIDC_TRANSACTION_COOKIE_NAME },
+      cookiePrefix: "sq_organ",
       sessionClientId: "sq-organ",
     },
     new HubTokenVault("organ-secret"),
@@ -96,7 +117,7 @@ function setup(options: { subject?: string; members?: Set<string>; access?: Set<
       snapshots.push(session.subject);
       return { membership: { organ: "pengurus" }, cards: [], generatedAt: "2026-11-12T00:00:00.000Z" };
     },
-    employees: async (session: HubSessionRecord, _token: string, applicationKey: string) => {
+    employees: async (session: HubSessionRecord, _cookies: unknown, applicationKey: string) => {
       snapshots.push(`${session.subject}:${applicationKey}:employees`);
       return { items: [], pagination: { page: 1, pageSize: 25, total: 0, pageCount: 0 }, units: [] };
     },
@@ -118,6 +139,18 @@ function sessionCookie(response: Awaited<ReturnType<typeof signIn>>) {
   return cookies.find((cookie) => cookie.startsWith(`${ORGAN_SESSION_COOKIE_NAME}=`) && !cookie.includes("Max-Age=0"))?.split(";")[0];
 }
 
+/**
+ * HUB-IMPL-025 §4.3: a request now carries the gate marker as well as the session, so the tests
+ * send back everything the sign-in set, as a browser would.
+ */
+function browserCookies(response: Awaited<ReturnType<typeof signIn>>) {
+  const cookies = ([] as string[]).concat((response.headers["set-cookie"] as string[] | string | undefined) ?? []);
+  return cookies
+    .filter((cookie) => !cookie.includes("Max-Age=0"))
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+}
+
 describe("ORGAN-IMPL-001 R1 portal", () => {
   it("answers only on the organ host", async () => {
     const { app } = setup();
@@ -133,8 +166,8 @@ describe("ORGAN-IMPL-001 R1 portal", () => {
     const { app, snapshots } = setup();
     const callback = await signIn(app);
     expect(callback.headers.location).toBe("/");
-    const cookie = sessionCookie(callback)!;
-    expect(cookie).toMatch(/^sq_organ_session=/);
+    expect(sessionCookie(callback)).toMatch(/^sq_organ_session=/);
+    const cookie = browserCookies(callback);
 
     const session = await app.inject({ method: "GET", url: "/organ/session", headers: { ...HOST, cookie } });
     expect(session.statusCode).toBe(200);
@@ -164,7 +197,7 @@ describe("ORGAN-IMPL-001 R1 portal", () => {
 
   it("re-checks the gate on every request, so an ended membership stops at once", async () => {
     const { app, members, snapshots } = setup();
-    const cookie = sessionCookie(await signIn(app))!;
+    const cookie = browserCookies(await signIn(app));
     members.delete("ketua");
     const session = await app.inject({ method: "GET", url: "/organ/session", headers: { ...HOST, cookie } });
     expect(session.statusCode).toBe(403);
@@ -178,7 +211,7 @@ describe("ORGAN-IMPL-001 R1 portal", () => {
 
   it("serves the employee list only through the member gate, never cached", async () => {
     const { app, snapshots } = setup();
-    const cookie = sessionCookie(await signIn(app))!;
+    const cookie = browserCookies(await signIn(app));
     expect((await app.inject({ method: "GET", url: "/organ/applications/hcis/employees", headers: HOST })).statusCode).toBe(401);
     const response = await app.inject({ method: "GET", url: "/organ/applications/hcis/employees?page=1&q=ah", headers: { ...HOST, cookie } });
     expect(response.statusCode).toBe(200);
@@ -189,7 +222,7 @@ describe("ORGAN-IMPL-001 R1 portal", () => {
 
   it("refuses a session issued to another client presented under the portal cookie (§1.2)", async () => {
     const { app, store } = setup();
-    const cookie = sessionCookie(await signIn(app))!;
+    const cookie = browserCookies(await signIn(app));
     const token = cookie.split("=")[1]!;
     for (const [hash, record] of store.sessions) store.sessions.set(hash, { ...record, clientId: "sq-hub" });
     const response = await app.inject({ method: "GET", url: "/organ/session", headers: { ...HOST, cookie: `${ORGAN_SESSION_COOKIE_NAME}=${token}` } });
@@ -198,7 +231,7 @@ describe("ORGAN-IMPL-001 R1 portal", () => {
 
   it("logs out only from the portal origin", async () => {
     const { app } = setup();
-    const cookie = sessionCookie(await signIn(app))!;
+    const cookie = browserCookies(await signIn(app));
     const crossOrigin = await app.inject({ method: "POST", url: "/auth/logout", headers: { ...HOST, origin: "https://hub.sabilulquran.or.id", cookie } });
     expect(crossOrigin.statusCode).toBe(403);
     const logout = await app.inject({ method: "POST", url: "/auth/logout", headers: { ...HOST, origin: ORIGIN, cookie } });

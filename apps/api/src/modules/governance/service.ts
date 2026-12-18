@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 
 import { governanceSummaryUrl } from "../application-access/service.js";
 import type { IdentityRef } from "../application-access/types.js";
-import { HubAuthError } from "../hub-auth/service.js";
+import { HubAuthError, type HubBrowserCookies } from "../hub-auth/service.js";
 import type { HubSessionRecord } from "../hub-auth/repository.js";
 import type { Organ } from "../organ-membership/repository.js";
 import { validateGovernanceSummary, type GovernanceSummaryV1 } from "./contract.js";
@@ -90,7 +90,7 @@ export class GovernanceService {
       memberships: { getEffective(identity: IdentityRef): Promise<{ organ: Organ; positionLabel: string | null } | null> };
       applications: GovernanceApplicationSource;
       /** The user's current Hub access token (refreshed server-side; never sent to the browser). */
-      userAccessToken: (sessionToken: string | null) => Promise<string>;
+      userAccessToken: (cookies: HubBrowserCookies) => Promise<string>;
       exchanger: TokenExchanger;
       fetch?: typeof fetch;
       observations?: GovernanceObservationStore;
@@ -109,7 +109,7 @@ export class GovernanceService {
     return Boolean(await this.deps.memberships.getEffective(identity));
   }
 
-  async snapshot(session: HubSessionRecord, sessionToken: string | null, options: { only?: string } = {}): Promise<GovernanceSnapshot> {
+  async snapshot(session: HubSessionRecord, cookies: HubBrowserCookies, options: { only?: string } = {}): Promise<GovernanceSnapshot> {
     const identity = { issuer: session.issuer, subject: session.subject };
     const membership = await this.deps.memberships.getEffective(identity);
     if (!membership) throw new GovernanceForbiddenError("no effective organ membership");
@@ -119,7 +119,7 @@ export class GovernanceService {
 
     let tokenPromise: Promise<string> | null = null;
     const userToken = () => {
-      tokenPromise ??= this.withTimeout((signal) => this.raceAbort(this.deps.userAccessToken(sessionToken), signal));
+      tokenPromise ??= this.withTimeout((signal) => this.raceAbort(this.deps.userAccessToken(cookies), signal));
       return tokenPromise;
     };
 
@@ -155,7 +155,7 @@ export class GovernanceService {
    */
   async employees(
     session: HubSessionRecord,
-    sessionToken: string | null,
+    cookies: HubBrowserCookies,
     applicationKey: string,
     query: EmployeeListQuery,
   ): Promise<EmployeeList> {
@@ -170,7 +170,7 @@ export class GovernanceService {
     try {
       let exchanged: string;
       try {
-        const subjectToken = await this.raceAbort(this.deps.userAccessToken(sessionToken), controller.signal);
+        const subjectToken = await this.raceAbort(this.deps.userAccessToken(cookies), controller.signal);
         exchanged = await this.deps.exchanger.exchange(
           subjectToken,
           { audience: application.audience, scope: `${GOVERNANCE_SCOPE_PREFIX}${application.audience}` },

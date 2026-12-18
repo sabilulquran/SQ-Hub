@@ -5,9 +5,8 @@ import { z } from "zod";
 
 import type { ActorRef } from "../application-access/types.js";
 import {
-  HUB_SESSION_COOKIE_NAME,
+  hubBrowserCookies,
   HubAuthError,
-  readCookie,
   type HubAuthRuntime,
 } from "../hub-auth/service.js";
 import { IdentityDirectoryError } from "../identity-directory/client.js";
@@ -147,7 +146,7 @@ async function authorizeSession(
   cookie: string | undefined,
   input: { hubAuth: HubAuthRuntime; platformAdmin: Pick<PlatformAdminService, "authorize"> },
 ) {
-  const session = await input.hubAuth.getSession(readCookie(cookie, HUB_SESSION_COOKIE_NAME));
+  const session = await input.hubAuth.getSession(hubBrowserCookies(cookie));
   await input.platformAdmin.authorize(session);
   return session;
 }

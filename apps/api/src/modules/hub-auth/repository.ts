@@ -29,6 +29,11 @@ export interface HubSessionRecord extends HubSessionIdentity {
    * the Portal Organ Yayasan.
    */
   steppedUpAt: Date | null;
+  /**
+   * HUB-IMPL-025 §4.2: the `sid` of the Akun SQ (SSO) session this application session was born
+   * from. Null for rows written before SQ-GATE; §4.3 treats those as "needs checking".
+   */
+  oidcSid: string | null;
 }
 
 /**
@@ -61,10 +66,25 @@ export interface HubAuthStore {
     clientId?: string | null;
     /** ORGAN-IMPL-001 §4.2: set only when the login proved the step-up level. */
     steppedUpAt?: Date | null;
+    /** HUB-IMPL-025 §4.2: the SSO session this login came from. */
+    oidcSid?: string | null;
   }): Promise<HubSessionRecord>;
   getSession(tokenHash: string, idleSeconds: number, client?: HubSessionClient): Promise<HubSessionRecord | null>;
+  /**
+   * HUB-IMPL-025 §5: which account a browser's previous session belonged to, alive or not. The
+   * gate check ends a session the moment the marker moves on, so by the time the silent check
+   * comes back the row is already revoked — and the one-time notice still has to know whether
+   * the account actually changed. Issuer and subject only: no name, no e-mail, no token.
+   */
+  peekSessionIdentity(tokenHash: string): Promise<{ issuer: string; subject: string } | null>;
   updateAccountRefreshToken(sessionId: string, ciphertext: string): Promise<void>;
-  revokeSession(tokenHash: string, context: HubRequestContext): Promise<void>;
+  revokeSession(tokenHash: string, context: HubRequestContext, action?: string): Promise<void>;
+  /**
+   * HUB-IMPL-025 §4.6: ends **every** live session born from one SSO session, across all six
+   * browser clients of this process — they all came from the same Akun SQ session, so one
+   * back-channel logout ends all of them. Returns how many rows ended.
+   */
+  revokeSessionsOfOidcSid(sid: string): Promise<number>;
 }
 
 interface TransactionRow {
@@ -72,6 +92,7 @@ interface TransactionRow {
   codeVerifier: string;
   nonce: string;
   returnPath: "/" | "/account" | null;
+  silent: boolean;
   replaceSessionTokenHash: string | null;
   expectedIssuer: string | null;
   expectedSubject: string | null;
@@ -92,6 +113,7 @@ interface SessionRow {
   createdAt: Date;
   expiresAt: Date;
   steppedUpAt: Date | null;
+  oidcSid: string | null;
 }
 
 export class PgHubAuthRepository implements HubAuthStore {
@@ -111,13 +133,14 @@ export class PgHubAuthRepository implements HubAuthStore {
           code_verifier,
           nonce,
           return_path,
+          silent,
           replace_session_token_hash,
           expected_identity_issuer,
           expected_identity_subject,
           step_up_acr,
           step_up_max_age_seconds,
           expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
       `,
       [
         randomUUID(),
@@ -126,6 +149,9 @@ export class PgHubAuthRepository implements HubAuthStore {
         input.transaction.codeVerifier,
         input.transaction.nonce,
         input.transaction.returnPath ?? null,
+        // HUB-IMPL-025 §4.1: without this column the silent flag would be lost across the
+        // redirect and the callback could not tell a silent refusal from a failed sign-in.
+        input.transaction.silent ?? false,
         input.transaction.replaceSessionTokenHash ?? null,
         input.transaction.expectedIssuer ?? null,
         input.transaction.expectedSubject ?? null,
@@ -151,6 +177,7 @@ export class PgHubAuthRepository implements HubAuthStore {
           code_verifier AS "codeVerifier",
           nonce,
           return_path AS "returnPath",
+          silent,
           replace_session_token_hash AS "replaceSessionTokenHash",
           expected_identity_issuer AS "expectedIssuer",
           expected_identity_subject AS "expectedSubject",
@@ -173,6 +200,7 @@ export class PgHubAuthRepository implements HubAuthStore {
         codeVerifier: row.codeVerifier,
         nonce: row.nonce,
         ...(row.returnPath ? { returnPath: row.returnPath } : {}),
+        ...(row.silent ? { silent: true } : {}),
         ...(row.replaceSessionTokenHash
           ? { replaceSessionTokenHash: row.replaceSessionTokenHash }
           : {}),
@@ -195,6 +223,7 @@ export class PgHubAuthRepository implements HubAuthStore {
     context: HubRequestContext;
     clientId?: string | null;
     steppedUpAt?: Date | null;
+    oidcSid?: string | null;
   }): Promise<HubSessionRecord> {
     const client = await this.pool.connect();
     try {
@@ -261,8 +290,9 @@ export class PgHubAuthRepository implements HubAuthStore {
             ip_address,
             user_agent,
             client_id,
-            stepped_up_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            stepped_up_at,
+            oidc_sid
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
           RETURNING
             id AS "sessionId",
             identity_issuer AS "identityIssuer",
@@ -274,7 +304,8 @@ export class PgHubAuthRepository implements HubAuthStore {
             account_refresh_token_ciphertext AS "accountRefreshTokenCiphertext",
             created_at AS "createdAt",
             expires_at AS "expiresAt",
-            stepped_up_at AS "steppedUpAt"
+            stepped_up_at AS "steppedUpAt",
+            oidc_sid AS "oidcSid"
         `,
         [
           sessionId,
@@ -291,6 +322,7 @@ export class PgHubAuthRepository implements HubAuthStore {
           input.context.userAgent,
           input.clientId ?? null,
           input.steppedUpAt ?? null,
+          input.oidcSid ?? null,
         ],
       );
       const row = result.rows[0];
@@ -343,6 +375,7 @@ export class PgHubAuthRepository implements HubAuthStore {
         createdAt: row.createdAt,
         expiresAt: row.expiresAt,
         steppedUpAt: row.steppedUpAt ?? null,
+        oidcSid: row.oidcSid ?? null,
       };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -366,7 +399,8 @@ export class PgHubAuthRepository implements HubAuthStore {
           account_refresh_token_ciphertext AS "accountRefreshTokenCiphertext",
           created_at AS "createdAt",
           expires_at AS "expiresAt",
-          stepped_up_at AS "steppedUpAt"
+          stepped_up_at AS "steppedUpAt",
+          oidc_sid AS "oidcSid"
         FROM hub_sessions
         WHERE token_hash = $1
           AND revoked_at IS NULL
@@ -397,7 +431,21 @@ export class PgHubAuthRepository implements HubAuthStore {
       createdAt: row.createdAt,
       expiresAt: row.expiresAt,
       steppedUpAt: row.steppedUpAt ?? null,
+      oidcSid: row.oidcSid ?? null,
     };
+  }
+
+  async peekSessionIdentity(tokenHash: string): Promise<{ issuer: string; subject: string } | null> {
+    const result = await this.pool.query<{ issuer: string; subject: string }>(
+      `
+        SELECT identity_issuer AS issuer, identity_subject AS subject
+        FROM hub_sessions
+        WHERE token_hash = $1
+        LIMIT 1
+      `,
+      [tokenHash],
+    );
+    return result.rows[0] ?? null;
   }
 
   async updateAccountRefreshToken(sessionId: string, ciphertext: string): Promise<void> {
@@ -412,7 +460,64 @@ export class PgHubAuthRepository implements HubAuthStore {
     );
   }
 
-  async revokeSession(tokenHash: string, context: HubRequestContext): Promise<void> {
+  /**
+   * HUB-IMPL-025 §4.6: one SSO session, every application session born from it. The filter is on
+   * `oidc_sid` alone and never on `client_id`: all six browser clients of this process share one
+   * Akun SQ session, so a logout token for that session ends all of them at once.
+   */
+  async revokeSessionsOfOidcSid(sid: string): Promise<number> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query<{
+        sessionId: string;
+        identityIssuer: string;
+        identitySubject: string;
+        clientId: string | null;
+      }>(
+        `
+          UPDATE hub_sessions
+          SET revoked_at = now(),
+              account_refresh_token_ciphertext = NULL
+          WHERE oidc_sid = $1
+            AND revoked_at IS NULL
+          RETURNING
+            id AS "sessionId",
+            identity_issuer AS "identityIssuer",
+            identity_subject AS "identitySubject",
+            client_id AS "clientId"
+        `,
+        [sid],
+      );
+
+      for (const row of result.rows) {
+        await client.query(
+          `
+            INSERT INTO platform_audit_events (
+              id, actor_kind, actor_ref, action, target_type, target_ref, outcome, payload
+            ) VALUES ($1, 'system', 'akun-sq', 'hub.auth.session.backchannel_logout', 'hub_session', $2, 'succeeded', $3::jsonb)
+          `,
+          [
+            randomUUID(),
+            row.sessionId,
+            // The `sid` itself stays out of the audit payload: it is the SSO session identifier,
+            // and the row it belongs to is already named by `target_ref`.
+            JSON.stringify({ issuer: row.identityIssuer, clientId: row.clientId }),
+          ],
+        );
+      }
+
+      await client.query("COMMIT");
+      return result.rowCount ?? 0;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async revokeSession(tokenHash: string, context: HubRequestContext, action = "hub.auth.logout"): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -440,7 +545,7 @@ export class PgHubAuthRepository implements HubAuthStore {
           `
             INSERT INTO platform_audit_events (
               id, actor_kind, actor_ref, action, target_type, target_ref, outcome, payload
-            ) VALUES ($1, 'human', $2, 'hub.auth.logout', 'hub_session', $3, 'succeeded', $4::jsonb)
+            ) VALUES ($1, 'human', $2, $5, 'hub_session', $3, 'succeeded', $4::jsonb)
           `,
           [
             randomUUID(),
@@ -451,6 +556,7 @@ export class PgHubAuthRepository implements HubAuthStore {
               ipAddress: context.ipAddress,
               userAgent: context.userAgent,
             }),
+            action,
           ],
         );
       }
