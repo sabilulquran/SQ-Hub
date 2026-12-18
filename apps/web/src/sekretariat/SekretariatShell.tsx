@@ -5,6 +5,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
+import { useHubLink } from "@/components/hubLink";
 import { BrandLockup } from "@/components/BrandLockup";
 import { useDismiss } from "@/components/useDismiss";
 import type { KotakRingkas } from "@/sekretariat/api";
@@ -15,7 +16,6 @@ import type { WorkspaceApplication } from "@/types";
 
 /** Sekretariat's own launcher tile when SQ Hub's list is unavailable (HUB-IMPL-022). */
 const SEKRETARIAT_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "sekretariat-sq", name: "Sekretariat", canonicalUrl: "/" };
-const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 
 interface NavItem {
   key: string;
@@ -72,6 +72,8 @@ export function SekretariatShell({
   onLogout?: () => void | Promise<void>;
   children: ReactNode;
 }) {
+  // HUB-IMPL-025 §3: Akun SQ in SQ Hub opens as this session's account.
+  const hubAccountHref = useHubLink("/account");
   const defaultKotakId = kotak?.[0]?.id ?? null;
   const active = activeKey(route, defaultKotakId);
   const groups = buildGroups(kotak ?? [], pengelola, active);
@@ -92,7 +94,7 @@ export function SekretariatShell({
               <AccountMenu
                 user={{ displayName, initials: initialsOf(displayName), contextLabel: "Sekretariat Yayasan Sabilul Qur'an" }}
                 roleLabel={accountRoleLabel ?? (pengelola ? "Pengelola Sekretariat" : "Petugas Sekretariat")}
-                accountHref={HUB_ACCOUNT_URL}
+                accountHref={hubAccountHref}
                 {...(onLogout ? { onLogout } : {})}
               />
             ) : null}

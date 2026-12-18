@@ -13,7 +13,7 @@ import {
   identityRefSchema,
   type ApplicationAccessService,
 } from "./modules/application-access/service.js";
-import { listLauncherApplications } from "./modules/application-access/launcher.js";
+import { launcherAnswer } from "./modules/application-access/launcher.js";
 import { registerHubAuthRoutes } from "./modules/hub-auth/routes.js";
 import type { HubWorkspaceApplicationSource } from "./modules/hub-auth/workspace-repository.js";
 import type { KirimModule } from "./modules/kirim/module.js";
@@ -179,8 +179,7 @@ export function buildApp(input: {
       }
 
       // An unknown identity has no grants, so it gets an empty list rather than an error.
-      const applications = await listLauncherApplications(launcher.applications, parsed.data.identity, launcher.hubOrigin);
-      return reply.code(200).send({ applications });
+      return reply.code(200).send(await launcherAnswer(launcher.applications, parsed.data.identity, launcher.hubOrigin));
     });
   }
 

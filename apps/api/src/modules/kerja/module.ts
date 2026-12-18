@@ -194,7 +194,7 @@ export function createKerjaModule(input: {
     directory,
     runDaily,
     register(app) {
-      registerKerjaAuthRoutes(app, { auth, publicOrigin: config.publicOrigin });
+      registerKerjaAuthRoutes(app, { auth, publicOrigin: config.publicOrigin, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) });
       registerKerjaRoutes(app, {
         pool,
         auth,

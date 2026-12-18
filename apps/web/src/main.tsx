@@ -1,7 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
+import { AccountMismatchPage } from "@/AccountMismatchPage";
 import { AccountPage } from "@/AccountPage";
+import { ACCOUNT_MISMATCH_PATHNAME, accountEntry, readDocumentCookie } from "@/account-entry";
 import { claimOidcRetryStart, cookieRetryStorage } from "@/auth-retry";
 import { SignInHandOff } from "@/SignInHandOff";
 import { AdminCenterPage } from "@/AdminCenterPage";
@@ -137,15 +139,24 @@ if (organPreview) installOrganPreview();
 const kerjaPreview = previewEnabled && params.get("preview") === "kerja";
 if (kerjaPreview) installKerjaPreview();
 
+// HUB-IMPL-025 §4.1: opened from another application with `?akun=`, or back from signing the other
+// account out of Akun SQ. The start route decides on the server, before this session is used.
+const entry = previewEnabled ? { cleanUrl: null, start: null } : accountEntry(window.location, readDocumentCookie());
+if (entry.cleanUrl !== null) window.history.replaceState(window.history.state, "", entry.cleanUrl);
+if (entry.start) window.location.replace(entry.start);
+
 // HUB-IMPL-005 Rev 2: after `authError=oidc_failed`, start the Akun SQ sign-in once more before
 // any application renders its error. Decided here, outside React, so it happens exactly once.
-const retryStart = previewEnabled
-  ? null
-  : claimOidcRetryStart(window.location.pathname, window.location.search, cookieRetryStorage(), Date.now());
-if (retryStart) window.location.replace(retryStart);
+const retryStart = entry.start
+  ? entry.start
+  : previewEnabled
+    ? null
+    : claimOidcRetryStart(window.location.pathname, window.location.search, cookieRetryStorage(), Date.now());
+if (retryStart && !entry.start) window.location.replace(retryStart);
+const accountMismatch = window.location.pathname === ACCOUNT_MISMATCH_PATHNAME;
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{retryStart ? <SignInHandOff /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isKesiswaanHost(window.location.hostname) ? <KesiswaanBeranda /> : isQuranHost(window.location.hostname) ? <QuranApp /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
+  <StrictMode>{retryStart ? <SignInHandOff /> : accountMismatch ? <AccountMismatchPage /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isKesiswaanHost(window.location.hostname) ? <KesiswaanBeranda /> : isQuranHost(window.location.hostname) ? <QuranApp /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
 );
 
 if (previewEnabled) {

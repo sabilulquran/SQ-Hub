@@ -224,6 +224,7 @@ const organPortal = organPortalConfig
       memberships: organMembershipStore,
       observations: governanceObservations,
       workspaceApplications,
+      hubOrigin,
       secureCookies: config.hubCookieSecure,
       log: (entry) => organLog(entry),
     })

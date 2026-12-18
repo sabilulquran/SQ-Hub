@@ -118,7 +118,7 @@ export function createSekretariatModule(input: {
     mail,
     mailbox,
     register(app) {
-      registerSekretariatAuthRoutes(app, { auth, publicOrigin: config.publicOrigin });
+      registerSekretariatAuthRoutes(app, { auth, publicOrigin: config.publicOrigin, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) });
       registerSekretariatRoutes(app, {
         pool,
         auth,

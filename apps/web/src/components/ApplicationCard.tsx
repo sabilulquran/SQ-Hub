@@ -12,7 +12,7 @@ export function ApplicationCard({ application }: ApplicationCardProps) {
 
   return (
     <a
-      href={application.canonicalUrl}
+      href={application.launchUrl ?? application.canonicalUrl}
       className="group flex min-h-44 flex-col justify-between rounded-2xl border border-border/75 bg-surface-raised p-4 shadow-[var(--shadow-soft)] transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-primary/35 hover:shadow-[var(--shadow-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label={`Buka ${application.name}`}
     >

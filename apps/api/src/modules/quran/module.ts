@@ -76,7 +76,7 @@ export function createQuranModule(input: {
 
   return {
     register(app) {
-      registerQuranAuthRoutes(app, { auth, publicOrigin: config.publicOrigin });
+      registerQuranAuthRoutes(app, { auth, publicOrigin: config.publicOrigin, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) });
       registerQuranRoutes(app, {
         pool,
         auth,

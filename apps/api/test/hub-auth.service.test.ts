@@ -536,6 +536,8 @@ describe("HubAuthService", () => {
           key: "hcis",
           name: "HCIS",
           canonicalUrl: "https://hcis-staging.sabilulquran.or.id",
+          // HUB-IMPL-025 §3: the session's fingerprint, not its subject.
+          launchUrl: expect.stringMatching(/^https:\/\/hcis-staging\.sabilulquran\.or\.id\/\?akun=[A-Za-z0-9_-]{22}$/),
         },
       ],
       capabilities: { platformAdministration: true, governanceView: false },

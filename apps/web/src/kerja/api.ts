@@ -1,3 +1,4 @@
+import { rememberHubUrl } from "@/components/hubLink";
 import type { WorkspaceApplication } from "@/types";
 
 /** Browser contract for `/api/kerja/*` and `/api/admin/kerja/*` (KERJA-IMPL-001 §2, §8). */
@@ -379,7 +380,9 @@ export async function loadKerjaSesi(): Promise<SesiKerja | null> {
 /** HUB-IMPL-022: any failure returns null and the launcher shows the Kerja tile only. */
 export async function loadKerjaLauncher(): Promise<WorkspaceApplication[] | null> {
   try {
-    const body = await kerjaFetch<{ applications: WorkspaceApplication[] | null }>("/launcher");
+    const body = await kerjaFetch<{ applications: WorkspaceApplication[] | null; hubUrl?: unknown }>("/launcher");
+    // HUB-IMPL-025 §3: links back to SQ Hub carry this session's account.
+    rememberHubUrl(body.hubUrl);
     return Array.isArray(body.applications) ? body.applications : null;
   } catch {
     return null;

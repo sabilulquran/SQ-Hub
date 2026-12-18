@@ -454,7 +454,7 @@ describe("Kirim SQ header launcher (HUB-IMPL-022)", () => {
 
   it("shows SQ Hub first, then the user's applications, with Kirim SQ marked Di sini", () => {
     const html = shell(applications);
-    expect(html).toContain('href="https://hub.sabilulquran.or.id"');
+    expect(html).toContain('href="https://hub.sabilulquran.or.id/"');
     expect(html).toContain("Beranda semua aplikasi Anda");
     expect(html.indexOf("Beranda semua aplikasi Anda")).toBeLessThan(html.indexOf("Aset SQ"));
     expect(html.indexOf("Aset SQ")).toBeLessThan(html.indexOf(">HCIS<"));

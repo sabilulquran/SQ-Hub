@@ -214,3 +214,88 @@ describe("ORGAN-IMPL-001 §4.2 step-up survives the redirect", () => {
     expect(stored?.transaction.stepUp).toBeUndefined();
   });
 });
+
+/**
+ * HUB-IMPL-025 §4.3 and §5.1: the requested account survives the trip to Keycloak, and an account
+ * note is bound to the cookie that carries it, shown without being used up, and used up once.
+ */
+describe("HUB-IMPL-025 identity carried across applications", () => {
+  const requested = "b5rtPigRsBqUdEFW_JQAG7";
+  const available = "CO3mkVcZnL590LQXbQN--T";
+  const transaction = {
+    state: "state-akun",
+    codeVerifier: "verifier-akun",
+    nonce: "nonce-akun",
+    returnPath: "/" as const,
+  };
+
+  beforeEach(async () => {
+    await pool.query("TRUNCATE hub_account_notes");
+  });
+
+  it("hands the requested account back to the callback, and nothing for an ordinary sign-in", async () => {
+    await repository.createTransaction({
+      tokenHash: "1".repeat(64),
+      transaction: { ...transaction, expectedFingerprint: requested },
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    expect((await repository.consumeTransaction("1".repeat(64)))?.transaction.expectedFingerprint).toBe(requested);
+
+    await repository.createTransaction({
+      tokenHash: "2".repeat(64),
+      transaction,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    expect((await repository.consumeTransaction("2".repeat(64)))?.transaction.expectedFingerprint).toBeUndefined();
+  });
+
+  it("refuses a fingerprint that is not one", async () => {
+    await expect(
+      repository.createTransaction({
+        tokenHash: "3".repeat(64),
+        transaction: { ...transaction, expectedFingerprint: "not a fingerprint" },
+        expiresAt: new Date(Date.now() + 600_000),
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("reads a note only through its own cookie, and consumes it once", async () => {
+    const note = {
+      kind: "sso" as const,
+      requestedFingerprint: requested,
+      availableFingerprint: available,
+      availableName: "Akun Uji",
+      availableUsernameMasked: "akun••••ji",
+      returnPath: "/" as const,
+      expiresAt: new Date(Date.now() + 600_000),
+    };
+    await repository.createAccountNote({ tokenHash: "4".repeat(64), cookieName: "sq_kerja_akun_beda", note });
+
+    expect(await repository.readAccountNote("4".repeat(64), "sq_hub_akun_beda")).toBeNull();
+    expect(await repository.readAccountNote("4".repeat(64), "sq_kerja_akun_beda")).toMatchObject({
+      kind: "sso",
+      requestedFingerprint: requested,
+      availableName: "Akun Uji",
+    });
+    expect(await repository.consumeAccountNote("4".repeat(64), "sq_kerja_akun_beda")).toMatchObject({ kind: "sso" });
+    expect(await repository.consumeAccountNote("4".repeat(64), "sq_kerja_akun_beda")).toBeNull();
+  });
+
+  it("does not return an expired note", async () => {
+    await repository.createAccountNote({
+      tokenHash: "5".repeat(64),
+      cookieName: "sq_hub_akun_beda",
+      note: {
+        kind: "lanjut",
+        requestedFingerprint: requested,
+        availableFingerprint: null,
+        availableName: null,
+        availableUsernameMasked: null,
+        returnPath: "/",
+        expiresAt: new Date(Date.now() - 1_000),
+      },
+    });
+    expect(await repository.readAccountNote("5".repeat(64), "sq_hub_akun_beda")).toBeNull();
+    expect(await repository.consumeAccountNote("5".repeat(64), "sq_hub_akun_beda")).toBeNull();
+  });
+});

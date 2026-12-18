@@ -211,7 +211,7 @@ export function createKirimModule(input: {
         log,
       });
       if (adminAuth && config.admin) {
-        registerKirimAuthRoutes(app, { auth: adminAuth, publicOrigin: config.admin.publicOrigin });
+        registerKirimAuthRoutes(app, { auth: adminAuth, publicOrigin: config.admin.publicOrigin, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) });
         registerKirimAdminRoutes(app, {
           auth: adminAuth,
           access: input.access,

@@ -40,7 +40,32 @@ export interface HubSessionClient {
   acceptLegacy: boolean;
 }
 
-export interface HubAuthStore {
+/**
+ * HUB-IMPL-025 §5.1: the note behind the "Akun berbeda" screen (`sso`, `sesi-lokal`) and the
+ * continuation after signing the other account out of Akun SQ (`lanjut`). Never a token, never
+ * the other account's `sub`, NIP or email.
+ */
+export interface HubAccountNote {
+  kind: "sso" | "sesi-lokal" | "lanjut";
+  requestedFingerprint: string;
+  /** The account that was there instead: Keycloak's answer (`sso`) or the local session (`sesi-lokal`). */
+  availableFingerprint: string | null;
+  availableName: string | null;
+  /** Masked (HUB-IMPL-025 §5.1), never the whole username. */
+  availableUsernameMasked: string | null;
+  returnPath: "/" | "/account";
+  expiresAt: Date;
+}
+
+export interface HubAccountNoteStore {
+  createAccountNote(input: { tokenHash: string; cookieName: string; note: HubAccountNote }): Promise<void>;
+  /** Reads without consuming, for showing the screen. Expired notes are not returned. */
+  readAccountNote(tokenHash: string, cookieName: string): Promise<HubAccountNote | null>;
+  /** Single use: the note is gone after this, whatever the caller does next. */
+  consumeAccountNote(tokenHash: string, cookieName: string): Promise<HubAccountNote | null>;
+}
+
+export interface HubAuthStore extends Partial<HubAccountNoteStore> {
   createTransaction(input: {
     tokenHash: string;
     transaction: HubOidcAuthorizationTransaction;
@@ -77,6 +102,7 @@ interface TransactionRow {
   expectedSubject: string | null;
   stepUpAcr: string | null;
   stepUpMaxAgeSeconds: number | null;
+  expectedFingerprint: string | null;
   expiresAt: Date;
 }
 
@@ -116,8 +142,9 @@ export class PgHubAuthRepository implements HubAuthStore {
           expected_identity_subject,
           step_up_acr,
           step_up_max_age_seconds,
+          expected_fingerprint,
           expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
       `,
       [
         randomUUID(),
@@ -133,6 +160,8 @@ export class PgHubAuthRepository implements HubAuthStore {
         // to hold the realm's answer against.
         input.transaction.stepUp?.acr ?? null,
         input.transaction.stepUp?.maxAgeSeconds ?? null,
+        // HUB-IMPL-025 §4.2: like the step-up, it has to survive the redirect to be checked.
+        input.transaction.expectedFingerprint ?? null,
         input.expiresAt,
       ],
     );
@@ -156,6 +185,7 @@ export class PgHubAuthRepository implements HubAuthStore {
           expected_identity_subject AS "expectedSubject",
           step_up_acr AS "stepUpAcr",
           step_up_max_age_seconds AS "stepUpMaxAgeSeconds",
+          expected_fingerprint AS "expectedFingerprint",
           expires_at AS "expiresAt"
       `,
       [tokenHash],
@@ -181,9 +211,53 @@ export class PgHubAuthRepository implements HubAuthStore {
         ...(row.stepUpAcr !== null && row.stepUpMaxAgeSeconds !== null
           ? { stepUp: { acr: row.stepUpAcr, maxAgeSeconds: row.stepUpMaxAgeSeconds } }
           : {}),
+        ...(row.expectedFingerprint ? { expectedFingerprint: row.expectedFingerprint } : {}),
       },
       expiresAt: row.expiresAt,
     };
+  }
+
+  async createAccountNote(input: { tokenHash: string; cookieName: string; note: HubAccountNote }): Promise<void> {
+    await this.pool.query(`DELETE FROM hub_account_notes WHERE expires_at <= now()`);
+    await this.pool.query(
+      `
+        INSERT INTO hub_account_notes (
+          token_hash, cookie_name, kind, requested_fingerprint, available_fingerprint, available_name,
+          available_username_masked, return_path, expires_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `,
+      [
+        input.tokenHash,
+        input.cookieName,
+        input.note.kind,
+        input.note.requestedFingerprint,
+        input.note.availableFingerprint,
+        input.note.availableName?.slice(0, 200) ?? null,
+        input.note.availableUsernameMasked?.slice(0, 40) ?? null,
+        input.note.returnPath,
+        input.note.expiresAt,
+      ],
+    );
+  }
+
+  async readAccountNote(tokenHash: string, cookieName: string): Promise<HubAccountNote | null> {
+    const result = await this.pool.query<AccountNoteRow>(
+      `SELECT ${ACCOUNT_NOTE_COLUMNS} FROM hub_account_notes
+        WHERE token_hash = $1 AND cookie_name = $2 AND expires_at > now()`,
+      [tokenHash, cookieName],
+    );
+    return result.rows[0] ? accountNoteFromRow(result.rows[0]) : null;
+  }
+
+  async consumeAccountNote(tokenHash: string, cookieName: string): Promise<HubAccountNote | null> {
+    const result = await this.pool.query<AccountNoteRow>(
+      `DELETE FROM hub_account_notes WHERE token_hash = $1 AND cookie_name = $2
+        RETURNING ${ACCOUNT_NOTE_COLUMNS}`,
+      [tokenHash, cookieName],
+    );
+    const row = result.rows[0];
+    if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+    return accountNoteFromRow(row);
   }
 
   async createSession(input: {
@@ -462,4 +536,36 @@ export class PgHubAuthRepository implements HubAuthStore {
       client.release();
     }
   }
+}
+
+interface AccountNoteRow {
+  kind: HubAccountNote["kind"];
+  requestedFingerprint: string;
+  availableFingerprint: string | null;
+  availableName: string | null;
+  availableUsernameMasked: string | null;
+  returnPath: "/" | "/account";
+  expiresAt: Date;
+}
+
+const ACCOUNT_NOTE_COLUMNS = `
+  kind,
+  requested_fingerprint AS "requestedFingerprint",
+  available_fingerprint AS "availableFingerprint",
+  available_name AS "availableName",
+  available_username_masked AS "availableUsernameMasked",
+  return_path AS "returnPath",
+  expires_at AS "expiresAt"
+`;
+
+function accountNoteFromRow(row: AccountNoteRow): HubAccountNote {
+  return {
+    kind: row.kind,
+    requestedFingerprint: row.requestedFingerprint,
+    availableFingerprint: row.availableFingerprint,
+    availableName: row.availableName,
+    availableUsernameMasked: row.availableUsernameMasked,
+    returnPath: row.returnPath,
+    expiresAt: row.expiresAt,
+  };
 }

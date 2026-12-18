@@ -4,6 +4,7 @@ import { BookOpen, ChevronLeft, ChevronRight, Info, Search } from "lucide-react"
 
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
+import { useHubLink } from "@/components/hubLink";
 import { BrandLockup } from "@/components/BrandLockup";
 import { AyatSheet } from "@/quran/AyatSheet";
 import { Ketentuan, Privasi } from "@/quran/Legal";
@@ -39,7 +40,6 @@ import type { WorkspaceApplication } from "@/types";
 /** Al-Qur'an's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const QURAN_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "al-quran", name: "Al-Qur'an", canonicalUrl: "/" };
 /** Al-Qur'an lives on its own host, so Akun SQ is SQ Hub's page (sq-core-app-shell.md item 5). */
-const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 
 function inisial(nama: string): string {
   return nama.split(/\s+/).filter(Boolean).slice(0, 2).map((bagian) => bagian[0]?.toUpperCase() ?? "").join("") || "?";
@@ -387,6 +387,8 @@ export function Kepala({
   peran?: string;
   tab?: React.ReactNode;
 }) {
+  // HUB-IMPL-025 §3: Akun SQ in SQ Hub opens as this session's account.
+  const hubAccountHref = useHubLink("/account");
   const displayName = nama ?? sesi?.displayName;
   return (
     <header className="z-30 shrink-0 border-b border-border/70 bg-surface-raised/95 backdrop-blur">
@@ -402,7 +404,7 @@ export function Kepala({
             <AccountMenu
               user={{ displayName, initials: inisial(displayName), contextLabel: "Al-Qur'an Yayasan Sabilul Qur'an" }}
               roleLabel={peran ?? "Akun SQ"}
-              accountHref={HUB_ACCOUNT_URL}
+              accountHref={hubAccountHref}
               onLogout={onKeluar}
             />
           ) : null}

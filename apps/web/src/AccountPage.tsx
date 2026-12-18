@@ -934,7 +934,7 @@ function ApplicationsSection({
             account.applications.map((application) => (
               <a
                 key={application.key}
-                href={application.canonicalUrl}
+                href={application.launchUrl ?? application.canonicalUrl}
                 className="flex min-h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 px-3.5 py-3 transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <span className="min-w-0 flex-1">

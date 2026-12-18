@@ -3,6 +3,7 @@ import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
+import { accountFingerprint } from "../src/modules/hub-auth/account-fingerprint.js";
 import { MachineAuthError } from "../src/modules/application-access/machine-auth.js";
 import type { HubWorkspaceApplication } from "../src/modules/hub-auth/workspace-repository.js";
 
@@ -127,18 +128,23 @@ describe("POST /internal/v1/application-access/launcher", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(asked).toEqual([identity]);
+    // HUB-IMPL-025 §3: every link carries the identity's fingerprint, never its subject.
+    const akun = accountFingerprint(identity);
     expect(response.json()).toEqual({
       applications: [
-        { key: "aset-sq", name: "Aset SQ", canonicalUrl: "https://aset.sabilulquran.or.id" },
-        { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id" },
+        { key: "aset-sq", name: "Aset SQ", canonicalUrl: "https://aset.sabilulquran.or.id", launchUrl: `https://aset.sabilulquran.or.id/?akun=${akun}` },
+        { key: "hcis", name: "HCIS", canonicalUrl: "https://hcis.sabilulquran.or.id", launchUrl: `https://hcis.sabilulquran.or.id/?akun=${akun}` },
       ],
+      hubUrl: `https://hub.sabilulquran.or.id/?akun=${akun}`,
     });
+    expect(response.body).not.toContain(identity.subject);
   });
 
   it("answers an unknown identity with an empty list", async () => {
-    const response = await post(appWith({ list: async () => [] }), { identity: { ...identity, subject: "unknown" } });
+    const unknown = { ...identity, subject: "unknown" };
+    const response = await post(appWith({ list: async () => [] }), { identity: unknown });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ applications: [] });
+    expect(response.json()).toEqual({ applications: [], hubUrl: `https://hub.sabilulquran.or.id/?akun=${accountFingerprint(unknown)}` });
   });
 
   it("keeps identity values out of the request log on success", async () => {

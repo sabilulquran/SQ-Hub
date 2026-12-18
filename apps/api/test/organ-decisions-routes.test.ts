@@ -33,7 +33,8 @@ class MemoryStore implements HubAuthStore {
     this.transactions.delete(tokenHash);
     return found;
   }
-  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; clientId?: string | null; steppedUpAt?: Date | null }) {
+  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; clientId?: string | null; steppedUpAt?: Date | null; replaceSessionTokenHash?: string | null }) {
+    if (input.replaceSessionTokenHash) this.sessions.delete(input.replaceSessionTokenHash);
     const record = {
       ...input.identity,
       sessionId: `s${this.sessions.size + 1}`,
@@ -124,8 +125,8 @@ function setup(options: { decisions?: Partial<OrganDecisionService>; completion?
   return { app, seen, store };
 }
 
-async function signIn(app: ReturnType<typeof Fastify>, url = "/auth/oidc/start") {
-  const start = await app.inject({ method: "GET", url, headers: HOST });
+async function signIn(app: ReturnType<typeof Fastify>, url = "/auth/oidc/start", sessionCookie?: string) {
+  const start = await app.inject({ method: "GET", url, headers: sessionCookie ? { ...HOST, cookie: sessionCookie } : HOST });
   const tx = String(start.headers["set-cookie"]).split(";")[0]!;
   const callback = await app.inject({ method: "GET", url: "/auth/callback?code=abc&state=s", headers: { ...HOST, cookie: tx } });
   const cookies = ([] as string[]).concat((callback.headers["set-cookie"] as string[] | string | undefined) ?? []);
@@ -228,7 +229,13 @@ describe("ORGAN-IMPL-001 §4.2 step 2: the step-up itself", () => {
     expect(seen.stepUp).toBeUndefined();
     expect(plain.headers.location).not.toContain("acr_values");
 
-    const stepUp = await app.inject({ method: "GET", url: "/auth/oidc/start?stepUp=1", headers: HOST });
+    // HUB-IMPL-025 §4.4: a step-up starts only from the member's own session.
+    const withoutSession = await app.inject({ method: "GET", url: "/auth/oidc/start?stepUp=1", headers: HOST });
+    expect(withoutSession.headers.location).toBe("/");
+    expect(seen.stepUp).toBeUndefined();
+
+    const { cookie } = await signIn(app);
+    const stepUp = await app.inject({ method: "GET", url: "/auth/oidc/start?stepUp=1", headers: { ...HOST, cookie: cookie! } });
     await app.close();
     expect(seen.stepUp).toEqual({ acr: "2", maxAgeSeconds: 900 });
     expect(stepUp.headers.location).toContain("acr_values=2");
@@ -238,8 +245,11 @@ describe("ORGAN-IMPL-001 §4.2 step 2: the step-up itself", () => {
   it("records the step-up only when the realm actually answered with the level asked for", async () => {
     const authTime = Math.floor(Date.now() / 1000) - 30;
     const proved = setup({ completion: { acr: "2", authTime } });
-    const { cookie } = await signIn(proved.app, "/auth/oidc/start?stepUp=1");
+    const first = await signIn(proved.app);
+    const { cookie } = await signIn(proved.app, "/auth/oidc/start?stepUp=1", first.cookie);
     expect(cookie).toBeDefined();
+    // Replaced, not doubled: the stepped-up session is the only one left.
+    expect(proved.store.sessions.size).toBe(1);
     const session = [...proved.store.sessions.values()][0]!;
     expect(session.steppedUpAt?.getTime()).toBe(authTime * 1000);
     await proved.app.close();
@@ -252,8 +262,9 @@ describe("ORGAN-IMPL-001 §4.2 step 2: the step-up itself", () => {
     ["no auth_time to judge", { acr: "2", authTime: null }],
   ])("refuses the sign-in when the realm answers with %s", async (_label, completion) => {
     const { app, store } = setup({ completion });
+    const first = await signIn(app);
     const warn = vi.spyOn(app.log, "warn");
-    const { callback } = await signIn(app, "/auth/oidc/start?stepUp=1");
+    const { callback } = await signIn(app, "/auth/oidc/start?stepUp=1", first.cookie);
     await app.close();
     expect(warn).toHaveBeenCalledWith(
       { event: "oidc_callback_refused", client: "organ", code: "OIDC_STEP_UP_FAILED" },
@@ -262,7 +273,9 @@ describe("ORGAN-IMPL-001 §4.2 step 2: the step-up itself", () => {
     // The refusal lands on the portal's own page; no session, so nothing can be decided with it.
     // It has its own category, so the web entry does not retry it as an ordinary sign-in.
     expect(callback.headers.location).toBe("/?authError=organ_step_up_failed");
-    expect(store.sessions.size).toBe(0);
+    // The member's own session is left as it was, and no stepped-up one was made.
+    expect(store.sessions.size).toBe(1);
+    expect([...store.sessions.values()][0]!.steppedUpAt).toBeNull();
   });
 
   it("leaves an ordinary sign-in without a step-up stamp", async () => {

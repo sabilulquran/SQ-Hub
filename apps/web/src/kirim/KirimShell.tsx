@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
+import { useHubLink } from "@/components/hubLink";
 import { BrandLockup } from "@/components/BrandLockup";
 import { initials } from "@/components/initials";
 import { useDismiss } from "@/components/useDismiss";
@@ -12,7 +13,6 @@ import type { WorkspaceApplication } from "@/types";
 /** Kirim SQ's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const KIRIM_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "kirim-sq", name: "Kirim SQ", canonicalUrl: "/" };
 /** Kirim SQ lives on its own host, so Akun SQ is SQ Hub's page (sq-core-app-shell.md item 5). */
-const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 /** The shell's rule of five: at most four direct destinations on a phone, then "Lainnya". */
 const MAX_DIRECT = 4;
 
@@ -87,6 +87,8 @@ export function KirimShell({
   onLogout?: () => void | Promise<void>;
   children: ReactNode;
 }) {
+  // HUB-IMPL-025 §3: Akun SQ in SQ Hub opens as this session's account.
+  const hubAccountHref = useHubLink("/account");
   const current = navKey(active);
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -107,7 +109,7 @@ export function KirimShell({
                 user={{ displayName, initials: initials(displayName), contextLabel: "Pengiriman pesan Yayasan Sabilul Qur'an" }}
                 /* A reader the API admits holds a `kirim_admins` row; the rest see the plain account. */
                 roleLabel={accountRoleLabel ?? "Pengelola Kirim"}
-                accountHref={HUB_ACCOUNT_URL}
+                accountHref={hubAccountHref}
                 {...(onLogout ? { onLogout } : {})}
               />
             ) : null}

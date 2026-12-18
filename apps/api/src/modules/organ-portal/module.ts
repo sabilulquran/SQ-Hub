@@ -48,6 +48,8 @@ export function createOrganPortalModule(input: {
   memberships: { getEffective(identity: IdentityRef): Promise<{ organ: Organ; positionLabel: string | null } | null> };
   observations?: GovernanceObservationStore;
   workspaceApplications?: HubWorkspaceApplicationSource;
+  /** HUB-IMPL-025 §5.3: where "Batal" on the "Akun berbeda" screen goes. */
+  hubOrigin?: string;
   secureCookies?: boolean;
   log?: (entry: GovernanceLogEntry) => void;
   /** Test seams. */
@@ -118,7 +120,7 @@ export function createOrganPortalModule(input: {
     governance,
     decisions,
     register(app) {
-      registerOrganAuthRoutes(app, { auth, publicOrigin: config.publicOrigin, gate });
+      registerOrganAuthRoutes(app, { auth, publicOrigin: config.publicOrigin, gate, ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}) });
       registerOrganRoutes(app, {
         auth,
         governance,

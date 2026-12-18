@@ -11,6 +11,7 @@ import {
   GovernanceUnavailableError,
   type GovernanceService,
 } from "../governance/service.js";
+import { registerAccountMismatchRoutes, sendAccountMismatch, sendEntry } from "../hub-auth/entry-routes.js";
 import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
 import {
   DecisionApplicationUnknownError,
@@ -71,22 +72,52 @@ function context(request: FastifyRequest) {
  */
 export function registerOrganAuthRoutes(
   app: FastifyInstance,
-  input: { auth: HubAuthRuntime; publicOrigin: string; gate: OrganGate },
+  input: { auth: HubAuthRuntime; publicOrigin: string; gate: OrganGate; hubOrigin?: string },
 ) {
   const constraints = hostConstraint(input.publicOrigin);
+
+  // HUB-IMPL-025 §5.2: the "Akun berbeda" screen's API on this host.
+  registerAccountMismatchRoutes(app, {
+    auth: input.auth,
+    publicOrigin: input.publicOrigin,
+    applicationName: "Portal Organ",
+    sessionCookieName: ORGAN_SESSION_COOKIE_NAME,
+    ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}),
+    constraints,
+  });
 
   app.get("/auth/oidc/start", { constraints }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     // §4.2 step 2: `?stepUp=1` asks the realm for the TOTP Level of Authentication and a
     // fresh authentication. The callback refuses anything less, so this cannot be used to
     // mint a step-up the member did not actually perform.
-    const stepUp = (request.query as { stepUp?: unknown } | undefined)?.stepUp === "1";
+    const query = request.query as { stepUp?: unknown; akun?: unknown } | undefined;
+    const stepUp = query?.stepUp === "1";
+    const sessionToken = readCookie(request.headers.cookie, ORGAN_SESSION_COOKIE_NAME);
     try {
+      if (!stepUp) {
+        // HUB-IMPL-025 §4.2: `akun` from another application's launcher.
+        return sendEntry(reply, await input.auth.beginEntry({
+          akun: query?.akun,
+          sessionToken,
+          cookieHeader: request.headers.cookie,
+          returnPath: "/",
+        }));
+      }
+      // HUB-IMPL-025 §4.4 / ADR-0019 D7: a step-up starts only from a valid session and is bound
+      // to its issuer and sub. Whoever else holds Keycloak's session cannot finish it and become
+      // this portal's session; on success the session is replaced, not doubled.
+      try {
+        await input.auth.getSession(sessionToken);
+      } catch (error) {
+        if (error instanceof HubAuthError && error.statusCode === 401) return reply.redirect("/");
+        throw error;
+      }
       const result = await input.auth.beginLogin(
         undefined,
         "/",
-        null,
-        ...(stepUp ? [{ acr: ORGAN_STEP_UP_ACR, maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS }] as const : []),
+        sessionToken,
+        { acr: ORGAN_STEP_UP_ACR, maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS },
       );
       reply.header("Set-Cookie", result.setCookie);
       return reply.redirect(result.authorizationUrl.href);
@@ -105,11 +136,18 @@ export function registerOrganAuthRoutes(
     } catch (error) {
       const code = oidcCallbackRefusalCode(error);
       app.log.warn({ event: "oidc_callback_refused", client: "organ", code }, "OIDC callback refused");
+      if (sendAccountMismatch(reply, error, input.auth.clearTransactionCookie())) return reply;
       reply.header("Set-Cookie", input.auth.clearTransactionCookie());
       // HUB-IMPL-005 Rev 2: a refused step-up has its own category. `oidc_failed` is retried once
       // automatically by the web entry, and that retry signs in at the ordinary level; a member
       // who did not prove the TOTP level must see why instead.
-      return reply.redirect(code === "OIDC_STEP_UP_FAILED" ? "/?authError=organ_step_up_failed" : "/?authError=oidc_failed");
+      // A step-up answered by another account (OIDC_IDENTITY_SWITCH_REJECTED: only the step-up binds
+      // an identity here) is a failed step-up too, and the member's session is left as it was.
+      return reply.redirect(
+        code === "OIDC_STEP_UP_FAILED" || code === "OIDC_IDENTITY_SWITCH_REJECTED"
+          ? "/?authError=organ_step_up_failed"
+          : "/?authError=oidc_failed",
+      );
     }
 
     // §1.2: no session for anyone the gate refuses. The new session is revoked at once.

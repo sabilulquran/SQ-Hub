@@ -1,3 +1,4 @@
+import { rememberHubUrl } from "@/components/hubLink";
 import type { WorkspaceApplication } from "@/types";
 
 /** Browser contract for `/api/admin/kirim/*` (KIRIM-IMPL-001 §6.4, KIRIM-IMPL-002 §12). No message bodies or full numbers. */
@@ -260,7 +261,9 @@ export async function loadKirimSesi(): Promise<SesiKirim | null> {
  */
 export async function loadKirimLauncher(): Promise<WorkspaceApplication[] | null> {
   try {
-    const body = await kirimFetch<{ applications: WorkspaceApplication[] | null }>("/launcher");
+    const body = await kirimFetch<{ applications: WorkspaceApplication[] | null; hubUrl?: unknown }>("/launcher");
+    // HUB-IMPL-025 §3: links back to SQ Hub carry this session's account.
+    rememberHubUrl(body.hubUrl);
     return Array.isArray(body.applications) ? body.applications : null;
   } catch {
     return null;

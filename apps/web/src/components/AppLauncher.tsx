@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 
 import ysqMark from "@/assets/brand/ysq-mark.png";
 import { applicationAppearance } from "@/components/applicationAppearance";
+import { HUB_PUBLIC_URL, useHubLink } from "@/components/hubLink";
 import { useDismiss } from "@/components/useDismiss";
 import type { WorkspaceApplication } from "@/types";
 
@@ -16,8 +17,7 @@ function AppsDotsIcon({ className }: { className?: string }) {
   );
 }
 
-/** SQ Hub's public address, for the launcher in apps on other hosts (HUB-IMPL-022). */
-export const HUB_PUBLIC_URL = "https://hub.sabilulquran.or.id";
+export { HUB_PUBLIC_URL };
 
 interface AppLauncherProps {
   applications: WorkspaceApplication[];
@@ -37,8 +37,11 @@ interface AppLauncherProps {
  */
 export function AppLauncher({ applications, governanceView = false, previewOpen = false, current }: AppLauncherProps) {
   const hubIsCurrent = !current;
-  const hubHref = hubIsCurrent ? "/" : HUB_PUBLIC_URL;
-  const allAppsHref = hubIsCurrent ? "/apps" : `${HUB_PUBLIC_URL}/apps`;
+  // HUB-IMPL-025 §3: from another app, SQ Hub opens as the same account.
+  const hubHomeLink = useHubLink("/");
+  const hubAppsLink = useHubLink("/apps");
+  const hubHref = hubIsCurrent ? "/" : hubHomeLink;
+  const allAppsHref = hubIsCurrent ? "/apps" : hubAppsLink;
   const tiles = current && !applications.some((application) => application.key === current.key)
     ? [current, ...applications]
     : applications;
@@ -108,7 +111,7 @@ export function AppLauncher({ applications, governanceView = false, previewOpen 
                   return (
                     <a
                       key={application.key}
-                      href={application.canonicalUrl}
+                      href={here ? application.canonicalUrl : application.launchUrl ?? application.canonicalUrl}
                       aria-current={here ? "page" : undefined}
                       className={`group relative flex min-h-24 flex-col items-center justify-start gap-2 rounded-xl p-2.5 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${here ? "bg-brand-primary-pale/70 hover:bg-brand-primary-pale" : "hover:bg-muted"}`}
                     >

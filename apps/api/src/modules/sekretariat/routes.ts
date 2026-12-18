@@ -5,8 +5,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 
-import { listLauncherApplications } from "../application-access/launcher.js";
+import { launcherAnswer } from "../application-access/launcher.js";
 import type { ApplicationAccessService } from "../application-access/service.js";
+import { registerAccountMismatchRoutes, sendAccountMismatch, sendEntry } from "../hub-auth/entry-routes.js";
 import { HubAuthError, oidcCallbackRefusalCode, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
 import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { KerjaDirectory } from "../kerja/directory.js";
@@ -194,7 +195,7 @@ export function registerSekretariatRoutes(app: FastifyInstance, deps: Sekretaria
         return reply.send({ applications: null, unavailable: true });
       }
       try {
-        return reply.send({ applications: await listLauncherApplications(launcher.applications, identity, launcher.hubOrigin) });
+        return reply.send(await launcherAnswer(launcher.applications, identity, launcher.hubOrigin));
       } catch {
         return reply.send({ applications: null, unavailable: true });
       }
@@ -398,17 +399,32 @@ export function registerSekretariatRoutes(app: FastifyInstance, deps: Sekretaria
  * configuration and host-only `sq_sekretariat_session` cookie. Routes match only the
  * `sekretariat.` host — the kirim/kerja pattern.
  */
-export function registerSekretariatAuthRoutes(app: FastifyInstance, input: { auth: HubAuthRuntime; publicOrigin: string }) {
+export function registerSekretariatAuthRoutes(app: FastifyInstance, input: { auth: HubAuthRuntime; publicOrigin: string; hubOrigin?: string }) {
   const origin = new URL(input.publicOrigin);
   const host = new RegExp(`^${origin.hostname.replace(/\./g, "\\.")}(:\\d+)?$`);
   const constraints = { host };
 
-  app.get("/auth/oidc/start", { constraints }, async (_request, reply) => {
+  // HUB-IMPL-025 §5.2: the "Akun berbeda" screen's API on this host.
+  registerAccountMismatchRoutes(app, {
+    auth: input.auth,
+    publicOrigin: input.publicOrigin,
+    applicationName: "Sekretariat SQ",
+    sessionCookieName: SEKRETARIAT_SESSION_COOKIE_NAME,
+    ...(input.hubOrigin ? { hubOrigin: input.hubOrigin } : {}),
+    constraints,
+  });
+
+  app.get("/auth/oidc/start", { constraints }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const result = await input.auth.beginLogin(undefined, "/");
-      reply.header("Set-Cookie", result.setCookie);
-      return reply.redirect(result.authorizationUrl.href);
+      // HUB-IMPL-025 §4.2: `akun` from another application's launcher. A session of another
+      // account is never used, and never ended, by this route.
+      return sendEntry(reply, await input.auth.beginEntry({
+        akun: (request.query as { akun?: unknown } | undefined)?.akun,
+        sessionToken: readCookie(request.headers.cookie, SEKRETARIAT_SESSION_COOKIE_NAME),
+        cookieHeader: request.headers.cookie,
+        returnPath: "/",
+      }));
     } catch {
       return reply.redirect("/?authError=identity_unavailable");
     }
@@ -427,6 +443,7 @@ export function registerSekretariatAuthRoutes(app: FastifyInstance, input: { aut
       return reply.redirect("/");
     } catch (error) {
       app.log.warn({ event: "oidc_callback_refused", client: "sekretariat", code: oidcCallbackRefusalCode(error) }, "OIDC callback refused");
+      if (sendAccountMismatch(reply, error, input.auth.clearTransactionCookie())) return reply;
       reply.header("Set-Cookie", input.auth.clearTransactionCookie());
       return reply.redirect("/?authError=oidc_failed");
     }

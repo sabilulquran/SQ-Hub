@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
+import { useHubLink } from "@/components/hubLink";
 import { BrandLockup } from "@/components/BrandLockup";
 import { useDismiss } from "@/components/useDismiss";
 import { kerjaFetch, type Notifikasi } from "@/kerja/api";
@@ -14,7 +15,6 @@ import type { WorkspaceApplication } from "@/types";
 /** Kerja's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const KERJA_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "kerja-sq", name: "Kerja", canonicalUrl: "/" };
 /** Kerja lives on its own host, so Akun SQ is SQ Hub's page (sq-core-app-shell.md item 5). */
-const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 /** The shell's rule of five: at most four direct destinations, then "Lainnya". */
 const MAX_DIRECT = 3;
 
@@ -92,6 +92,8 @@ export function KerjaShell({
   showNotifications?: boolean;
   children: ReactNode;
 }) {
+  // HUB-IMPL-025 §3: Akun SQ in SQ Hub opens as this session's account.
+  const hubAccountHref = useHubLink("/account");
   const active = navKey(route);
   const groups = buildGroups(pengelola, persetujuan, active);
 
@@ -113,7 +115,7 @@ export function KerjaShell({
               <AccountMenu
                 user={{ displayName, initials: initials(displayName), contextLabel: "Ruang kerja Yayasan Sabilul Qur'an" }}
                 roleLabel={accountRoleLabel ?? (pengelola ? "Pengelola Kerja" : "Pegawai")}
-                accountHref={HUB_ACCOUNT_URL}
+                accountHref={hubAccountHref}
                 {...(onLogout ? { onLogout } : {})}
               />
             ) : null}

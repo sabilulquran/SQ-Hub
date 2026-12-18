@@ -1,3 +1,4 @@
+import { rememberHubUrl } from "@/components/hubLink";
 import type { WorkspaceApplication } from "@/types";
 
 /** Browser contract for `/api/sekretariat/*` and `/api/admin/sekretariat/*` (SEK-IMPL-001 §9). */
@@ -223,7 +224,9 @@ export async function loadSekretariatSesi(): Promise<SesiSekretariat | null> {
 /** HUB-IMPL-022: any failure returns null and the launcher shows the Sekretariat tile only. */
 export async function loadSekretariatLauncher(): Promise<WorkspaceApplication[] | null> {
   try {
-    const body = await sekretariatFetch<{ applications: WorkspaceApplication[] | null }>("/launcher");
+    const body = await sekretariatFetch<{ applications: WorkspaceApplication[] | null; hubUrl?: unknown }>("/launcher");
+    // HUB-IMPL-025 §3: links back to SQ Hub carry this session's account.
+    rememberHubUrl(body.hubUrl);
     return Array.isArray(body.applications) ? body.applications : null;
   } catch {
     return null;

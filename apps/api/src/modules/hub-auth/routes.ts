@@ -7,6 +7,7 @@ import {
 } from "../account-self-service/client.js";
 import type { IdentityDirectory } from "../identity-directory/client.js";
 import { IdentityDirectoryError } from "../identity-directory/client.js";
+import { registerAccountMismatchRoutes, sendAccountMismatch, sendEntry } from "./entry-routes.js";
 import type { HubOidcAction } from "./oidc-provider.js";
 import type { HubRequestContext } from "./repository.js";
 import {
@@ -17,6 +18,9 @@ import {
   readCookie,
   type HubAuthRuntime,
 } from "./service.js";
+
+/** HUB-IMPL-025 §4.2: the continuation left after signing another account out of Akun SQ. */
+const HUB_CONTINUATION_COOKIE = /(?:^|;\s*)(?:__Host-)?sq_hub_akun_lanjut(?:_ada)?=/;
 
 const ACCOUNT_ACTIONS = {
   password: "UPDATE_PASSWORD",
@@ -73,10 +77,29 @@ export function registerHubAuthRoutes(
 ) {
   const allowedOrigin = new URL(redirectUri).origin;
 
-  app.get<{ Querystring: { returnTo?: string } }>("/auth/oidc/start", async (request, reply) => {
+  // HUB-IMPL-025 §5.2: the "Akun berbeda" screen's API for SQ Hub itself.
+  registerAccountMismatchRoutes(app, {
+    auth: hubAuth,
+    publicOrigin: allowedOrigin,
+    applicationName: "SQ Hub",
+    sessionCookieName: HUB_SESSION_COOKIE_NAME,
+    hubOrigin: allowedOrigin,
+  });
+
+  app.get<{ Querystring: { returnTo?: string; akun?: string } }>("/auth/oidc/start", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const returnPath = request.query.returnTo === "account" ? "/account" : "/";
     try {
+      // HUB-IMPL-025 §4.2: arriving from another application (`akun`), or coming back after
+      // signing another account out (continuation). Without either this is the plain login below.
+      if (request.query.akun !== undefined || HUB_CONTINUATION_COOKIE.test(request.headers.cookie ?? "")) {
+        return sendEntry(reply, await hubAuth.beginEntry({
+          akun: request.query.akun,
+          sessionToken: readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME),
+          cookieHeader: request.headers.cookie,
+          returnPath,
+        }));
+      }
       let replaceSessionToken: string | null = null;
       if (returnPath === "/account") {
         const candidate = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
@@ -147,6 +170,7 @@ export function registerHubAuthRoutes(
       return reply.redirect(result.returnPath);
     } catch (error) {
       app.log.warn({ event: "oidc_callback_refused", client: "hub", code: oidcCallbackRefusalCode(error) }, "OIDC callback refused");
+      if (sendAccountMismatch(reply, error, hubAuth.clearTransactionCookie())) return reply;
       reply.header("Set-Cookie", hubAuth.clearTransactionCookie());
       const returnPath =
         error instanceof HubAuthError && error.returnPath

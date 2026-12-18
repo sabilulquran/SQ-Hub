@@ -1,7 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import {
+  accountFingerprint,
+  identityMatchesFingerprint,
+  parseFingerprint,
+  withAccountFingerprint,
+} from "./account-fingerprint.js";
 import type { HubOidcAction, HubOidcProviderLike, HubOidcStepUp } from "./oidc-provider.js";
 import type {
+  HubAccountNote,
   HubAuthStore,
   HubRequestContext,
   HubSessionRecord,
@@ -24,6 +31,8 @@ export interface HubWorkspaceSnapshot {
     key: string;
     name: string;
     canonicalUrl: string;
+    /** HUB-IMPL-025 §3: `canonicalUrl` with this session's `akun`. */
+    launchUrl: string;
   }>;
   capabilities: {
     platformAdministration: boolean;
@@ -44,6 +53,12 @@ export function oidcCallbackRefusalCode(error: unknown): string {
   return error instanceof HubAuthError ? error.code : "OIDC_CALLBACK_UNEXPECTED";
 }
 
+/**
+ * HUB-IMPL-025 §4.3: Keycloak answered with a different account than the one the person arrived
+ * with. No session was made; `setCookie` carries the note behind the "Akun berbeda" screen.
+ */
+export const ACCOUNT_MISMATCH_PATH = "/akun-berbeda";
+
 export class HubAuthError extends Error {
   constructor(
     public readonly statusCode: number,
@@ -56,13 +71,58 @@ export class HubAuthError extends Error {
   }
 }
 
+export class HubAccountMismatchError extends HubAuthError {
+  constructor(public readonly setCookie: string) {
+    super(400, "OIDC_EXPECTED_ACCOUNT_MISMATCH", "Akun SQ di peramban ini berbeda dengan akun yang dimaksud.");
+    this.name = "HubAccountMismatchError";
+  }
+}
+
+const ACCOUNT_NOTE_TTL_MS = 10 * 60 * 1000;
+const START_PATH = "/api/auth/oidc/start";
+
+/** HUB-IMPL-025 §4.2: where the start route sends the browser, and the cookies to set on the way. */
+export interface HubEntryResult {
+  location: string;
+  setCookies: string[];
+}
+
+/** HUB-IMPL-025 §5.2: what the "Akun berbeda" screen shows. */
+export interface HubAccountNoteView {
+  jenis: "sso" | "sesi-lokal";
+  namaTersedia: string;
+  penggunaTersedia: string | null;
+  /** The fingerprint the person arrived with; only used to build "Batal" back to SQ Hub. */
+  sidikDiminta: string;
+}
+
 export interface HubAuthRuntime {
   beginLogin(
     action?: HubOidcAction,
     returnPath?: "/" | "/account",
     replaceSessionToken?: string | null,
     stepUp?: HubOidcStepUp,
+    expectedFingerprint?: string | null,
   ): Promise<{ authorizationUrl: URL; setCookie: string }>;
+  /**
+   * HUB-IMPL-025 §4.2: the start route with `akun`. Never ends a session and never uses a session
+   * of another account; without `akun` and without a continuation it is the old plain login.
+   */
+  beginEntry(input: {
+    akun: unknown;
+    sessionToken: string | null;
+    cookieHeader: string | undefined;
+    returnPath: "/" | "/account";
+  }): Promise<HubEntryResult>;
+  readAccountNote(cookieHeader: string | undefined): Promise<HubAccountNoteView | null>;
+  /** "Masuk dengan akun yang tadi". Null when the note is gone. */
+  chooseRequestedAccount(
+    cookieHeader: string | undefined,
+    sessionToken: string | null,
+    context: HubRequestContext,
+  ): Promise<HubEntryResult | null>;
+  /** "Lanjut sebagai {namaTersedia}". Null when the note is gone. */
+  chooseAvailableAccount(cookieHeader: string | undefined): Promise<HubEntryResult | null>;
   completeLogin(
     callbackUrl: URL,
     transactionToken: string | null,
@@ -132,6 +192,168 @@ export class HubAuthService implements HubAuthRuntime {
       ? { clientId: options.sessionClientId, acceptLegacy: options.acceptLegacySessions ?? false }
       : undefined;
     this.organPortalUrl = options.organPortalUrl;
+    // HUB-IMPL-025 §5.1: `__Host-` so a sibling subdomain cannot plant them. Local development
+    // runs without Secure, where the prefix is not allowed.
+    const base = this.sessionCookieName.replace(/_session$/, "");
+    const prefix = this.secureCookies ? "__Host-" : "";
+    this.noteCookieName = `${prefix}${base}_akun_beda`;
+    this.continuationCookieName = `${prefix}${base}_akun_lanjut`;
+    this.continuationMarkerName = `${prefix}${base}_akun_lanjut_ada`;
+  }
+
+  private readonly noteCookieName: string;
+  private readonly continuationCookieName: string;
+  private readonly continuationMarkerName: string;
+
+  async beginEntry(input: {
+    akun: unknown;
+    sessionToken: string | null;
+    cookieHeader: string | undefined;
+    returnPath: "/" | "/account";
+  }): Promise<HubEntryResult> {
+    const setCookies: string[] = [];
+    let fingerprint = parseFingerprint(input.akun);
+    let returnPath = input.returnPath;
+
+    // §4.2: an explicit `akun` wins over a continuation and deletes it; without one, a
+    // continuation left by "Masuk dengan akun yang tadi" stands in for it, once.
+    const continuationToken = readCookie(input.cookieHeader, this.continuationCookieName);
+    if (continuationToken || readCookie(input.cookieHeader, this.continuationMarkerName)) {
+      setCookies.push(
+        clearCookie(this.continuationCookieName, this.secureCookies),
+        clearMarkerCookie(this.continuationMarkerName, this.secureCookies),
+      );
+      const note = continuationToken
+        ? await this.notes().consumeAccountNote(hashOpaqueToken(continuationToken), this.continuationCookieName)
+        : null;
+      if (!fingerprint && note?.kind === "lanjut") {
+        fingerprint = note.requestedFingerprint;
+        returnPath = note.returnPath;
+      }
+    }
+
+    if (fingerprint) {
+      const session = await this.findSession(input.sessionToken);
+      if (session && identityMatchesFingerprint(session, fingerprint)) {
+        return { location: returnPath, setCookies };
+      }
+      if (session) {
+        setCookies.push(await this.writeAccountNote({
+          kind: "sesi-lokal",
+          requestedFingerprint: fingerprint,
+          availableFingerprint: accountFingerprint(session),
+          availableName: session.displayName,
+          availableUsernameMasked: maskUsername(session.username),
+          returnPath,
+          expiresAt: new Date(Date.now() + ACCOUNT_NOTE_TTL_MS),
+        }));
+        return { location: ACCOUNT_MISMATCH_PATH, setCookies };
+      }
+    }
+
+    const login = await this.beginLogin(undefined, returnPath, null, undefined, fingerprint);
+    setCookies.push(login.setCookie);
+    return { location: login.authorizationUrl.href, setCookies };
+  }
+
+  async readAccountNote(cookieHeader: string | undefined): Promise<HubAccountNoteView | null> {
+    const token = readCookie(cookieHeader, this.noteCookieName);
+    if (!token) return null;
+    const note = await this.notes().readAccountNote(hashOpaqueToken(token), this.noteCookieName);
+    if (!note || note.kind === "lanjut") return null;
+    return {
+      jenis: note.kind,
+      namaTersedia: note.availableName ?? "akun lain",
+      penggunaTersedia: note.availableUsernameMasked,
+      sidikDiminta: note.requestedFingerprint,
+    };
+  }
+
+  async chooseRequestedAccount(
+    cookieHeader: string | undefined,
+    sessionToken: string | null,
+    context: HubRequestContext,
+  ): Promise<HubEntryResult | null> {
+    const note = await this.consumeNote(cookieHeader);
+    if (!note) return null;
+    const setCookies = [clearCookie(this.noteCookieName, this.secureCookies)];
+    if (note.kind === "sesi-lokal") {
+      // The local session belongs to the other account: it is ended here, by the person's own
+      // POST, and never by a link.
+      if (sessionToken) await this.repository.revokeSession(hashOpaqueToken(sessionToken), context);
+      setCookies.push(clearCookie(this.sessionCookieName, this.secureCookies));
+      return { location: startLocation(note.requestedFingerprint, note.returnPath), setCookies };
+    }
+    // `sso`: Keycloak's session belongs to the other account. Sign it out of Akun SQ, and leave a
+    // continuation so that coming back starts the login for the account that was meant.
+    const continuationToken = generateOpaqueToken();
+    await this.notes().createAccountNote({
+      tokenHash: hashOpaqueToken(continuationToken),
+      cookieName: this.continuationCookieName,
+      note: {
+        kind: "lanjut",
+        requestedFingerprint: note.requestedFingerprint,
+        availableFingerprint: null,
+        availableName: null,
+        availableUsernameMasked: null,
+        returnPath: note.returnPath,
+        expiresAt: new Date(Date.now() + ACCOUNT_NOTE_TTL_MS),
+      },
+    });
+    const maxAge = Math.floor(ACCOUNT_NOTE_TTL_MS / 1000);
+    setCookies.push(
+      buildCookie(this.continuationCookieName, continuationToken, maxAge, this.secureCookies),
+      buildMarkerCookie(this.continuationMarkerName, maxAge, this.secureCookies),
+    );
+    const logoutUrl = await this.oidcProvider.buildLogoutUrl();
+    return { location: logoutUrl.href, setCookies };
+  }
+
+  async chooseAvailableAccount(cookieHeader: string | undefined): Promise<HubEntryResult | null> {
+    const note = await this.consumeNote(cookieHeader);
+    if (!note) return null;
+    const setCookies = [clearCookie(this.noteCookieName, this.secureCookies)];
+    if (note.kind === "sesi-lokal") return { location: note.returnPath, setCookies };
+    // `sso`: pinned to the account the screen showed. If Keycloak's session changed in between,
+    // the callback stops again instead of becoming a third account.
+    if (!note.availableFingerprint) return null;
+    return { location: startLocation(note.availableFingerprint, note.returnPath), setCookies };
+  }
+
+  private async consumeNote(cookieHeader: string | undefined): Promise<HubAccountNote | null> {
+    const token = readCookie(cookieHeader, this.noteCookieName);
+    if (!token) return null;
+    const note = await this.notes().consumeAccountNote(hashOpaqueToken(token), this.noteCookieName);
+    return note && note.kind !== "lanjut" ? note : null;
+  }
+
+  private async writeAccountNote(note: HubAccountNote): Promise<string> {
+    const token = generateOpaqueToken();
+    await this.notes().createAccountNote({ tokenHash: hashOpaqueToken(token), cookieName: this.noteCookieName, note });
+    return buildCookie(this.noteCookieName, token, Math.floor(ACCOUNT_NOTE_TTL_MS / 1000), this.secureCookies);
+  }
+
+  private notes(): Required<Pick<HubAuthStore, "createAccountNote" | "readAccountNote" | "consumeAccountNote">> {
+    const { createAccountNote, readAccountNote, consumeAccountNote } = this.repository;
+    if (!createAccountNote || !readAccountNote || !consumeAccountNote) {
+      throw new Error("HUB-IMPL-025: this auth store cannot hold account notes");
+    }
+    return {
+      createAccountNote: createAccountNote.bind(this.repository),
+      readAccountNote: readAccountNote.bind(this.repository),
+      consumeAccountNote: consumeAccountNote.bind(this.repository),
+    };
+  }
+
+  private async findSession(sessionToken: string | null): Promise<HubSessionRecord | null> {
+    try {
+      const session = await this.getRequiredSession(sessionToken);
+      // §2: a session without issuer or subject cannot be compared and counts as no session.
+      return session.issuer && session.subject ? session : null;
+    } catch (error) {
+      if (error instanceof HubAuthError && error.statusCode === 401) return null;
+      throw error;
+    }
   }
 
   private readonly sessionClient: HubSessionClient | undefined;
@@ -142,6 +364,7 @@ export class HubAuthService implements HubAuthRuntime {
     returnPath: "/" | "/account" = "/",
     replaceSessionToken?: string | null,
     stepUp?: HubOidcStepUp,
+    expectedFingerprint?: string | null,
   ): Promise<{ authorizationUrl: URL; setCookie: string }> {
     const request = await this.oidcProvider.createAuthorizationRequest(action, stepUp);
     const transactionToken = generateOpaqueToken();
@@ -153,6 +376,7 @@ export class HubAuthService implements HubAuthRuntime {
       transaction: {
         ...request.transaction,
         returnPath,
+        ...(expectedFingerprint ? { expectedFingerprint } : {}),
         ...(replacementSession && replaceSessionToken
           ? {
               replaceSessionTokenHash: hashOpaqueToken(replaceSessionToken),
@@ -245,6 +469,22 @@ export class HubAuthService implements HubAuthRuntime {
       steppedUpAt = new Date(authTime! * 1000);
     }
 
+    // HUB-IMPL-025 §4.3: the person arrived meaning one account and Keycloak's session holds
+    // another. No session, no token kept, nothing else ended: the screen asks instead.
+    const expectedFingerprint = stored.transaction.expectedFingerprint;
+    if (expectedFingerprint && !identityMatchesFingerprint(completed.identity, expectedFingerprint)) {
+      const setCookie = await this.writeAccountNote({
+        kind: "sso",
+        requestedFingerprint: expectedFingerprint,
+        availableFingerprint: accountFingerprint(completed.identity),
+        availableName: completed.identity.displayName,
+        availableUsernameMasked: maskUsername(completed.identity.username),
+        returnPath: stored.transaction.returnPath ?? "/",
+        expiresAt: new Date(Date.now() + ACCOUNT_NOTE_TTL_MS),
+      });
+      throw new HubAccountMismatchError(setCookie);
+    }
+
     const sessionToken = generateOpaqueToken();
     const encryptedRefreshToken = completed.refreshToken
       ? this.tokenVault.seal(completed.refreshToken)
@@ -305,6 +545,7 @@ export class HubAuthService implements HubAuthRuntime {
         key: application.applicationKey,
         name: application.name,
         canonicalUrl: application.canonicalUrl,
+        launchUrl: withAccountFingerprint(application.canonicalUrl, accountFingerprint(session)),
       })),
       capabilities: {
         platformAdministration,
@@ -446,6 +687,31 @@ function buildCookie(
 function clearCookie(name: string, secure: boolean): string {
   const securePart = secure ? "; Secure" : "";
   return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${securePart}`;
+}
+
+/** HUB-IMPL-025 §5.1: enough to tell two accounts of one person apart, never the whole NIP. */
+export function maskUsername(username: string | null | undefined): string | null {
+  const value = username?.trim() ?? "";
+  if (!value) return null;
+  if (value.length >= 8) return `${value.slice(0, 4)}••••${value.slice(-2)}`;
+  return `${value.slice(0, 1)}••••${value.slice(-1)}`;
+}
+
+function startLocation(fingerprint: string, returnPath: "/" | "/account"): string {
+  const query = new URLSearchParams({ akun: fingerprint });
+  if (returnPath === "/account") query.set("returnTo", "account");
+  return `${START_PATH}?${query.toString()}`;
+}
+
+/** Not HttpOnly: the page reads it to know a continuation is waiting (§4.1). Holds no secret. */
+function buildMarkerCookie(name: string, maxAgeSeconds: number, secure: boolean): string {
+  const securePart = secure ? "; Secure" : "";
+  return `${name}=1; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${securePart}`;
+}
+
+function clearMarkerCookie(name: string, secure: boolean): string {
+  const securePart = secure ? "; Secure" : "";
+  return `${name}=; Path=/; SameSite=Lax; Max-Age=0${securePart}`;
 }
 
 function initialsFromDisplayName(displayName: string): string {

@@ -11,6 +11,8 @@ export interface WorkspaceApplication {
   name: string;
   description?: string;
   canonicalUrl: string;
+  /** HUB-IMPL-025 §3: `canonicalUrl` carrying this session's account. Links use it when present. */
+  launchUrl?: string;
 }
 
 export interface WorkspaceCapabilities {

@@ -55,6 +55,11 @@ export interface HubOidcAuthorizationTransaction {
   replaceSessionTokenHash?: string;
   expectedIssuer?: string;
   expectedSubject?: string;
+  /**
+   * HUB-IMPL-025 §4.2: the account the person arrived with (`akun=`), as a fingerprint. The
+   * callback refuses to make a session for anyone else. Never sent to Keycloak.
+   */
+  expectedFingerprint?: string;
   stepUp?: HubOidcStepUp;
 }
 

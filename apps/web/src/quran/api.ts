@@ -1,3 +1,4 @@
+import { rememberHubUrl } from "@/components/hubLink";
 import type { WorkspaceApplication } from "@/types";
 
 /** Browser contract for `/api/quran/v1/*` (QURAN-IMPL-001 §8.1). */
@@ -108,7 +109,9 @@ export async function muatSesi(): Promise<SesiQuran | null> {
 /** HUB-IMPL-022: any failure returns null and the launcher shows the Al-Qur'an tile only. */
 export async function muatPeluncur(): Promise<WorkspaceApplication[] | null> {
   try {
-    const body = await quranFetch<{ applications: WorkspaceApplication[] | null }>("/launcher");
+    const body = await quranFetch<{ applications: WorkspaceApplication[] | null; hubUrl?: unknown }>("/launcher");
+    // HUB-IMPL-025 §3: links back to SQ Hub carry this session's account.
+    rememberHubUrl(body.hubUrl);
     return Array.isArray(body.applications) ? body.applications : null;
   } catch {
     return null;
