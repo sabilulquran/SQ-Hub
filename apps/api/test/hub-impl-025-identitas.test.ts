@@ -164,7 +164,7 @@ function setup(holder: HubOidcIdentity, options: { organ?: boolean; acr?: string
   } else {
     registerKerjaAuthRoutes(app, { auth, publicOrigin: KERJA, hubOrigin: "https://hub.sabilulquran.or.id" });
   }
-  return { app, store, realm };
+  return { app, store, realm, auth };
 }
 
 function cookiesOf(response: { headers: Record<string, unknown> }): string[] {
@@ -305,6 +305,26 @@ describe("HUB-IMPL-025 §5.2 the screen's actions", () => {
     await app.close();
     expect(first.json()).toEqual({ redirect: `/api/auth/oidc/start?akun=${accountFingerprint(B)}` });
     expect(second.statusCode).toBe(404);
+  });
+
+  it("keeps the choice when Akun SQ's logout address cannot be built yet", async () => {
+    const { app, cookie, realm } = await onScreen(B);
+    const working = realm.buildLogoutUrl.bind(realm);
+    realm.buildLogoutUrl = async () => {
+      throw new Error("discovery unavailable");
+    };
+    const failed = await app.inject({ method: "POST", url: "/auth/akun-beda/pakai-yang-diminta", headers: { ...HOST, cookie, origin: KERJA } });
+    realm.buildLogoutUrl = working;
+    const retried = await app.inject({ method: "POST", url: "/auth/akun-beda/pakai-yang-diminta", headers: { ...HOST, cookie, origin: KERJA } });
+    await app.close();
+    expect(failed.statusCode).toBe(500);
+    expect(retried.json()).toEqual({ redirect: "https://login.example.test/logout?client_id=kerja-sq" });
+  });
+
+  it("counts only this host's own continuation cookie, never one a sibling subdomain could plant", () => {
+    const { auth } = setup(A);
+    expect(auth.hasContinuation("sq_kerja_akun_lanjut_ada=1; sq_kerja_akun_lanjut=x")).toBe(false);
+    expect(auth.hasContinuation("__Host-sq_kerja_akun_lanjut_ada=1")).toBe(true);
   });
 
   it("'Masuk dengan akun yang tadi' signs B out of Akun SQ and comes back meaning A", async () => {

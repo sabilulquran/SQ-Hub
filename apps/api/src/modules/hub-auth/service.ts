@@ -123,6 +123,11 @@ export interface HubAuthRuntime {
   ): Promise<HubEntryResult | null>;
   /** "Lanjut sebagai {namaTersedia}". Null when the note is gone. */
   chooseAvailableAccount(cookieHeader: string | undefined): Promise<HubEntryResult | null>;
+  /**
+   * True when this host's own continuation cookie (exact name, `__Host-` on https) is present.
+   * A cookie of another name, such as one planted from a sibling subdomain, is not.
+   */
+  hasContinuation?(cookieHeader: string | undefined): boolean;
   completeLogin(
     callbackUrl: URL,
     transactionToken: string | null,
@@ -274,6 +279,11 @@ export class HubAuthService implements HubAuthRuntime {
     sessionToken: string | null,
     context: HubRequestContext,
   ): Promise<HubEntryResult | null> {
+    // For `sso` the Akun SQ logout address is needed: build it before the note is used up, so a
+    // failure here leaves the screen's choice in place for a retry.
+    const shown = await this.readNote(cookieHeader);
+    if (!shown) return null;
+    const logoutUrl = shown.kind === "sso" ? await this.oidcProvider.buildLogoutUrl() : null;
     const note = await this.consumeNote(cookieHeader);
     if (!note) return null;
     const setCookies = [clearCookie(this.noteCookieName, this.secureCookies)];
@@ -305,8 +315,7 @@ export class HubAuthService implements HubAuthRuntime {
       buildCookie(this.continuationCookieName, continuationToken, maxAge, this.secureCookies),
       buildMarkerCookie(this.continuationMarkerName, maxAge, this.secureCookies),
     );
-    const logoutUrl = await this.oidcProvider.buildLogoutUrl();
-    return { location: logoutUrl.href, setCookies };
+    return { location: (logoutUrl ?? (await this.oidcProvider.buildLogoutUrl())).href, setCookies };
   }
 
   async chooseAvailableAccount(cookieHeader: string | undefined): Promise<HubEntryResult | null> {
@@ -318,6 +327,17 @@ export class HubAuthService implements HubAuthRuntime {
     // the callback stops again instead of becoming a third account.
     if (!note.availableFingerprint) return null;
     return { location: startLocation(note.availableFingerprint, note.returnPath), setCookies };
+  }
+
+  hasContinuation(cookieHeader: string | undefined): boolean {
+    return Boolean(readCookie(cookieHeader, this.continuationCookieName) || readCookie(cookieHeader, this.continuationMarkerName));
+  }
+
+  private async readNote(cookieHeader: string | undefined): Promise<HubAccountNote | null> {
+    const token = readCookie(cookieHeader, this.noteCookieName);
+    if (!token) return null;
+    const note = await this.notes().readAccountNote(hashOpaqueToken(token), this.noteCookieName);
+    return note && note.kind !== "lanjut" ? note : null;
   }
 
   private async consumeNote(cookieHeader: string | undefined): Promise<HubAccountNote | null> {
@@ -550,7 +570,10 @@ export class HubAuthService implements HubAuthRuntime {
       capabilities: {
         platformAdministration,
         governanceView: Boolean(membership),
-        ...(membership && this.organPortalUrl ? { organPortalUrl: this.organPortalUrl } : {}),
+        // HUB-IMPL-025 §3: the portal opens as this account, never as another session there.
+        ...(membership && this.organPortalUrl
+          ? { organPortalUrl: withAccountFingerprint(this.organPortalUrl, accountFingerprint(session)) }
+          : {}),
       },
     };
   }

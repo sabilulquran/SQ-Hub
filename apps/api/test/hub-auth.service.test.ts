@@ -546,6 +546,32 @@ describe("HubAuthService", () => {
     expect(JSON.stringify(workspace)).not.toContain("refresh-token");
   });
 
+  it("links members to the Portal Organ as their own account (HUB-IMPL-025 §3)", async () => {
+    const auth = new HubAuthService(
+      new MemoryStore(),
+      new FakeOidcProvider(),
+      new FakeWorkspaceSource(),
+      {
+        sessionIdleHours: 8,
+        sessionMaxHours: 12,
+        transactionTtlMinutes: 10,
+        secureCookies: true,
+        organPortalUrl: "https://organ.sabilulquran.or.id/",
+      },
+      new HubTokenVault("synthetic-client-secret-for-tests"),
+      { canUseAdmin: async () => false },
+      { getEffective: async () => ({ organ: "pengurus" as const }) },
+    );
+    const begin = await auth.beginLogin();
+    const completed = await auth.completeLogin(
+      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
+      cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
+      context,
+    );
+    const workspace = await auth.getWorkspace(cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME));
+    expect(workspace.capabilities.organPortalUrl).toMatch(/^https:\/\/organ\.sabilulquran\.or\.id\/\?akun=[A-Za-z0-9_-]{22}$/);
+  });
+
   it("rejects a missing Hub session and revokes an authenticated session on logout", async () => {
     const { auth, store } = service();
     await expect(auth.getWorkspace(null)).rejects.toMatchObject({

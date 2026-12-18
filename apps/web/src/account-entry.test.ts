@@ -10,7 +10,7 @@ import { forgetHubUrl, hubLink, rememberHubUrl } from "@/components/hubLink";
 const A = "b5rtPigRsBqUdEFW_JQAG7";
 const at = (href: string) => {
   const url = new URL(href, "https://kerja.sabilulquran.or.id");
-  return { pathname: url.pathname, search: url.search, hash: url.hash };
+  return { pathname: url.pathname, search: url.search, hash: url.hash, protocol: url.protocol };
 };
 
 describe("HUB-IMPL-025 §4.1 entry in the browser", () => {
@@ -34,8 +34,14 @@ describe("HUB-IMPL-025 §4.1 entry in the browser", () => {
 
   it("goes to the start route once more after the other account was signed out of Akun SQ", () => {
     expect(accountEntry(at("/"), "theme=dark; __Host-sq_kerja_akun_lanjut_ada=1").start).toBe("/api/auth/oidc/start");
-    expect(accountEntry(at("/"), "sq_hub_akun_lanjut_ada=1").start).toBe("/api/auth/oidc/start");
-    expect(accountEntry(at("/akun-berbeda"), "sq_hub_akun_lanjut_ada=1").start).toBeNull();
+    expect(accountEntry(at("/akun-berbeda"), "__Host-sq_hub_akun_lanjut_ada=1").start).toBeNull();
+    // Local development has no `__Host-` (http).
+    expect(accountEntry(at("http://localhost:5173/"), "sq_hub_akun_lanjut_ada=1").start).toBe("/api/auth/oidc/start");
+  });
+
+  it("ignores a marker a sibling subdomain could plant, and never loops after a failed start", () => {
+    expect(accountEntry(at("/"), "sq_hub_akun_lanjut_ada=1").start).toBeNull();
+    expect(accountEntry(at("/?authError=identity_unavailable"), "__Host-sq_hub_akun_lanjut_ada=1").start).toBeNull();
     expect(accountEntry(at("/"), "sq_hub_akun_lanjut_ada=0; x_akun_lanjut_ada=1").start).toBeNull();
   });
 

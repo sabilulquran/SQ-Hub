@@ -7,8 +7,13 @@
  */
 
 const FINGERPRINT = /^[A-Za-z0-9_-]{22}$/;
-/** Set by the server after "Masuk dengan akun yang tadi", before Akun SQ signs the other account out. */
-const CONTINUATION_MARKER = /(?:^|;\s*)(?:__Host-)?sq_[a-z]+_akun_lanjut_ada=1(?:;|$)/;
+/**
+ * Set by the server after "Masuk dengan akun yang tadi", before Akun SQ signs the other account out.
+ * On https only the `__Host-` name counts: a sibling subdomain cannot set that one, so it cannot send
+ * every visit back to the start route.
+ */
+const CONTINUATION_MARKER_SECURE = /(?:^|;\s*)__Host-sq_[a-z]+_akun_lanjut_ada=1(?:;|$)/;
+const CONTINUATION_MARKER_LOCAL = /(?:^|;\s*)(?:__Host-)?sq_[a-z]+_akun_lanjut_ada=1(?:;|$)/;
 export const ACCOUNT_MISMATCH_PATHNAME = "/akun-berbeda";
 
 export interface AccountEntryDecision {
@@ -18,7 +23,10 @@ export interface AccountEntryDecision {
   start: string | null;
 }
 
-export function accountEntry(location: { pathname: string; search: string; hash: string }, cookie: string): AccountEntryDecision {
+export function accountEntry(
+  location: { pathname: string; search: string; hash: string; protocol?: string },
+  cookie: string,
+): AccountEntryDecision {
   const params = new URLSearchParams(location.search);
   const startPath = location.pathname === "/account" || location.pathname === "/account/"
     ? "/api/auth/oidc/start?returnTo=account"
@@ -34,7 +42,9 @@ export function accountEntry(location: { pathname: string; search: string; hash:
     return { cleanUrl, start: `${startPath}${separator}akun=${akun}` };
   }
 
-  if (location.pathname !== ACCOUNT_MISMATCH_PATHNAME && CONTINUATION_MARKER.test(cookie)) {
+  // After a failed start the page carries `authError`: show it, never go round again.
+  const marker = location.protocol === "http:" ? CONTINUATION_MARKER_LOCAL : CONTINUATION_MARKER_SECURE;
+  if (location.pathname !== ACCOUNT_MISMATCH_PATHNAME && !params.has("authError") && marker.test(cookie)) {
     return { cleanUrl: null, start: startPath };
   }
   return { cleanUrl: null, start: null };

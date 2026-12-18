@@ -7,6 +7,7 @@ import {
 } from "../account-self-service/client.js";
 import type { IdentityDirectory } from "../identity-directory/client.js";
 import { IdentityDirectoryError } from "../identity-directory/client.js";
+import { parseFingerprint } from "./account-fingerprint.js";
 import { registerAccountMismatchRoutes, sendAccountMismatch, sendEntry } from "./entry-routes.js";
 import type { HubOidcAction } from "./oidc-provider.js";
 import type { HubRequestContext } from "./repository.js";
@@ -18,9 +19,6 @@ import {
   readCookie,
   type HubAuthRuntime,
 } from "./service.js";
-
-/** HUB-IMPL-025 §4.2: the continuation left after signing another account out of Akun SQ. */
-const HUB_CONTINUATION_COOKIE = /(?:^|;\s*)(?:__Host-)?sq_hub_akun_lanjut(?:_ada)?=/;
 
 const ACCOUNT_ACTIONS = {
   password: "UPDATE_PASSWORD",
@@ -92,7 +90,8 @@ export function registerHubAuthRoutes(
     try {
       // HUB-IMPL-025 §4.2: arriving from another application (`akun`), or coming back after
       // signing another account out (continuation). Without either this is the plain login below.
-      if (request.query.akun !== undefined || HUB_CONTINUATION_COOKIE.test(request.headers.cookie ?? "")) {
+      // A value that is not a fingerprint counts as absent (§4.1) and keeps the plain login.
+      if (parseFingerprint(request.query.akun) !== null || hubAuth.hasContinuation?.(request.headers.cookie)) {
         return sendEntry(reply, await hubAuth.beginEntry({
           akun: request.query.akun,
           sessionToken: readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME),
