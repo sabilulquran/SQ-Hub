@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BookOpen, ChevronLeft, ChevronRight, Info, Search } from "lucide-react";
 
+import { AccountChangedNotice } from "@/components/AccountChangedNotice";
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
 import { BrandLockup } from "@/components/BrandLockup";
@@ -35,6 +36,7 @@ import {
 } from "@/quran/routes";
 
 import type { WorkspaceApplication } from "@/types";
+import { goToSignIn } from "@/gate";
 
 /** Al-Qur'an's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const QURAN_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "al-quran", name: "Al-Qur'an", canonicalUrl: "/" };
@@ -125,7 +127,8 @@ export function QuranApp() {
     } catch (kegagalan) {
       switch (klasifikasiKegagalan(kegagalan)) {
         case "masuk":
-          window.location.assign("/api/auth/oidc/start");
+          // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+          goToSignIn(kegagalan instanceof QuranRequestError ? kegagalan.code : null);
           return;
         case "ditolak":
           setState({
@@ -265,6 +268,7 @@ export function QuranApp() {
             : "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6"
         }
       >
+        <AccountChangedNotice prefix="sq_quran" aplikasi="Al-Qur'an SQ" nama={context.displayName} />
         {route.name === "tentang" ? (
           <TentangMushaf edisi={edisi} />
         ) : !edisi ? (

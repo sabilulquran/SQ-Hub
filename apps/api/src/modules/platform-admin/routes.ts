@@ -11,9 +11,9 @@ import {
 } from "../application-access/service.js";
 import type { AuditRecord } from "../application-access/types.js";
 import {
-  HUB_SESSION_COOKIE_NAME,
+  hubRequestCookies,
+  type HubCookieRequest,
   HubAuthError,
-  readCookie,
   type HubAuthRuntime,
 } from "../hub-auth/service.js";
 import {
@@ -91,7 +91,7 @@ export function registerPlatformAdminRoutes(
   app.get("/admin/context", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       return reply.send({
         authorized: true,
         displayName: session.displayName,
@@ -110,7 +110,7 @@ export function registerPlatformAdminRoutes(
   app.get("/admin/applications", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const applications = await input.applicationRegistry.listApplications();
       return reply.send({ applications: applications.map(toBrowserApplication) });
     } catch (error) {
@@ -121,7 +121,7 @@ export function registerPlatformAdminRoutes(
   app.put("/admin/applications/:applicationKey", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
       const body = applicationBodySchema.parse(request.body);
@@ -164,7 +164,7 @@ export function registerPlatformAdminRoutes(
   app.get("/admin/staff", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const directory = requireDirectory(input.identityDirectory);
       const query = staffQuerySchema.parse(request.query);
       const staff = await directory.search(query.q, 10);
@@ -187,7 +187,7 @@ export function registerPlatformAdminRoutes(
   app.get("/admin/staff/:subject/access", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const directory = requireDirectory(input.identityDirectory);
       const accessService = requireAccessService(input.applicationAccess);
       const params = z.object({ subject: z.string().trim().min(1).max(512) }).parse(request.params);
@@ -228,7 +228,7 @@ export function registerPlatformAdminRoutes(
   app.post("/admin/application-access/grant", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const directory = requireDirectory(input.identityDirectory);
       const accessService = requireAccessService(input.applicationAccess);
@@ -250,7 +250,7 @@ export function registerPlatformAdminRoutes(
   app.post("/admin/application-access/revoke", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const directory = requireDirectory(input.identityDirectory);
       const accessService = requireAccessService(input.applicationAccess);
@@ -272,7 +272,7 @@ export function registerPlatformAdminRoutes(
   app.get("/admin/audit", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const accessService = requireAccessService(input.applicationAccess);
       const query = auditQuerySchema.parse(request.query);
       const records = await accessService.listAudit(undefined, query.limit);
@@ -289,10 +289,11 @@ export function registerPlatformAdminRoutes(
 }
 
 async function authorizeSession(
-  cookie: string | undefined,
+  request: HubCookieRequest,
   input: { hubAuth: HubAuthRuntime; platformAdmin: Pick<PlatformAdminService, "authorize"> },
 ) {
-  const session = await input.hubAuth.getSession(readCookie(cookie, HUB_SESSION_COOKIE_NAME));
+  // HUB-IMPL-025 §4.3: the whole request, so a gate revocation is audited with its address.
+  const session = await input.hubAuth.getSession(hubRequestCookies(request));
   await input.platformAdmin.authorize(session);
   return session;
 }

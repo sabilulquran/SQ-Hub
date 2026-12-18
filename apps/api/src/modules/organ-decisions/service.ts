@@ -5,7 +5,7 @@ import type { Pool } from "pg";
 import { governanceSummaryUrl } from "../application-access/service.js";
 import type { IdentityRef } from "../application-access/types.js";
 import type { HubSessionRecord } from "../hub-auth/repository.js";
-import { HubAuthError } from "../hub-auth/service.js";
+import { HubAuthError, type HubBrowserCookies } from "../hub-auth/service.js";
 import type { TokenExchanger } from "../governance/token-exchange.js";
 import { decisionListSchema, decisionResultSchema, type DecisionCommand, type DecisionItem } from "./contract.js";
 
@@ -115,7 +115,7 @@ export class OrganDecisionService {
     private readonly deps: {
       applications: OrganDecisionApplicationSource;
       /** The user's current Hub access token; never sent to the browser. */
-      userAccessToken: (sessionToken: string | null) => Promise<string>;
+      userAccessToken: (cookies: HubBrowserCookies) => Promise<string>;
       exchanger: TokenExchanger;
       events: OrganDecisionEventStore;
       /** Keys the actor pseudonym; the portal's OIDC client secret in production. */
@@ -145,7 +145,7 @@ export class OrganDecisionService {
     }
   }
 
-  async list(session: HubSessionRecord, sessionToken: string | null): Promise<{ cards: OrganDecisionCard[]; generatedAt: string }> {
+  async list(session: HubSessionRecord, cookies: HubBrowserCookies): Promise<{ cards: OrganDecisionCard[]; generatedAt: string }> {
     this.assertFreshStepUp(session);
     const identity = { issuer: session.issuer, subject: session.subject };
     const applications = await this.deps.applications.listForIdentity(identity);
@@ -153,7 +153,7 @@ export class OrganDecisionService {
     const cards = await Promise.all(
       applications.map(async (application): Promise<OrganDecisionCard> => {
         try {
-          const response = await this.call(application, sessionToken, { method: "GET" });
+          const response = await this.call(application, cookies, { method: "GET" });
           if (response.status !== 200) return { applicationKey: application.applicationKey, name: application.name, state: "failed", items: [] };
           const parsed = decisionListSchema.safeParse(response.body);
           if (!parsed.success) return { applicationKey: application.applicationKey, name: application.name, state: "failed", items: [] };
@@ -170,7 +170,7 @@ export class OrganDecisionService {
 
   async decide(
     session: HubSessionRecord,
-    sessionToken: string | null,
+    cookies: HubBrowserCookies,
     applicationKey: string,
     stepId: string,
     command: DecisionCommand,
@@ -184,7 +184,7 @@ export class OrganDecisionService {
     const digest = actorDigest(identity, this.deps.digestKey);
     let response: { status: number; body: unknown };
     try {
-      response = await this.call(application, sessionToken, {
+      response = await this.call(application, cookies, {
         method: "POST",
         stepId,
         payload: command,
@@ -241,7 +241,7 @@ export class OrganDecisionService {
   /** One exchanged token per call (§4.2 step 3), used once and never stored or logged. */
   private async call(
     application: OrganDecisionApplication,
-    sessionToken: string | null,
+    cookies: HubBrowserCookies,
     input: { method: "GET" } | { method: "POST"; stepId: string; payload: DecisionCommand },
   ): Promise<{ status: number; body: unknown }> {
     const controller = new AbortController();
@@ -250,7 +250,7 @@ export class OrganDecisionService {
       let exchanged: string;
       let url: URL;
       try {
-        const subjectToken = await this.deps.userAccessToken(sessionToken);
+        const subjectToken = await this.deps.userAccessToken(cookies);
         exchanged = await this.deps.exchanger.exchange(
           subjectToken,
           {

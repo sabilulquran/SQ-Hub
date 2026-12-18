@@ -53,7 +53,7 @@ function fakeHub(overrides: Partial<HubAuthRuntime> = {}): HubAuthRuntime {
   return {
     beginLogin: async () => ({
       authorizationUrl: new URL("https://login.example.test/authorize"),
-      setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+      setCookies: ["sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
     }),
     completeLogin: async () => ({
       setCookies: [
@@ -84,14 +84,17 @@ function fakeHub(overrides: Partial<HubAuthRuntime> = {}): HubAuthRuntime {
       accountRefreshTokenCiphertext: null,
       createdAt: new Date("2026-09-18T00:00:00Z"),
       expiresAt: new Date("2026-09-18T12:00:00Z"),
+      steppedUpAt: null,
+      oidcSid: "f1a2b3c4-0000-4000-8000-000000000001",
     }),
     getAccountAccess: async () => {
       throw new HubAuthError(428, "ACCOUNT_REAUTH_REQUIRED", "synthetic old session");
     },
     logout: async () => ({
-      clearCookie: "sq_hub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+      clearCookies: ["sq_hub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"],
       logoutUrl: new URL("https://login.example.test/logout"),
     }),
+    revokeOidcSession: async () => 0,
     clearTransactionCookie: () =>
       "sq_hub_oidc_tx=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
     ...overrides,
@@ -110,18 +113,18 @@ describe("SQ Hub browser auth routes", () => {
 
     expect(response.statusCode).toBe(302);
     expect(response.headers.location).toBe("https://login.example.test/authorize");
-    expect(response.headers["set-cookie"]).toContain("HttpOnly");
+    expect([response.headers["set-cookie"]].flat().join(" ")).toContain("HttpOnly");
   });
 
   it("binds account reauthentication to the current Hub session", async () => {
     let replacementToken: string | null | undefined;
     const app = appWithHub(
       fakeHub({
-        beginLogin: async (_action, _returnPath, replaceSessionToken) => {
-          replacementToken = replaceSessionToken;
+        beginLogin: async (options) => {
+          replacementToken = options?.replaceSession?.header ?? null;
           return {
             authorizationUrl: new URL("https://login.example.test/authorize"),
-            setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+            setCookies: ["sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
           };
         },
       }),
@@ -135,7 +138,7 @@ describe("SQ Hub browser auth routes", () => {
     await app.close();
 
     expect(response.statusCode).toBe(302);
-    expect(replacementToken).toBe("opaque");
+    expect(replacementToken).toContain("sq_hub_session=opaque");
   });
 
   it("returns the authorized workspace without an identity subject field", async () => {
@@ -293,6 +296,8 @@ describe("SQ Hub browser auth routes", () => {
           accountRefreshTokenCiphertext: null,
           createdAt: new Date("2026-09-18T00:00:00Z"),
           expiresAt: new Date("2026-09-18T12:00:00Z"),
+          steppedUpAt: null,
+          oidcSid: "f1a2b3c4-0000-4000-8000-000000000001",
         }),
       }),
       {
@@ -371,14 +376,14 @@ describe("SQ Hub browser auth routes", () => {
     const app = appWithHub(
       fakeHub({
         getAccountAccess: async () => ({
-          session: await fakeHub().getSession("opaque"),
+          session: await fakeHub().getSession({ header: "sq_hub_session=opaque" }),
           accessToken: "short-lived-account-access",
         }),
-        beginLogin: async (action) => {
-          requestedAction = action;
+        beginLogin: async (options) => {
+          requestedAction = options?.action;
           return {
             authorizationUrl: new URL("https://login.example.test/authorize"),
-            setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+            setCookies: ["sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
           };
         },
       }),
@@ -446,15 +451,15 @@ describe("SQ Hub browser auth routes", () => {
     const app = appWithHub(
       fakeHub({
         getAccountAccess: async () => ({
-          session: await fakeHub().getSession("opaque"),
+          session: await fakeHub().getSession({ header: "sq_hub_session=opaque" }),
           accessToken: "short-lived-account-access",
         }),
-        beginLogin: async (action, _returnPath, replaceSessionToken) => {
-          requestedAction = action;
-          replacementToken = replaceSessionToken;
+        beginLogin: async (options) => {
+          requestedAction = options?.action;
+          replacementToken = options?.replaceSession?.header ?? null;
           return {
             authorizationUrl: new URL("https://login.example.test/authorize"),
-            setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+            setCookies: ["sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
           };
         },
       }),
@@ -477,7 +482,7 @@ describe("SQ Hub browser auth routes", () => {
       authorizationUrl: "https://login.example.test/authorize",
     });
     expect(requestedAction).toBe("webauthn-register-passwordless");
-    expect(replacementToken).toBe("opaque");
+    expect(replacementToken).toContain("sq_hub_session=opaque");
   });
 
   it("starts only the allowlisted password account action", async () => {
@@ -485,12 +490,12 @@ describe("SQ Hub browser auth routes", () => {
     let replacementToken: string | null | undefined;
     const app = appWithHub(
       fakeHub({
-        beginLogin: async (action, _returnPath, replaceSessionToken) => {
-          requestedAction = action;
-          replacementToken = replaceSessionToken;
+        beginLogin: async (options) => {
+          requestedAction = options?.action;
+          replacementToken = options?.replaceSession?.header ?? null;
           return {
             authorizationUrl: new URL("https://login.example.test/authorize"),
-            setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+            setCookies: ["sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
           };
         },
       }),
@@ -506,7 +511,7 @@ describe("SQ Hub browser auth routes", () => {
     expect(response.statusCode).toBe(302);
     expect(response.headers.location).toBe("https://login.example.test/authorize");
     expect(requestedAction).toBe("UPDATE_PASSWORD");
-    expect(replacementToken).toBe("opaque");
+    expect(replacementToken).toContain("sq_hub_session=opaque");
   });
 
   it("rejects arbitrary account actions before creating an OIDC transaction", async () => {
@@ -517,7 +522,7 @@ describe("SQ Hub browser auth routes", () => {
           beginCalls += 1;
           return {
             authorizationUrl: new URL("https://login.example.test/authorize"),
-            setCookie: "sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure",
+            setCookies: ["sq_hub_oidc_tx=opaque; Path=/; HttpOnly; SameSite=Lax; Secure"],
           };
         },
       }),
@@ -615,7 +620,7 @@ describe("SQ Hub browser auth routes", () => {
     await app.close();
 
     expect(response.statusCode).toBe(200);
-    expect(response.headers["set-cookie"]).toContain("Max-Age=0");
+    expect([response.headers["set-cookie"]].flat().join(" ")).toContain("Max-Age=0");
     expect(response.json()).toEqual({ logoutUrl: "https://login.example.test/logout" });
   });
 });

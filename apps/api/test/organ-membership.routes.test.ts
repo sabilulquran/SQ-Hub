@@ -24,12 +24,13 @@ const session = {
 
 function fakeHub(overrides: Partial<HubAuthRuntime> = {}): HubAuthRuntime {
   return {
-    beginLogin: async () => ({ authorizationUrl: new URL("https://login.example.test/authorize"), setCookie: "tx=1" }),
+    beginLogin: async () => ({ authorizationUrl: new URL("https://login.example.test/authorize"), setCookies: ["tx=1"] }),
     completeLogin: async () => ({ setCookies: [], returnPath: "/" }),
     getWorkspace: async () => { throw new Error("not used"); },
     getSession: async () => session,
     getAccountAccess: async () => { throw new HubAuthError(428, "ACCOUNT_REAUTH_REQUIRED", "x"); },
-    logout: async () => ({ clearCookie: "", logoutUrl: null }),
+    logout: async () => ({ clearCookies: [], logoutUrl: null }),
+        revokeOidcSession: async () => 0,
     clearTransactionCookie: () => "",
     ...overrides,
   };

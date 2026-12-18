@@ -1,6 +1,7 @@
 import { Activity, AlertTriangle, Ban, BookOpen, Ellipsis, ListOrdered, LoaderCircle, ShieldAlert, Smartphone, type LucideIcon } from "lucide-react";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
+import { AccountChangedNotice } from "@/components/AccountChangedNotice";
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
 import { BrandLockup } from "@/components/BrandLockup";
@@ -118,7 +119,10 @@ export function KirimShell({
       <Sidebar active={current} />
 
       <div className="md:pl-14 lg:pl-[248px]">
-        <main className="mx-auto w-full max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-8 md:pb-16 lg:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-8 md:pb-16 lg:px-8">
+          {displayName ? <AccountChangedNotice prefix="sq_kirim" aplikasi="Kirim SQ" nama={displayName} /> : null}
+          {children}
+        </main>
       </div>
 
       <MobileNav active={current} />

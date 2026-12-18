@@ -14,6 +14,8 @@ import {
   type ApplicationAccessService,
 } from "./modules/application-access/service.js";
 import { listLauncherApplications } from "./modules/application-access/launcher.js";
+import { HUB_BACKCHANNEL_LOGOUT_PATH, registerBackchannelLogoutRoute } from "./modules/hub-auth/backchannel-routes.js";
+import type { VerifyLogoutToken } from "./modules/hub-auth/logout-token.js";
 import { registerHubAuthRoutes } from "./modules/hub-auth/routes.js";
 import type { HubWorkspaceApplicationSource } from "./modules/hub-auth/workspace-repository.js";
 import type { KirimModule } from "./modules/kirim/module.js";
@@ -62,6 +64,8 @@ export function buildApp(input: {
   verifyMachineToken: VerifyMachineToken;
   hubAuth?: HubAuthRuntime;
   hubRedirectUri?: string;
+  /** HUB-IMPL-025 §7: SQ Hub's own back-channel logout receiver, with `sq-hub` as audience. */
+  hubLogoutTokenVerifier?: VerifyLogoutToken;
   adminAllowedOrigin?: string;
   platformAdmin?: Pick<PlatformAdminService, "authorize">;
   adminApplicationRegistry?: Pick<ApplicationAccessService, "listApplications" | "upsertApplication">;
@@ -195,6 +199,16 @@ export function buildApp(input: {
       input.identityDirectory,
       input.accountSelfService,
     );
+
+    if (input.hubLogoutTokenVerifier) {
+      const hubAuth = input.hubAuth;
+      registerBackchannelLogoutRoute(app, {
+        path: HUB_BACKCHANNEL_LOGOUT_PATH,
+        client: "hub",
+        verify: input.hubLogoutTokenVerifier,
+        revoke: (sid) => hubAuth.revokeOidcSession(sid),
+      });
+    }
   }
 
   if (input.hubAuth && input.platformAdmin && input.adminApplicationRegistry) {

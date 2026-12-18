@@ -40,17 +40,27 @@ let mediaRoot: string;
 let kirim: KirimModule;
 let app: ReturnType<typeof buildApp>;
 
+/**
+ * HUB-IMPL-025 §4.3: the runtime is given the request's cookies now, so the fake picks the
+ * session cookie out of them just as the real service does.
+ */
+function sessionTokenFrom(cookies: { header?: string | undefined }, name: string): string | null {
+  return new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(cookies.header ?? "")?.[1] ?? null;
+}
+
 const adminAuth: HubAuthRuntime = {
-  async getSession(token) {
+  async getSession(cookies) {
+    const token = sessionTokenFrom(cookies, "sq_kirim_session");
     const session = token ? sessions.get(token) : undefined;
     if (!session) throw new HubAuthError(401, "UNAUTHENTICATED", "no session");
-    return { ...session, sessionId: randomUUID(), username: null, email: null, emailVerified: null, accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: new Date(Date.now() + 3600_000) };
+    return { ...session, sessionId: randomUUID(), username: null, email: null, emailVerified: null, accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: new Date(Date.now() + 3600_000), steppedUpAt: null, oidcSid: null };
   },
   beginLogin: () => Promise.reject(new Error("not used")),
   completeLogin: () => Promise.reject(new Error("not used")),
   getWorkspace: () => Promise.reject(new Error("not used")),
   getAccountAccess: () => Promise.reject(new Error("not used")),
   logout: () => Promise.reject(new Error("not used")),
+  revokeOidcSession: () => Promise.reject(new Error("not used")),
   clearTransactionCookie: () => "",
 };
 

@@ -11,6 +11,7 @@ import { formatToday } from "@/organ-portal/format";
 import { OrganShell } from "@/organ-portal/OrganShell";
 import { resolveOrganRoute, type OrganRoute } from "@/organ-portal/routes";
 import type { GovernanceCard, GovernanceSnapshot, GovernanceSummary, Organ } from "@/types";
+import { goToSignIn, refusalCode, signInPath, stepUpPath } from "@/gate";
 
 interface OrganSession {
   user: { displayName: string };
@@ -46,7 +47,8 @@ export function OrganApp() {
     try {
       const response = await fetch("/api/organ/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response));
         return;
       }
       if (response.status === 403) {
@@ -59,7 +61,8 @@ export function OrganApp() {
       setState({ status: "ready", session, snapshot: null });
       const summaries = await fetch("/api/organ/summaries", { credentials: "same-origin", headers: { Accept: "application/json" } });
       if (summaries.status === 401 || summaries.status === 428) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(summaries.status === 401 ? await refusalCode(summaries) : null);
         return;
       }
       if (summaries.status === 403) {
@@ -342,7 +345,7 @@ const REFUSALS: Record<string, { title: string; body: string }> = {
 function Refusal({ code }: { code: string }) {
   const text = REFUSALS[code] ?? REFUSALS.organ_access_denied!;
   const retryable = code === "identity_unavailable" || code === "oidc_failed" || code === "organ_step_up_failed";
-  const retryHref = code === "organ_step_up_failed" ? "/api/auth/oidc/start?stepUp=1" : "/api/auth/oidc/start";
+  const retryHref = code === "organ_step_up_failed" ? stepUpPath() : signInPath();
   return (
     <div className="mt-6 rounded-xl border border-border bg-surface-raised px-6 py-10 text-center">
       <h1 className="text-xl font-semibold text-brand-heading">{text.title}</h1>

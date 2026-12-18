@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { HubOidcAuthorizationTransaction, HubOidcProviderLike } from "../src/modules/hub-auth/oidc-provider.js";
 import type { HubAuthStore, HubSessionIdentity, HubSessionRecord } from "../src/modules/hub-auth/repository.js";
 import { registerHubAuthRoutes } from "../src/modules/hub-auth/routes.js";
-import { HubAuthService } from "../src/modules/hub-auth/service.js";
+import { HubAuthService, hubBrowserCookies } from "../src/modules/hub-auth/service.js";
 import { HubTokenVault } from "../src/modules/hub-auth/token-vault.js";
 import {
   KIRIM_OIDC_TRANSACTION_COOKIE_NAME,
@@ -25,17 +25,30 @@ class MemoryStore implements HubAuthStore {
     this.transactions.delete(tokenHash);
     return found;
   }
-  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date }) {
-    const record: HubSessionRecord = { ...input.identity, sessionId: "s1", accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: input.expiresAt };
+  async createSession(input: { tokenHash: string; identity: HubSessionIdentity; expiresAt: Date; oidcSid?: string | null }) {
+    const record: HubSessionRecord = { ...input.identity, sessionId: "s1", accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: input.expiresAt, steppedUpAt: null, oidcSid: input.oidcSid ?? null };
     this.sessions.set(input.tokenHash, record);
     return record;
   }
   async getSession(tokenHash: string) {
     return this.sessions.get(tokenHash) ?? null;
   }
+  async peekSessionIdentity(tokenHash: string) {
+    const found = this.sessions.get(tokenHash);
+    return found ? { issuer: found.issuer, subject: found.subject } : null;
+  }
   async updateAccountRefreshToken() {}
   async revokeSession(tokenHash: string) {
     this.sessions.delete(tokenHash);
+  }
+  async revokeSessionsOfOidcSid(sid: string) {
+    let ended = 0;
+    for (const [hash, record] of this.sessions) {
+      if (record.oidcSid !== sid) continue;
+      this.sessions.delete(hash);
+      ended += 1;
+    }
+    return ended;
   }
 }
 
@@ -47,7 +60,14 @@ function setup() {
     },
     async completeAuthorization(url) {
       callbacks.push(url);
-      return { identity: { issuer: "https://login.example/realms/sq-staff", subject: "kepala-hcm", displayName: "Kepala HCM", username: null, email: null, emailVerified: null }, refreshToken: null };
+      return {
+        identity: { issuer: "https://login.example/realms/sq-staff", subject: "kepala-hcm", displayName: "Kepala HCM", username: null, email: null, emailVerified: null },
+        refreshToken: null,
+        acr: null,
+        authTime: null,
+        sid: "f1a2b3c4-0000-4000-8000-000000000001",
+        idToken: "synthetic.id.token",
+      };
     },
     async refreshAccountAccess() {
       throw new Error("unused");
@@ -66,6 +86,7 @@ function setup() {
       transactionTtlMinutes: 10,
       secureCookies: true,
       cookieNames: { session: KIRIM_SESSION_COOKIE_NAME, transaction: KIRIM_OIDC_TRANSACTION_COOKIE_NAME },
+      cookiePrefix: "sq_kirim",
     },
     new HubTokenVault("kirim-secret"),
   );
@@ -96,18 +117,28 @@ describe("KIRIM-IMPL-001 D-1 login on the kirim. host", () => {
     expect(callbacks[0]!.href).toBe(`${ORIGIN}/api/auth/callback?code=abc&state=s`);
     const cookies = ([] as string[]).concat(callback.headers["set-cookie"] as string[]);
     const session = cookies.find((cookie) => cookie.startsWith("sq_kirim_session="))!;
-    expect(session).toMatch(/HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/);
+    // ADR-0019 D2: a browser-session cookie now — no Max-Age at all.
+    expect(session).toMatch(/HttpOnly; SameSite=Lax; Secure$/);
+    expect(session).not.toMatch(/Max-Age/i);
     expect(session).not.toMatch(/Domain=/i);
     expect(cookies.join(";")).not.toContain("sq_hub_session");
+    // HUB-IMPL-025 §3: the gate marker is a parent-domain cookie, so it does carry Domain.
+    const gate = cookies.find((cookie) => cookie.startsWith("sq_gerbang="))!;
+    expect(gate).toContain("Domain=sabilulquran.or.id");
+    expect(gate).not.toMatch(/Max-Age/i);
+    const browser = hubBrowserCookies(cookies.map((cookie) => cookie.split(";")[0]).join("; "));
     const token = session.split(";")[0]!.split("=")[1]!;
-    await expect(auth.getSession(token)).resolves.toMatchObject({ subject: "kepala-hcm" });
+    await expect(auth.getSession(browser)).resolves.toMatchObject({ subject: "kepala-hcm" });
 
     const crossOrigin = await app.inject({ method: "POST", url: "/auth/logout", headers: { host: "kirim.sabilulquran.or.id", origin: "https://evil.example", cookie: `sq_kirim_session=${token}` } });
     expect(crossOrigin.statusCode).toBe(403);
-    const logout = await app.inject({ method: "POST", url: "/auth/logout", headers: { host: "kirim.sabilulquran.or.id", origin: ORIGIN, cookie: `sq_kirim_session=${token}` } });
+    const logout = await app.inject({ method: "POST", url: "/auth/logout", headers: { host: "kirim.sabilulquran.or.id", origin: ORIGIN, cookie: browser.header! } });
     expect(logout.json()).toEqual({ logoutUrl: "https://login.example/logout" });
-    expect(String(logout.headers["set-cookie"])).toMatch(/^sq_kirim_session=; .*Max-Age=0/);
-    await expect(auth.getSession(token)).rejects.toMatchObject({ statusCode: 401 });
+    const cleared = ([] as string[]).concat(logout.headers["set-cookie"] as string[]);
+    expect(cleared.find((cookie) => cookie.startsWith("sq_kirim_session="))).toMatch(/Max-Age=0/);
+    expect(cleared.find((cookie) => cookie.startsWith("sq_gerbang="))).toMatch(/Max-Age=0/);
+    expect(cleared.find((cookie) => cookie.startsWith("sq_kirim_idt="))).toMatch(/Max-Age=0/);
+    await expect(auth.getSession(browser)).rejects.toMatchObject({ statusCode: 401 });
   });
 
   it("coexists with the Hub login routes on the same API, each host keeping its own cookies", async () => {
@@ -117,13 +148,14 @@ describe("KIRIM-IMPL-001 D-1 login on the kirim. host", () => {
       ...auth,
       beginLogin: async () => {
         hubLogins.push("hub");
-        return { authorizationUrl: new URL("https://login.example/hub"), setCookie: "sq_hub_oidc_tx=x; Path=/" };
+        return { authorizationUrl: new URL("https://login.example/hub"), setCookies: ["sq_hub_oidc_tx=x; Path=/"] };
       },
       completeLogin: auth.completeLogin.bind(auth),
       getWorkspace: auth.getWorkspace.bind(auth),
       getSession: auth.getSession.bind(auth),
       getAccountAccess: auth.getAccountAccess.bind(auth),
       logout: auth.logout.bind(auth),
+      revokeOidcSession: auth.revokeOidcSession.bind(auth),
       clearTransactionCookie: () => "",
     }, "https://hub.sabilulquran.or.id/auth/callback");
     const hub = await app.inject({ method: "GET", url: "/auth/oidc/start", headers: { host: "hub.sabilulquran.or.id" } });

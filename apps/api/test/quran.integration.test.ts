@@ -29,13 +29,22 @@ const NAMES: Record<string, string> = {
   [TANPA_AKSES]: "Staf Umum",
 };
 
+/**
+ * HUB-IMPL-025 §4.3: the runtime is given the request's cookies now, so the fake picks the
+ * session cookie out of them just as the real service does.
+ */
+function sessionTokenFrom(cookies: { header?: string | undefined }, name: string): string | null {
+  return new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(cookies.header ?? "")?.[1] ?? null;
+}
+
 const auth: HubAuthRuntime = {
-  async getSession(token) {
+  async getSession(cookies) {
+    const token = sessionTokenFrom(cookies, "sq_quran_session");
     const id = Object.keys(NAMES).find((candidate) => `s-${candidate}` === token);
     if (!id) throw new HubAuthError(401, "UNAUTHENTICATED", "no session");
     return {
       issuer: ISSUER, subject: `sub-${id}`, displayName: NAMES[id]!, sessionId: randomUUID(), username: null, email: null,
-      emailVerified: null, accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: new Date(Date.now() + 3600_000),
+      emailVerified: null, accountRefreshTokenCiphertext: null, createdAt: new Date(), expiresAt: new Date(Date.now() + 3600_000), steppedUpAt: null, oidcSid: null,
     };
   },
   beginLogin: () => Promise.reject(new Error("not used")),
@@ -43,6 +52,7 @@ const auth: HubAuthRuntime = {
   getWorkspace: () => Promise.reject(new Error("not used")),
   getAccountAccess: () => Promise.reject(new Error("not used")),
   logout: () => Promise.reject(new Error("not used")),
+  revokeOidcSession: () => Promise.reject(new Error("not used")),
   clearTransactionCookie: () => "",
 };
 

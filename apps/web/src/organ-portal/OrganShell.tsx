@@ -1,6 +1,7 @@
 import { LogOut } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { AccountChangedNotice } from "@/components/AccountChangedNotice";
 import ysqMark from "@/assets/brand/ysq-mark.png";
 import type { OrganRoute } from "@/organ-portal/routes";
 
@@ -94,7 +95,10 @@ export function OrganShell({
           </nav>
         ) : null}
       </header>
-      <main className="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-8 sm:px-8 sm:pt-10">{children}</main>
+      <main className="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-8 sm:px-8 sm:pt-10">
+        {displayName ? <AccountChangedNotice prefix="sq_organ" aplikasi="Portal Organ" nama={displayName} /> : null}
+        {children}
+      </main>
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { signInPath } from "@/gate";
+
 /**
  * HUB-IMPL-005 Rev 2: one automatic retry of the Akun SQ sign-in after `authError=oidc_failed`,
  * for every application this web bundle serves (SQ Hub, Kerja SQ, Kirim SQ, Sekretariat SQ,
@@ -26,9 +28,8 @@ export interface RetryStorage {
  */
 export function oidcRetryStartPath(pathname: string, search: string): string | null {
   if (new URLSearchParams(search).get("authError") !== "oidc_failed") return null;
-  return pathname === "/account" || pathname === "/account/"
-    ? "/api/auth/oidc/start?returnTo=account"
-    : "/api/auth/oidc/start";
+  // HUB-IMPL-025 §4.4: the path itself is `gate.ts`'s to build, here as everywhere else.
+  return pathname === "/account" || pathname === "/account/" ? signInPath("account") : signInPath();
 }
 
 /**

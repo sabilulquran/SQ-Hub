@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { KeycloakTokenExchanger } from "../src/modules/governance/token-exchange.js";
 import type { HubSessionRecord } from "../src/modules/hub-auth/repository.js";
-import { HubAuthError, type HubAuthRuntime } from "../src/modules/hub-auth/service.js";
+import { HubAuthError, type HubAuthRuntime, type HubBrowserCookies } from "../src/modules/hub-auth/service.js";
 import type { IdentityDirectory } from "../src/modules/identity-directory/client.js";
 import type { PlatformAdminMembership, PlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
 import { PlatformAdminService } from "../src/modules/platform-admin/service.js";
@@ -92,22 +92,26 @@ function membershipRepository(activeSubjects: string[]): PlatformAdminRepository
 }
 
 function hub(userTokens: string[]): HubAuthRuntime {
-  const sessionFromCookie = (token: string | null) => {
+  // HUB-IMPL-025 §4.3: the runtime is handed the browser's cookies now, so the fake reads the
+  // session cookie out of them exactly as the real one does.
+  const sessionFromCookie = (cookies: HubBrowserCookies) => {
+    const token = /(?:^|;\s*)sq_hub_session=([^;]*)/.exec(cookies.header ?? "")?.[1];
     const session = token ? sessions[token] : undefined;
     if (!session) throw new HubAuthError(401, "UNAUTHENTICATED", "no session");
     return session;
   };
   return {
-    beginLogin: async () => ({ authorizationUrl: new URL(`${issuer}/auth`), setCookie: "" }),
+    beginLogin: async () => ({ authorizationUrl: new URL(`${issuer}/auth`), setCookies: [] }),
     completeLogin: async () => ({ setCookies: [], returnPath: "/" }),
     getWorkspace: async () => { throw new Error("unused"); },
-    getSession: async (token) => sessionFromCookie(token),
-    getAccountAccess: async (token) => {
-      const session = sessionFromCookie(token);
+    getSession: async (cookies) => sessionFromCookie(cookies),
+    getAccountAccess: async (cookies) => {
+      const session = sessionFromCookie(cookies);
       userTokens.push(session.subject);
       return { session, accessToken: `user-access-token-${session.subject}` };
     },
-    logout: async () => ({ clearCookie: "", logoutUrl: null }),
+    logout: async () => ({ clearCookies: [], logoutUrl: null }),
+    revokeOidcSession: async () => 0,
     clearTransactionCookie: () => "",
   };
 }
@@ -192,7 +196,7 @@ function harness(options: { admins?: string[]; hcis?: Responder; exchangeStatus?
   const hubAuth = hub(userTokens);
   const service = new RoleAdministrationService({
     authorize: (session) => platformAdmin.authorize(session),
-    userAccessToken: async (token) => (await hubAuth.getAccountAccess(token)).accessToken,
+    userAccessToken: async (cookies) => (await hubAuth.getAccountAccess(cookies)).accessToken,
     exchanger: new KeycloakTokenExchanger({ issuer, clientId: "sq-hub", clientSecret: "test-only-hub-secret", fetch: fakeFetch }),
     ...(options.configured === false
       ? {}

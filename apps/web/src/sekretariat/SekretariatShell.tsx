@@ -3,6 +3,7 @@ import {
 } from "lucide-react";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
+import { AccountChangedNotice } from "@/components/AccountChangedNotice";
 import { AccountMenu } from "@/components/AccountMenu";
 import { AppLauncher } from "@/components/AppLauncher";
 import { BrandLockup } from "@/components/BrandLockup";
@@ -103,7 +104,10 @@ export function SekretariatShell({
       <Sidebar groups={groups} active={active} />
 
       <div className="md:pl-14 lg:pl-[248px]">
-        <main className="mx-auto w-full max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-8 md:pb-12 lg:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-8 md:pb-12 lg:px-8">
+          {displayName ? <AccountChangedNotice prefix="sq_sekretariat" aplikasi="Sekretariat SQ" nama={displayName} /> : null}
+          {children}
+        </main>
       </div>
 
       <MobileNav groups={groups} active={active} />

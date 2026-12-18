@@ -9,6 +9,7 @@ import { SekretariatShell } from "@/sekretariat/SekretariatShell";
 import { PenerbitSuratPage, SuratPage } from "@/sekretariat/SuratPages";
 import { Link, secondaryButton, StateCard } from "@/sekretariat/ui";
 import type { WorkspaceApplication } from "@/types";
+import { goToSignIn } from "@/gate";
 
 type AppState =
   | { status: "loading" }
@@ -44,7 +45,8 @@ export function SekretariatApp() {
       setState({ status: "ready", context: await sekretariatFetch<SekretariatContext>("/context") });
     } catch (failure) {
       if (failure instanceof SekretariatRequestError && failure.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(failure.code);
         return;
       }
       if (failure instanceof SekretariatRequestError && failure.status === 403) {

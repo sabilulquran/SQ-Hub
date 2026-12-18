@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { ActorRef, IdentityRef } from "../application-access/types.js";
 import type { TokenExchanger } from "../governance/token-exchange.js";
 import type { HubSessionRecord } from "../hub-auth/repository.js";
+import type { HubBrowserCookies } from "../hub-auth/service.js";
 import { ChannelUnavailableError, type ChannelRequest, type ChannelResponse, type RoleAdministrationChannel } from "./channel.js";
 
 /**
@@ -178,7 +179,7 @@ export class RoleAdministrationService {
       /** PlatformAdminService.authorize — throws for anyone who is not an active Platform Administrator. */
       authorize: (session: HubSessionRecord) => Promise<void>;
       /** The user's current Hub access token; the subject token of the exchange. */
-      userAccessToken: (sessionToken: string | null) => Promise<string>;
+      userAccessToken: (cookies: HubBrowserCookies) => Promise<string>;
       exchanger: TokenExchanger;
       /** Absent until the machine client is configured; H-0 still runs first. */
       channel?: RoleAdministrationChannel;
@@ -194,9 +195,9 @@ export class RoleAdministrationService {
     return Boolean(this.deps.channel);
   }
 
-  async catalog(session: HubSessionRecord, sessionToken: string | null): Promise<HcisRoleCatalog> {
+  async catalog(session: HubSessionRecord, cookies: HubBrowserCookies): Promise<HcisRoleCatalog> {
     await this.deps.authorize(session);
-    return this.withChannel("catalog", sessionToken, async (send) => {
+    return this.withChannel("catalog", cookies, async (send) => {
       const response = await send({ method: "GET", path: "catalog" });
       if (response.status !== 200) throw this.refusal(response);
       const parsed = catalogSchema.safeParse(response.body);
@@ -209,14 +210,14 @@ export class RoleAdministrationService {
    * H-1b: the HCIS account and its role assignments for one person, found by issuer+subject. The
    * operator never types an HCIS id, so a pasted id can never put a role on the wrong person.
    */
-  async lookup(session: HubSessionRecord, sessionToken: string | null, identity: IdentityRef, page = 1): Promise<HcisAccountLookup> {
+  async lookup(session: HubSessionRecord, cookies: HubBrowserCookies, identity: IdentityRef, page = 1): Promise<HcisAccountLookup> {
     await this.deps.authorize(session);
-    return this.withChannel("lookup", sessionToken, (send) => this.lookupWith(send, identity, page, 25));
+    return this.withChannel("lookup", cookies, (send) => this.lookupWith(send, identity, page, 25));
   }
 
   async grant(
     session: HubSessionRecord,
-    sessionToken: string | null,
+    cookies: HubBrowserCookies,
     identity: IdentityRef,
     input: RoleGrantInput,
   ): Promise<{ assignmentId: string; requestId: string }> {
@@ -227,7 +228,7 @@ export class RoleAdministrationService {
     // failure) is recorded too. The target is the person; HCIS's account id joins the payload.
     return this.audited(session, { action: "hcis_role.assignment.create", ...staffTarget(identity) }, payload, async () => {
       refuseSelf(session, identity);
-      return this.withChannel("grant", sessionToken, async (send) => {
+      return this.withChannel("grant", cookies, async (send) => {
         // The account is resolved inside the same action, from the person the operator picked.
         const { account } = await this.lookupWith(send, identity, 1, 1);
         payload.accountId = account.accountId;
@@ -248,7 +249,7 @@ export class RoleAdministrationService {
 
   async revoke(
     session: HubSessionRecord,
-    sessionToken: string | null,
+    cookies: HubBrowserCookies,
     identity: IdentityRef,
     input: { assignmentId: string; requestId: string },
   ): Promise<void> {
@@ -256,7 +257,7 @@ export class RoleAdministrationService {
     const payload: Record<string, string | null> = { requestId: input.requestId, assignmentId: input.assignmentId };
     await this.audited(session, { action: "hcis_role.assignment.remove", ...staffTarget(identity) }, payload, async () => {
       refuseSelf(session, identity);
-      await this.withChannel("revoke", sessionToken, async (send) => {
+      await this.withChannel("revoke", cookies, async (send) => {
         // Only an assignment that belongs to the picked person, and that HCIS says the Hub may
         // revoke, is sent; the others are shown but never offered.
         const assignment = await this.findAssignment(send, identity, input.assignmentId);
@@ -309,7 +310,7 @@ export class RoleAdministrationService {
    * assertion spent, a new one is exchanged once for the same requestId (AC 4) — safe, because
    * HCIS refuses a second assignment for one requestId.
    */
-  private async withChannel<T>(operation: Operation, sessionToken: string | null, run: (send: Send) => Promise<T>): Promise<T> {
+  private async withChannel<T>(operation: Operation, cookies: HubBrowserCookies, run: (send: Send) => Promise<T>): Promise<T> {
     const channel = this.deps.channel;
     if (!channel) throw new RoleAdministrationError(503, "ROLE_ADMIN_CHANNEL_NOT_CONFIGURED");
 
@@ -317,7 +318,7 @@ export class RoleAdministrationService {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const machineToken = await channel.machineToken(controller.signal);
-      const subjectToken = await this.deps.userAccessToken(sessionToken);
+      const subjectToken = await this.deps.userAccessToken(cookies);
       // Reads do not spend an assertion, so all reads of one action share one; HCIS audits each read
       // with the assertion's jti, and one action then shows as one jti instead of a burst.
       let readAssertion: string | null = null;

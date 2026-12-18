@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { formatDay } from "@/organ-portal/format";
+import { goToSignIn, refusalCode } from "@/gate";
 
 export interface OrganEmployee {
   fullName: string;
@@ -50,7 +51,8 @@ export function EmployeeList({ applicationKey }: { applicationKey: string }) {
       });
       if (request !== latest.current) return;
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response));
         return;
       }
       if (response.status === 404 || response.status === 403) {

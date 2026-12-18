@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
 import { applicationKeySchema } from "../application-access/service.js";
-import { HUB_SESSION_COOKIE_NAME, HubAuthError, readCookie, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubAuthError, hubRequestCookies, type HubAuthRuntime } from "../hub-auth/service.js";
 import { GovernanceForbiddenError, type GovernanceService } from "./service.js";
 
 /**
@@ -12,10 +12,10 @@ import { GovernanceForbiddenError, type GovernanceService } from "./service.js";
 export function registerGovernanceRoutes(app: FastifyInstance, input: { hubAuth: HubAuthRuntime; service: GovernanceService }) {
   app.get("/governance/summaries", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const session = await input.hubAuth.getSession(sessionToken);
-      return reply.send(await input.service.snapshot(session, sessionToken));
+      const session = await input.hubAuth.getSession(cookies);
+      return reply.send(await input.service.snapshot(session, cookies));
     } catch (error) {
       return sendGovernanceError(reply, error);
     }
@@ -24,11 +24,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, input: { hubAuth:
   // Retry for one failed card; bypasses the in-memory cache for that application only.
   app.get("/governance/summaries/:applicationKey", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
-      const session = await input.hubAuth.getSession(sessionToken);
-      const snapshot = await input.service.snapshot(session, sessionToken, { only: params.applicationKey });
+      const session = await input.hubAuth.getSession(cookies);
+      const snapshot = await input.service.snapshot(session, cookies, { only: params.applicationKey });
       return reply.send({ card: snapshot.cards[0] ?? null, generatedAt: snapshot.generatedAt });
     } catch (error) {
       return sendGovernanceError(reply, error);

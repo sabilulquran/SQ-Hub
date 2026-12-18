@@ -18,6 +18,7 @@ import { ArsipPage, BerkasPage, CariPage } from "@/kerja/RuangPages";
 import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
 import { Link, secondaryButton, StateCard, ViewerContext, WaContext } from "@/kerja/ui";
 import type { WorkspaceApplication } from "@/types";
+import { goToSignIn } from "@/gate";
 
 type AppState =
   | { status: "loading" }
@@ -50,7 +51,8 @@ export function KerjaApp() {
       setState({ status: "ready", context: await kerjaFetch<KerjaContext>("/context") });
     } catch (failure) {
       if (failure instanceof KerjaRequestError && failure.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(failure.code);
         return;
       }
       if (failure instanceof KerjaRequestError && failure.status === 403) {

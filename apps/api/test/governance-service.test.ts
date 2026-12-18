@@ -246,12 +246,13 @@ describe("Keycloak token exchange request", () => {
 describe("Browser contract routes", () => {
   function hub(overrides: Partial<HubAuthRuntime> = {}): HubAuthRuntime {
     return {
-      beginLogin: async () => ({ authorizationUrl: new URL("https://login.example.test"), setCookie: "" }),
+      beginLogin: async () => ({ authorizationUrl: new URL("https://login.example.test"), setCookies: [] }),
       completeLogin: async () => ({ setCookies: [], returnPath: "/" }),
       getWorkspace: async () => { throw new Error("unused"); },
       getSession: async () => session,
       getAccountAccess: async () => ({ session, accessToken: "unused" }),
-      logout: async () => ({ clearCookie: "", logoutUrl: null }),
+      logout: async () => ({ clearCookies: [], logoutUrl: null }),
+        revokeOidcSession: async () => 0,
       clearTransactionCookie: () => "",
       ...overrides,
     };

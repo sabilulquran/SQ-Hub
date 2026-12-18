@@ -5,9 +5,9 @@ import { z } from "zod";
 
 import type { ActorRef } from "../application-access/types.js";
 import {
-  HUB_SESSION_COOKIE_NAME,
+  hubRequestCookies,
+  type HubCookieRequest,
   HubAuthError,
-  readCookie,
   type HubAuthRuntime,
 } from "../hub-auth/service.js";
 import { IdentityManagementError } from "../identity-management/client.js";
@@ -47,7 +47,7 @@ export function registerStaffLifecycleRoutes(
   app.post("/admin/staff-lifecycle/provision", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const body = provisionStaffSchema.parse(request.body);
       const result = await input.service.provision(body, actorForSession(session));
@@ -60,7 +60,7 @@ export function registerStaffLifecycleRoutes(
   app.post("/admin/staff-lifecycle/status", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const body = statusMutationSchema.parse(request.body);
       return reply.send(await input.service.setEnabled(body, actorForSession(session)));
@@ -72,7 +72,7 @@ export function registerStaffLifecycleRoutes(
   app.post("/admin/staff-lifecycle/password-initialization", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const body = credentialActionSchema.parse(request.body);
       return reply.send(await input.service.sendPasswordInitialization(body, actorForSession(session)));
@@ -84,7 +84,7 @@ export function registerStaffLifecycleRoutes(
   app.get("/admin/staff-lifecycle/:subject/offboarding-preview", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const params = z.object({ subject: z.string().trim().min(1).max(512) }).parse(request.params);
       return reply.send({ preview: await input.service.previewOffboarding(params.subject) });
     } catch (error) {
@@ -95,7 +95,7 @@ export function registerStaffLifecycleRoutes(
   app.post("/admin/staff-lifecycle/offboard", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const body = offboardingSchema.parse(request.body);
       if (body.subject === session.subject) throw new LifecycleSelfMutationError();
@@ -107,10 +107,11 @@ export function registerStaffLifecycleRoutes(
 }
 
 async function authorizeSession(
-  cookie: string | undefined,
+  request: HubCookieRequest,
   input: { hubAuth: HubAuthRuntime; platformAdmin: Pick<PlatformAdminService, "authorize"> },
 ) {
-  const session = await input.hubAuth.getSession(readCookie(cookie, HUB_SESSION_COOKIE_NAME));
+  // HUB-IMPL-025 §4.3: the whole request, so a gate revocation is audited with its address.
+  const session = await input.hubAuth.getSession(hubRequestCookies(request));
   await input.platformAdmin.authorize(session);
   return session;
 }

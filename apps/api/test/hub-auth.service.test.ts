@@ -15,6 +15,7 @@ import {
   HUB_OIDC_TRANSACTION_COOKIE_NAME,
   HUB_SESSION_COOKIE_NAME,
   HubAuthService,
+  hubBrowserCookies,
 } from "../src/modules/hub-auth/service.js";
 import { HubTokenVault } from "../src/modules/hub-auth/token-vault.js";
 import type {
@@ -39,6 +40,8 @@ class MemoryStore implements HubAuthStore {
     record: HubSessionRecord;
   } | null = null;
   revokedHash: string | null = null;
+  /** Rows survive revocation here, as they do in the table, so §5 can still read whose they were. */
+  peeked = new Map<string, HubSessionRecord>();
   rotatedCiphertext: string | null = null;
 
   async createTransaction(input: {
@@ -67,6 +70,7 @@ class MemoryStore implements HubAuthStore {
     expiresAt: Date;
     context: HubRequestContext;
     steppedUpAt?: Date | null;
+    oidcSid?: string | null;
   }) {
     let effectiveExpiresAt = input.expiresAt;
     if (input.replaceSessionTokenHash) {
@@ -89,13 +93,20 @@ class MemoryStore implements HubAuthStore {
       createdAt: new Date(),
       expiresAt: effectiveExpiresAt,
       steppedUpAt: input.steppedUpAt ?? null,
+      oidcSid: input.oidcSid ?? null,
     };
     this.session = { tokenHash: input.tokenHash, identity: input.identity, record };
+    this.peeked.set(input.tokenHash, record);
     return record;
   }
 
   async getSession(tokenHash: string) {
     return this.session?.tokenHash === tokenHash ? this.session.record : null;
+  }
+
+  async peekSessionIdentity(tokenHash: string) {
+    const record = this.peeked.get(tokenHash);
+    return record ? { issuer: record.issuer, subject: record.subject } : null;
   }
 
   async updateAccountRefreshToken(sessionId: string, ciphertext: string) {
@@ -106,6 +117,14 @@ class MemoryStore implements HubAuthStore {
 
   async revokeSession(tokenHash: string) {
     this.revokedHash = tokenHash;
+    if (this.session?.tokenHash === tokenHash) this.session = null;
+  }
+
+  async revokeSessionsOfOidcSid(sid: string) {
+    if (this.session?.record.oidcSid !== sid) return 0;
+    this.revokedHash = this.session.tokenHash;
+    this.session = null;
+    return 1;
   }
 }
 
@@ -121,17 +140,23 @@ class FakeOidcProvider implements HubOidcProviderLike {
   /** What the realm answers with. Undefined is a realm that said nothing, which is not proof. */
   acr: string | undefined;
   authTime: number | undefined;
+  /** HUB-IMPL-025: the SSO session this realm hands back. */
+  sid: string | null = "f1a2b3c4-0000-4000-8000-000000000001";
+  silentRequested = false;
+  logoutHint: string | null | undefined;
 
   async createAuthorizationRequest(
     action?: HubOidcAction,
     stepUp?: { acr: string; maxAgeSeconds: number },
+    silent?: boolean,
   ) {
     this.requestedAction = action;
+    this.silentRequested = Boolean(silent);
     return {
       url: new URL("https://login.example.test/authorize"),
       // As the real provider does: the requirement rides along in the transaction, because the
       // callback has nothing to hold the answer against without it.
-      transaction: { ...this.transaction, ...(stepUp ? { stepUp } : {}) },
+      transaction: { ...this.transaction, ...(stepUp ? { stepUp } : {}), ...(silent ? { silent: true } : {}) },
     };
   }
 
@@ -150,6 +175,8 @@ class FakeOidcProvider implements HubOidcProviderLike {
         emailVerified: true,
       },
       refreshToken: "refresh-token-plaintext",
+      sid: this.sid,
+      idToken: "synthetic.id.token",
       ...(this.acr === undefined ? {} : { acr: this.acr }),
       ...(this.authTime === undefined ? {} : { authTime: this.authTime }),
     };
@@ -163,7 +190,8 @@ class FakeOidcProvider implements HubOidcProviderLike {
     };
   }
 
-  async buildLogoutUrl() {
+  async buildLogoutUrl(idTokenHint?: string | null) {
+    this.logoutHint = idTokenHint;
     return new URL("https://login.example.test/logout");
   }
 }
@@ -213,18 +241,48 @@ function cookieValue(setCookie: string, name: string) {
   return first.slice(prefix.length);
 }
 
+function named(setCookies: string[], name: string): string {
+  const found = setCookies.find((cookie) => cookie.startsWith(`${name}=`));
+  if (!found) throw new Error(`missing ${name} cookie`);
+  return found;
+}
+
+/**
+ * HUB-IMPL-025 §4.3: the service reads everything from the browser's cookies now, so a test
+ * hands it the cookies the previous response set, exactly as a browser would.
+ */
+function browser(...setCookies: Array<string | undefined>) {
+  return hubBrowserCookies(
+    setCookies
+      .filter((cookie): cookie is string => Boolean(cookie))
+      .map((cookie) => cookie.split(";", 1)[0] ?? "")
+      .join("; "),
+  );
+}
+
+async function signedIn(auth: ReturnType<typeof service>["auth"], returnPath: "/" | "/account" = "/") {
+  const begin = await auth.beginLogin({ returnPath });
+  const completed = await auth.completeLogin(
+    new URL("https://hub-staging.sabilulquran.or.id/auth/callback?code=opaque&state=state-001"),
+    browser(...begin.setCookies),
+    context,
+  );
+  return { completed, cookies: browser(...completed.setCookies) };
+}
+
 describe("HubAuthService", () => {
   it("keeps OIDC transaction material server-side behind an opaque secure cookie", async () => {
     const { auth, store } = service();
-    const result = await auth.beginLogin(undefined, "/account");
-    const rawCookie = cookieValue(result.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+    const result = await auth.beginLogin({ returnPath: "/account" });
+    const setCookie = named(result.setCookies, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+    const rawCookie = cookieValue(setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
 
     expect(result.authorizationUrl.href).toBe("https://login.example.test/authorize");
-    expect(result.setCookie).toContain("HttpOnly");
-    expect(result.setCookie).toContain("SameSite=Lax");
-    expect(result.setCookie).toContain("Secure");
-    expect(result.setCookie).not.toContain("state-001");
-    expect(result.setCookie).not.toContain("verifier-001");
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Lax");
+    expect(setCookie).toContain("Secure");
+    expect(setCookie).not.toContain("state-001");
+    expect(setCookie).not.toContain("verifier-001");
     expect(store.transaction?.transaction.returnPath).toBe("/account");
     expect(store.transaction?.tokenHash).toMatch(/^[a-f0-9]{64}$/);
     expect(store.transaction?.tokenHash).not.toBe(rawCookie);
@@ -233,19 +291,18 @@ describe("HubAuthService", () => {
   it("passes only typed account actions into the OIDC provider", async () => {
     const { auth, provider } = service();
 
-    await auth.beginLogin("UPDATE_PASSWORD", "/account");
+    await auth.beginLogin({ action: "UPDATE_PASSWORD", returnPath: "/account" });
 
     expect(provider.requestedAction).toBe("UPDATE_PASSWORD");
   });
 
   it("encrypts delegated refresh token at rest and returns only opaque Hub cookies", async () => {
     const { auth, store, provider, vault } = service();
-    const begin = await auth.beginLogin(undefined, "/account");
-    const transactionToken = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+    const begin = await auth.beginLogin({ returnPath: "/account" });
 
     const completed = await auth.completeLogin(
       new URL("https://hub-staging.sabilulquran.or.id/auth/callback?code=opaque&state=state-001"),
-      transactionToken,
+      browser(...begin.setCookies),
       context,
     );
 
@@ -270,7 +327,7 @@ describe("HubAuthService", () => {
     await expect(
       auth.completeLogin(
         new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-        transactionToken,
+        browser(...begin.setCookies),
         context,
       ),
     ).rejects.toMatchObject({ code: "OIDC_TRANSACTION_EXPIRED" });
@@ -278,26 +335,14 @@ describe("HubAuthService", () => {
 
   it("binds an account action to the current principal and replaces the old Hub session", async () => {
     const { auth, store } = service();
-    const initial = await auth.beginLogin(undefined, "/account");
-    const initialTransactionToken = cookieValue(
-      initial.setCookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
-    const initialCompleted = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      initialTransactionToken,
-      context,
-    );
-    const oldSessionToken = cookieValue(
-      initialCompleted.setCookies[0]!,
-      HUB_SESSION_COOKIE_NAME,
-    );
+    const { completed: initialCompleted, cookies: oldCookies } = await signedIn(auth, "/account");
+    const oldSessionToken = cookieValue(named(initialCompleted.setCookies, HUB_SESSION_COOKIE_NAME), HUB_SESSION_COOKIE_NAME);
 
-    const action = await auth.beginLogin(
-      "UPDATE_PASSWORD",
-      "/account",
-      oldSessionToken,
-    );
+    const action = await auth.beginLogin({
+      action: "UPDATE_PASSWORD",
+      returnPath: "/account",
+      replaceSession: oldCookies,
+    });
     expect(store.transaction?.transaction.expectedSubject).toBe("opaque-subject");
     expect(store.transaction?.transaction.expectedIssuer).toBe(
       "https://login.sabilulquran.or.id/realms/sq-staff-staging",
@@ -309,98 +354,55 @@ describe("HubAuthService", () => {
       oldSessionToken,
     );
 
-    const actionTransactionToken = cookieValue(
-      action.setCookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
     const completed = await auth.completeLogin(
       new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      actionTransactionToken,
+      browser(...action.setCookies, ...initialCompleted.setCookies),
       context,
     );
-    const newSessionToken = cookieValue(
-      completed.setCookies[0]!,
-      HUB_SESSION_COOKIE_NAME,
-    );
+    const newSessionToken = cookieValue(named(completed.setCookies, HUB_SESSION_COOKIE_NAME), HUB_SESSION_COOKIE_NAME);
 
     expect(newSessionToken).not.toBe(oldSessionToken);
     expect(store.revokedHash).toMatch(/^[a-f0-9]{64}$/);
     expect(store.revokedHash).not.toBe(oldSessionToken);
-    await expect(auth.getSession(oldSessionToken)).rejects.toMatchObject({
+    await expect(auth.getSession(oldCookies)).rejects.toMatchObject({
       code: "UNAUTHENTICATED",
     });
-    await expect(auth.getSession(newSessionToken)).resolves.toMatchObject({
+    await expect(auth.getSession(browser(...completed.setCookies))).resolves.toMatchObject({
       subject: "opaque-subject",
     });
   });
 
-  it("caps replacement session cookie lifetime to the previous absolute expiry", async () => {
+  it("caps a replacement session to the previous absolute expiry", async () => {
     const { auth, store } = service();
-    const initial = await auth.beginLogin(undefined, "/account");
-    const initialTransactionToken = cookieValue(
-      initial.setCookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
-    const initialCompleted = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      initialTransactionToken,
-      context,
-    );
-    const oldSessionToken = cookieValue(
-      initialCompleted.setCookies[0]!,
-      HUB_SESSION_COOKIE_NAME,
-    );
-    store.session!.record.expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    const { completed: initialCompleted, cookies: oldCookies } = await signedIn(auth, "/account");
+    const cappedAt = new Date(Date.now() + 30 * 60 * 1000);
+    store.session!.record.expiresAt = cappedAt;
 
-    const action = await auth.beginLogin(
-      "UPDATE_PASSWORD",
-      "/account",
-      oldSessionToken,
-    );
-    const actionTransactionToken = cookieValue(
-      action.setCookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
-    const completed = await auth.completeLogin(
+    const action = await auth.beginLogin({
+      action: "UPDATE_PASSWORD",
+      returnPath: "/account",
+      replaceSession: oldCookies,
+    });
+    await auth.completeLogin(
       new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      actionTransactionToken,
+      browser(...action.setCookies, ...initialCompleted.setCookies),
       context,
     );
 
-    const maxAge = Number(
-      /Max-Age=(\d+)/.exec(completed.setCookies[0] ?? "")?.[1] ?? "0",
-    );
-    expect(maxAge).toBeGreaterThan(0);
-    expect(maxAge).toBeLessThanOrEqual(30 * 60);
-    expect(maxAge).toBeGreaterThan(29 * 60);
+    // ADR-0019 D2: the cookie no longer carries the lifetime — it dies with the browser — so the
+    // cap is read where it now lives, on the session row itself.
+    expect(store.session?.record.expiresAt).toEqual(cappedAt);
   });
 
   it("rejects an identity switch while preserving the original Hub session", async () => {
     const { auth, store, provider } = service();
-    const initial = await auth.beginLogin(undefined, "/account");
-    const initialTransactionToken = cookieValue(
-      initial.setCookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
-    const initialCompleted = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      initialTransactionToken,
-      context,
-    );
-    const oldSessionToken = cookieValue(
-      initialCompleted.setCookies[0]!,
-      HUB_SESSION_COOKIE_NAME,
-    );
+    const { completed: initialCompleted, cookies: oldCookies } = await signedIn(auth, "/account");
 
-    const action = await auth.beginLogin(
-      "UPDATE_PASSWORD",
-      "/account",
-      oldSessionToken,
-    );
-    const actionTransactionToken = cookieValue(
-      action.setCookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
+    const action = await auth.beginLogin({
+      action: "UPDATE_PASSWORD",
+      returnPath: "/account",
+      replaceSession: oldCookies,
+    });
     provider.completeAuthorization = async () => ({
       identity: {
         issuer: "https://login.sabilulquran.or.id/realms/sq-staff-staging",
@@ -411,12 +413,16 @@ describe("HubAuthService", () => {
         emailVerified: true,
       },
       refreshToken: "different-refresh-token",
+      sid: "f1a2b3c4-0000-4000-8000-000000000001",
+      idToken: "synthetic.id.token",
+      acr: null,
+      authTime: null,
     });
 
     await expect(
       auth.completeLogin(
         new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-        actionTransactionToken,
+        browser(...action.setCookies, ...initialCompleted.setCookies),
         context,
       ),
     ).rejects.toMatchObject({
@@ -426,15 +432,14 @@ describe("HubAuthService", () => {
     });
 
     expect(store.revokedHash).toBeNull();
-    await expect(auth.getSession(oldSessionToken)).resolves.toMatchObject({
+    await expect(auth.getSession(oldCookies)).resolves.toMatchObject({
       subject: "opaque-subject",
     });
   });
 
   it("preserves the native account return path when a provider action fails", async () => {
     const { auth, provider } = service();
-    const begin = await auth.beginLogin("UPDATE_PASSWORD", "/account");
-    const transactionToken = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+    const begin = await auth.beginLogin({ action: "UPDATE_PASSWORD", returnPath: "/account" });
     provider.completeAuthorization = async () => {
       throw new Error("synthetic provider cancellation");
     };
@@ -442,7 +447,7 @@ describe("HubAuthService", () => {
     await expect(
       auth.completeLogin(
         new URL("https://hub-staging.sabilulquran.or.id/auth/callback?error=access_denied"),
-        transactionToken,
+        browser(...begin.setCookies),
         context,
       ),
     ).rejects.toMatchObject({
@@ -453,16 +458,9 @@ describe("HubAuthService", () => {
 
   it("refreshes delegated account access server-side and persists rotated refresh token encrypted", async () => {
     const { auth, store, provider, vault } = service();
-    const begin = await auth.beginLogin(undefined, "/account");
-    const transactionToken = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    const completed = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      transactionToken,
-      context,
-    );
-    const sessionToken = cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME);
+    const { cookies } = await signedIn(auth, "/account");
 
-    const delegated = await auth.getAccountAccess(sessionToken);
+    const delegated = await auth.getAccountAccess(cookies);
 
     expect(delegated.accessToken).toBe("short-lived-account-access");
     expect(provider.refreshInput).toBe("refresh-token-plaintext");
@@ -473,17 +471,10 @@ describe("HubAuthService", () => {
 
   it("requires reauthentication when an older Hub session has no delegated refresh token", async () => {
     const { auth, store } = service();
-    const begin = await auth.beginLogin();
-    const transactionToken = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    const completed = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      transactionToken,
-      context,
-    );
-    const sessionToken = cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME);
+    const { cookies } = await signedIn(auth);
     store.session!.record.accountRefreshTokenCiphertext = null;
 
-    await expect(auth.getAccountAccess(sessionToken)).rejects.toMatchObject({
+    await expect(auth.getAccountAccess(cookies)).rejects.toMatchObject({
       statusCode: 428,
       code: "ACCOUNT_REAUTH_REQUIRED",
     });
@@ -492,13 +483,8 @@ describe("HubAuthService", () => {
   it("offers the governance view and organ badge only with an effective organ membership (HUB-IMPL-021)", async () => {
     for (const organ of [null, "pengurus"] as const) {
       const { auth } = service(false, organ);
-      const begin = await auth.beginLogin();
-      const completed = await auth.completeLogin(
-        new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-        cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
-        context,
-      );
-      const workspace = await auth.getWorkspace(cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME));
+      const { completed, cookies } = await signedIn(auth);
+      const workspace = await auth.getWorkspace(cookies);
       // AC 1 / §5: members land on Ringkasan Yayasan; everyone else on Beranda.
       expect(completed.returnPath).toBe(organ ? "/yayasan" : "/");
       expect(workspace.capabilities.governanceView).toBe(organ !== null);
@@ -508,27 +494,15 @@ describe("HubAuthService", () => {
 
   it("keeps the Akun SQ return path for members who start an account action", async () => {
     const { auth } = service(false, "pembina");
-    const begin = await auth.beginLogin(undefined, "/account");
-    const completed = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME),
-      context,
-    );
+    const { completed } = await signedIn(auth, "/account");
     expect(completed.returnPath).toBe("/account");
   });
 
   it("returns a browser workspace without exposing delegated identity material", async () => {
     const { auth } = service(true);
-    const begin = await auth.beginLogin();
-    const transactionToken = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    const completed = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      transactionToken,
-      context,
-    );
-    const sessionToken = cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME);
+    const { cookies } = await signedIn(auth);
 
-    const workspace = await auth.getWorkspace(sessionToken);
+    const workspace = await auth.getWorkspace(cookies);
     expect(workspace).toEqual({
       user: { displayName: "SQ Hub UAT", initials: "SH" },
       applications: [
@@ -545,25 +519,23 @@ describe("HubAuthService", () => {
   });
 
   it("rejects a missing Hub session and revokes an authenticated session on logout", async () => {
-    const { auth, store } = service();
-    await expect(auth.getWorkspace(null)).rejects.toMatchObject({
+    const { auth, store, provider } = service();
+    await expect(auth.getWorkspace(hubBrowserCookies(undefined))).rejects.toMatchObject({
       statusCode: 401,
       code: "UNAUTHENTICATED",
     });
 
-    const begin = await auth.beginLogin();
-    const transactionToken = cookieValue(begin.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    const completed = await auth.completeLogin(
-      new URL("https://hub-staging.sabilulquran.or.id/auth/callback"),
-      transactionToken,
-      context,
-    );
-    const sessionToken = cookieValue(completed.setCookies[0]!, HUB_SESSION_COOKIE_NAME);
-    const result = await auth.logout(sessionToken, context);
+    const { completed, cookies } = await signedIn(auth);
+    const sessionToken = cookieValue(named(completed.setCookies, HUB_SESSION_COOKIE_NAME), HUB_SESSION_COOKIE_NAME);
+    const result = await auth.logout(cookies, context);
 
     expect(store.revokedHash).toMatch(/^[a-f0-9]{64}$/);
     expect(store.revokedHash).not.toBe(sessionToken);
-    expect(result.clearCookie).toContain("Max-Age=0");
+    // HUB-IMPL-025 §4.5: the session cookie, the gate marker and the ID token all go.
+    expect(result.clearCookies.every((cookie) => cookie.includes("Max-Age=0"))).toBe(true);
+    expect(result.clearCookies.join(" ")).toContain("sq_gerbang=");
+    expect(result.clearCookies.join(" ")).toContain("sq_hub_idt=");
+    expect(provider.logoutHint).toBe("synthetic.id.token");
     expect(result.logoutUrl?.href).toBe("https://login.example.test/logout");
   });
 });
@@ -576,12 +548,11 @@ describe("HubAuthService", () => {
 describe("ADR-0012 D4 step-up is verified, not trusted", () => {
   const stepUp = { acr: "2", maxAgeSeconds: 900 };
 
-  async function stepUpLogin(provider: FakeOidcProvider, auth: ReturnType<typeof service>["auth"]) {
-    const started = await auth.beginLogin(undefined, "/", null, stepUp);
-    const transactionToken = cookieValue(started.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
+  async function stepUpLogin(_provider: FakeOidcProvider, auth: ReturnType<typeof service>["auth"]) {
+    const started = await auth.beginLogin({ stepUp });
     return auth.completeLogin(
       new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
-      transactionToken,
+      browser(...started.setCookies),
       context,
     );
   }
@@ -610,13 +581,7 @@ describe("ADR-0012 D4 step-up is verified, not trusted", () => {
   it("leaves an ordinary sign-in unstepped", async () => {
     const { auth, store, provider } = service();
     provider.acr = "1";
-    const started = await auth.beginLogin();
-    const transactionToken = cookieValue(started.setCookie, HUB_OIDC_TRANSACTION_COOKIE_NAME);
-    await auth.completeLogin(
-      new URL("https://hub.example.test/api/auth/callback?code=abc&state=state-001"),
-      transactionToken,
-      context,
-    );
+    await signedIn(auth);
     expect(store.session?.record.steppedUpAt).toBeNull();
   });
 });

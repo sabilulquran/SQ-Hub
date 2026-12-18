@@ -10,11 +10,10 @@ import { IdentityDirectoryError } from "../identity-directory/client.js";
 import type { HubOidcAction } from "./oidc-provider.js";
 import type { HubRequestContext } from "./repository.js";
 import {
-  HUB_OIDC_TRANSACTION_COOKIE_NAME,
-  HUB_SESSION_COOKIE_NAME,
   HubAuthError,
+  HubGateSilentRefusal,
+  hubRequestCookies,
   oidcCallbackRefusalCode,
-  readCookie,
   type HubAuthRuntime,
 } from "./service.js";
 
@@ -73,30 +72,36 @@ export function registerHubAuthRoutes(
 ) {
   const allowedOrigin = new URL(redirectUri).origin;
 
-  app.get<{ Querystring: { returnTo?: string } }>("/auth/oidc/start", async (request, reply) => {
+  // HUB-IMPL-025 §4.1: two parameters and no others. `periksa=1` runs the round trip as a silent
+  // `prompt=none` check; nothing here ends a session.
+  app.get<{ Querystring: { returnTo?: string; periksa?: string } }>("/auth/oidc/start", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const returnPath = request.query.returnTo === "account" ? "/account" : "/";
+    const silent = request.query.periksa === "1";
+    const cookies = hubRequestCookies(request);
     try {
-      let replaceSessionToken: string | null = null;
-      if (returnPath === "/account") {
-        const candidate = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
-        if (candidate) {
-          try {
-            await hubAuth.getSession(candidate);
-            replaceSessionToken = candidate;
-          } catch (error) {
-            if (!(error instanceof HubAuthError && error.statusCode === 401)) {
-              throw error;
-            }
+      let replaceSession = false;
+      // A silent check replaces whatever session is there, so it must not also be bound to the
+      // account that session belongs to.
+      if (returnPath === "/account" && !silent) {
+        try {
+          await hubAuth.getSession(cookies);
+          replaceSession = true;
+        } catch (error) {
+          if (!(error instanceof HubAuthError && error.statusCode === 401)) {
+            throw error;
           }
         }
       }
-      const result = await hubAuth.beginLogin(
-        undefined,
+      const result = await hubAuth.beginLogin({
         returnPath,
-        replaceSessionToken,
-      );
-      reply.header("Set-Cookie", result.setCookie);
+        // HUB-IMPL-025 §4.3: the silent check records the gate it is leaving with, so the loop
+        // guard covers this gate and no later one.
+        cookies,
+        ...(replaceSession ? { replaceSession: cookies } : {}),
+        ...(silent ? { silent: true } : {}),
+      });
+      reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect(result.authorizationUrl.href);
     } catch {
       return reply.redirect(
@@ -114,11 +119,11 @@ export function registerHubAuthRoutes(
       return reply.status(404).send({ error: "ACCOUNT_ACTION_NOT_FOUND" });
     }
 
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      await hubAuth.getSession(sessionToken);
-      const result = await hubAuth.beginLogin(action, "/account", sessionToken);
-      reply.header("Set-Cookie", result.setCookie);
+      await hubAuth.getSession(cookies);
+      const result = await hubAuth.beginLogin({ action, returnPath: "/account", replaceSession: cookies });
+      reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect(result.authorizationUrl.href);
     } catch (error) {
       if (error instanceof HubAuthError) {
@@ -131,21 +136,27 @@ export function registerHubAuthRoutes(
   app.get("/auth/callback", { logLevel: "silent" }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const callbackUrl = new URL(request.url, allowedOrigin);
-    const transactionToken = readCookie(
-      request.headers.cookie,
-      HUB_OIDC_TRANSACTION_COOKIE_NAME,
-    );
     const accountAction = callbackUrl.searchParams.has("kc_action");
 
     try {
       const result = await hubAuth.completeLogin(
         callbackUrl,
-        transactionToken,
+        hubRequestCookies(request),
         requestContext(request),
       );
       reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect(result.returnPath);
     } catch (error) {
+      // HUB-IMPL-025 §4.2 step 3: no SSO session to borrow. Nothing is shown — the person goes
+      // straight on to the ordinary sign-in, aimed at the same place.
+      if (error instanceof HubGateSilentRefusal) {
+        reply.raw.setHeader("Set-Cookie", error.clearCookies);
+        return reply.redirect(
+          error.returnPath === "/account"
+            ? "/api/auth/oidc/start?returnTo=account"
+            : "/api/auth/oidc/start",
+        );
+      }
       app.log.warn({ event: "oidc_callback_refused", client: "hub", code: oidcCallbackRefusalCode(error) }, "OIDC callback refused");
       reply.header("Set-Cookie", hubAuth.clearTransactionCookie());
       const returnPath =
@@ -164,9 +175,9 @@ export function registerHubAuthRoutes(
 
   app.get("/workspace", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      return reply.send(await hubAuth.getWorkspace(sessionToken));
+      return reply.send(await hubAuth.getWorkspace(cookies));
     } catch (error) {
       if (error instanceof HubAuthError) {
         return reply.status(error.statusCode).send({ error: error.code });
@@ -177,11 +188,11 @@ export function registerHubAuthRoutes(
 
   app.get("/account", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
       const [session, workspace] = await Promise.all([
-        hubAuth.getSession(sessionToken),
-        hubAuth.getWorkspace(sessionToken),
+        hubAuth.getSession(cookies),
+        hubAuth.getWorkspace(cookies),
       ]);
 
       let profile = {
@@ -266,7 +277,7 @@ export function registerHubAuthRoutes(
 
       if (accountSelfService) {
         try {
-          const delegated = await hubAuth.getAccountAccess(sessionToken);
+          const delegated = await hubAuth.getAccountAccess(cookies);
           const snapshot = await accountSelfService.snapshot(delegated.accessToken);
           profile = snapshot.profile;
           security = securityState(snapshot.credentials);
@@ -330,9 +341,9 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       await accountSelfService.updateProfile(delegated.accessToken, parsed.data.fields);
       return reply.send({ updated: true });
     } catch (error) {
@@ -348,15 +359,15 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       const action = await accountSelfService.resolveProfileAction(
         delegated.accessToken,
         request.params.fieldName,
       );
-      const login = await hubAuth.beginLogin(action, "/account", sessionToken);
-      reply.header("Set-Cookie", login.setCookie);
+      const login = await hubAuth.beginLogin({ action, returnPath: "/account", replaceSession: cookies });
+      reply.raw.setHeader("Set-Cookie", login.setCookies);
       return reply.send({ authorizationUrl: login.authorizationUrl.href });
     } catch (error) {
       return sendAccountError(reply, error);
@@ -371,9 +382,9 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       await accountSelfService.logoutSession(delegated.accessToken, request.params.sessionId);
       return reply.send({ updated: true });
     } catch (error) {
@@ -389,9 +400,9 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       await accountSelfService.logoutOtherSessions(delegated.accessToken);
       return reply.send({ updated: true });
     } catch (error) {
@@ -407,9 +418,9 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       await accountSelfService.revokeConsent(delegated.accessToken, request.params.clientId);
       return reply.send({ updated: true });
     } catch (error) {
@@ -425,9 +436,9 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       await accountSelfService.unlinkAccount(delegated.accessToken, request.params.providerAlias);
       return reply.send({ updated: true });
     } catch (error) {
@@ -443,15 +454,15 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       const action = await accountSelfService.resolveLinkAction(
         delegated.accessToken,
         request.params.providerAlias,
       );
-      const login = await hubAuth.beginLogin(action, "/account", sessionToken);
-      reply.header("Set-Cookie", login.setCookie);
+      const login = await hubAuth.beginLogin({ action, returnPath: "/account", replaceSession: cookies });
+      reply.raw.setHeader("Set-Cookie", login.setCookies);
       return reply.send({ authorizationUrl: login.authorizationUrl.href });
     } catch (error) {
       return sendAccountError(reply, error);
@@ -474,9 +485,9 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       const action = await accountSelfService.resolveCredentialAction(
         delegated.accessToken,
         {
@@ -484,8 +495,8 @@ export function registerHubAuthRoutes(
           operation: request.params.operation,
         },
       );
-      const login = await hubAuth.beginLogin(action, "/account", sessionToken);
-      reply.header("Set-Cookie", login.setCookie);
+      const login = await hubAuth.beginLogin({ action, returnPath: "/account", replaceSession: cookies });
+      reply.raw.setHeader("Set-Cookie", login.setCookies);
       return reply.send({ authorizationUrl: login.authorizationUrl.href });
     } catch (error) {
       return sendAccountError(reply, error);
@@ -500,15 +511,15 @@ export function registerHubAuthRoutes(
     if (!accountSelfService) {
       return reply.status(503).send({ error: "ACCOUNT_MANAGEMENT_UNAVAILABLE" });
     }
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
+    const cookies = hubRequestCookies(request);
     try {
-      const delegated = await hubAuth.getAccountAccess(sessionToken);
+      const delegated = await hubAuth.getAccountAccess(cookies);
       const action = await accountSelfService.resolveDeleteCredentialAction(
         delegated.accessToken,
         request.params.credentialId,
       );
-      const login = await hubAuth.beginLogin(action, "/account", sessionToken);
-      reply.header("Set-Cookie", login.setCookie);
+      const login = await hubAuth.beginLogin({ action, returnPath: "/account", replaceSession: cookies });
+      reply.raw.setHeader("Set-Cookie", login.setCookies);
       return reply.send({ authorizationUrl: login.authorizationUrl.href });
     } catch (error) {
       return sendAccountError(reply, error);
@@ -517,9 +528,9 @@ export function registerHubAuthRoutes(
 
   app.post("/auth/logout", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const sessionToken = readCookie(request.headers.cookie, HUB_SESSION_COOKIE_NAME);
-    const result = await hubAuth.logout(sessionToken, requestContext(request));
-    reply.header("Set-Cookie", result.clearCookie);
+    const cookies = hubRequestCookies(request);
+    const result = await hubAuth.logout(cookies, requestContext(request));
+    reply.raw.setHeader("Set-Cookie", result.clearCookies);
     return reply.send({ logoutUrl: result.logoutUrl?.href ?? null });
   });
 }

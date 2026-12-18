@@ -9,6 +9,7 @@ import { GovernanceRoute } from "@/governance/GovernancePage";
 import { adminRouteStateFromResponse, type AdminRouteState } from "@/admin-route-state";
 import { resolveHubRoute } from "@/routes";
 import type { WorkspaceSnapshot } from "@/types";
+import { goToSignIn, refusalCode } from "@/gate";
 
 type RuntimeState =
   | { status: "loading" }
@@ -43,7 +44,8 @@ export function WorkspaceApp() {
       });
 
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response));
         return;
       }
       if (!response.ok) {
@@ -176,7 +178,8 @@ function AdminRoute({
       });
 
       if (response.status === 401) {
-        window.location.assign("/api/auth/oidc/start");
+        // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
+        goToSignIn(await refusalCode(response));
         return;
       }
 

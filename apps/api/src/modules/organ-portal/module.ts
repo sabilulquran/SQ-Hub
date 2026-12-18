@@ -11,6 +11,8 @@ import {
 import { KeycloakTokenExchanger, type TokenExchanger } from "../governance/token-exchange.js";
 import { HubOidcProvider } from "../hub-auth/oidc-provider.js";
 import { PgHubAuthRepository } from "../hub-auth/repository.js";
+import { moduleBackchannelLogoutPath, registerBackchannelLogoutRoute } from "../hub-auth/backchannel-routes.js";
+import { createLogoutTokenVerifier } from "../hub-auth/logout-token.js";
 import { HubAuthService, type HubAuthRuntime } from "../hub-auth/service.js";
 import { HubTokenVault } from "../hub-auth/token-vault.js";
 import { PgHubWorkspaceRepository, type HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
@@ -49,6 +51,8 @@ export function createOrganPortalModule(input: {
   observations?: GovernanceObservationStore;
   workspaceApplications?: HubWorkspaceApplicationSource;
   secureCookies?: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name; one per environment. */
+  gateCookieName?: string;
   log?: (entry: GovernanceLogEntry) => void;
   /** Test seams. */
   auth?: HubAuthRuntime;
@@ -73,6 +77,9 @@ export function createOrganPortalModule(input: {
       transactionTtlMinutes: 10,
       secureCookies: input.secureCookies ?? true,
       cookieNames: { session: ORGAN_SESSION_COOKIE_NAME, transaction: ORGAN_OIDC_TRANSACTION_COOKIE_NAME },
+      // HUB-IMPL-025 §3: the gate's host cookies (`_idt`, `_gerbang_cek`, `_kabar_akun`).
+      cookiePrefix: "sq_organ",
+      ...(input.gateCookieName ? { gateCookieName: input.gateCookieName } : {}),
       sessionClientId: config.oidc.clientId,
     },
     new HubTokenVault(config.oidc.clientSecret),
@@ -82,7 +89,7 @@ export function createOrganPortalModule(input: {
   const governance = new GovernanceService({
     memberships: input.memberships,
     applications: new PgGovernanceApplicationSource(pool),
-    userAccessToken: async (sessionToken) => (await auth.getAccountAccess(sessionToken)).accessToken,
+    userAccessToken: async (cookies) => (await auth.getAccountAccess(cookies)).accessToken,
     exchanger: input.exchanger ?? new KeycloakTokenExchanger({
       issuer: input.keycloakIssuer,
       clientId: config.oidc.clientId,
@@ -100,7 +107,7 @@ export function createOrganPortalModule(input: {
   const decisions = config.decisionsEnabled
     ? new OrganDecisionService({
       applications: new PgOrganDecisionApplicationSource(pool),
-      userAccessToken: async (sessionToken) => (await auth.getAccountAccess(sessionToken)).accessToken,
+      userAccessToken: async (cookies) => (await auth.getAccountAccess(cookies)).accessToken,
       exchanger: input.exchanger ?? new KeycloakTokenExchanger({
         issuer: input.keycloakIssuer,
         clientId: config.oidc.clientId,
@@ -119,6 +126,15 @@ export function createOrganPortalModule(input: {
     decisions,
     register(app) {
       registerOrganAuthRoutes(app, { auth, publicOrigin: config.publicOrigin, gate });
+      // HUB-IMPL-025 §7: the back-channel logout receiver, on its own unconstrained path because
+      // Keycloak calls it over loopback. It verifies with this client's own id as audience and
+      // then ends every session of that SSO session, in all six clients at once.
+      registerBackchannelLogoutRoute(app, {
+        path: moduleBackchannelLogoutPath("organ"),
+        client: "organ",
+        verify: createLogoutTokenVerifier({ issuer: input.keycloakIssuer, clientId: config.oidc.clientId }),
+        revoke: (sid) => auth.revokeOidcSession(sid),
+      });
       registerOrganRoutes(app, {
         auth,
         governance,
