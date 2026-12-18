@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import type { Pool } from "pg";
 
+import { lifecycleTargetRef } from "../staff-lifecycle/audit.js";
+
 /** HUB-IMPL-027: the identity an activation link belongs to. */
 export interface ActivationIdentity {
   issuer: string;
@@ -55,6 +57,11 @@ export interface StaffActivationStore {
     ttlMinutes: number;
   }): Promise<IssuedActivationLink>;
   findLiveByToken(token: string): Promise<ActivationLinkRow | null>;
+  /**
+   * When Keycloak was last asked to e-mail this identity a password link, or null if never.
+   * It decides whether there is still an e-mailed link to revoke; see the service.
+   */
+  lastPasswordEmailAt(identity: ActivationIdentity): Promise<Date | null>;
   consume(id: string): Promise<boolean>;
   reopen(id: string): Promise<void>;
   revokeLive(identity: ActivationIdentity, reason: string): Promise<number>;
@@ -87,6 +94,14 @@ export class PgStaffActivationStore implements StaffActivationStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      // Two calls for the same identity -- HC double-clicking, or an HCIS retry -- would both
+      // find nothing to revoke, both insert, and the loser would die on the live partial unique
+      // index with an opaque 500. The lock serialises them, so the second one supersedes the
+      // first instead of colliding with it.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1 || E'\\n' || $2))", [
+        input.identity.issuer,
+        input.identity.subject,
+      ]);
       // One live link per identity: issuing a new one retires the old one in the same
       // transaction, so a link that HC re-sends never leaves two doors open.
       await client.query(
@@ -168,8 +183,44 @@ export class PgStaffActivationStore implements StaffActivationStore {
     return (result.rowCount ?? 0) > 0;
   }
 
+  /**
+   * Hand a claimed link back when the write it was claimed for did not happen. If HC has issued a
+   * replacement in the meantime, the replacement is the live link and this one stays consumed:
+   * putting it back would break the one-live-link rule and fail on the partial unique index.
+   */
   async reopen(id: string): Promise<void> {
-    await this.pool.query("UPDATE staff_activation_links SET consumed_at = NULL WHERE id = $1", [id]);
+    await this.pool.query(
+      `UPDATE staff_activation_links AS target
+          SET consumed_at = NULL
+        WHERE target.id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM staff_activation_links AS other
+             WHERE other.identity_issuer = target.identity_issuer
+               AND other.identity_subject = target.identity_subject
+               AND other.consumed_at IS NULL
+               AND other.revoked_at IS NULL
+          )`,
+      [id],
+    );
+  }
+
+  /**
+   * Read from the lifecycle audit, which is where "Keycloak was asked to e-mail a password link"
+   * is recorded. The activation module owns no copy of it, and a second copy could disagree.
+   */
+  async lastPasswordEmailAt(identity: ActivationIdentity): Promise<Date | null> {
+    const result = await this.pool.query<{ occurred_at: Date }>(
+      `SELECT occurred_at
+         FROM platform_audit_events
+        WHERE target_type = 'staff_identity'
+          AND target_ref = $1
+          AND action = 'staff_identity.password_initialization'
+          AND outcome = 'succeeded'
+        ORDER BY occurred_at DESC
+        LIMIT 1`,
+      [lifecycleTargetRef(identity)],
+    );
+    return result.rows[0]?.occurred_at ?? null;
   }
 
   async revokeLive(identity: ActivationIdentity, reason: string): Promise<number> {

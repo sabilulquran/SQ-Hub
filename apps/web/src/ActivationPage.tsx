@@ -46,10 +46,10 @@ export function ActivationPage() {
 
   useEffect(() => {
     const found = readActivationToken(window.location.hash);
-    // Out of the address bar at once: a shoulder, a screenshot or a shared tab must not carry it.
-    if (window.location.hash) {
-      window.history.replaceState(null, "", window.location.pathname);
-    }
+    // The token stays in the address bar until the password is set. Reloading is what people do
+    // on a phone when a form seems stuck, and Akun SQ can refuse for reasons that pass -- a slow
+    // Keycloak, a password the policy turns down. Taking the token away first turns every one of
+    // those into "mintalah tautan baru kepada bagian SDM". It is in their WhatsApp thread anyway.
     if (!found) {
       setStage({ name: "refused", code: "ACTIVATION_LINK_INVALID" });
       return;
@@ -108,6 +108,9 @@ export function ActivationPage() {
         const body = (await response.json()) as { signInPath: string };
         setPassword("");
         setConfirm("");
+        // Done: now it may go. A spent token is no longer a credential, but there is no reason
+        // for it to stay on the screen, in the history, or in a shared tab.
+        window.history.replaceState(null, "", window.location.pathname);
         setStage({ name: "done", signInPath: body.signInPath });
       } catch {
         setFormError("Kata sandi belum tersimpan. Periksa sambungan, lalu coba lagi.");

@@ -67,6 +67,15 @@ Karena itu `setActivationPassword` mengosongkan `email` di Keycloak saat tautan 
 Alamatnya tidak hilang: disimpan di `staff_contacts` sebagai kontak yang belum terverifikasi, dan
 laman Akun pegawai memasangnya kembali ketika pegawai menekan "Kirim verifikasi".
 
+**Hanya selagi ada yang perlu dicabut.** Mengosongkan alamat itu mahal bagi pegawai — selama kosong
+ia tidak punya jalur pemulihan kata sandi sendiri — jadi pengosongan hanya dilakukan bila undangan
+surel terakhir masih lebih muda dari `lifespan` token Keycloak (12 jam, sama dengan
+`ACTIVATION_LINK_TTL_HOURS`). Lewat itu tautan surelnya sudah mati sendiri dan tidak ada yang
+dicabut, jadi alamatnya dibiarkan. Waktunya dibaca dari `platform_audit_events`
+(`staff_identity.password_initialization`, `outcome = 'succeeded'`), bukan dari salinan baru yang
+bisa berbeda. Dalam kasus yang biasa — "surelnya tidak sampai" baru ketahuan keesokan harinya —
+pegawai jadi tetap memegang alamatnya.
+
 Akibat yang disengaja selama alamat itu kosong: masuk memakai alamat surel tidak jalan (NIP tetap
 jalan), pemulihan kata sandi lewat surel tidak jalan, dan pemulihan lewat Google tidak jalan. Semua
 pulih begitu pegawai memverifikasi alamatnya dari laman Akun. `toIdentity` sengaja dilonggarkan
@@ -102,4 +111,5 @@ lagi membawa token. Penolakan hanya menyebut aturan yang menolak.
 3. **Verifikasi nomor WhatsApp hanya terjadi lewat tautan aktivasi.** Verifikasi mandiri lewat OTP WhatsApp dari laman Akun belum dibangun; penggantian nomor tetap lewat HC. Spesifikasi tersendiri bila owner menginginkannya.
 4. **Pemulihan kata sandi lewat surel hanya untuk akun yang surelnya terverifikasi.** Itu akibat langsung §4; akun yang aktif lewat WhatsApp mengurus lupa kata sandi lewat HC sampai ia memverifikasi surelnya.
 5. **Penanda di panel HC berbunyi "terverifikasi" / "belum terverifikasi"**, bukan istilah teknis Keycloak.
-6. **`UPDATE_EMAIL` tetap mati di realm `sq-staff`.** Jalur §5 `POST /account/contacts/email` tidak memakainya; ia memasang alamat lewat principal identity-management lalu mengirim `VERIFY_EMAIL` saja.
+6. **Laman Akun hanya boleh memverifikasi alamat yang sudah dipegang Akun SQ** untuk orang itu (baris `staff_contacts`, atau alamat yang sekarang ada di Keycloak). Alamat bebas akan membuat pegawai bisa memakai alamat rekannya: dengan `loginWithEmailAllowed`, alamat rekan itu lalu sampai ke akun ini saat masuk, rekannya tidak bisa lagi mendaftarkannya sendiri, dan surel verifikasi kita bisa dikirim ke mana saja. Pemilik alamat tetap HC, di HCIS.
+7. **`UPDATE_EMAIL` tetap mati di realm `sq-staff`.** Jalur §5 `POST /account/contacts/email` tidak memakainya; ia memasang alamat lewat principal identity-management lalu mengirim `VERIFY_EMAIL` saja.

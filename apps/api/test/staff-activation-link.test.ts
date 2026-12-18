@@ -33,6 +33,12 @@ interface StoredLink extends ActivationLinkRow {
 class MemoryStore implements StaffActivationStore {
   readonly links: StoredLink[] = [];
   readonly contacts = new Map<string, StaffContact[]>();
+  /** When Keycloak was last asked to e-mail a password link; the default is "just now". */
+  passwordEmailAt: Date | null = new Date();
+
+  async lastPasswordEmailAt(): Promise<Date | null> {
+    return this.passwordEmailAt;
+  }
 
   async issueLink(input: {
     identity: ActivationIdentity;
@@ -329,6 +335,35 @@ describe("HUB-IMPL-027 redeeming the link", () => {
     const email = contacts.find((item) => item.channel === "email");
     expect(email?.value).toBe("pegawai@example.test");
     expect(email?.verifiedAt).toBeNull();
+  });
+
+  it("keeps the e-mail when no e-mailed link could still be live", async () => {
+    // Clearing the address is the revocation, and it costs the employee their only self-service
+    // password recovery. Past the 12 jam of Keycloak's own token there is nothing left to revoke,
+    // so taking the address away would be pure loss.
+    const { service, store } = fixture();
+    store.passwordEmailAt = new Date(Date.now() - 13 * 60 * 60 * 1000);
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    const contacts = await store.contactsFor({ issuer: ISSUER, subject: SUBJECT });
+    expect(contacts.find((item) => item.channel === "email")).toBeUndefined();
+  });
+
+  it("still clears the e-mail while the e-mailed link is young enough to work", async () => {
+    const { service, store } = fixture();
+    store.passwordEmailAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    const contacts = await store.contactsFor({ issuer: ISSUER, subject: SUBJECT });
+    expect(contacts.find((item) => item.channel === "email")?.verifiedAt).toBeNull();
+  });
+
+  it("sends the employee to a destination Akun SQ understands", async () => {
+    // /auth/oidc/start knows only `account`; anything else lands on the home page instead.
+    const { service } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    const done = await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    expect(done.signInPath).toBe("/api/auth/oidc/start?returnTo=account");
   });
 
   it("is single use", async () => {

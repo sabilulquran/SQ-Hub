@@ -39,18 +39,33 @@ export function registerStaffActivationRoutes(
     }
   }
 
-  function answer(reply: FastifyReply, request: FastifyRequest, error: unknown) {
+  /**
+   * The two public routes are `logLevel: "silent"`, so nothing of theirs reaches the request log:
+   * a token must never be logged, and Fastify logs the URL. That silence would otherwise leave the
+   * one route that sets a password with no trace at all -- not of a database outage, not of a run
+   * of token probes. So refusals are logged here, on the application logger, by code only: never a
+   * body, a field, a token, or a zod issue.
+   */
+  function answer(reply: FastifyReply, _request: FastifyRequest, route: string, error: unknown) {
     if (error instanceof StaffActivationError) {
-      if (error.statusCode >= 500) {
-        request.log.warn({ category: "staff_activation", error: error.code }, "staff activation refused");
-      }
+      const log = error.statusCode >= 500 ? app.log.error : app.log.warn;
+      log.call(
+        app.log,
+        { category: "staff_activation", route, error: error.code, statusCode: error.statusCode },
+        "staff activation refused",
+      );
       return reply.code(error.statusCode).send({ error: error.code });
     }
     // A zod failure here means a malformed body; its issues can name a password field, so only
     // the shape of the answer is said out loud.
     if (error instanceof Error && error.name === "ZodError") {
+      app.log.warn({ category: "staff_activation", route, error: "INVALID_REQUEST" }, "staff activation refused");
       return reply.code(400).send({ error: "INVALID_REQUEST" });
     }
+    app.log.error(
+      { category: "staff_activation", route, error: error instanceof Error ? error.name : "unknown" },
+      "staff activation failed",
+    );
     throw error;
   }
 
@@ -60,7 +75,7 @@ export function registerStaffActivationRoutes(
     try {
       return reply.code(200).send(await input.service.issueLink(request.body, clientId));
     } catch (error) {
-      return answer(reply, request, error);
+      return answer(reply, request, "link", error);
     }
   });
 
@@ -70,7 +85,7 @@ export function registerStaffActivationRoutes(
     try {
       return reply.code(200).send(await input.service.contactStatus(request.body));
     } catch (error) {
-      return answer(reply, request, error);
+      return answer(reply, request, "contact-status", error);
     }
   });
 
@@ -79,7 +94,7 @@ export function registerStaffActivationRoutes(
     try {
       return reply.code(200).send(await input.service.preview(request.body));
     } catch (error) {
-      return answer(reply, request, error);
+      return answer(reply, request, "preview", error);
     }
   });
 
@@ -88,7 +103,7 @@ export function registerStaffActivationRoutes(
     try {
       return reply.code(200).send(await input.service.complete(request.body));
     } catch (error) {
-      return answer(reply, request, error);
+      return answer(reply, request, "complete", error);
     }
   });
 }

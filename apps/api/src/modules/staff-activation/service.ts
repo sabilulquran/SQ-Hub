@@ -212,17 +212,29 @@ export class StaffActivationService {
     }
 
     const identity = { issuer: row.identityIssuer, subject: row.identitySubject };
+    // The same binding `preview` checks. `preview` is a separate call that nothing forces a client
+    // to make, so the check that the subject still belongs to this NIP belongs here too, where the
+    // password is actually written.
+    await this.pendingIdentity(row.employeeNumber, row.identitySubject);
     // Claimed first, so two open tabs cannot both write; reopened if the write never happened.
     if (!(await this.store.consume(row.id))) {
       throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
     }
+
+    // Clearing the e-mail is the revocation, and it costs the employee their only self-service
+    // password recovery, so it is done only while there is something to revoke. Keycloak's
+    // execute-actions token lives exactly as long as ACTIVATION_LINK_TTL_HOURS; past that the
+    // e-mailed link is dead on its own and the address stays where it is.
+    const lastEmail = await this.store.lastPasswordEmailAt(identity);
+    const revokeEmailLink = lastEmail !== null
+      && Date.now() - lastEmail.getTime() < ACTIVATION_LINK_TTL_HOURS * 60 * 60 * 1000;
 
     let cleared: string | null;
     try {
       const result = await this.identityManagement.setActivationPassword(
         row.identitySubject,
         parsed.password,
-        { revokeEmailLink: true },
+        { revokeEmailLink },
       );
       cleared = result.clearedEmail;
     } catch (error) {
@@ -270,7 +282,9 @@ export class StaffActivationService {
       payload: { linkId: row.id, channel: "whatsapp", emailLinkRevoked: Boolean(cleared) },
     });
 
-    return { employeeNumber: row.employeeNumber, signInPath: "/api/auth/oidc/start?returnTo=apps" };
+    // `account` is the only destination /auth/oidc/start understands; anything else silently
+    // lands on the Hub home page.
+    return { employeeNumber: row.employeeNumber, signInPath: "/api/auth/oidc/start?returnTo=account" };
   }
 
   /**
@@ -303,7 +317,8 @@ export class StaffActivationService {
     // the address in HCIS; this page only proves the one on file.
     const onFile = await this.store.contactsFor(this.identity(subject));
     const known = onFile.find((item) => item.channel === "email")?.value;
-    const current = (await this.inspectQuietly(subject))?.email?.toLowerCase();
+    // Not swallowed: an unreachable Keycloak must not be reported as "that is not your address".
+    const current = (await this.identityManagement.inspect(subject))?.email?.toLowerCase();
     if (email !== known && email !== current) {
       throw new StaffActivationError("CONTACT_EMAIL_NOT_ON_FILE", 409);
     }
@@ -349,14 +364,6 @@ export class StaffActivationService {
         toStatus(identity.subject, stored.get(contactKey(identity)) ?? []),
       ),
     };
-  }
-
-  private async inspectQuietly(subject: string) {
-    try {
-      return await this.identityManagement.inspect(subject);
-    } catch {
-      return null;
-    }
   }
 
   /** One Keycloak read, used when HCIS reports a first sign-in, to pick up the e-mailed path. */

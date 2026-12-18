@@ -378,13 +378,23 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     if (update.status === 404) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
     if (!update.ok) this.unavailable("set-activation-password-finish", update.status);
 
-    const verified = await this.inspect(subject);
+    // Both writes have been accepted, so the password IS set. A read that fails here proves
+    // nothing about them, and reporting it as an outage would tell the employee their password
+    // was not saved when it was -- and nothing would let them in afterwards, since the link is
+    // spent and Akun SQ now refuses a new one. So only an answer that actually contradicts the
+    // writes is a failure; an unreachable Keycloak is not.
+    let verified: ManagedStaffIdentity | null;
+    try {
+      verified = await this.inspect(subject);
+    } catch {
+      return { clearedEmail: options.revokeEmailLink ? current.email : null };
+    }
     if (
-      !verified
-      || verified.emailVerified
-      || verified.requiredActions?.includes("UPDATE_PASSWORD")
-      || verified.requiredActions?.includes("VERIFY_EMAIL")
-      || (options.revokeEmailLink && verified.email !== "")
+      verified
+      && (verified.emailVerified
+        || verified.requiredActions?.includes("UPDATE_PASSWORD")
+        || verified.requiredActions?.includes("VERIFY_EMAIL")
+        || (options.revokeEmailLink && verified.email !== ""))
     ) {
       this.unavailable("set-activation-password-verify", 502);
     }
