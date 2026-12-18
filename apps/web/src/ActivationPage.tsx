@@ -95,7 +95,14 @@ export function ActivationPage() {
           body: JSON.stringify({ token, password }),
         });
         if (!response.ok) {
-          setStage({ name: "refused", code: await refusalCode(response) });
+          const code = await refusalCode(response);
+          // A refused password is the one refusal the employee can act on without a new link.
+          if (code === "PASSWORD_REJECTED") {
+            setFormError(refusalMessage(code));
+            setStage({ name: "form", employeeNumber: stage.employeeNumber, expiresAt: stage.expiresAt });
+            return;
+          }
+          setStage({ name: "refused", code });
           return;
         }
         const body = (await response.json()) as { signInPath: string };

@@ -79,6 +79,7 @@ export type IdentityManagementErrorCode =
   | "DUPLICATE_EMAIL"
   | "STAFF_NOT_FOUND"
   | "IDENTITY_ACTION_NOT_PENDING"
+  | "PASSWORD_REJECTED"
   | "IDENTITY_MANAGEMENT_UNAVAILABLE";
 
 export class IdentityManagementError extends Error {
@@ -352,6 +353,12 @@ export class KeycloakIdentityManagement implements IdentityManagement {
       body: JSON.stringify({ type: "password", value: password, temporary: false }),
     });
     if (reset.status === 404) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    // Keycloak answers 400 when its own password policy rejects the value. That is the person's
+    // to fix, not an outage: reporting it as "unavailable" would send them back to the same page
+    // to retype the same password forever.
+    if (reset.status === 400) {
+      throw new IdentityManagementError("PASSWORD_REJECTED", "The realm password policy refused this password");
+    }
     if (!reset.ok) this.unavailable("set-activation-password", reset.status);
 
     // One PUT, so the e-mail is never cleared while the required actions still stand, or the

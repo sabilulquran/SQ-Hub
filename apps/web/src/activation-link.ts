@@ -14,6 +14,8 @@ export function refusalMessage(code: string): string {
       return "Tautan ini sudah lewat masa berlakunya. Mintalah tautan baru kepada bagian SDM.";
     case "ACTIVATION_ALREADY_DONE":
       return "Kata sandi akun ini sudah pernah dibuat. Silakan langsung masuk; bila lupa kata sandi, hubungi bagian SDM.";
+    case "PASSWORD_REJECTED":
+      return "Kata sandi ini ditolak Akun SQ karena terlalu mudah ditebak. Pakai kata sandi yang lebih panjang, dengan campuran huruf dan angka.";
     case "ACTIVATION_UNAVAILABLE":
       return "Akun SQ belum dapat dihubungi. Coba lagi beberapa saat lagi.";
     default:

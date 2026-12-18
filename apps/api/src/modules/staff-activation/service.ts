@@ -60,6 +60,8 @@ export type StaffActivationErrorCode =
   | "ACTIVATION_ALREADY_DONE"
   | "REFRESH_NEEDS_ONE_SUBJECT"
   | "CONTACT_EMAIL_TAKEN"
+  | "CONTACT_EMAIL_NOT_ON_FILE"
+  | "PASSWORD_REJECTED"
   | "ACTIVATION_UNAVAILABLE";
 
 export class StaffActivationError extends Error {
@@ -228,6 +230,9 @@ export class StaffActivationService {
         throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
       }
       await this.store.reopen(row.id);
+      if (error instanceof IdentityManagementError && error.code === "PASSWORD_REJECTED") {
+        throw new StaffActivationError("PASSWORD_REJECTED", 422);
+      }
       if (error instanceof IdentityManagementError) {
         throw new StaffActivationError("ACTIVATION_UNAVAILABLE", 503);
       }
@@ -291,6 +296,17 @@ export class StaffActivationService {
   async verifyEmailFromAccount(subject: string, input: unknown): Promise<{ sent: true }> {
     const parsed = verifyEmailSchema.parse(input);
     const email = parsed.email.toLowerCase();
+    // Only an address Akun SQ already holds for this person. An employee who could name any
+    // address could take a colleague's: `loginWithEmailAllowed` would then resolve that colleague's
+    // own address to this account at sign-in, the colleague could no longer register it
+    // (DUPLICATE_EMAIL), and our domain would post verification mail wherever they liked. HC owns
+    // the address in HCIS; this page only proves the one on file.
+    const onFile = await this.store.contactsFor(this.identity(subject));
+    const known = onFile.find((item) => item.channel === "email")?.value;
+    const current = (await this.inspectQuietly(subject))?.email?.toLowerCase();
+    if (email !== known && email !== current) {
+      throw new StaffActivationError("CONTACT_EMAIL_NOT_ON_FILE", 409);
+    }
     try {
       await this.identityManagement.restoreEmail(subject, email);
       await this.identityManagement.sendEmailVerification(subject);
@@ -333,6 +349,14 @@ export class StaffActivationService {
         toStatus(identity.subject, stored.get(contactKey(identity)) ?? []),
       ),
     };
+  }
+
+  private async inspectQuietly(subject: string) {
+    try {
+      return await this.identityManagement.inspect(subject);
+    } catch {
+      return null;
+    }
   }
 
   /** One Keycloak read, used when HCIS reports a first sign-in, to pick up the e-mailed path. */

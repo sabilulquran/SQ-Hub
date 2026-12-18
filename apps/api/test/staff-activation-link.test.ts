@@ -347,6 +347,20 @@ describe("HUB-IMPL-027 redeeming the link", () => {
     expect(JSON.stringify(audits)).not.toContain("kataSandiPanjang1");
   });
 
+  it("says a weak password was refused, instead of blaming the service", async () => {
+    // Keycloak answers 400 when its realm password policy refuses the value. Reported as an
+    // outage, the employee would retype the same password forever.
+    const { service, store } = fixture({
+      failSet: new IdentityManagementError("PASSWORD_REJECTED", "policy"),
+    });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await expect(
+      service.complete({ token: tokenOf(link.url), password: "kataSandiPendek" }),
+    ).rejects.toMatchObject({ code: "PASSWORD_REJECTED", statusCode: 422 });
+    // The link stays usable: the password was refused, not the link.
+    expect(store.links[0]?.consumedAt).toBeNull();
+  });
+
   it("reopens the link when Keycloak could not be reached, so nobody is locked out", async () => {
     const { service, store } = fixture({
       failSet: new IdentityManagementError("IDENTITY_MANAGEMENT_UNAVAILABLE", "down"),
@@ -416,6 +430,19 @@ describe("HUB-IMPL-027 verifying the e-mail from the account page", () => {
 
     expect(state.current!.email).toBe("pegawai@example.test");
     expect(verifyEmails).toEqual([SUBJECT]);
+  });
+
+  it("refuses an address Akun SQ does not already hold for this person", async () => {
+    // Naming any address would let an employee take a colleague's: with loginWithEmailAllowed the
+    // colleague's own address would then reach this account at sign-in, and they could no longer
+    // register it themselves.
+    const { service, verifyEmails } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    await expect(
+      service.verifyEmailFromAccount(SUBJECT, { email: "orang.lain@example.test" }),
+    ).rejects.toMatchObject({ code: "CONTACT_EMAIL_NOT_ON_FILE", statusCode: 409 });
+    expect(verifyEmails).toEqual([]);
   });
 
   it("refuses a malformed address", async () => {
