@@ -47,6 +47,8 @@ export interface IdentityManagement {
     options: { revokeEmailLink: boolean },
   ): Promise<SetActivationPasswordResult>;
   restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity>;
+  /** HUB-IMPL-027: VERIFY_EMAIL alone, for an account that already has its password. */
+  sendEmailVerification(subject: string): Promise<void>;
 }
 
 export interface SetActivationPasswordResult {
@@ -199,6 +201,28 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     if (!response.ok) this.unavailable("required-action", response.status);
   }
 
+  /**
+   * HUB-IMPL-027: the employee asks, from their own account page, to prove the address they just
+   * put back. Only VERIFY_EMAIL goes out: the password is already set, and adding UPDATE_PASSWORD
+   * here would hand an e-mail reader the power to change it.
+   */
+  async sendEmailVerification(subject: string): Promise<void> {
+    const current = await this.inspect(subject);
+    if (!current) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    if (!current.email) {
+      throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "No e-mail to verify");
+    }
+    const response = await this.adminFetch(
+      `users/${encodeURIComponent(subject)}/execute-actions-email?lifespan=43200`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(["VERIFY_EMAIL"]),
+      },
+    );
+    if (!response.ok) this.unavailable("verify-email", response.status);
+  }
+
   async findByUsernameOrEmail(email: string): Promise<ManagedStaffIdentity[]> {
     const needle = email.trim().toLowerCase();
     const [byUsername, byEmail] = await Promise.all([
@@ -285,7 +309,7 @@ export class KeycloakIdentityManagement implements IdentityManagement {
   }
 
   /**
-   * HUB-IMPL-026: set a staff password on behalf of HCIS's WhatsApp activation link, instead of
+   * HUB-IMPL-027: set a staff password on behalf of HCIS's WhatsApp activation link, instead of
    * Keycloak e-mailing the password link. The caller must already have proved the person holds a
    * single-use HCIS activation token for this identity.
    *
@@ -361,7 +385,7 @@ export class KeycloakIdentityManagement implements IdentityManagement {
   }
 
   /**
-   * HUB-IMPL-026: put back an e-mail that an activation cleared. Unverified, because nothing has
+   * HUB-IMPL-027: put back an e-mail that an activation cleared. Unverified, because nothing has
    * proved the address since; the employee verifies it from the account page.
    */
   async restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity> {
@@ -419,7 +443,7 @@ export class KeycloakIdentityManagement implements IdentityManagement {
   }
 
   private toIdentity(user: KeycloakUserRepresentation): ManagedStaffIdentity {
-    // HUB-IMPL-026: e-mail is the one field that may legitimately be absent. An activation through
+    // HUB-IMPL-027: e-mail is the one field that may legitimately be absent. An activation through
     // HCIS's WhatsApp link clears it to revoke the e-mailed password link, and it stays empty until
     // the employee puts it back, verified, from the account page. Everything else is still required:
     // an identity without a username or a name is a Keycloak answer we do not understand.

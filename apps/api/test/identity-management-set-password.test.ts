@@ -59,6 +59,9 @@ function keycloak(initial: UserState) {
       if (body && Array.isArray(body.requiredActions)) state.requiredActions = body.requiredActions as string[];
       return new Response(null, { status: 204 });
     }
+    if (target.includes(`/users/${SUBJECT}/execute-actions-email`) && method === "PUT") {
+      return new Response(null, { status: 204 });
+    }
     if (target.endsWith(`/users/${SUBJECT}`) && method === "GET") {
       return new Response(JSON.stringify(representation()), { status: 200 });
     }
@@ -72,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("HUB-IMPL-026 setActivationPassword", () => {
+describe("HUB-IMPL-027 setActivationPassword", () => {
   it("sets a permanent password and clears both activation required actions", async () => {
     const { state, calls } = keycloak({
       email: "staff@example.test",
@@ -156,6 +159,28 @@ describe("HUB-IMPL-026 setActivationPassword", () => {
     const identity = await client.inspect(SUBJECT);
 
     expect(identity).toMatchObject({ subject: SUBJECT, username: "19870001", email: "" });
+  });
+
+  it("asks Keycloak for VERIFY_EMAIL alone when the employee proves their address later", async () => {
+    // UPDATE_PASSWORD must never ride along here: the password already exists, and adding it would
+    // turn a verification mail into a password-reset mail for whoever reads that inbox.
+    const { calls } = keycloak({ email: "staff@example.test", emailVerified: false, requiredActions: [] });
+    const client = new KeycloakIdentityManagement(config);
+
+    await client.sendEmailVerification(SUBJECT);
+
+    const sent = calls.find((call) => call.url.includes("execute-actions-email"));
+    expect(sent?.method).toBe("PUT");
+    expect(sent?.body).toEqual(["VERIFY_EMAIL"]);
+    expect(sent?.url).toContain("lifespan=43200");
+  });
+
+  it("refuses to send a verification when there is no address to verify", async () => {
+    keycloak({ email: undefined, emailVerified: false, requiredActions: [] });
+    const client = new KeycloakIdentityManagement(config);
+    await expect(client.sendEmailVerification(SUBJECT)).rejects.toMatchObject({
+      code: "IDENTITY_ACTION_NOT_PENDING",
+    });
   });
 
   it("puts a cleared e-mail back unverified", async () => {

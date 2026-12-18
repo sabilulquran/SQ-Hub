@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { AccountPage } from "@/AccountPage";
+import { ActivationPage } from "@/ActivationPage";
 import { claimOidcRetryStart, cookieRetryStorage } from "@/auth-retry";
 import { SignInHandOff } from "@/SignInHandOff";
 import { AdminCenterPage } from "@/AdminCenterPage";
@@ -100,6 +101,9 @@ function renderPreviewApp() {
   if (route === "account") {
     return <AccountPage workspace={fixture} previewAccount={accountFixture} />;
   }
+  if (route === "activation") {
+    return <ActivationPage />;
+  }
   if (route === "yayasan") {
     const state = params.get("state");
     return (
@@ -145,7 +149,7 @@ const retryStart = previewEnabled
 if (retryStart) window.location.replace(retryStart);
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{retryStart ? <SignInHandOff /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isKesiswaanHost(window.location.hostname) ? <KesiswaanBeranda /> : isQuranHost(window.location.hostname) ? <QuranApp /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
+  <StrictMode>{retryStart ? <SignInHandOff /> : isOrganHost(window.location.hostname) || organPreview ? <OrganApp /> : isKirimHost(window.location.hostname) ? <KirimApp /> : isKesiswaanHost(window.location.hostname) ? <KesiswaanBeranda /> : isQuranHost(window.location.hostname) ? <QuranApp /> : isSekretariatHost(window.location.hostname) ? <SekretariatApp /> : isKerjaHost(window.location.hostname) || kerjaPreview ? <KerjaApp /> : route === "activation" ? <ActivationPage /> : previewEnabled ? renderPreviewApp() : <WorkspaceApp />}</StrictMode>,
 );
 
 if (previewEnabled) {

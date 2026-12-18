@@ -50,20 +50,6 @@ export const hcisInviteSchema = z.object({
   requestedBy: z.object({ accountId: z.string().uuid() }).strict(),
 }).strict();
 
-/**
- * HUB-IMPL-026: HCIS's WhatsApp activation link redeemed. HCIS has already checked its own
- * single-use token; Hub checks that Keycloak still expects a password, and that the identity HCIS
- * names really is this employee's.
- */
-export const hcisSetPasswordSchema = z.object({
-  employeeNumber: z.string().trim().min(1).max(80),
-  identitySubject: z.string().trim().min(1).max(512),
-  password: z.string().min(12).max(128),
-  /** True while an e-mailed password link could still be live, so Hub must revoke it. */
-  revokeEmailLink: z.boolean(),
-  requestedBy: z.object({ accountId: z.string().uuid() }).strict(),
-}).strict();
-
 export const HCIS_APPLICATION_KEY = "hcis";
 const HCIS_INVITE_REASON = "HCIS aktivasi akun (HUB-IMPL-024)";
 
@@ -271,63 +257,6 @@ export class StaffLifecycleService {
     };
   }
 
-  /**
-   * HUB-IMPL-026: set the password for an employee who activated through HCIS's WhatsApp link.
-   *
-   * Hub does not call back into HCIS here. HCIS proved the person holds its single-use activation
-   * token; what Hub must prove is that the identity is the one it provisioned for this NIP, so the
-   * subject and the username are checked against each other before anything is written. The
-   * password is never audited, logged or echoed.
-   */
-  async setPasswordFromHcis(input: unknown, clientId: string): Promise<{
-    identity: IdentityRef;
-    emailLinkRevoked: boolean;
-  }> {
-    const parsed = hcisSetPasswordSchema.parse(input);
-    const actor: ActorRef = {
-      kind: "service",
-      ref: `${clientId}:hcis-account:${parsed.requestedBy.accountId}`,
-    };
-    actorSchema.parse(actor);
-
-    const identity = await this.identityManagement.inspect(parsed.identitySubject);
-    if (!identity || identity.username.toLowerCase() !== parsed.employeeNumber.toLowerCase()) {
-      await this.audit.write({
-        actor, action: "staff_identity.hcis_set_password", targetHint: parsed.employeeNumber,
-        outcome: "failed", payload: { stage: "identity_match" },
-      });
-      throw new Error("EMPLOYEE_IDENTITY_CONFLICT");
-    }
-
-    let result: Awaited<ReturnType<IdentityManagement["setActivationPassword"]>>;
-    try {
-      result = await this.identityManagement.setActivationPassword(
-        identity.subject,
-        parsed.password,
-        { revokeEmailLink: parsed.revokeEmailLink },
-      );
-    } catch (error) {
-      await this.audit.write({
-        actor, action: "staff_identity.hcis_set_password", identity: toRef(identity),
-        outcome: "failed",
-        payload: {
-          stage: "set_password",
-          cause: error instanceof IdentityManagementError ? error.code : "UNEXPECTED",
-        },
-      });
-      throw error;
-    }
-
-    await this.audit.write({
-      actor,
-      action: "staff_identity.hcis_set_password",
-      identity: toRef(identity),
-      outcome: "succeeded",
-      payload: { emailLinkRevoked: result.clearedEmail !== null },
-    });
-    return { identity: toRef(identity), emailLinkRevoked: result.clearedEmail !== null };
-  }
-
   private async provisionVerified(
     parsed: z.infer<typeof provisionStaffSchema>,
     employee: VerifiedEmployee,
@@ -339,7 +268,7 @@ export class StaffLifecycleService {
     try {
       const existing = await this.identityManagement.findByUsername(parsed.username);
       const organIdentity = existing ? null : await this.findOrganIdentity(email);
-      // HUB-IMPL-026: an empty e-mail is not a conflicting e-mail. An activation through HCIS's
+      // HUB-IMPL-027: an empty e-mail is not a conflicting e-mail. An activation through HCIS's
       // WhatsApp link clears it on purpose, to revoke the e-mailed password link, and HCIS stays
       // the authority for an employee's address, so provisioning puts it back rather than refusing.
       const emailWasRevoked = Boolean(existing) && existing!.email === "";

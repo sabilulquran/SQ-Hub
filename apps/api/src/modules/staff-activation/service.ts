@@ -1,0 +1,366 @@
+import { z } from "zod";
+
+import type { ActorRef } from "../application-access/types.js";
+import {
+  IdentityManagementError,
+  type IdentityManagement,
+} from "../identity-management/client.js";
+import type { LifecycleAuditWriter } from "../staff-lifecycle/audit.js";
+import type { ActivationIdentity, StaffActivationStore, StaffContact } from "./store.js";
+import { contactKey } from "./store.js";
+
+/**
+ * HUB-IMPL-027 — the activation link HC sends over WhatsApp.
+ *
+ * The link, the page the employee opens, and the write to Keycloak all live here, in Akun SQ,
+ * because the password belongs to Akun SQ. HCIS only asks for a link and shows it once.
+ *
+ * Owner decision 2026-12-18: "ya ga masalah sih aktivasi hcis tapi linknya pake akun SQ untuk awal".
+ */
+
+export const ACTIVATION_LINK_TTL_HOURS = 12;
+
+export const issueLinkSchema = z
+  .object({
+    employeeNumber: z.string().trim().min(1).max(80),
+    identitySubject: z.string().trim().min(1).max(512),
+    /** The number HC will send the link to; kept so a later change drops the verified mark. */
+    whatsapp: z.string().trim().min(6).max(32),
+    requestedBy: z.object({ accountId: z.string().uuid() }).strict(),
+  })
+  .strict();
+
+export const contactStatusSchema = z
+  .object({
+    identitySubjects: z.array(z.string().trim().min(1).max(512)).min(1).max(200),
+    /** Ask Keycloak for the live e-mail state; only for a single subject. */
+    refresh: z.boolean().optional(),
+  })
+  .strict();
+
+export const completeSchema = z
+  .object({
+    token: z.string().min(16).max(256),
+    password: z.string().min(12).max(128),
+  })
+  .strict();
+
+export const previewSchema = z.object({ token: z.string().min(16).max(256) }).strict();
+
+export const verifyEmailSchema = z
+  .object({ email: z.string().trim().email().max(254) })
+  .strict();
+
+export type StaffActivationErrorCode =
+  | "STAFF_NOT_FOUND"
+  | "EMPLOYEE_IDENTITY_CONFLICT"
+  | "PASSWORD_ALREADY_SET"
+  | "ACTIVATION_LINK_INVALID"
+  | "ACTIVATION_LINK_EXPIRED"
+  | "ACTIVATION_ALREADY_DONE"
+  | "REFRESH_NEEDS_ONE_SUBJECT"
+  | "CONTACT_EMAIL_TAKEN"
+  | "ACTIVATION_UNAVAILABLE";
+
+export class StaffActivationError extends Error {
+  constructor(
+    readonly code: StaffActivationErrorCode,
+    readonly statusCode: number,
+  ) {
+    super(code);
+    this.name = "StaffActivationError";
+  }
+}
+
+export interface ActivationLinkIssued {
+  url: string;
+  expiresAt: string;
+  expiresInHours: number;
+}
+
+export interface ContactStatus {
+  identitySubject: string;
+  emailVerified: boolean;
+  emailPresent: boolean;
+  whatsappVerified: boolean;
+}
+
+/** Last four digits only: enough for HC to recognise the number, never the number itself. */
+function contactHint(value: string): string {
+  const digits = value.replace(/[^0-9]/g, "");
+  return digits.length <= 4 ? digits : digits.slice(-4);
+}
+
+function normalizeWhatsapp(value: string): string {
+  return value.replace(/[^0-9]/g, "").replace(/^(62|0)/, "");
+}
+
+export class StaffActivationService {
+  constructor(
+    private readonly identityManagement: IdentityManagement,
+    private readonly store: StaffActivationStore,
+    private readonly audit: LifecycleAuditWriter,
+    private readonly linkOrigin: string,
+    private readonly ttlHours: number = ACTIVATION_LINK_TTL_HOURS,
+  ) {}
+
+  private identity(subject: string): ActivationIdentity {
+    return { issuer: this.identityManagement.issuer, subject };
+  }
+
+  /** The identity must exist, be this employee's, be enabled, and still owe a password. */
+  private async pendingIdentity(employeeNumber: string, subject: string) {
+    let identity;
+    try {
+      identity = await this.identityManagement.inspect(subject);
+    } catch (error) {
+      if (error instanceof IdentityManagementError) {
+        throw new StaffActivationError("ACTIVATION_UNAVAILABLE", 503);
+      }
+      throw error;
+    }
+    if (!identity) throw new StaffActivationError("STAFF_NOT_FOUND", 404);
+    if (identity.username.toLowerCase() !== employeeNumber.toLowerCase()) {
+      throw new StaffActivationError("EMPLOYEE_IDENTITY_CONFLICT", 409);
+    }
+    if (!identity.enabled) throw new StaffActivationError("STAFF_NOT_FOUND", 404);
+    if (!(identity.requiredActions ?? []).includes("UPDATE_PASSWORD")) {
+      throw new StaffActivationError("PASSWORD_ALREADY_SET", 409);
+    }
+    return identity;
+  }
+
+  async issueLink(input: unknown, clientId: string): Promise<ActivationLinkIssued> {
+    const parsed = issueLinkSchema.parse(input);
+    const actor: ActorRef = {
+      kind: "service",
+      ref: `${clientId}:hcis-account:${parsed.requestedBy.accountId}`,
+    };
+    const identity = this.identity(parsed.identitySubject);
+    await this.pendingIdentity(parsed.employeeNumber, parsed.identitySubject);
+
+    // The number is recorded before the link is sent, so redeeming it only has to stamp the time.
+    await this.store.recordContact({
+      identity,
+      channel: "whatsapp",
+      value: normalizeWhatsapp(parsed.whatsapp),
+      verifiedAt: null,
+      method: "activation_link_issued",
+    });
+
+    const link = await this.store.issueLink({
+      identity,
+      employeeNumber: parsed.employeeNumber,
+      contactHint: contactHint(parsed.whatsapp),
+      issuedByRef: actor.ref,
+      issuedByClient: clientId,
+      ttlMinutes: this.ttlHours * 60,
+    });
+
+    await this.audit.write({
+      actor,
+      action: "staff_identity.activation_link_issued",
+      identity: { issuer: identity.issuer, subject: identity.subject },
+      outcome: "succeeded",
+      // Never the token, never the number: only which link, which channel, and for how long.
+      payload: { linkId: link.id, channel: "whatsapp", expiresAt: link.expiresAt.toISOString() },
+    });
+
+    return {
+      url: `${this.linkOrigin}/aktivasi#t=${link.token}`,
+      expiresAt: link.expiresAt.toISOString(),
+      expiresInHours: this.ttlHours,
+    };
+  }
+
+  /** What the activation page shows before the employee types anything. */
+  async preview(input: unknown): Promise<{ employeeNumber: string; expiresAt: string }> {
+    const parsed = previewSchema.parse(input);
+    const row = await this.store.findLiveByToken(parsed.token);
+    if (!row || row.revokedAt) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
+    if (row.consumedAt) throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+    if (row.expiresAt.getTime() <= Date.now()) {
+      throw new StaffActivationError("ACTIVATION_LINK_EXPIRED", 410);
+    }
+    // The other direction of "one link used, the other expires": if Keycloak no longer owes a
+    // password, the e-mailed link has already been used. Asked live, never cached.
+    try {
+      await this.pendingIdentity(row.employeeNumber, row.identitySubject);
+    } catch (error) {
+      if (error instanceof StaffActivationError && error.code === "PASSWORD_ALREADY_SET") {
+        await this.store.revokeLive(
+          { issuer: row.identityIssuer, subject: row.identitySubject },
+          "email_link_used",
+        );
+        throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+      }
+      throw error;
+    }
+    return { employeeNumber: row.employeeNumber, expiresAt: row.expiresAt.toISOString() };
+  }
+
+  /** The employee's own password, written to Akun SQ, and the e-mailed link put beyond use. */
+  async complete(input: unknown): Promise<{ employeeNumber: string; signInPath: string }> {
+    const parsed = completeSchema.parse(input);
+    const row = await this.store.findLiveByToken(parsed.token);
+    if (!row || row.revokedAt) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
+    if (row.consumedAt) throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+    if (row.expiresAt.getTime() <= Date.now()) {
+      throw new StaffActivationError("ACTIVATION_LINK_EXPIRED", 410);
+    }
+
+    const identity = { issuer: row.identityIssuer, subject: row.identitySubject };
+    // Claimed first, so two open tabs cannot both write; reopened if the write never happened.
+    if (!(await this.store.consume(row.id))) {
+      throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+    }
+
+    let cleared: string | null;
+    try {
+      const result = await this.identityManagement.setActivationPassword(
+        row.identitySubject,
+        parsed.password,
+        { revokeEmailLink: true },
+      );
+      cleared = result.clearedEmail;
+    } catch (error) {
+      if (error instanceof IdentityManagementError && error.code === "IDENTITY_ACTION_NOT_PENDING") {
+        throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+      }
+      await this.store.reopen(row.id);
+      if (error instanceof IdentityManagementError) {
+        throw new StaffActivationError("ACTIVATION_UNAVAILABLE", 503);
+      }
+      throw error;
+    }
+
+    const contacts = await this.store.contactsFor(identity);
+    const whatsapp = contacts.find((item) => item.channel === "whatsapp");
+    if (whatsapp) {
+      // Only the holder of that number could have opened this link, so the number is proved now.
+      await this.store.recordContact({
+        identity,
+        channel: "whatsapp",
+        value: whatsapp.value,
+        verifiedAt: new Date(),
+        method: "activation_link_whatsapp",
+      });
+    }
+    if (cleared) {
+      // The address is kept, unverified, so the account page can offer to verify it later.
+      await this.store.recordContact({
+        identity,
+        channel: "email",
+        value: cleared,
+        verifiedAt: null,
+        method: "revoked_for_whatsapp_activation",
+      });
+    }
+
+    await this.audit.write({
+      actor: { kind: "service", ref: `sq-hub:activation-link:${row.id}` },
+      action: "staff_identity.activation_link_redeemed",
+      identity,
+      outcome: "succeeded",
+      payload: { linkId: row.id, channel: "whatsapp", emailLinkRevoked: Boolean(cleared) },
+    });
+
+    return { employeeNumber: row.employeeNumber, signInPath: "/api/auth/oidc/start?returnTo=apps" };
+  }
+
+  /**
+   * What the employee's own account page shows about their two contacts. The e-mail's verified
+   * state stays Keycloak's to answer; what Hub adds is whether the WhatsApp number was proved, and
+   * the address an activation through WhatsApp set aside so it can be put back here.
+   */
+  async accountContacts(subject: string): Promise<{ whatsappVerified: boolean; pendingEmail: string | null }> {
+    const identity = this.identity(subject);
+    const contacts = await this.store.contactsFor(identity);
+    const email = contacts.find((item) => item.channel === "email");
+    const whatsapp = contacts.find((item) => item.channel === "whatsapp");
+    return {
+      whatsappVerified: Boolean(whatsapp?.verifiedAt),
+      pendingEmail: email && !email.verifiedAt ? email.value : null,
+    };
+  }
+
+  /**
+   * The employee puts their address back and asks Akun SQ to prove it. Owner rule 2026-12-18:
+   * e-mail verification follows from the account page, it is never forced at activation.
+   */
+  async verifyEmailFromAccount(subject: string, input: unknown): Promise<{ sent: true }> {
+    const parsed = verifyEmailSchema.parse(input);
+    const email = parsed.email.toLowerCase();
+    try {
+      await this.identityManagement.restoreEmail(subject, email);
+      await this.identityManagement.sendEmailVerification(subject);
+    } catch (error) {
+      if (error instanceof IdentityManagementError) {
+        if (error.code === "DUPLICATE_EMAIL") throw new StaffActivationError("CONTACT_EMAIL_TAKEN", 409);
+        if (error.code === "STAFF_NOT_FOUND") throw new StaffActivationError("STAFF_NOT_FOUND", 404);
+        throw new StaffActivationError("ACTIVATION_UNAVAILABLE", 503);
+      }
+      throw error;
+    }
+    await this.store.recordContact({
+      identity: this.identity(subject),
+      channel: "email",
+      value: email,
+      verifiedAt: null,
+      method: "account_page_verification_sent",
+    });
+    await this.audit.write({
+      actor: { kind: "human", ref: `akun-sq:${subject}` },
+      action: "staff_identity.email_verification_requested",
+      identity: this.identity(subject),
+      outcome: "succeeded",
+      payload: { source: "account_page" },
+    });
+    return { sent: true };
+  }
+
+  async contactStatus(input: unknown): Promise<{ contacts: ContactStatus[] }> {
+    const parsed = contactStatusSchema.parse(input);
+    const subjects = [...new Set(parsed.identitySubjects)];
+    if (parsed.refresh) {
+      if (subjects.length !== 1) throw new StaffActivationError("REFRESH_NEEDS_ONE_SUBJECT", 400);
+      await this.refreshEmailContact(subjects[0]!);
+    }
+    const identities = subjects.map((subject) => this.identity(subject));
+    const stored = await this.store.contactsForMany(identities);
+    return {
+      contacts: identities.map((identity) =>
+        toStatus(identity.subject, stored.get(contactKey(identity)) ?? []),
+      ),
+    };
+  }
+
+  /** One Keycloak read, used when HCIS reports a first sign-in, to pick up the e-mailed path. */
+  private async refreshEmailContact(subject: string): Promise<void> {
+    let identity;
+    try {
+      identity = await this.identityManagement.inspect(subject);
+    } catch {
+      return;
+    }
+    if (!identity || !identity.email) return;
+    await this.store.recordContact({
+      identity: this.identity(subject),
+      channel: "email",
+      value: identity.email.toLowerCase(),
+      verifiedAt: identity.emailVerified ? new Date() : null,
+      method: identity.emailVerified ? "keycloak_verify_email" : "keycloak_state",
+    });
+  }
+}
+
+function toStatus(subject: string, contacts: StaffContact[]): ContactStatus {
+  const email = contacts.find((item) => item.channel === "email");
+  const whatsapp = contacts.find((item) => item.channel === "whatsapp");
+  return {
+    identitySubject: subject,
+    emailPresent: Boolean(email),
+    emailVerified: Boolean(email?.verifiedAt),
+    whatsappVerified: Boolean(whatsapp?.verifiedAt),
+  };
+}

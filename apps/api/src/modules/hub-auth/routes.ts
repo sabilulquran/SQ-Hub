@@ -69,6 +69,11 @@ export function registerHubAuthRoutes(
   redirectUri: string,
   identityDirectory?: IdentityDirectory,
   accountSelfService?: KeycloakAccountSelfService,
+  /** HUB-IMPL-027: the two contacts and their verification, held by Hub beside Keycloak. */
+  staffContacts?: {
+    status: (subject: string) => Promise<{ whatsappVerified: boolean; pendingEmail: string | null }>;
+    verifyEmail: (subject: string, body: unknown) => Promise<{ sent: true }>;
+  },
 ) {
   const allowedOrigin = new URL(redirectUri).origin;
 
@@ -315,11 +320,27 @@ export function registerHubAuthRoutes(
         }
       }
 
+      // HUB-IMPL-027: WhatsApp and e-mail are verified separately. Keycloak knows only the
+      // e-mail; whether the WhatsApp number was proved is Hub's own record, so both are read
+      // here and answered together. A failure leaves the pair absent rather than wrong.
+      let contacts: { whatsappVerified: boolean; pendingEmail: string | null } | null = null;
+      if (staffContacts) {
+        try {
+          contacts = await staffContacts.status(session.subject);
+        } catch {
+          request.log.warn(
+            { event: "account.contacts.unavailable" },
+            "Account page is answering without contact verification",
+          );
+        }
+      }
+
       return reply.send({
         profile,
         security,
         applications: workspace.applications,
         management,
+        contacts,
       });
     } catch (error) {
       if (error instanceof HubAuthError) {
@@ -328,6 +349,32 @@ export function registerHubAuthRoutes(
       throw error;
     }
   });
+
+  /**
+   * HUB-IMPL-027: the employee's own request to prove their e-mail address. Same-origin and a live
+   * session only; the address is theirs to set, and nothing here can change a password.
+   */
+  if (staffContacts) {
+    app.post("/account/contacts/email", async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      if (!requireSameOrigin(request, allowedOrigin)) {
+        return reply.status(403).send({ error: "ACCOUNT_ORIGIN_FORBIDDEN" });
+      }
+      try {
+        const session = await hubAuth.getSession(hubRequestCookies(request));
+        return reply.send(await staffContacts.verifyEmail(session.subject, request.body));
+      } catch (error) {
+        if (error instanceof Error && error.name === "ZodError") {
+          return reply.status(400).send({ error: "INVALID_REQUEST" });
+        }
+        if (error instanceof Error && "statusCode" in error && "code" in error) {
+          const refusal = error as { statusCode: number; code: string };
+          return reply.status(refusal.statusCode).send({ error: refusal.code });
+        }
+        return sendAccountError(reply, error);
+      }
+    });
+  }
 
   app.post("/account/profile", async (request, reply) => {
     reply.header("Cache-Control", "no-store");

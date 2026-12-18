@@ -120,6 +120,11 @@ export interface AccountSnapshot {
     totpConfigured: boolean | null;
     recoveryCodesConfigured: boolean | null;
   };
+  /**
+   * HUB-IMPL-027: WhatsApp and e-mail are verified separately. Null when SQ Hub cannot answer;
+   * `pendingEmail` is the address an activation through WhatsApp set aside, waiting to be proved.
+   */
+  contacts?: { whatsappVerified: boolean; pendingEmail: string | null } | null;
   applications: WorkspaceApplication[];
   management: {
     available: boolean;

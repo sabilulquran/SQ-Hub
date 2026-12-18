@@ -43,6 +43,8 @@ import { PgOrganizationDirectory } from "./modules/organization-directory/reposi
 import { startDirectoryScheduler } from "./modules/organization-directory/scheduler.js";
 import { PgLifecycleAuditWriter } from "./modules/staff-lifecycle/audit.js";
 import { StaffLifecycleService } from "./modules/staff-lifecycle/service.js";
+import { PgStaffActivationStore } from "./modules/staff-activation/store.js";
+import { StaffActivationService } from "./modules/staff-activation/service.js";
 import { createHcisEmployeeVerifier } from "./modules/staff-lifecycle/hcis-client.js";
 import { PgLifecycleOperationStore } from "./modules/staff-lifecycle/operation-store.js";
 
@@ -129,6 +131,25 @@ const staffActivationInvite = staffLifecycle && config.staffActivationAllowedCli
         requireServiceAccount: true,
       }),
       service: staffLifecycle,
+    }
+  : undefined;
+
+// HUB-IMPL-027: the WhatsApp activation link, its page, and the write to Keycloak. Same allowlist
+// as the invite route: only HCIS's machine client may ask for a link.
+const staffActivation = identityManagement && config.staffActivationAllowedClients.size > 0
+  ? {
+      verifyMachineToken: createKeycloakMachineTokenVerifier({
+        issuer: config.keycloakIssuer,
+        audience: config.machineTokenAudience,
+        allowedClients: config.staffActivationAllowedClients,
+        requireServiceAccount: true,
+      }),
+      service: new StaffActivationService(
+        identityManagement,
+        new PgStaffActivationStore(pool),
+        new PgLifecycleAuditWriter(pool),
+        hubOrigin,
+      ),
     }
   : undefined;
 
@@ -325,6 +346,7 @@ const app = buildApp({
   accountSelfService,
   ...(staffLifecycle ? { staffLifecycle } : {}),
   ...(staffActivationInvite ? { staffActivationInvite } : {}),
+  ...(staffActivation ? { staffActivation } : {}),
   organMemberships,
   governance,
   roleAdministration,

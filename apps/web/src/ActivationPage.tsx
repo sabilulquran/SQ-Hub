@@ -1,0 +1,216 @@
+import { CheckCircle2, LoaderCircle, ShieldAlert } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+
+import { BrandLockup } from "@/components/BrandLockup";
+import { readActivationToken, refusalMessage } from "@/activation-link";
+
+/**
+ * HUB-IMPL-027 — the page an employee opens from the activation link HC sent over WhatsApp.
+ *
+ * The password belongs to Akun SQ, so it is typed here and written here. The token travels in the
+ * URL fragment, which browsers never send to a server and never put in a Referer header; the page
+ * reads it once and clears it from the address bar before anything else happens.
+ */
+
+const MIN_PASSWORD = 12;
+
+
+type Stage =
+  | { name: "checking" }
+  | { name: "refused"; code: string }
+  | { name: "form"; employeeNumber: string; expiresAt: string }
+  | { name: "saving"; employeeNumber: string; expiresAt: string }
+  | { name: "done"; signInPath: string };
+
+function expiryText(expiresAt: string): string {
+  const at = new Date(expiresAt);
+  if (Number.isNaN(at.getTime())) return "";
+  return at.toLocaleString("id-ID", { dateStyle: "long", timeStyle: "short" });
+}
+
+async function refusalCode(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: unknown };
+    return typeof body.error === "string" ? body.error : "ACTIVATION_LINK_INVALID";
+  } catch {
+    return "ACTIVATION_LINK_INVALID";
+  }
+}
+
+export function ActivationPage() {
+  const [token, setToken] = useState<string | null>(null);
+  const [stage, setStage] = useState<Stage>({ name: "checking" });
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const found = readActivationToken(window.location.hash);
+    // Out of the address bar at once: a shoulder, a screenshot or a shared tab must not carry it.
+    if (window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    if (!found) {
+      setStage({ name: "refused", code: "ACTIVATION_LINK_INVALID" });
+      return;
+    }
+    setToken(found);
+    void (async () => {
+      try {
+        const response = await fetch("/api/activation/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ token: found }),
+        });
+        if (!response.ok) {
+          setStage({ name: "refused", code: await refusalCode(response) });
+          return;
+        }
+        const body = (await response.json()) as { employeeNumber: string; expiresAt: string };
+        setStage({ name: "form", employeeNumber: body.employeeNumber, expiresAt: body.expiresAt });
+      } catch {
+        setStage({ name: "refused", code: "ACTIVATION_UNAVAILABLE" });
+      }
+    })();
+  }, []);
+
+  const submit = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (stage.name !== "form" || !token) return;
+      if (password.length < MIN_PASSWORD) {
+        setFormError(`Kata sandi minimal ${MIN_PASSWORD} karakter.`);
+        return;
+      }
+      if (password !== confirm) {
+        setFormError("Kedua isian kata sandi belum sama.");
+        return;
+      }
+      setFormError(null);
+      setStage({ name: "saving", employeeNumber: stage.employeeNumber, expiresAt: stage.expiresAt });
+      try {
+        const response = await fetch("/api/activation/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ token, password }),
+        });
+        if (!response.ok) {
+          setStage({ name: "refused", code: await refusalCode(response) });
+          return;
+        }
+        const body = (await response.json()) as { signInPath: string };
+        setPassword("");
+        setConfirm("");
+        setStage({ name: "done", signInPath: body.signInPath });
+      } catch {
+        setFormError("Kata sandi belum tersimpan. Periksa sambungan, lalu coba lagi.");
+        setStage({ name: "form", employeeNumber: stage.employeeNumber, expiresAt: stage.expiresAt });
+      }
+    },
+    [confirm, password, stage, token],
+  );
+
+  return (
+    <main className="flex min-h-screen items-start justify-center bg-surface px-5 py-10 sm:py-16">
+      <div className="w-full max-w-md">
+        <div className="mb-6 flex justify-center">
+          <BrandLockup appName="Akun SQ" />
+        </div>
+        <section className="rounded-2xl border border-border/80 bg-surface-raised p-6 shadow-[var(--shadow-soft)] sm:p-8">
+          {stage.name === "checking" ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+              <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              Memeriksa tautan…
+            </div>
+          ) : null}
+
+          {stage.name === "refused" ? (
+            <div>
+              <div className="flex items-center gap-3 text-brand-heading">
+                <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                <h1 className="font-display text-xl font-bold">Tautan belum bisa dipakai</h1>
+              </div>
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">{refusalMessage(stage.code)}</p>
+            </div>
+          ) : null}
+
+          {stage.name === "done" ? (
+            <div>
+              <div className="flex items-center gap-3 text-brand-heading">
+                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                <h1 className="font-display text-xl font-bold">Kata sandi sudah dibuat</h1>
+              </div>
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                Nomor WhatsApp Anda ikut tercatat terverifikasi karena tautan ini hanya sampai ke nomor itu.
+                Alamat surel belum terverifikasi; Anda bisa mengurusnya kapan saja dari halaman Akun.
+              </p>
+              <a
+                className="mt-5 inline-flex items-center justify-center rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]"
+                href={stage.signInPath}
+              >
+                Masuk ke Akun SQ
+              </a>
+            </div>
+          ) : null}
+
+          {stage.name === "form" || stage.name === "saving" ? (
+            <form onSubmit={submit}>
+              <h1 className="font-display text-xl font-bold text-brand-heading">Buat kata sandi Akun SQ</h1>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                Untuk NIP <span className="font-semibold text-brand-heading">{stage.employeeNumber}</span>. Tautan ini
+                berlaku sampai {expiryText(stage.expiresAt)} dan hanya dapat dipakai satu kali.
+              </p>
+
+              <label className="mt-5 block text-sm font-semibold text-brand-heading" htmlFor="activation-password">
+                Kata sandi baru
+              </label>
+              <input
+                id="activation-password"
+                className="mt-1.5 w-full rounded-xl border border-border/80 bg-surface px-3 py-2.5 text-sm"
+                type="password"
+                autoComplete="new-password"
+                minLength={MIN_PASSWORD}
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                disabled={stage.name === "saving"}
+              />
+              <p className="mt-1.5 text-xs text-muted-foreground">Minimal {MIN_PASSWORD} karakter.</p>
+
+              <label className="mt-4 block text-sm font-semibold text-brand-heading" htmlFor="activation-confirm">
+                Ulangi kata sandi
+              </label>
+              <input
+                id="activation-confirm"
+                className="mt-1.5 w-full rounded-xl border border-border/80 bg-surface px-3 py-2.5 text-sm"
+                type="password"
+                autoComplete="new-password"
+                required
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                disabled={stage.name === "saving"}
+              />
+
+              {formError ? (
+                <p className="mt-3 text-sm font-semibold text-danger-ink" role="alert">
+                  {formError}
+                </p>
+              ) : null}
+
+              <button
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)] disabled:opacity-60"
+                type="submit"
+                disabled={stage.name === "saving"}
+              >
+                {stage.name === "saving" ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : null}
+                Simpan kata sandi
+              </button>
+            </form>
+          ) : null}
+        </section>
+      </div>
+    </main>
+  );
+}
