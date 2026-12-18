@@ -32,7 +32,7 @@ import type {
   AccountSnapshot,
   WorkspaceSnapshot,
 } from "@/types";
-import { goToSignIn, refusalCode } from "@/gate";
+import { goToSignIn, refusalCode, signInPath } from "@/gate";
 
 type AccountSection =
   | "profile"
@@ -1215,7 +1215,7 @@ function ReauthBanner() {
         Sesi Anda dibuat sebelum fitur pengelolaan Akun SQ lengkap tersedia. Masuk ulang untuk
         mengaktifkan pengelolaan profil, sesi, aplikasi, dan akun terhubung.
       </p>
-      <a href="/api/auth/oidc/start?returnTo=account" className={primaryButtonClass}>
+      <a href={signInPath("account")} className={primaryButtonClass}>
         Masuk ulang untuk kelola akun
       </a>
     </div>

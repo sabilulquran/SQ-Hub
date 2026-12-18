@@ -11,7 +11,7 @@ import { formatToday } from "@/organ-portal/format";
 import { OrganShell } from "@/organ-portal/OrganShell";
 import { resolveOrganRoute, type OrganRoute } from "@/organ-portal/routes";
 import type { GovernanceCard, GovernanceSnapshot, GovernanceSummary, Organ } from "@/types";
-import { goToSignIn, refusalCode } from "@/gate";
+import { goToSignIn, refusalCode, signInPath, stepUpPath } from "@/gate";
 
 interface OrganSession {
   user: { displayName: string };
@@ -345,7 +345,7 @@ const REFUSALS: Record<string, { title: string; body: string }> = {
 function Refusal({ code }: { code: string }) {
   const text = REFUSALS[code] ?? REFUSALS.organ_access_denied!;
   const retryable = code === "identity_unavailable" || code === "oidc_failed" || code === "organ_step_up_failed";
-  const retryHref = code === "organ_step_up_failed" ? "/api/auth/oidc/start?stepUp=1" : "/api/auth/oidc/start";
+  const retryHref = code === "organ_step_up_failed" ? stepUpPath() : signInPath();
   return (
     <div className="mt-6 rounded-xl border border-border bg-surface-raised px-6 py-10 text-center">
       <h1 className="text-xl font-semibold text-brand-heading">{text.title}</h1>

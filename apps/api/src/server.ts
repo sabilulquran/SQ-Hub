@@ -156,6 +156,7 @@ const hubAuth = new HubAuthService(
     acceptLegacySessions: true,
     // HUB-IMPL-025 §3 / §7: SQ Hub's own cookie prefix.
     cookiePrefix: HUB_COOKIE_PREFIX,
+    gateCookieName: config.hubGateCookieName,
     log: (entry) => gateLog(entry),
     ...(organPortalConfig ? { organPortalUrl: `${organPortalConfig.publicOrigin}/` } : {}),
   },
@@ -215,6 +216,7 @@ const kirim = kirimConfig
       workspaceApplications,
       hubOrigin,
       secureCookies: config.hubCookieSecure,
+      gateCookieName: config.hubGateCookieName,
       log: (entry, message) => kirimLog(entry, message),
     })
   : undefined;
@@ -231,6 +233,7 @@ const organPortal = organPortalConfig
       observations: governanceObservations,
       workspaceApplications,
       secureCookies: config.hubCookieSecure,
+      gateCookieName: config.hubGateCookieName,
       log: (entry) => organLog(entry),
     })
   : undefined;
@@ -247,6 +250,7 @@ const kerja = kerjaConfig
       workspaceApplications,
       hubOrigin,
       secureCookies: config.hubCookieSecure,
+      gateCookieName: config.hubGateCookieName,
       // KERJA-IMPL-002 §7.1: Kirim SQ is already in this process; Kerja SQ reaches it as its own
       // consumer and never holds a WhatsApp credential of its own.
       ...(kirim ? { kirim: kirim.service } : {}),
@@ -268,6 +272,7 @@ const sekretariat = sekretariatConfig
       workspaceApplications,
       hubOrigin,
       secureCookies: config.hubCookieSecure,
+      gateCookieName: config.hubGateCookieName,
       ...(sekretariatConfig.mail.mode === "imap" ? { mailFetcher: new ImapMailFetcher(sekretariatConfig.mail) } : {}),
       ...(sekretariatConfig.allowedMachineClients.size > 0
         ? {
@@ -295,6 +300,7 @@ const quran = quranConfig
       workspaceApplications,
       hubOrigin,
       secureCookies: config.hubCookieSecure,
+      gateCookieName: config.hubGateCookieName,
       log: (entry, message) => quranLog(entry, message),
     })
   : undefined;

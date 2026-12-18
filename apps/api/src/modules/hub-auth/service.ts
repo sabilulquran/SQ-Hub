@@ -7,9 +7,11 @@ import {
   buildRecheckCookie,
   clearGateCookie,
   clearIdTokenCookie,
+  assertGateCookieName,
+  DEFAULT_GATE_COOKIE_NAME,
   evaluateGate,
   gateMarker,
-  GATE_COOKIE_NAME,
+  gateWitness,
   idTokenCookieName,
   recheckCookieName,
 } from "./gate.js";
@@ -39,10 +41,36 @@ export const HUB_COOKIE_PREFIX = "sq_hub";
  */
 export interface HubBrowserCookies {
   readonly header: string | undefined;
+  /**
+   * HUB-IMPL-025 §4.3: where the request came from. The gate check can end a session — the most
+   * consequential revocation there is — and that audit row has to say as much about the request
+   * as an ordinary sign-out does. Optional only so that a caller with nothing to say may omit it.
+   */
+  readonly context?: HubRequestContext;
 }
 
-export function hubBrowserCookies(header: string | undefined): HubBrowserCookies {
-  return { header };
+export function hubBrowserCookies(
+  header: string | undefined,
+  context?: HubRequestContext,
+): HubBrowserCookies {
+  return context ? { header, context } : { header };
+}
+
+/**
+ * The same thing taken straight from a request, so the gate's own revocations are audited with
+ * the address and user agent that ordinary sign-outs already record. Structurally typed: this
+ * module knows nothing about Fastify.
+ */
+export interface HubCookieRequest {
+  ip?: string;
+  headers: { cookie?: string | undefined; "user-agent"?: string | undefined };
+}
+
+export function hubRequestCookies(request: HubCookieRequest): HubBrowserCookies {
+  return hubBrowserCookies(request.headers.cookie, {
+    ipAddress: request.ip || null,
+    userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null,
+  });
 }
 
 export interface HubWorkspaceSnapshot {
@@ -74,6 +102,20 @@ export interface HubWorkspaceSnapshot {
  */
 export function oidcCallbackRefusalCode(error: unknown): string {
   return error instanceof HubAuthError ? error.code : "OIDC_CALLBACK_UNEXPECTED";
+}
+
+/**
+ * HUB-IMPL-025 §4.4: the code a module puts in its own 401 body.
+ *
+ * `GERBANG_PERLU_DIPERIKSA` and `GERBANG_BERUBAH` are what tell the browser which way to go — the
+ * first to a silent `periksa=1` check it never sees, the second to the ordinary sign-in. A module
+ * that flattens them to its own generic code makes its `periksa=1` route unreachable and sends
+ * everyone to a sign-in page instead, so every module maps them through here.
+ */
+export function gateRefusalCode(error: HubAuthError, fallback: string): string {
+  return error.code === "GERBANG_PERLU_DIPERIKSA" || error.code === "GERBANG_BERUBAH"
+    ? error.code
+    : fallback;
 }
 
 export class HubAuthError extends Error {
@@ -111,6 +153,11 @@ export interface HubBeginLogin {
   stepUp?: HubOidcStepUp;
   /** HUB-IMPL-025 §4.1 `periksa=1`: a silent `prompt=none` check, no page shown. */
   silent?: boolean;
+  /**
+   * HUB-IMPL-025 §4.3: this request's cookies, so a silent check can record the gate it is about
+   * to ask Keycloak about. Without it the loop guard would have nothing to compare later.
+   */
+  cookies?: HubBrowserCookies;
 }
 
 export interface HubAuthRuntime {
@@ -151,6 +198,7 @@ export class HubAuthService implements HubAuthRuntime {
   private readonly sessionCookieName: string;
   private readonly transactionCookieName: string;
   private readonly cookiePrefix: string;
+  private readonly gateCookieName: string;
   private readonly log: (entry: Record<string, unknown>) => void;
 
   constructor(
@@ -170,6 +218,12 @@ export class HubAuthService implements HubAuthRuntime {
        * are built from it.
        */
       cookiePrefix?: string;
+      /**
+       * HUB-IMPL-025 §3: the marker cookie's name. Shared by domain, not by deployment, so a
+       * second environment on the same parent domain must be given a different one or the two
+       * would revoke each other's sessions without end.
+       */
+      gateCookieName?: string;
       /**
        * ORGAN-IMPL-001 §1.2: the OIDC client this configuration signs in with. Sessions are written
        * with it and read back only by it; `acceptLegacySessions` is for SQ Hub alone, whose rows
@@ -193,6 +247,7 @@ export class HubAuthService implements HubAuthRuntime {
     this.sessionCookieName = options.cookieNames?.session ?? HUB_SESSION_COOKIE_NAME;
     this.transactionCookieName = options.cookieNames?.transaction ?? HUB_OIDC_TRANSACTION_COOKIE_NAME;
     this.cookiePrefix = options.cookiePrefix ?? HUB_COOKIE_PREFIX;
+    this.gateCookieName = assertGateCookieName(options.gateCookieName ?? DEFAULT_GATE_COOKIE_NAME);
     this.log = options.log ?? (() => undefined);
     this.sessionClient = options.sessionClientId
       ? { clientId: options.sessionClientId, acceptLegacy: options.acceptLegacySessions ?? false }
@@ -243,8 +298,18 @@ export class HubAuthService implements HubAuthRuntime {
           this.secureCookies,
         ),
         // HUB-IMPL-025 §4.3 last row: the guard is claimed on the way out, not on the way back,
-        // so a silent check that never returns still cannot start a second one straight away.
-        ...(options.silent ? [buildRecheckCookie(this.cookiePrefix, this.secureCookies)] : []),
+        // so a silent check that never returns still cannot start a second one straight away. It
+        // records the gate as it is right now: if `sq_gerbang` moves while we are away, the guard
+        // no longer applies and the next request ends the session instead of being served.
+        ...(options.silent
+          ? [
+              buildRecheckCookie(
+                this.cookiePrefix,
+                this.gateWitnessOf(options.cookies ?? options.replaceSession),
+                this.secureCookies,
+              ),
+            ]
+          : []),
       ],
     };
   }
@@ -286,7 +351,7 @@ export class HubAuthService implements HubAuthRuntime {
         throw new HubGateSilentRefusal(
           [
             clearCookie(this.sessionCookieName, this.secureCookies),
-            clearGateCookie(this.secureCookies),
+            clearGateCookie(this.gateCookieName, this.secureCookies),
             clearIdTokenCookie(this.cookiePrefix, this.secureCookies),
             clearCookie(this.transactionCookieName, this.secureCookies),
           ],
@@ -399,11 +464,15 @@ export class HubAuthService implements HubAuthRuntime {
         // ADR-0019 D2 / §3: a browser-session cookie, no `Max-Age`. The idle and maximum limits
         // on the server are unchanged; what goes is the application session outliving its gate.
         buildSessionCookie(this.sessionCookieName, sessionToken, this.secureCookies),
-        buildGateCookie(gateMarker(completed.sid), this.secureCookies),
-        // §4.3 last row: one OIDC round trip quiets the gate for 120 seconds. A forged
-        // `sq_gerbang` set on a sibling subdomain can shadow the one written just now, and
-        // without this guard that would bounce the browser between here and Keycloak forever.
-        buildRecheckCookie(this.cookiePrefix, this.secureCookies),
+        buildGateCookie(this.gateCookieName, gateMarker(completed.sid), this.secureCookies),
+        /*
+         * §4.3 last row: one OIDC round trip quiets the gate for 120 seconds — but only the gate
+         * this trip actually saw. A forged `sq_gerbang` set on a sibling subdomain can shadow or
+         * overwrite the one written just now, and without the guard that would bounce the browser
+         * between here and Keycloak forever. Recording the gate's value rather than a flag keeps
+         * the guard from covering a gate that moves afterwards.
+         */
+        buildRecheckCookie(this.cookiePrefix, this.gateWitnessOf(cookies), this.secureCookies),
         ...(completed.idToken
           ? [buildIdTokenCookie(this.cookiePrefix, completed.idToken, this.secureCookies)]
           : []),
@@ -529,7 +598,7 @@ export class HubAuthService implements HubAuthRuntime {
     return {
       clearCookies: [
         clearCookie(this.sessionCookieName, this.secureCookies),
-        clearGateCookie(this.secureCookies),
+        clearGateCookie(this.gateCookieName, this.secureCookies),
         clearIdTokenCookie(this.cookiePrefix, this.secureCookies),
       ],
       logoutUrl,
@@ -560,9 +629,9 @@ export class HubAuthService implements HubAuthRuntime {
     }
 
     const outcome = evaluateGate({
-      marker: readCookie(cookies.header, GATE_COOKIE_NAME),
+      markers: this.gateMarkersOf(cookies),
       oidcSid: session.oidcSid,
-      rechecked: readCookie(cookies.header, recheckCookieName(this.cookiePrefix)) !== null,
+      witness: readCookie(cookies.header, recheckCookieName(this.cookiePrefix)),
     });
 
     if (outcome === "revoke") {
@@ -570,7 +639,7 @@ export class HubAuthService implements HubAuthRuntime {
       // the 18 December incident was a session that stayed usable after its gate had moved on.
       await this.repository.revokeSession(
         hashOpaqueToken(sessionToken),
-        { ipAddress: null, userAgent: null },
+        cookies.context ?? { ipAddress: null, userAgent: null },
         "hub.auth.session.gate_changed",
       );
       throw new HubAuthError(401, "GERBANG_BERUBAH", "Akun SQ di peramban ini sudah berganti.");
@@ -584,15 +653,40 @@ export class HubAuthService implements HubAuthRuntime {
 
     return session;
   }
+
+  /**
+   * HUB-IMPL-025 §4.3: **every** value the browser sent for the marker cookie.
+   *
+   * Not the first one. The application only ever writes the marker at `Path=/`, but a sibling
+   * subdomain may plant `sq_gerbang` at a deeper path on the same parent domain, and RFC 6265
+   * has the browser send the deeper path first. Reading only the first value would hand every
+   * neighbour a permanent denial of service: a value this application can neither match nor
+   * overwrite, ending every staff session the moment the guard lapses, for ever.
+   */
+  private gateMarkersOf(cookies: HubBrowserCookies | undefined): string[] {
+    return readCookieAll(cookies?.header, this.gateCookieName);
+  }
+
+  private gateWitnessOf(cookies: HubBrowserCookies | undefined): string {
+    return gateWitness(this.gateMarkersOf(cookies));
+  }
 }
 
 export function readCookie(header: string | undefined, name: string): string | null {
-  if (!header) return null;
+  return readCookieAll(header, name)[0] ?? null;
+}
+
+/** Every non-empty value sent under `name`, in the order the browser sent them. */
+export function readCookieAll(header: string | undefined, name: string): string[] {
+  if (!header) return [];
+  const values: string[] = [];
   for (const part of header.split(";")) {
     const [rawName, ...rawValue] = part.trim().split("=");
-    if (rawName === name) return rawValue.join("=") || null;
+    if (rawName !== name) continue;
+    const value = rawValue.join("=");
+    if (value) values.push(value);
   }
-  return null;
+  return values;
 }
 
 function normalizeIssuer(value: string): string {

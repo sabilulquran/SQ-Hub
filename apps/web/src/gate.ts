@@ -14,16 +14,38 @@ export const GATE_RECHECK_CODE = "GERBANG_PERLU_DIPERIKSA";
 export const GATE_CHANGED_CODE = "GERBANG_BERUBAH";
 
 /**
+ * The one place in this bundle that knows the shape of the start route. Everything else asks for
+ * a path from here, and a guardrail in `gate.test.tsx` keeps it that way: a page that writes the
+ * path itself cannot know about `periksa=1`, and would send someone to a sign-in screen they did
+ * not need.
+ */
+const START_ROUTE = "/api/auth/oidc/start";
+
+function startPath(params: Record<string, string> = {}): string {
+  const search = new URLSearchParams(params).toString();
+  return search ? `${START_ROUTE}?${search}` : START_ROUTE;
+}
+
+/**
  * Where a 401 sends the browser. `GERBANG_PERLU_DIPERIKSA` asks for the silent check
  * (`prompt=none`), which costs no screen when Akun SQ still has a session. Every other 401 — an
  * ended session, a changed gate, an expired one — takes the ordinary start route.
  */
 export function signInPathFor(code: string | null | undefined, returnTo?: "account"): string {
-  const query = new URLSearchParams();
-  if (returnTo) query.set("returnTo", returnTo);
-  if (code === GATE_RECHECK_CODE) query.set("periksa", "1");
-  const search = query.toString();
-  return search ? `/api/auth/oidc/start?${search}` : "/api/auth/oidc/start";
+  return startPath({
+    ...(returnTo ? { returnTo } : {}),
+    ...(code === GATE_RECHECK_CODE ? { periksa: "1" } : {}),
+  });
+}
+
+/** The ordinary sign-in, for a failure screen's own "Masuk lagi" button. */
+export function signInPath(returnTo?: "account"): string {
+  return startPath(returnTo ? { returnTo } : {});
+}
+
+/** ADR-0012 D4: a fresh two-step verification, which is not a gate refusal. */
+export function stepUpPath(): string {
+  return startPath({ stepUp: "1" });
 }
 
 /**

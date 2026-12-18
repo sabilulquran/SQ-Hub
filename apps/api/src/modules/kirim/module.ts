@@ -98,6 +98,8 @@ export function createKirimModule(input: {
   /** Hub public origin, so a registry row for SQ Hub itself never shows twice in the launcher. */
   hubOrigin?: string;
   secureCookies?: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name; one per environment. */
+  gateCookieName?: string;
   /** Test seams; production uses Keycloak, the OIDC client and fetch. */
   verifyMachineToken?: VerifyMachineToken;
   adminAuth?: HubAuthRuntime;
@@ -178,6 +180,7 @@ export function createKirimModule(input: {
           cookieNames: { session: KIRIM_SESSION_COOKIE_NAME, transaction: KIRIM_OIDC_TRANSACTION_COOKIE_NAME },
           // HUB-IMPL-025 §3: the gate's host cookies (`_idt`, `_gerbang_cek`, `_kabar_akun`).
           cookiePrefix: "sq_kirim",
+          ...(input.gateCookieName ? { gateCookieName: input.gateCookieName } : {}),
           sessionClientId: config.admin.clientId,
         },
         new HubTokenVault(config.admin.clientSecret),

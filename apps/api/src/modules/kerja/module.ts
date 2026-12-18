@@ -72,6 +72,8 @@ export function createKerjaModule(input: {
   workspaceApplications?: HubWorkspaceApplicationSource;
   hubOrigin?: string;
   secureCookies?: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name; one per environment. */
+  gateCookieName?: string;
   /**
    * KERJA-IMPL-002 §7.1: Kirim SQ in this same process, used as the `kerja` consumer of its own
    * application card. Absent, or with the switch off, the `log` adapter stands in and sends nothing.
@@ -157,6 +159,7 @@ export function createKerjaModule(input: {
       cookieNames: { session: KERJA_SESSION_COOKIE_NAME, transaction: KERJA_OIDC_TRANSACTION_COOKIE_NAME },
       // HUB-IMPL-025 §3: the gate's host cookies (`_idt`, `_gerbang_cek`, `_kabar_akun`).
       cookiePrefix: "sq_kerja",
+      ...(input.gateCookieName ? { gateCookieName: input.gateCookieName } : {}),
       sessionClientId: config.oidc.clientId,
     },
     new HubTokenVault(config.oidc.clientSecret),

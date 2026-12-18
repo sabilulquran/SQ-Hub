@@ -51,6 +51,8 @@ export function createOrganPortalModule(input: {
   observations?: GovernanceObservationStore;
   workspaceApplications?: HubWorkspaceApplicationSource;
   secureCookies?: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name; one per environment. */
+  gateCookieName?: string;
   log?: (entry: GovernanceLogEntry) => void;
   /** Test seams. */
   auth?: HubAuthRuntime;
@@ -77,6 +79,7 @@ export function createOrganPortalModule(input: {
       cookieNames: { session: ORGAN_SESSION_COOKIE_NAME, transaction: ORGAN_OIDC_TRANSACTION_COOKIE_NAME },
       // HUB-IMPL-025 §3: the gate's host cookies (`_idt`, `_gerbang_cek`, `_kabar_akun`).
       cookiePrefix: "sq_organ",
+      ...(input.gateCookieName ? { gateCookieName: input.gateCookieName } : {}),
       sessionClientId: config.oidc.clientId,
     },
     new HubTokenVault(config.oidc.clientSecret),

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
-import { HubAuthError, hubBrowserCookies, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubAuthError, hubRequestCookies, type HubAuthRuntime, type HubCookieRequest } from "../hub-auth/service.js";
 import { IdentityDirectoryError, type IdentityDirectory } from "../identity-directory/client.js";
 import { PlatformAdminAuthorizationError, type PlatformAdminService } from "../platform-admin/service.js";
 import { RoleAdministrationError, type RoleAdministrationService } from "./service.js";
@@ -52,8 +52,8 @@ export function registerRoleAdministrationRoutes(
     allowedOrigin?: string;
   },
 ) {
-  async function authorized(cookie: string | undefined) {
-    const cookies = hubBrowserCookies(cookie);
+  async function authorized(request: HubCookieRequest) {
+    const cookies = hubRequestCookies(request);
     const session = await input.hubAuth.getSession(cookies);
     await input.platformAdmin.authorize(session);
     return { session, cookies };
@@ -72,7 +72,7 @@ export function registerRoleAdministrationRoutes(
   app.get(`${HCIS_ROLES_PREFIX}/catalog`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, cookies } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request);
       return reply.send(await input.service.catalog(session, cookies));
     } catch (error) {
       return sendError(reply, error);
@@ -82,7 +82,7 @@ export function registerRoleAdministrationRoutes(
   app.get(`${HCIS_ROLES_PREFIX}/staff/:subject`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, cookies } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request);
       const params = staffParamsSchema.parse(request.params);
       const query = pageQuerySchema.parse(request.query);
       const person = await staff(params.subject);
@@ -99,7 +99,7 @@ export function registerRoleAdministrationRoutes(
   app.post(`${HCIS_ROLES_PREFIX}/staff/:subject/assignments`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, cookies } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request);
       requireSameOrigin(request.headers.origin);
       const params = staffParamsSchema.parse(request.params);
       const body = grantBodySchema.parse(request.body);
@@ -122,7 +122,7 @@ export function registerRoleAdministrationRoutes(
   app.delete(`${HCIS_ROLES_PREFIX}/staff/:subject/assignments/:assignmentId`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const { session, cookies } = await authorized(request.headers.cookie);
+      const { session, cookies } = await authorized(request);
       requireSameOrigin(request.headers.origin);
       const params = assignmentParamsSchema.parse(request.params);
       const body = revokeBodySchema.parse(request.body);

@@ -5,7 +5,8 @@ import { z } from "zod";
 
 import type { ActorRef } from "../application-access/types.js";
 import {
-  hubBrowserCookies,
+  hubRequestCookies,
+  type HubCookieRequest,
   HubAuthError,
   type HubAuthRuntime,
 } from "../hub-auth/service.js";
@@ -41,7 +42,7 @@ export function registerOrganMembershipRoutes(
   app.get("/admin/organ-memberships", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const [overview, governanceApplications] = await Promise.all([
         input.service.overview(),
         input.service.governanceApplications(),
@@ -62,7 +63,7 @@ export function registerOrganMembershipRoutes(
   app.get("/admin/organ-memberships/:id", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const params = idParams.parse(request.params);
       return reply.send(await input.service.detail(params.id));
     } catch (error) {
@@ -73,7 +74,7 @@ export function registerOrganMembershipRoutes(
   app.post("/admin/organ-memberships/existing-staff", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const result = await input.service.addExistingStaff(request.body, actorForSession(session), session);
       return reply.status(result.outcome === "succeeded" ? 201 : 200).send(result);
@@ -85,7 +86,7 @@ export function registerOrganMembershipRoutes(
   app.post("/admin/organ-memberships/new-identity", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const result = await input.service.addNewIdentity(request.body, actorForSession(session));
       return reply.status(result.outcome === "succeeded" ? 201 : 200).send(result);
@@ -97,7 +98,7 @@ export function registerOrganMembershipRoutes(
   app.post("/admin/organ-memberships/:id/change", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const params = idParams.parse(request.params);
       return reply.send(await input.service.change(params.id, request.body, actorForSession(session), session));
@@ -109,7 +110,7 @@ export function registerOrganMembershipRoutes(
   app.get("/admin/organ-memberships/:id/end-preview", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      await authorizeSession(request.headers.cookie, input);
+      await authorizeSession(request, input);
       const params = idParams.parse(request.params);
       return reply.send(await input.service.endPreview(params.id));
     } catch (error) {
@@ -120,7 +121,7 @@ export function registerOrganMembershipRoutes(
   app.post("/admin/organ-memberships/:id/end", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const params = idParams.parse(request.params);
       return reply.send(await input.service.end(params.id, request.body, actorForSession(session), session));
@@ -132,7 +133,7 @@ export function registerOrganMembershipRoutes(
   app.post("/admin/organ-memberships/:id/resend-activation", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorizeSession(request.headers.cookie, input);
+      const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const params = idParams.parse(request.params);
       return reply.send(await input.service.resendActivation(params.id, request.body, actorForSession(session), session));
@@ -143,10 +144,11 @@ export function registerOrganMembershipRoutes(
 }
 
 async function authorizeSession(
-  cookie: string | undefined,
+  request: HubCookieRequest,
   input: { hubAuth: HubAuthRuntime; platformAdmin: Pick<PlatformAdminService, "authorize"> },
 ) {
-  const session = await input.hubAuth.getSession(hubBrowserCookies(cookie));
+  // HUB-IMPL-025 §4.3: the whole request, so a gate revocation is audited with its address.
+  const session = await input.hubAuth.getSession(hubRequestCookies(request));
   await input.platformAdmin.authorize(session);
   return session;
 }

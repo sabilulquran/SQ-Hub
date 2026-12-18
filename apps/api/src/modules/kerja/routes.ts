@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { listLauncherApplications } from "../application-access/launcher.js";
 import type { ApplicationAccessService } from "../application-access/service.js";
-import { HubAuthError, HubGateSilentRefusal, hubBrowserCookies, oidcCallbackRefusalCode, type HubAuthRuntime } from "../hub-auth/service.js";
+import { gateRefusalCode, HubAuthError, HubGateSilentRefusal, hubRequestCookies, oidcCallbackRefusalCode, type HubAuthRuntime } from "../hub-auth/service.js";
 import type { HubWorkspaceApplicationSource } from "../hub-auth/workspace-repository.js";
 import type { Viewer } from "./access.js";
 import type { KerjaAppreciations } from "./apresiasi.js";
@@ -94,9 +94,9 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   async function session(request: FastifyRequest): Promise<SessionContext> {
     let record;
     try {
-      record = await deps.auth.getSession(hubBrowserCookies(request.headers.cookie));
+      record = await deps.auth.getSession(hubRequestCookies(request));
     } catch (error) {
-      if (error instanceof HubAuthError) throw new KerjaError(401, "unauthenticated", "Sesi Kerja tidak ada atau sudah berakhir.");
+      if (error instanceof HubAuthError) throw new KerjaError(401, gateRefusalCode(error, "unauthenticated"), "Sesi Kerja tidak ada atau sudah berakhir.");
       throw error;
     }
     const identity = { issuer: record.issuer, subject: record.subject };
@@ -207,11 +207,11 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
   app.get(`${KERJA_PREFIX}/sesi`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const record = await deps.auth.getSession(hubBrowserCookies(request.headers.cookie));
+      const record = await deps.auth.getSession(hubRequestCookies(request));
       // Display name and username only: never the NIP, the NIK or anything else about the person.
       return reply.send({ displayName: record.displayName, username: record.username });
     } catch (error) {
-      if (error instanceof HubAuthError) return sendKerjaError(reply, 401, "unauthenticated", "Sesi Kerja tidak ada atau sudah berakhir.");
+      if (error instanceof HubAuthError) return sendKerjaError(reply, 401, gateRefusalCode(error, "unauthenticated"), "Sesi Kerja tidak ada atau sudah berakhir.");
       return sendKerjaError(reply, 503, "kerja_unavailable", "Kerja sedang tidak tersedia.");
     }
   });
@@ -224,10 +224,10 @@ export function registerKerjaRoutes(app: FastifyInstance, deps: KerjaRouteDeps) 
       reply.header("Cache-Control", "no-store");
       let identity;
       try {
-        const record = await deps.auth.getSession(hubBrowserCookies(request.headers.cookie));
+        const record = await deps.auth.getSession(hubRequestCookies(request));
         identity = { issuer: record.issuer, subject: record.subject };
       } catch (error) {
-        if (error instanceof HubAuthError) return sendKerjaError(reply, 401, "unauthenticated", "Sesi Kerja tidak ada atau sudah berakhir.");
+        if (error instanceof HubAuthError) return sendKerjaError(reply, 401, gateRefusalCode(error, "unauthenticated"), "Sesi Kerja tidak ada atau sudah berakhir.");
         return reply.send({ applications: null, unavailable: true });
       }
       try {
@@ -591,7 +591,12 @@ export function registerKerjaAuthRoutes(app: FastifyInstance, input: { auth: Hub
   app.get<{ Querystring: { periksa?: string } }>("/auth/oidc/start", { constraints }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const result = await input.auth.beginLogin(request.query.periksa === "1" ? { silent: true } : {});
+      const result = await input.auth.beginLogin(
+        // HUB-IMPL-025 §4.3: the silent check records the gate it is leaving with.
+        request.query.periksa === "1"
+          ? { silent: true, cookies: hubRequestCookies(request) }
+          : {},
+      );
       reply.raw.setHeader("Set-Cookie", result.setCookies);
       return reply.redirect(result.authorizationUrl.href);
     } catch {
@@ -605,7 +610,7 @@ export function registerKerjaAuthRoutes(app: FastifyInstance, input: { auth: Hub
     try {
       const result = await input.auth.completeLogin(
         callbackUrl,
-        hubBrowserCookies(request.headers.cookie),
+        hubRequestCookies(request),
         { ipAddress: request.ip || null, userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null },
       );
       reply.raw.setHeader("Set-Cookie", result.setCookies);
@@ -628,7 +633,7 @@ export function registerKerjaAuthRoutes(app: FastifyInstance, input: { auth: Hub
     if (request.headers.origin !== input.publicOrigin) {
       return sendKerjaError(reply, 403, "origin_forbidden", "Permintaan harus dari halaman Kerja.");
     }
-    const result = await input.auth.logout(hubBrowserCookies(request.headers.cookie), {
+    const result = await input.auth.logout(hubRequestCookies(request), {
       ipAddress: request.ip || null,
       userAgent: request.headers["user-agent"]?.slice(0, 500) ?? null,
     });

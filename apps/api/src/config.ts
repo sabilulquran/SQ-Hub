@@ -27,6 +27,12 @@ const serverConfigSchema = foundationConfigSchema.extend({
   HUB_SESSION_MAX_HOURS: z.coerce.number().positive().max(12).default(12),
   HUB_OIDC_TRANSACTION_TTL_MINUTES: z.coerce.number().positive().max(15).default(10),
   HUB_COOKIE_SECURE: booleanString.prefault("true"),
+  /**
+   * HUB-IMPL-025 §3: the SQ-GATE marker cookie. Every application of one environment must use
+   * the same name; two environments sharing a parent domain must not, or a browser with both
+   * open would have each one's gate revoke the other's sessions without end.
+   */
+  HUB_GATE_COOKIE_NAME: z.string().trim().regex(/^[A-Za-z0-9_-]+$/).default("sq_gerbang"),
   KEYCLOAK_DIRECTORY_BASE_URL: z.string().url(),
   KEYCLOAK_DIRECTORY_REALM: z.string().trim().min(1).default("sq-staff-staging"),
   KEYCLOAK_DIRECTORY_CLIENT_ID: z.string().trim().min(1).default("sq-hub-directory-staging"),
@@ -68,6 +74,8 @@ export interface AppConfig extends FoundationConfig {
   hubSessionMaxHours: number;
   hubOidcTransactionTtlMinutes: number;
   hubCookieSecure: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name, one per environment. */
+  hubGateCookieName: string;
   keycloakDirectoryBaseUrl: string;
   keycloakDirectoryRealm: string;
   keycloakDirectoryClientId: string;
@@ -186,6 +194,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     hubSessionMaxHours: parsed.HUB_SESSION_MAX_HOURS,
     hubOidcTransactionTtlMinutes: parsed.HUB_OIDC_TRANSACTION_TTL_MINUTES,
     hubCookieSecure: parsed.HUB_COOKIE_SECURE,
+    hubGateCookieName: parsed.HUB_GATE_COOKIE_NAME,
     keycloakDirectoryBaseUrl: parsed.KEYCLOAK_DIRECTORY_BASE_URL.replace(/\/$/, ""),
     keycloakDirectoryRealm: parsed.KEYCLOAK_DIRECTORY_REALM,
     keycloakDirectoryClientId: parsed.KEYCLOAK_DIRECTORY_CLIENT_ID,

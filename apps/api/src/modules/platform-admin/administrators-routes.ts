@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
 import type { IdentityRef } from "../application-access/types.js";
-import { HubAuthError, hubBrowserCookies, type HubAuthRuntime } from "../hub-auth/service.js";
+import { HubAuthError, hubRequestCookies, type HubAuthRuntime, type HubCookieRequest } from "../hub-auth/service.js";
 import { IdentityDirectoryError, type IdentityDirectory } from "../identity-directory/client.js";
 import { PlatformAdminProposalError, type PlatformAdminProposal } from "./proposals.js";
 import type { PlatformAdminMembership } from "./repository.js";
@@ -47,8 +47,8 @@ export function registerPlatformAdministratorRoutes(
     allowedOrigin?: string;
   },
 ) {
-  async function authorized(cookie: string | undefined) {
-    const session = await input.hubAuth.getSession(hubBrowserCookies(cookie));
+  async function authorized(request: HubCookieRequest) {
+    const session = await input.hubAuth.getSession(hubRequestCookies(request));
     await input.service.authorize(session);
     return session;
   }
@@ -62,7 +62,7 @@ export function registerPlatformAdministratorRoutes(
   app.get(PLATFORM_ADMINISTRATORS_PREFIX, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorized(request.headers.cookie);
+      const session = await authorized(request);
       const overview = await input.service.overview(session);
       const people = await resolvePeople(input.identityDirectory, [
         ...overview.memberships.map((membership) => membership.identity),
@@ -81,7 +81,7 @@ export function registerPlatformAdministratorRoutes(
   app.get(`${PLATFORM_ADMINISTRATORS_PREFIX}/audit`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorized(request.headers.cookie);
+      const session = await authorized(request);
       const query = auditQuerySchema.parse(request.query);
       const [overview, records] = await Promise.all([input.service.overview(session), input.service.adminAudit(session, query.limit)]);
       const known = [
@@ -116,7 +116,7 @@ export function registerPlatformAdministratorRoutes(
   app.post(`${PLATFORM_ADMINISTRATORS_PREFIX}/proposals`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorized(request.headers.cookie);
+      const session = await authorized(request);
       requireSameOrigin(request.headers.origin);
       const body = subjectBodySchema.parse(request.body);
       const staff = await input.identityDirectory.inspect(body.subject);
@@ -132,7 +132,7 @@ export function registerPlatformAdministratorRoutes(
   app.post(`${PLATFORM_ADMINISTRATORS_PREFIX}/proposals/:proposalId/confirm`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorized(request.headers.cookie);
+      const session = await authorized(request);
       requireSameOrigin(request.headers.origin);
       const params = proposalParamsSchema.parse(request.params);
       const result = await input.service.confirm(session, params.proposalId);
@@ -146,7 +146,7 @@ export function registerPlatformAdministratorRoutes(
   app.post(`${PLATFORM_ADMINISTRATORS_PREFIX}/proposals/:proposalId/cancel`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorized(request.headers.cookie);
+      const session = await authorized(request);
       requireSameOrigin(request.headers.origin);
       const params = proposalParamsSchema.parse(request.params);
       const proposal = await input.service.cancel(session, params.proposalId);
@@ -160,7 +160,7 @@ export function registerPlatformAdministratorRoutes(
   app.post(`${PLATFORM_ADMINISTRATORS_PREFIX}/revoke`, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
-      const session = await authorized(request.headers.cookie);
+      const session = await authorized(request);
       requireSameOrigin(request.headers.origin);
       const body = subjectBodySchema.parse(request.body);
       const result = await input.service.revokeBySession(session, { identity: identityFor(body.subject), reason: body.reason });

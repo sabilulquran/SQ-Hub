@@ -2,7 +2,7 @@ import { LoaderCircle } from "lucide-react";
 
 import { requestIdFor, type DecisionDirection } from "@/organ-portal/decisions";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { goToSignIn, refusalCode } from "@/gate";
+import { goToSignIn, refusalCode, stepUpPath as gateStepUpPath } from "@/gate";
 
 /**
  * ORGAN-IMPL-001 §4.2 (R2) — deciding inside the portal.
@@ -60,7 +60,7 @@ function formatPeriod(period: DecisionItem["period"]): string {
 
 /** A stale step-up is not an error the member can act on; the realm asks for TOTP again. */
 function goStepUp(stepUpPath: string | undefined) {
-  window.location.assign(stepUpPath ?? "/api/auth/oidc/start?stepUp=1");
+  window.location.assign(stepUpPath ?? gateStepUpPath());
 }
 
 export function DecisionsInbox() {

@@ -59,6 +59,8 @@ export function createSekretariatModule(input: {
   workspaceApplications?: HubWorkspaceApplicationSource;
   hubOrigin?: string;
   secureCookies?: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name; one per environment. */
+  gateCookieName?: string;
   /** Test seams. */
   auth?: HubAuthRuntime;
   mailFetcher?: MailFetcher;
@@ -109,6 +111,7 @@ export function createSekretariatModule(input: {
       cookieNames: { session: SEKRETARIAT_SESSION_COOKIE_NAME, transaction: SEKRETARIAT_OIDC_TRANSACTION_COOKIE_NAME },
       // HUB-IMPL-025 §3: the gate's host cookies (`_idt`, `_gerbang_cek`, `_kabar_akun`).
       cookiePrefix: "sq_sekretariat",
+      ...(input.gateCookieName ? { gateCookieName: input.gateCookieName } : {}),
     },
     new HubTokenVault(config.oidc.clientSecret),
   );

@@ -2,10 +2,13 @@ import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 
 import {
+  assertGateCookieName,
   buildGateCookie,
+  DEFAULT_GATE_COOKIE_NAME,
   evaluateGate,
   gateMarker,
-  GATE_COOKIE_NAME,
+  gateWitness,
+  recheckCookieName,
 } from "../src/modules/hub-auth/gate.js";
 import type {
   HubOidcAuthorizationTransaction,
@@ -238,14 +241,46 @@ describe("HUB-IMPL-025 §3: the gate marker", () => {
 
 describe("HUB-IMPL-025 §4.3: the shared gate check", () => {
   it("decides the four outcomes of the table", () => {
-    expect(evaluateGate({ marker: gateMarker(SID_A), oidcSid: SID_A, rechecked: false })).toBe("ok");
-    expect(evaluateGate({ marker: gateMarker(SID_B), oidcSid: SID_A, rechecked: false })).toBe("revoke");
-    expect(evaluateGate({ marker: null, oidcSid: SID_A, rechecked: false })).toBe("recheck");
+    const a = gateMarker(SID_A);
+    const b = gateMarker(SID_B);
+    expect(evaluateGate({ markers: [a], oidcSid: SID_A, witness: null })).toBe("ok");
+    expect(evaluateGate({ markers: [b], oidcSid: SID_A, witness: null })).toBe("revoke");
+    expect(evaluateGate({ markers: [], oidcSid: SID_A, witness: null })).toBe("recheck");
     // A session from before this release has nothing to compare, so it is not used.
-    expect(evaluateGate({ marker: gateMarker(SID_A), oidcSid: null, rechecked: false })).toBe("recheck");
-    expect(evaluateGate({ marker: gateMarker(SID_B), oidcSid: SID_A, rechecked: true })).toBe("suppressed");
+    expect(evaluateGate({ markers: [a], oidcSid: null, witness: null })).toBe("recheck");
+    // The guard covers the gate the last OIDC trip saw, and only that one.
+    expect(evaluateGate({ markers: [b], oidcSid: SID_A, witness: gateWitness([b]) })).toBe("suppressed");
+    expect(evaluateGate({ markers: [], oidcSid: SID_A, witness: gateWitness([]) })).toBe("suppressed");
     // The matching marker still wins over the guard: nothing to suppress.
-    expect(evaluateGate({ marker: gateMarker(SID_A), oidcSid: SID_A, rechecked: true })).toBe("ok");
+    expect(evaluateGate({ markers: [a], oidcSid: SID_A, witness: gateWitness([a]) })).toBe("ok");
+  });
+
+  /*
+   * The hole the independent review found on 18 December: with a plain flag in
+   * `<prefix>_gerbang_cek`, an application went on answering 200 as the previous account for the
+   * rest of the 120 seconds after the gate moved. The witness closes it.
+   */
+  it("stops suppressing the moment the gate moves, even inside the 120 seconds", () => {
+    const a = gateMarker(SID_A);
+    const b = gateMarker(SID_B);
+    // The trip saw A's gate; the browser now presents B's.
+    expect(evaluateGate({ markers: [b], oidcSid: SID_A, witness: gateWitness([a]) })).toBe("revoke");
+    // And the other way round: the gate vanished since the trip.
+    expect(evaluateGate({ markers: [], oidcSid: SID_A, witness: gateWitness([a]) })).toBe("recheck");
+  });
+
+  it("matches against every marker the browser sent, not only the first", () => {
+    const mine = gateMarker(SID_A);
+    // A sibling subdomain can plant `sq_gerbang` at a deeper path; the browser sends that first.
+    expect(evaluateGate({ markers: ["ditanamTetangga", mine], oidcSid: SID_A, witness: null })).toBe("ok");
+    expect(evaluateGate({ markers: [mine, "ditanamTetangga"], oidcSid: SID_A, witness: null })).toBe("ok");
+  });
+
+  it("reads the witness the same whatever order the browser sends the markers in", () => {
+    expect(gateWitness(["x", "y"])).toBe(gateWitness(["y", "x"]));
+    expect(gateWitness(["x", "x"])).toBe(gateWitness(["x"]));
+    expect(gateWitness(["x"])).not.toBe(gateWitness(["y"]));
+    expect(gateWitness([])).not.toBe(gateWitness(["x"]));
   });
 });
 
@@ -257,11 +292,11 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
     const cookies = jar(callback);
 
     const session = store.live()[0]!;
-    expect(cookies.get(GATE_COOKIE_NAME)).toBe(gateMarker(SID_A));
+    expect(cookies.get(DEFAULT_GATE_COOKIE_NAME)).toBe(gateMarker(SID_A));
     expect(session.oidcSid).toBe(SID_A);
 
     const sessionCookie = setCookies(callback).find((cookie) => cookie.startsWith("sq_hub_session="))!;
-    const gateCookie = setCookies(callback).find((cookie) => cookie.startsWith(`${GATE_COOKIE_NAME}=`))!;
+    const gateCookie = setCookies(callback).find((cookie) => cookie.startsWith(`${DEFAULT_GATE_COOKIE_NAME}=`))!;
     expect(sessionCookie).not.toMatch(/Max-Age/i);
     expect(gateCookie).not.toMatch(/Max-Age/i);
     expect(gateCookie).toContain("Domain=sabilulquran.or.id");
@@ -276,7 +311,7 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
   it("writes the marker as a host cookie in development", async () => {
     const { app } = setup({ secureCookies: false });
     const { callback } = await signIn(app);
-    const gateCookie = setCookies(callback).find((cookie) => cookie.startsWith(`${GATE_COOKIE_NAME}=`))!;
+    const gateCookie = setCookies(callback).find((cookie) => cookie.startsWith(`${DEFAULT_GATE_COOKIE_NAME}=`))!;
     expect(gateCookie).not.toMatch(/Domain=/i);
     expect(gateCookie).not.toMatch(/Secure/i);
     await app.close();
@@ -287,17 +322,19 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
     const { app, store } = setup();
     const { callback } = await signIn(app);
 
+    // The guard lasts 120 seconds and a session lasts hours, so by the time a browser turns up
+    // without a marker the guard cookie is long gone. That is the state being asserted here.
     const withoutMarker = new Map(jar(callback));
-    withoutMarker.delete(GATE_COOKIE_NAME);
-    withoutMarker.delete("sq_hub_gerbang_cek");
+    withoutMarker.delete(DEFAULT_GATE_COOKIE_NAME);
+    withoutMarker.delete(recheckCookieName("sq_hub"));
     const unchecked = await app.inject({ method: "GET", url: "/workspace", headers: { cookie: header(withoutMarker) } });
     expect(unchecked.statusCode).toBe(401);
     expect(unchecked.json()).toEqual({ error: "GERBANG_PERLU_DIPERIKSA" });
     expect(store.live()).toHaveLength(1);
 
+    // The guard stays on: a gate that moved must be refused inside the window too.
     const foreign = new Map(jar(callback));
-    foreign.set(GATE_COOKIE_NAME, gateMarker(SID_B));
-    foreign.delete("sq_hub_gerbang_cek");
+    foreign.set(DEFAULT_GATE_COOKIE_NAME, gateMarker(SID_B));
     const changed = await app.inject({ method: "GET", url: "/workspace", headers: { cookie: header(foreign) } });
     expect(changed.statusCode).toBe(401);
     expect(changed.json()).toEqual({ error: "GERBANG_BERUBAH" });
@@ -306,20 +343,35 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
   });
 
   /**
-   * §6.3, the owner's own case of 18 December 2026: a Kerja SQ session belonging to one account
-   * while the gate already belonged to another. The application must never answer 200 as the old
-   * account, and after one silent check it must be the new account's, with the notice set.
+   * §6.3, the owner's own case of 18 December 2026, with the clock of the independent review:
+   *
+   * - 10:00:00 A signs in; the guard cookie is live until 10:02:00.
+   * - 10:00:40 B signs out and in at SQ Hub, so `sq_gerbang` becomes B's.
+   * - 10:00:45 the tab that is still open asks this application for something.
+   *
+   * At 10:00:45 the application must refuse and end the row — not answer 200 as A because the
+   * guard happens to be live. Nothing here deletes the guard cookie: a test that removes the very
+   * thing it is checking proves nothing.
    */
-  it("never answers as the old account once the gate has moved, and follows it silently", async () => {
+  it("never answers as the old account once the gate has moved, even inside the guard window", async () => {
     const { app, store, provider } = setup();
-    const { callback } = await signIn(app);
+
+    // 10:00:00 — the browser already carries A's gate, as it would after signing in at SQ Hub.
+    const before = `${DEFAULT_GATE_COOKIE_NAME}=${gateMarker(SID_A)}`;
+    const { callback } = await signIn(app, { cookie: before });
     expect(store.live()[0]?.subject).toBe("pegawai-a");
 
-    // The gate now holds account B: the browser's parent-domain marker is B's.
-    const browser = new Map(jar(callback));
-    browser.set(GATE_COOKIE_NAME, gateMarker(SID_B));
-    browser.delete("sq_hub_gerbang_cek");
+    const signedIn = new Map(jar(callback));
+    expect(signedIn.get(recheckCookieName("sq_hub"))).toBeDefined();
+    expect(
+      (await app.inject({ method: "GET", url: "/workspace", headers: { cookie: header(signedIn) } })).statusCode,
+    ).toBe(200);
 
+    // 10:00:40 — B signed in at SQ Hub; only the shared marker changed, every other cookie stayed.
+    const browser = new Map(signedIn);
+    browser.set(DEFAULT_GATE_COOKIE_NAME, gateMarker(SID_B));
+
+    // 10:00:45 — the still-open tab asks. The guard is live and must not save the old session.
     const refused = await app.inject({ method: "GET", url: "/workspace", headers: { cookie: header(browser) } });
     expect(refused.statusCode).toBe(401);
     expect(refused.json()).toEqual({ error: "GERBANG_BERUBAH" });
@@ -333,7 +385,7 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
     expect(start.headers.location).toContain("prompt=none");
 
     const after = jar(callback, start, second);
-    expect(after.get(GATE_COOKIE_NAME)).toBe(gateMarker(SID_B));
+    expect(after.get(DEFAULT_GATE_COOKIE_NAME)).toBe(gateMarker(SID_B));
     // §5: the account changed, so the one-time notice is set — and it is readable by the page.
     const notice = setCookies(second).find((cookie) => cookie.startsWith("sq_hub_kabar_akun="))!;
     expect(notice).toContain("Max-Age=60");
@@ -343,6 +395,28 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
     expect(workspace.statusCode).toBe(200);
     expect(store.live()).toHaveLength(1);
     expect(store.live()[0]?.subject).toBe("pegawai-b");
+    await app.close();
+  });
+
+  /**
+   * The other half of §4.3: a neighbour on `*.sabilulquran.or.id` can set `sq_gerbang` at a path
+   * of its own, which the browser sends first and this application can never overwrite. Reading
+   * only the first value would end every staff session for ever, roughly every two minutes.
+   */
+  it("is not fooled by a marker a neighbouring subdomain planted beside ours", async () => {
+    const { app, store } = setup();
+    const { callback } = await signIn(app);
+
+    const ours = [...jar(callback)].map(([name, value]) => `${name}=${value}`);
+    // The planted value comes first, exactly as RFC 6265 orders a deeper path.
+    const planted = `${DEFAULT_GATE_COOKIE_NAME}=${gateMarker("99999999-0000-4000-8000-00000000ffff")}`;
+    const served = await app.inject({
+      method: "GET",
+      url: "/workspace",
+      headers: { cookie: [planted, ...ours].join("; ") },
+    });
+    expect(served.statusCode).toBe(200);
+    expect(store.live()).toHaveLength(1);
     await app.close();
   });
 
@@ -372,33 +446,38 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
 
     provider.authorizationError = "login_required";
     const browser = new Map(jar(callback));
-    browser.delete(GATE_COOKIE_NAME);
+    browser.delete(DEFAULT_GATE_COOKIE_NAME);
     const { callback: silent } = await signIn(app, { silent: true, cookie: header(browser) });
 
     // No screen: straight on to the ordinary sign-in, and the marker is cleared on the way.
     expect(silent.statusCode).toBe(302);
     expect(silent.headers.location).toBe("/api/auth/oidc/start");
-    expect(setCookies(silent).find((cookie) => cookie.startsWith(`${GATE_COOKIE_NAME}=`))).toContain("Max-Age=0");
+    expect(setCookies(silent).find((cookie) => cookie.startsWith(`${DEFAULT_GATE_COOKIE_NAME}=`))).toContain("Max-Age=0");
     expect(store.live()).toHaveLength(0);
     await app.close();
   });
 
-  // §6.8: the loop guard.
-  it("serves the next request after one OIDC round trip even with a forged marker", async () => {
+  /*
+   * §6.8: the loop guard. A sibling subdomain can set `sq_gerbang` with the same name, domain and
+   * path as ours, which overwrites ours outright. Every request would then end the session and
+   * every sign-in would be undone before the page loaded. The guard stops that without ever
+   * covering a gate that moves: it remembers the gate the OIDC round trip actually saw.
+   */
+  it("serves the next request after one OIDC round trip when the gate is the one that trip saw", async () => {
     const { app, logs } = setup();
-    // A neighbouring subdomain has planted a marker that is not ours and that we cannot overwrite.
     const forged = gateMarker("99999999-0000-4000-8000-00000000ffff");
-    const { callback } = await signIn(app);
+    // The forged marker is already there when the sign-in starts, and is still there afterwards.
+    const { callback } = await signIn(app, { cookie: `${DEFAULT_GATE_COOKIE_NAME}=${forged}` });
 
     const browser = new Map(jar(callback));
-    browser.set(GATE_COOKIE_NAME, forged);
+    browser.set(DEFAULT_GATE_COOKIE_NAME, forged);
     const served = await app.inject({ method: "GET", url: "/workspace", headers: { cookie: header(browser) } });
     expect(served.statusCode).toBe(200);
     expect(logs.map((entry) => entry.event)).toContain("gate.recheck_suppressed");
 
     // Without the guard the very same request is a refusal, which is what would loop.
     const unguarded = new Map(browser);
-    unguarded.delete("sq_hub_gerbang_cek");
+    unguarded.delete(recheckCookieName("sq_hub"));
     const refused = await app.inject({ method: "GET", url: "/workspace", headers: { cookie: header(unguarded) } });
     expect(refused.statusCode).toBe(401);
     await app.close();
@@ -418,7 +497,7 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
     // All three cookies of §4.5 go.
     const cleared = setCookies(out);
     expect(cleared.find((cookie) => cookie.startsWith("sq_hub_session="))).toContain("Max-Age=0");
-    expect(cleared.find((cookie) => cookie.startsWith(`${GATE_COOKIE_NAME}=`))).toContain("Max-Age=0");
+    expect(cleared.find((cookie) => cookie.startsWith(`${DEFAULT_GATE_COOKIE_NAME}=`))).toContain("Max-Age=0");
     expect(cleared.find((cookie) => cookie.startsWith("sq_hub_idt="))).toContain("Max-Age=0");
 
     // A session from before this release has no `_idt`; §4.5 says that is the transition.
@@ -471,24 +550,54 @@ describe("HUB-IMPL-025 §6: what every repository must prove", () => {
     expect(await auth.revokeOidcSession(SID_A)).toBe(0);
   });
 
-  it("never lets a route reach a session without the gate: the check lives in the resolution", async () => {
-    // The guard is structural, so it is asserted structurally: every route that resolves a staff
-    // session goes through HubAuthService, and the only path to a record there runs the check.
-    const { auth } = setup();
-    const resolvers = ["getSession", "getWorkspace", "getAccountAccess"] as const;
-    for (const name of resolvers) {
-      await expect(auth[name]({ header: `${GATE_COOKIE_NAME}=${gateMarker(SID_A)}` })).rejects.toMatchObject({
+  /**
+   * §4.3: the check belongs to the shared session resolution, so no module can forget it. Proved
+   * by handing each entry point a **valid** session cookie together with a marker belonging to
+   * someone else: if any of them reached the record without the gate it would answer instead of
+   * refusing. An earlier version of this test sent no session cookie at all, so it stayed green
+   * with the entire gate check deleted.
+   */
+  it("never lets any entry point reach a session the gate has not approved", async () => {
+    const { app, auth, store } = setup();
+    const { callback } = await signIn(app);
+    const browser = new Map(jar(callback));
+    browser.set(DEFAULT_GATE_COOKIE_NAME, gateMarker(SID_B));
+    const foreign = header(browser);
+    expect(foreign).toContain("sq_hub_session=");
+
+    // The first entry point ends the row, the rest then find nothing: both are refusals, and
+    // neither is an answer. Checked one at a time, each from a session of its own.
+    for (const reach of [
+      (cookies: { header: string }) => auth.getSession(cookies),
+      (cookies: { header: string }) => auth.getWorkspace(cookies),
+      (cookies: { header: string }) => auth.getAccountAccess(cookies),
+    ]) {
+      const fresh = new Map(jar(await signIn(app).then((signed) => signed.callback)));
+      fresh.set(DEFAULT_GATE_COOKIE_NAME, gateMarker(SID_B));
+      const live = store.live().length;
+      await expect(reach({ header: header(fresh) })).rejects.toMatchObject({
         statusCode: 401,
+        code: "GERBANG_BERUBAH",
       });
+      // And it ended the row rather than merely refusing it.
+      expect(store.live()).toHaveLength(live - 1);
     }
+    await app.close();
   });
 });
 
 describe("HUB-IMPL-025 §3: the gate cookie cannot be a __Host- cookie", () => {
   it("is scoped to the parent domain in production, which __Host- forbids", () => {
-    const cookie = buildGateCookie(gateMarker(SID_A), true);
-    expect(cookie.startsWith(`${GATE_COOKIE_NAME}=`)).toBe(true);
+    const cookie = buildGateCookie(DEFAULT_GATE_COOKIE_NAME, gateMarker(SID_A), true);
     expect(cookie).toContain("Domain=sabilulquran.or.id");
-    expect(cookie.startsWith("__Host-")).toBe(false);
+  });
+
+  // A browser drops a `__Host-` cookie that carries `Domain` without a word, so the name is
+  // refused where it is chosen rather than left to fail invisibly in production.
+  it("refuses a configured name that asks for a prefix it cannot honour", () => {
+    expect(assertGateCookieName("sq_gerbang_staging")).toBe("sq_gerbang_staging");
+    expect(() => assertGateCookieName("__Host-sq_gerbang")).toThrow(/__Host-/);
+    expect(() => assertGateCookieName("__Secure-sq_gerbang")).toThrow(/__Secure-/);
+    expect(() => assertGateCookieName("sq gerbang")).toThrow();
   });
 });

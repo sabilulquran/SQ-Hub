@@ -42,6 +42,8 @@ export function createQuranModule(input: {
   workspaceApplications?: HubWorkspaceApplicationSource;
   hubOrigin?: string;
   secureCookies?: boolean;
+  /** HUB-IMPL-025 §3: the SQ-GATE marker cookie's name; one per environment. */
+  gateCookieName?: string;
   /** Test seam. */
   auth?: HubAuthRuntime;
   log?: QuranLog;
@@ -71,6 +73,7 @@ export function createQuranModule(input: {
       cookieNames: { session: QURAN_SESSION_COOKIE_NAME, transaction: QURAN_OIDC_TRANSACTION_COOKIE_NAME },
       // HUB-IMPL-025 §3: the gate's host cookies (`_idt`, `_gerbang_cek`, `_kabar_akun`).
       cookiePrefix: "sq_quran",
+      ...(input.gateCookieName ? { gateCookieName: input.gateCookieName } : {}),
     },
     new HubTokenVault(config.oidc.clientSecret),
   );

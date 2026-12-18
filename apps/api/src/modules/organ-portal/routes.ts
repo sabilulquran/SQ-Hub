@@ -12,9 +12,11 @@ import {
   type GovernanceService,
 } from "../governance/service.js";
 import {
+  gateRefusalCode,
   HubAuthError,
   HubGateSilentRefusal,
   hubBrowserCookies,
+  hubRequestCookies,
   oidcCallbackRefusalCode,
   type HubAuthRuntime,
 } from "../hub-auth/service.js";
@@ -93,6 +95,8 @@ export function registerOrganAuthRoutes(
     const silent = !stepUp && query?.periksa === "1";
     try {
       const result = await input.auth.beginLogin({
+        // HUB-IMPL-025 §4.3: the silent check records the gate it is leaving with.
+        cookies: hubRequestCookies(request),
         ...(stepUp ? { stepUp: { acr: ORGAN_STEP_UP_ACR, maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS } } : {}),
         ...(silent ? { silent: true } : {}),
       });
@@ -109,7 +113,7 @@ export function registerOrganAuthRoutes(
     const callbackUrl = new URL(`/api/auth/callback${query}`, input.publicOrigin);
     let result;
     try {
-      result = await input.auth.completeLogin(callbackUrl, hubBrowserCookies(request.headers.cookie), context(request));
+      result = await input.auth.completeLogin(callbackUrl, hubRequestCookies(request), context(request));
     } catch (error) {
       // HUB-IMPL-025 §4.2 step 3: no SSO session to borrow; on to the ordinary sign-in.
       if (error instanceof HubGateSilentRefusal) {
@@ -147,7 +151,7 @@ export function registerOrganAuthRoutes(
     if (request.headers.origin !== input.publicOrigin) {
       return reply.status(403).send({ error: "origin_forbidden" });
     }
-    const result = await input.auth.logout(hubBrowserCookies(request.headers.cookie), context(request));
+    const result = await input.auth.logout(hubRequestCookies(request), context(request));
     reply.raw.setHeader("Set-Cookie", result.clearCookies);
     return reply.send({ logoutUrl: result.logoutUrl?.href ?? null });
   });
@@ -168,14 +172,14 @@ export function registerOrganRoutes(
   const constraints = hostConstraint(input.publicOrigin);
 
   async function member(request: FastifyRequest) {
-    const cookies = hubBrowserCookies(request.headers.cookie);
+    const cookies = hubRequestCookies(request);
     let session;
     try {
       session = await input.auth.getSession(cookies);
     } catch (error) {
       // HUB-IMPL-025 §4.3: the gate's own refusals carry their code to the browser, which turns
       // `GERBANG_PERLU_DIPERIKSA` into a silent check instead of a sign-in page.
-      if (error instanceof HubAuthError) throw new OrganPortalError(401, gateCode(error));
+      if (error instanceof HubAuthError) throw new OrganPortalError(401, gateRefusalCode(error, "unauthenticated"));
       throw error;
     }
     const membership = await admit(input.gate, { issuer: session.issuer, subject: session.subject });
@@ -275,12 +279,6 @@ export function registerOrganRoutes(
  * have to reach the browser unchanged — they are what tells it whether to run a silent check or
  * go to the sign-in page.
  */
-function gateCode(error: HubAuthError): string {
-  return error.code === "GERBANG_PERLU_DIPERIKSA" || error.code === "GERBANG_BERUBAH"
-    ? error.code
-    : "unauthenticated";
-}
-
 function fail(reply: FastifyReply, error: unknown) {
   if (error instanceof OrganPortalError) return reply.status(error.statusCode).send({ error: error.code });
   // R2: the browser turns this one into a step-up redirect; everything else it shows as is.

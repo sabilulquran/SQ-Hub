@@ -64,11 +64,37 @@ Cookie:
 | --- | --- | --- |
 | `sq_gerbang` | `Domain=sabilulquran.or.id; Path=/; Secure; HttpOnly; SameSite=Lax`, **tanpa Max-Age** | ditulis tiap aplikasi sesudah callback OIDC berhasil; dihapus saat keluar |
 | `<prefix>_idt` | host aplikasi, `Path=/; Secure; HttpOnly; SameSite=Lax`, tanpa Max-Age | ID token terakhir, hanya untuk `id_token_hint` saat keluar |
-| `<prefix>_gerbang_cek` | host aplikasi, `Path=/; Secure; HttpOnly; SameSite=Lax`, `Max-Age=120` | pengaman: menandai bahwa pemeriksaan senyap baru saja dijalankan |
+| `<prefix>_gerbang_cek` | host aplikasi, `Path=/; Secure; HttpOnly; SameSite=Lax`, `Max-Age=120` | pengaman putaran. **Isinya bukan `1`**, melainkan *saksi*: ringkasan gerbang persis seperti yang dilihat perjalanan OIDC itu (lihat §4.3) |
 | `<prefix>_kabar_akun` | host aplikasi, `Path=/; Secure; SameSite=Lax`, **bukan** HttpOnly, `Max-Age=60` | memberi tahu peramban bahwa akunnya baru berganti; isinya hanya `1` |
 
 Di lingkungan pengembangan (`COOKIE_SECURE=false` / host bukan `*.sabilulquran.or.id`) `Domain`
 dan `Secure` tidak dipasang; `sq_gerbang` menjadi cookie host biasa.
+
+`sq_gerbang` **tidak boleh** memakai awalan `__Host-`: awalan itu melarang atribut `Domain`,
+padahal penanda memang sengaja dipasang di domain induk — cookie yang terikat satu host tidak
+memberi tahu `kerja.` apa pun tentang gerbang yang baru saja dilewati `hub.`.
+
+**Nama cookie penanda harus bisa diatur, satu nama per lingkungan.** Penanda dibagi menurut
+*domain*, bukan menurut penyebaran: staging ada di `hub-staging.sabilulquran.or.id` dengan realm
+`sq-staff-staging`, jadi peramban yang membuka staging dan production sekaligus akan melihat dua
+sesi SSO yang tidak berhubungan menulis cookie yang sama, dan keduanya akan saling mencabut sesi
+tanpa henti. Aturannya:
+
+- semua aplikasi dalam **satu** lingkungan wajib memakai nama yang sama;
+- dua lingkungan yang berbagi domain induk wajib memakai nama yang **berbeda**.
+
+Di SQ Hub namanya diatur lewat `HUB_GATE_COOKIE_NAME`, default `sq_gerbang`; staging memakai
+`sq_gerbang_staging`.
+
+**Saksi** (isi `<prefix>_gerbang_cek`):
+
+```text
+saksi = base64url( SHA-256( "sq-gerbang-cek/v1\n" + nilai-penanda-urut-unik-dipisah-"\n" ) ) dipotong 16 karakter
+```
+
+Ringkasan, bukan nilainya sendiri, karena peramban bisa mengirim cookie bernama sama lebih dari
+sekali (lihat §4.3), jadi yang harus dibandingkan adalah seluruh himpunannya. Urutan kirim tidak
+diperhitungkan.
 
 **Cookie sesi aplikasi berubah menjadi cookie sesi peramban** (tanpa `Max-Age`), sama seperti
 cookie identitas Keycloak. Batas idle dan batas maksimum di server tidak berubah.
@@ -89,15 +115,26 @@ Tidak ada parameter lain. Tidak ada parameter yang mengakhiri sesi.
 
 1. Selesaikan OIDC seperti sekarang (state, nonce, PKCE, `iss`, `sub`, `nonce`).
 2. Baca klaim `sid`. **Bila `sid` tidak ada, tolak** (`OIDC_SID_MISSING`): tanpa `sid` aturan ini
-   tidak bisa ditegakkan. (`backchannel.logout.session.required=true` membuat Keycloak selalu
-   mengirimkannya.)
+   tidak bisa ditegakkan sama sekali — tidak ada yang bisa dicocokkan, baik oleh pemeriksaan
+   gerbang maupun oleh back-channel logout.
+
+   Tidak perlu jalur mundur dan tidak perlu rilis peralihan. Diperiksa langsung pada sumber
+   Keycloak 26.7.2 (18 Des 2026): `TokenManager` memanggil `token.setSessionId(userSession.getId())`
+   tanpa syarat, dan `idToken.setSessionId(accessToken.getSessionId())` juga tanpa syarat. `sid`
+   selalu ada pada ID token, **tidak** bergantung pada `backchannel.logout.session.required`.
+   Pengukuran di realm uji lokal cocok dengan pembacaan sumber itu.
 3. Bila transaksinya `silent` dan Keycloak menjawab galat `login_required` /
    `interaction_required`: cabut sesi lokal peramban ini, hapus `sq_gerbang`, lalu arahkan ke rute
    mulai biasa (tanpa `periksa`) dengan tujuan yang sama. Jangan tampilkan layar.
 4. Cabut sesi lokal lama peramban ini bila ada (apa pun akunnya), lalu buat sesi baru dengan
    `oidc_sid` terisi.
-5. Pasang: cookie sesi (tanpa Max-Age), `sq_gerbang`, `<prefix>_idt`, dan — hanya bila akun yang
-   kembali **berbeda** dengan akun sesi lama yang baru dicabut — `<prefix>_kabar_akun=1`.
+5. Pasang: cookie sesi (tanpa Max-Age), `sq_gerbang`, `<prefix>_idt`, `<prefix>_gerbang_cek`
+   berisi saksi gerbang **sebelum** callback ini (§4.3), dan — hanya bila akun yang kembali
+   **berbeda** dengan akun sesi lama yang baru dicabut — `<prefix>_kabar_akun=1`.
+
+   Identitas sesi lama dibaca sebelum dicabut dan tanpa saringan "masih hidup": pemeriksaan
+   gerbang mungkin sudah mengakhiri barisnya sesaat sebelumnya, dan §5 tetap harus tahu akun siapa
+   itu. Yang dibaca hanya issuer dan subject — bukan nama, surel, atau token.
 6. Arahkan ke tujuan.
 
 ### 4.3 Pemeriksaan tiap permintaan
@@ -105,16 +142,52 @@ Tidak ada parameter lain. Tidak ada parameter yang mengakhiri sesi.
 Setiap tempat yang menyelesaikan sesi staf dari cookie wajib memakai satu fungsi bersama yang,
 sesudah baris sesi ditemukan dan masih hidup, memeriksa:
 
-| keadaan | hasil |
-| --- | --- |
-| `sq_gerbang` ada dan sama dengan penanda `oidc_sid` sesi | sesi dipakai seperti biasa |
-| `sq_gerbang` ada tetapi berbeda | sesi **dicabut**, jawab 401 `GERBANG_BERUBAH` |
-| `sq_gerbang` tidak ada, atau `oidc_sid` sesi kosong (sesi lama sebelum rilis ini) | sesi **tidak dipakai**, jawab 401 `GERBANG_PERLU_DIPERIKSA`; sesi tidak dicabut |
-| `<prefix>_gerbang_cek` ada (pemeriksaan senyap baru saja berjalan) | sesi dipakai seperti biasa, dan kejadiannya dicatat di log (`gate.recheck_suppressed`) |
+Urutan pemeriksaannya mengikat, dari atas ke bawah:
 
-Baris terakhir adalah pengaman putaran: tanpa itu, cookie `sq_gerbang` palsu dari subdomain lain
-bisa membuat peramban berputar antara aplikasi dan Keycloak. Dengan itu, satu perjalanan OIDC
-sudah cukup untuk menenangkan keadaan selama 120 detik.
+| urut | keadaan | hasil |
+| --- | --- | --- |
+| 1 | **salah satu** nilai `sq_gerbang` sama dengan penanda `oidc_sid` sesi | sesi dipakai seperti biasa |
+| 2 | `oidc_sid` sesi kosong (sesi lama sebelum rilis ini) | sesi **tidak dipakai**, jawab 401 `GERBANG_PERLU_DIPERIKSA`; sesi tidak dicabut. Tidak ada tenggang: pengaman putaran pun tidak berlaku di sini |
+| 3 | `<prefix>_gerbang_cek` ada **dan saksinya sama persis** dengan gerbang sekarang | sesi dipakai seperti biasa, dan kejadiannya dicatat di log (`gate.recheck_suppressed`) |
+| 4 | `sq_gerbang` ada (dan tidak satu pun cocok) | sesi **dicabut**, jawab 401 `GERBANG_BERUBAH` |
+| 5 | `sq_gerbang` tidak ada sama sekali | sesi **tidak dipakai**, jawab 401 `GERBANG_PERLU_DIPERIKSA`; sesi tidak dicabut |
+
+**Baca semua nilai `sq_gerbang`, bukan yang pertama.** Aplikasi hanya pernah menulis penanda di
+`Path=/`, tetapi subdomain tetangga di domain induk yang sama bisa menanam `sq_gerbang` di path
+yang lebih dalam, dan RFC 6265 membuat peramban mengirim yang lebih dalam lebih dulu. Membaca
+nilai pertama saja berarti memberi tetangga mana pun penolakan layanan permanen: nilai yang tidak
+bisa dicocokkan dan tidak bisa ditimpa, yang mengakhiri setiap sesi staf setiap kali pengaman
+habis, selamanya.
+
+**Pengaman putaran (baris 3) menyimpan saksi, bukan tanda `1`.** Tanpa itu ada lubang 120 detik:
+pegawai A masuk pukul 10:00:00 (pengaman hidup sampai 10:02:00); 10:00:40 B keluar-masuk di SQ Hub
+sehingga `sq_gerbang` berganti; 10:00:45 tab yang masih terbuka meminta sesuatu — dan aplikasi
+menjawab **200 sebagai A** sampai 10:02:00, lengkap dengan izin tulisnya. Itu persis yang dilarang
+§1c dan §6.3. Dengan saksi, pengaman hanya berlaku selama gerbangnya **tidak berubah sejak
+perjalanan OIDC terakhir**: begitu `sq_gerbang` bergerak, baris 3 tidak berlaku lagi dan sesi
+berakhir pada permintaan itu juga.
+
+Yang tetap dijaga pengaman: `sq_gerbang` palsu yang **tetap sama** (subdomain tetangga menimpa
+cookie kita dengan nama, domain, dan path yang sama), dan peramban yang memang tidak menyimpan
+cookie domain induk. Pada keduanya satu perjalanan OIDC menenangkan keadaan selama 120 detik, dan
+tidak ada putaran.
+
+Saksinya dicatat dua kali, dengan isi yang sama: saat pemeriksaan senyap berangkat (`periksa=1`),
+supaya pemeriksaan yang tidak pernah kembali tidak langsung memicu pemeriksaan kedua; dan saat
+setiap callback berhasil, karena 401 `GERBANG_BERUBAH` menurut §4.4 memakai rute mulai biasa —
+bukan `periksa=1` — sehingga tanpa ini jalur itu tidak pernah memasang pengamannya.
+
+Pencabutan di baris 4 ditulis ke audit dengan alamat IP dan user agent permintaannya, sama seperti
+keluar biasa.
+
+**Batas yang diketahui: penanda hanya berubah ketika sebuah aplikasi menyelesaikan callback.**
+Tidak ada yang menulis `sq_gerbang` selain langkah 5 di §4.2. Jadi akun yang diganti langsung di
+`login.sabilulquran.or.id`, tanpa kembali lewat aplikasi mana pun, tidak terlihat oleh pemeriksaan
+ini: gerbang masih memegang penanda sesi SSO yang lama. Yang menangkap keadaan itu adalah
+back-channel logout (§4.6) — Keycloak mengakhiri sesi SSO lama dan mengumumkannya, dan pengumuman
+itu mengakhiri setiap baris sesi dengan `sid` tersebut. Keduanya saling melengkapi dan keduanya
+wajib: pemeriksaan gerbang menangkap pergantian yang lewat aplikasi, back-channel logout
+menangkap yang tidak.
 
 ### 4.4 Yang dilakukan peramban
 
@@ -177,7 +250,9 @@ NIP/NIK.
    benar-benar dicabut; penanda hilang → 401 `GERBANG_PERLU_DIPERIKSA` tanpa mencabut.
 3. Kasus owner: sesi aplikasi milik akun A, gerbang sudah milik B → aplikasi tidak pernah
    menjawab 200 sebagai A, dan sesudah pemeriksaan senyap sesinya milik B dengan cookie kabar
-   terpasang.
+   terpasang. Ujinya **wajib menjalankan skenario di dalam 120 detik sesudah masuk, dengan cookie
+   `<prefix>_gerbang_cek` tetap terpasang**. Uji yang menghapus pengamannya lebih dulu tidak
+   membuktikan apa-apa.
 4. Callback tanpa klaim `sid` ditolak dan tidak membuat sesi.
 5. Pemeriksaan senyap yang dijawab `login_required` mencabut sesi lokal dan tidak membuat sesi.
 6. Token logout: `sid` cocok → sesi berakhir; `sid` lain → tidak ada yang berakhir; token dengan
@@ -185,9 +260,16 @@ NIP/NIK.
    detik ditolak.
 7. Cookie sesi aplikasi dan `sq_gerbang` tidak membawa `Max-Age`; `sq_gerbang` membawa
    `Domain=sabilulquran.or.id` di production dan tidak membawanya di pengembangan.
-8. Cookie `sq_gerbang` palsu tidak membuat putaran: sesudah satu pemeriksaan senyap, permintaan
-   berikutnya dilayani (cookie `_gerbang_cek`).
+8. Cookie `sq_gerbang` palsu yang tetap sama tidak membuat putaran: sesudah satu perjalanan OIDC,
+   permintaan berikutnya dilayani (cookie `_gerbang_cek`). Sebaliknya, gerbang yang **berubah**
+   sesudah perjalanan itu tetap mencabut sesi pada permintaan itu juga.
 9. Keluar memakai `id_token_hint` bila `<prefix>_idt` ada.
+10. Penanda dicocokkan terhadap **semua** nilai `sq_gerbang` di header, bukan yang pertama: nilai
+    asing yang ditanam di depan tidak membuat sesi yang sah ditolak.
+11. Tiap aplikasi meneruskan kode `GERBANG_PERLU_DIPERIKSA` dan `GERBANG_BERUBAH` apa adanya ke
+    peramban, dan rute mulainya benar-benar mengubah `periksa=1` menjadi permintaan senyap.
+12. Nama cookie penanda yang diatur lewat konfigurasi dipakai di semua tempat, dan nama berawalan
+    `__Host-`/`__Secure-` ditolak.
 
 Uji regresi untuk butir 3 harus dibuktikan gagal bila pemeriksaan gerbang dimatikan.
 

@@ -112,17 +112,22 @@ async function runtimeSources(directory: string): Promise<string[]> {
   return files;
 }
 
-describe("HUB-IMPL-025 §4.4 guardrail: nothing routes a refusal by hand", () => {
-  it("leaves every ordinary sign-in redirect to the shared helper", async () => {
+describe("HUB-IMPL-025 §4.4 guardrail: nothing writes the start route by hand", () => {
+  it("leaves the path to the one helper that knows about periksa=1", async () => {
     const files = await runtimeSources(sourceRoot);
     expect(files.length).toBeGreaterThan(0);
+    const owner = join(sourceRoot, "gate.ts");
+    let checked = 0;
     for (const file of files) {
+      if (file === owner) continue;
       const source = await readFile(file, "utf8");
       // A page that writes the start path itself cannot know about `periksa=1`, so a changed
-      // account would bounce it to a sign-in screen the person did not need.
-      expect(source).not.toMatch(/location\.(?:assign|replace)\(\s*"\/api\/auth\/oidc\/start"\s*\)/);
-      expect(source).not.toMatch(/location\.(?:assign|replace)\(\s*"\/api\/auth\/oidc\/start\?returnTo=account"\s*\)/);
-      expect(source).not.toMatch(/location\.href\s*=\s*"\/api\/auth\/oidc\/start/);
+      // account would bounce it to a sign-in screen the person did not need. An earlier version
+      // of this guardrail named three exact literals, and three pages simply wrote a fourth.
+      expect(source, file).not.toContain("/api/auth/oidc/start");
+      expect(source, file).not.toMatch(/location\.(?:assign|replace|href)\s*[(=]\s*["'`]\/api\/auth/);
+      checked += 1;
     }
+    expect(checked).toBeGreaterThan(20);
   });
 });
