@@ -41,6 +41,17 @@ export interface IdentityManagement {
   sendOrganActivation(subject: string): Promise<void>;
   requireTotpSetup(subject: string): Promise<"set" | "already_required">;
   linkEmployee(subject: string, employeeId: string): Promise<ManagedStaffIdentity>;
+  setActivationPassword(
+    subject: string,
+    password: string,
+    options: { revokeEmailLink: boolean },
+  ): Promise<SetActivationPasswordResult>;
+  restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity>;
+}
+
+export interface SetActivationPasswordResult {
+  /** The e-mail this call cleared to revoke an outstanding e-mailed link, or null if it kept it. */
+  clearedEmail: string | null;
 }
 
 interface KeycloakUserRepresentation {
@@ -273,6 +284,101 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     return "set";
   }
 
+  /**
+   * HUB-IMPL-026: set a staff password on behalf of HCIS's WhatsApp activation link, instead of
+   * Keycloak e-mailing the password link. The caller must already have proved the person holds a
+   * single-use HCIS activation token for this identity.
+   *
+   * Refuses unless UPDATE_PASSWORD is still pending, so an identity whose password was already set
+   * through the e-mailed link cannot be re-set here: that is how HCIS learns the e-mailed link won.
+   *
+   * `revokeEmailLink` clears the e-mail, and that is not housekeeping, it is the revocation.
+   * Keycloak 26.7.2 has no admin API that revokes an outstanding execute-actions token, and neither
+   * setting a password nor removing required actions touches it: the token carries its own action
+   * list ("rqac"), so redeeming it would still let its holder set a new password. The one check
+   * that reads live user state is AbstractActionTokenHandler.verifyEmail, comparing the token's
+   * "eml" claim with the user's current e-mail, and UserResource.executeActionsEmail always stamps
+   * "eml" with the e-mail of the moment. So changing the e-mail, and only that, makes an
+   * outstanding link fail with INVALID_EMAIL.
+   *
+   * The caller asks for it only while an e-mailed link could still be live. Past its lifespan there
+   * is nothing to revoke, and the identity keeps its e-mail. The address always lives on in HCIS,
+   * and the employee puts it back, verified, from the Akun SQ account page.
+   */
+  async setActivationPassword(
+    subject: string,
+    password: string,
+    options: { revokeEmailLink: boolean },
+  ): Promise<SetActivationPasswordResult> {
+    const current = await this.inspect(subject);
+    if (!current) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    if (!current.employeeId) {
+      throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Identity is not an employee identity");
+    }
+    if (!current.enabled) {
+      throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Identity is disabled");
+    }
+    if (!current.requiredActions?.includes("UPDATE_PASSWORD")) {
+      throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Password initialization is not pending");
+    }
+
+    const reset = await this.adminFetch(`users/${encodeURIComponent(subject)}/reset-password`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "password", value: password, temporary: false }),
+    });
+    if (reset.status === 404) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    if (!reset.ok) this.unavailable("set-activation-password", reset.status);
+
+    // One PUT, so the e-mail is never cleared while the required actions still stand, or the
+    // reverse, if the process dies between two calls.
+    const remaining = (current.requiredActions ?? []).filter(
+      (action) => action !== "UPDATE_PASSWORD" && action !== "VERIFY_EMAIL",
+    );
+    const update = await this.adminFetch(`users/${encodeURIComponent(subject)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(options.revokeEmailLink ? { email: null } : {}),
+        emailVerified: false,
+        requiredActions: remaining,
+      }),
+    });
+    if (update.status === 404) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    if (!update.ok) this.unavailable("set-activation-password-finish", update.status);
+
+    const verified = await this.inspect(subject);
+    if (
+      !verified
+      || verified.emailVerified
+      || verified.requiredActions?.includes("UPDATE_PASSWORD")
+      || verified.requiredActions?.includes("VERIFY_EMAIL")
+      || (options.revokeEmailLink && verified.email !== "")
+    ) {
+      this.unavailable("set-activation-password-verify", 502);
+    }
+    return { clearedEmail: options.revokeEmailLink ? current.email : null };
+  }
+
+  /**
+   * HUB-IMPL-026: put back an e-mail that an activation cleared. Unverified, because nothing has
+   * proved the address since; the employee verifies it from the account page.
+   */
+  async restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity> {
+    const normalized = email.trim().toLowerCase();
+    const response = await this.adminFetch(`users/${encodeURIComponent(subject)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: normalized, emailVerified: false }),
+    });
+    if (response.status === 404) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    if (response.status === 409) throw new IdentityManagementError("DUPLICATE_EMAIL", "Email already exists");
+    if (!response.ok) this.unavailable("restore-email", response.status);
+    const verified = await this.inspect(subject);
+    if (!verified || verified.email.toLowerCase() !== normalized) this.unavailable("restore-email-verify", 502);
+    return verified;
+  }
+
   async linkEmployee(subject: string, employeeId: string): Promise<ManagedStaffIdentity> {
     const user = await this.rawUser(subject);
     const response = await this.adminFetch(`users/${encodeURIComponent(subject)}`, {
@@ -313,14 +419,18 @@ export class KeycloakIdentityManagement implements IdentityManagement {
   }
 
   private toIdentity(user: KeycloakUserRepresentation): ManagedStaffIdentity {
-    if (!user.id || !user.username || !user.email || !user.firstName || !user.lastName || typeof user.enabled !== "boolean") {
+    // HUB-IMPL-026: e-mail is the one field that may legitimately be absent. An activation through
+    // HCIS's WhatsApp link clears it to revoke the e-mailed password link, and it stays empty until
+    // the employee puts it back, verified, from the account page. Everything else is still required:
+    // an identity without a username or a name is a Keycloak answer we do not understand.
+    if (!user.id || !user.username || !user.firstName || !user.lastName || typeof user.enabled !== "boolean") {
       this.unavailable("incomplete-profile", 502);
     }
     return {
       issuer: this.issuer,
       subject: user.id,
       username: user.username,
-      email: user.email,
+      email: user.email ?? "",
       emailVerified: user.emailVerified === true,
       firstName: user.firstName,
       lastName: user.lastName,

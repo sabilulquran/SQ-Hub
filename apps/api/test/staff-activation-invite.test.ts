@@ -82,6 +82,28 @@ function fixture(options: FixtureOptions = {}) {
     sendOrganActivation: async () => undefined,
     requireTotpSetup: async () => "already_required" as const,
     linkEmployee: async () => { calls.push("link-organ"); throw new Error("must not link"); },
+    setActivationPassword: async (subject, _password, setOptions) => {
+      calls.push(`set-password:${subject}:revoke=${String(setOptions.revokeEmailLink)}`);
+      if (!identity || !identity.requiredActions?.includes("UPDATE_PASSWORD")) {
+        throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "synthetic");
+      }
+      const cleared = setOptions.revokeEmailLink ? identity.email : null;
+      identity = {
+        ...identity,
+        ...(setOptions.revokeEmailLink ? { email: "" } : {}),
+        emailVerified: false,
+        requiredActions: (identity.requiredActions ?? []).filter(
+          (action) => action !== "UPDATE_PASSWORD" && action !== "VERIFY_EMAIL",
+        ),
+      };
+      return { clearedEmail: cleared };
+    },
+    restoreEmail: async (subject, email) => {
+      calls.push(`restore-email:${subject}`);
+      if (!identity) throw new IdentityManagementError("STAFF_NOT_FOUND", "synthetic");
+      identity = { ...identity, email, emailVerified: false };
+      return identity;
+    },
   };
   const applicationAccess = {
     listApplications: async () => [],
@@ -365,5 +387,78 @@ describe("HUB-IMPL-024 configuration", () => {
       expect(() => loadConfig({ ...baseEnv, ...lifecycle, STAFF_ACTIVATION_ALLOWED_CLIENTS: client }))
         .toThrow(/must not name a client/);
     }
+  });
+});
+
+// HUB-IMPL-026: HCIS's WhatsApp activation link redeemed. Hub writes the password to Keycloak,
+// because HCIS deliberately holds no manage-users of its own (ADR-0006 R-1).
+describe("HUB-IMPL-026 setPasswordFromHcis", () => {
+  const setBody = {
+    employeeNumber: "19870001",
+    identitySubject: "existing-subject",
+    password: "synthetic-activation-password",
+    revokeEmailLink: true,
+    requestedBy: { accountId },
+  };
+
+  it("sets the password and reports the e-mailed link revoked", async () => {
+    const { service, calls, audits } = fixture({ existing: {} });
+    const result = await service.setPasswordFromHcis(setBody, "hcis-api");
+    expect(result).toEqual({ identity: { issuer, subject: "existing-subject" }, emailLinkRevoked: true });
+    expect(calls).toEqual(["set-password:existing-subject:revoke=true"]);
+    // Hub does not call back into HCIS here: HCIS already proved the person holds its own token.
+    expect(calls.some((call) => call.startsWith("verify:"))).toBe(false);
+    expect(audits.at(-1)).toMatchObject({
+      action: "staff_identity.hcis_set_password",
+      outcome: "succeeded",
+      payload: { emailLinkRevoked: true },
+    });
+  });
+
+  it("keeps the e-mail when no e-mailed link could still be live", async () => {
+    const { service, calls } = fixture({ existing: {} });
+    const result = await service.setPasswordFromHcis({ ...setBody, revokeEmailLink: false }, "hcis-api");
+    expect(result.emailLinkRevoked).toBe(false);
+    expect(calls).toEqual(["set-password:existing-subject:revoke=false"]);
+  });
+
+  it("refuses a subject whose username is not the NIP HCIS named", async () => {
+    // The guard that matters: without it, HCIS could name any subject and have a password set on it.
+    const { service, calls, audits } = fixture({ existing: { username: "19870002" } });
+    await expect(service.setPasswordFromHcis(setBody, "hcis-api"))
+      .rejects.toThrow("EMPLOYEE_IDENTITY_CONFLICT");
+    expect(calls).toEqual([]);
+    expect(audits.at(-1)).toMatchObject({ outcome: "failed", payload: { stage: "identity_match" } });
+  });
+
+  it("refuses an unknown subject", async () => {
+    const { service } = fixture({ existing: null });
+    await expect(service.setPasswordFromHcis(setBody, "hcis-api"))
+      .rejects.toThrow("EMPLOYEE_IDENTITY_CONFLICT");
+  });
+
+  it("passes Keycloak's refusal through when a password is no longer pending", async () => {
+    const { service, audits } = fixture({ existing: { requiredActions: [] } });
+    await expect(service.setPasswordFromHcis(setBody, "hcis-api"))
+      .rejects.toMatchObject({ code: "IDENTITY_ACTION_NOT_PENDING" });
+    expect(audits.at(-1)).toMatchObject({
+      outcome: "failed",
+      payload: { stage: "set_password", cause: "IDENTITY_ACTION_NOT_PENDING" },
+    });
+  });
+
+  it("never writes the password into an audit row", async () => {
+    const { service, audits } = fixture({ existing: {} });
+    await service.setPasswordFromHcis(setBody, "hcis-api");
+    expect(JSON.stringify(audits)).not.toContain(setBody.password);
+  });
+
+  it("re-provisioning puts back an e-mail a previous activation cleared", async () => {
+    // Without this, "Kirim aktivasi" after a WhatsApp activation would read the empty e-mail as a
+    // conflicting one and refuse with EMPLOYEE_IDENTITY_CONFLICT.
+    const { service, calls } = fixture({ existing: { email: "", requiredActions: ["UPDATE_PASSWORD"] } });
+    const result = await service.inviteFromHcis(body, "hcis-api");
+    expect(calls).toContain("restore-email:existing-subject");
+    expect(result.identity).toEqual({ issuer, subject: "existing-subject" });
   });
 });
