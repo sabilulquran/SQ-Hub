@@ -32,6 +32,7 @@ Indeks ini membantu maintainer menemukan specification yang berada di `main` dan
 | HUB-IMPL-021 | [Ringkasan Yayasan](HUB-IMPL-021-ringkasan-yayasan.md) | **ACCEPTED** 2026-10-17 bersama ADR-0009; kontrak ringkasan tata kelola per aplikasi (wajah Laporan menurut ADR-0014) dan keanggotaan organ. §5 (halaman Ringkasan Yayasan sebagai pintu organ) digantikan ORGAN-IMPL-001 saat `PORTAL_ORGAN_ENABLED` menyala; §1–§4 tetap dipakai. |
 | HUB-IMPL-022 | [Shared app launcher list](HUB-IMPL-022-shared-app-launcher-list.md) | **ACCEPTED** 2026-10-23; endpoint peluncur internal untuk header tiap aplikasi, tabel key -> ikon. |
 | HUB-IMPL-023 | [Admin Platform memberi peran HCIS](HUB-IMPL-023-hcis-role-administration.md) | **ACCEPTED**, revisi 7, 2026-11-02 (di bawah keputusan berdiri owner 2026-10-27; lihat catatan status pada specification); kanal pemberian peran HCIS dari Admin SQ dan pengaman keanggotaan Admin Platform. |
+| HUB-IMPL-025 | [Identitas tetap saat pindah aplikasi](HUB-IMPL-025-identitas-tetap-saat-pindah-aplikasi.md) | **ACCEPTED** 2026-12-18 bersama ADR-0019; lapis 1: sidik `akun` di tautan peluncur, layar "Akun berbeda", kontrak untuk semua repo. |
 | HUB-IMPL-024 | [Aktivasi pegawai diminta HCIS](HUB-IMPL-024-hcis-staff-activation-invite.md) | **ACCEPTED** 2026-11-04; `POST /internal/v1/staff-activation/invite` untuk machine client HCIS (`STAFF_ACTIVATION_ALLOWED_CLIENTS`): Akun SQ dari data HCIS, email Keycloak `VERIFY_EMAIL`+`UPDATE_PASSWORD`, akses `hcis` bila belum ada catatan. |
 | KIRIM-IMPL-001 | [Kirim SQ R1: nomor dan kirim](KIRIM-IMPL-001-r1-nomor-dan-kirim.md) | **ACCEPTED** (PO, 2026-10-17); R1 diimplementasikan di repository (bawaan `KIRIM_ENABLED=false`); flag menyala di production per pemeriksaan 2026-11-16 (STRUKTUR-001 §10). |
 | KIRIM-IMPL-002 | [Kirim SQ R2: API percakapan, grup, dan impor riwayat](KIRIM-IMPL-002-r2-api-percakapan.md) | **ACCEPTED** (PO, 2026-10-19); T-1…T-6 disetujui. Langkah production §15 butuh persetujuan owner; J-1 di JalurPesan adalah gate kerja harian SPMB. |
@@ -51,7 +52,7 @@ Indeks ini membantu maintainer menemukan specification yang berada di `main` dan
 
 ## ID proposal aktif yang belum berada di `main`
 
-Tidak ada per 2026-11-16. HUB-IMPL-013, -021, -022, -023, dan -024, yang dahulu tercatat di sini, sudah berada di `main` dan dipindahkan ke tabel di atas. Nomor berikutnya yang bebas: HUB-IMPL-025.
+Tidak ada per 2026-11-16. HUB-IMPL-013, -021, -022, -023, dan -024, yang dahulu tercatat di sini, sudah berada di `main` dan dipindahkan ke tabel di atas. Nomor berikutnya yang bebas: HUB-IMPL-027 (HUB-IMPL-026 dicadangkan untuk lapis 2 ADR-0019, daftar akun dan pindah akun).
 
 ## Proposal yang disupersede
 
