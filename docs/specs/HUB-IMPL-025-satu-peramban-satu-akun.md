@@ -64,7 +64,7 @@ Cookie:
 | --- | --- | --- |
 | `sq_gerbang` | `Domain=sabilulquran.or.id; Path=/; Secure; HttpOnly; SameSite=Lax`, **tanpa Max-Age** | ditulis tiap aplikasi sesudah callback OIDC berhasil; dihapus saat keluar |
 | `<prefix>_idt` | host aplikasi, `Path=/; Secure; HttpOnly; SameSite=Lax`, tanpa Max-Age | ID token terakhir, hanya untuk `id_token_hint` saat keluar |
-| `<prefix>_gerbang_cek` | host aplikasi, `Path=/; Secure; HttpOnly; SameSite=Lax`, `Max-Age=120` | pengaman putaran. **Isinya bukan `1`**, melainkan *saksi*: ringkasan gerbang persis seperti yang dilihat perjalanan OIDC itu (lihat §4.3) |
+| `__Host-<prefix>_gerbang_cek` | host aplikasi, `Path=/; Secure; HttpOnly; SameSite=Lax`, **tanpa `Domain`**, `Max-Age=120` | pengaman putaran. **Isinya bukan `1`**, melainkan *saksi*: ringkasan gerbang persis seperti yang dilihat perjalanan OIDC itu (lihat §4.3). Awalan `__Host-` wajib, lihat di bawah |
 | `<prefix>_kabar_akun` | host aplikasi, `Path=/; Secure; SameSite=Lax`, **bukan** HttpOnly, `Max-Age=60` | memberi tahu peramban bahwa akunnya baru berganti; isinya hanya `1` |
 
 Di lingkungan pengembangan (`COOKIE_SECURE=false` / host bukan `*.sabilulquran.or.id`) `Domain`
@@ -85,6 +85,23 @@ tanpa henti. Aturannya:
 
 Di SQ Hub namanya diatur lewat `HUB_GATE_COOKIE_NAME`, default `sq_gerbang`; staging memakai
 `sq_gerbang_staging`.
+
+**Cookie jeda wajib memakai awalan `__Host-`.** Kebalikan dari penanda, dan alasannya justru
+karena penanda dipasang di domain induk: `sq_gerbang` terkirim ke **server** setiap subdomain
+`*.sabilulquran.or.id`, jadi subdomain mana pun yang dikuasai penyerang — atau satu XSS di salah
+satu aplikasi SQ — bisa membaca penanda yang sedang berlaku, menghitung saksinya sendiri dengan
+rumus di bawah, lalu memasang cookie jeda bernama sama dengan `Domain=sabilulquran.or.id;
+Path=/api`. Cookie ber-path lebih spesifik dikirim lebih dulu, dan aplikasi tidak pernah bisa
+menimpanya karena ia menulis `Path=/`. Hasilnya baris 3 pada tabel §4.3 meloloskan sesi akun lama
+**terus-menerus**: lubang 120 detik yang ditutup rilis ini, dipasang kembali secara permanen.
+
+Awalan `__Host-` menutupnya karena peramban menolak cookie berawalan itu yang dipasang dengan
+atribut `Domain`. Awalan itu mensyaratkan `Secure` dan `Path=/`, yang memang sudah dipakai.
+
+Di lingkungan pengembangan tanpa HTTPS awalan itu tidak bisa dipakai, jadi ia dipasang bersyarat
+mengikuti bendera `secure` yang sama dengan atribut cookie lain. Nama tanpa awalan hanya sah di
+sana. Karena cookie ini berumur 120 detik dan tidak pernah dibaca aplikasi lain, pergantian
+namanya tidak perlu masa peralihan.
 
 **Saksi** (isi `<prefix>_gerbang_cek`):
 
