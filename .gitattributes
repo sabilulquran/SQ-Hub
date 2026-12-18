@@ -1,3 +1,8 @@
+# Akhiran baris disimpan sebagai LF, apa pun sistem operasi yang dipakai menulisnya. Tanpa ini
+# satu PR dari mesin Windows bisa menulis ulang seluruh berkas sebagai CRLF: gate whitespace CI
+# menolaknya dan diff-nya tidak bisa dibaca orang.
+* text=auto eol=lf
+
 # Berkas Tanzil adalah salinan verbatim. Syarat pemakaiannya melarang teksnya diubah
 # ("CHANGING IT IS NOT ALLOWED", content/tanzil/LISENSI.md), termasuk spasi di ujung baris dan
 # akhiran baris. `-text` menahan git mengubah CRLF/LF, `-whitespace` menahan gate whitespace CI

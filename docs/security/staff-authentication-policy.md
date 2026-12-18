@@ -180,13 +180,19 @@ SSO terjadi karena aplikasi mempercayai session Akun SQ, bukan karena semua apli
 - Verifikasi logout token wajib asimetris (tolak HS256), mengikat `iss` dan `aud`, menuntut
   `sid` dan klaim `events` back-channel, menolak `nonce` (itu ciri ID token), dan membatasi umur
   token.
-- Aplikasi juga harus memeriksa identitas saat pengguna datang dari Akun SQ. Bila identitas yang
-  terbukti berbeda dengan sesi aplikasi yang dipegang peramban, sesi lama **tidak pernah** dipakai
-  untuk identitas baru, dan identitas baru **tidak pernah** dipakai tanpa diketahui pengguna bila
-  ia datang membawa petunjuk akun lain (`akun`, ADR-0019 D4, HUB-IMPL-025). Tanpa petunjuk, sesi
-  lama diakhiri sebelum yang baru dibuat. Ini menutup celah yang tersisa ketika pemberitahuan
-  logout tidak sampai, tanpa membuat pindah aplikasi mengganti akun diam-diam (diubah 18 Desember
-  2026).
+- **Satu peramban, satu akun** (ADR-0019 revisi 3, HUB-IMPL-025 revisi 2, 18 Desember 2026). Sesi
+  aplikasi berakhir bersama sesi Akun SQ yang melahirkannya:
+  - cookie sesi aplikasi adalah cookie sesi peramban (tanpa `Max-Age`), sejajar dengan cookie
+    identitas Keycloak;
+  - sesi aplikasi mengikat `sid` sesi SSO, dan hanya sah selama penanda gerbang `sq_gerbang` di
+    domain induk cocok dengan `sid` itu;
+  - tidak cocok atau tidak ada → aplikasi menjalankan satu pemeriksaan senyap `prompt=none` dan
+    mengikuti jawabannya; akun yang berbeda menghasilkan sesi baru dengan pemberitahuan sekali
+    tampil, bukan layar memilih akun;
+  - bila identitas yang terbukti berbeda dengan sesi aplikasi yang dipegang peramban, sesi lama
+    selalu diakhiri sebelum yang baru dibuat;
+  - keluar mengirim `id_token_hint`, karena tanpa itu Keycloak hanya menampilkan halaman
+    konfirmasi dan tidak ada sesi yang berakhir (terukur pada 26.7.2).
 - SSO session yang berakhir karena **habis waktu** sengaja tidak mengusir sesi aplikasi: Keycloak
   tidak mengirim pemberitahuan untuknya, dan orang yang sedang bekerja tidak boleh terlempar keluar.
   Akibatnya sesi aplikasi dapat hidup lebih lama daripada SSO session asalnya, sampai TTL-nya sendiri.
