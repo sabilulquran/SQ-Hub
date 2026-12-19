@@ -103,6 +103,38 @@ mengikuti bendera `secure` yang sama dengan atribut cookie lain. Nama tanpa awal
 sana. Karena cookie ini berumur 120 detik dan tidak pernah dibaca aplikasi lain, pergantian
 namanya tidak perlu masa peralihan.
 
+**Cookie jeda hanya dipasang pada navigasi tingkat atas dari origin sendiri.** Awalan `__Host-`
+menutup satu jalan saja — tetangga tidak bisa *menulis* cookie itu. Tetangga tidak perlu
+menulisnya: ia bisa menyuruh aplikasinya sendiri yang menulis. Rute mulai senyap adalah `GET`,
+tidak menuntut cookie sesi, tidak menuntut bukti bahwa ada 401 yang mendahuluinya, dan sebagai
+metode aman ia dilewati penjaga CSRF. Karena `evil.sabilulquran.or.id` dan `karir.sabilulquran
+.or.id` **same-site**, `SameSite=Lax` tidak menghalangi apa pun: satu
+`fetch(url, {credentials: "include", redirect: "manual"})` dari halaman tetangga memasang saksi
+atas gerbang yang sedang berlaku, tanpa navigasi, tanpa menyelesaikan perjalanan OIDC, dan tanpa
+terlihat. Dipanggil tiap 60 detik, ia menahan baris 3 tetap cocok selamanya — sekali lagi lubang
+120 detik, permanen, lewat pintu yang berbeda.
+
+Karena itu saksi hanya ditulis **di rute mulai senyap** bila permintaannya
+`Sec-Fetch-Site: same-origin` **dan** `Sec-Fetch-Mode: navigate`. Alur yang sebenarnya memang
+begitu: penanganan 401 memakai `location.replace`, yaitu navigasi tingkat atas dari halaman
+aplikasi itu sendiri. Peramban yang tidak mengirim header itu tidak mendapat jedanya; akibat
+terburuknya satu perjalanan OIDC tambahan, bukan kehilangan keamanan.
+
+**Callback dikecualikan, dan harus dikecualikan.** Callback datang dari
+`login.sabilulquran.or.id`, jadi `Sec-Fetch-Site`-nya tidak akan pernah `same-origin`. Nilainya
+`same-site`, bukan `cross-site`: Akun SQ berbagi satu *registrable domain* dengan aplikasinya
+(`or.id` ada di Public Suffix List, jadi `sabilulquran.or.id` yang menentukan). Uji yang meniru
+kiriman Keycloak harus memakai `same-site`; fixture ber-`cross-site` menguji keadaan yang tidak
+pernah terjadi. Menuntut syarat itu di sana akan mematikan saksi pada **setiap** callback yang
+berhasil, padahal §4.2 langkah 5 justru mewajibkannya — dan akibatnya pengaman putaran hilang
+sama sekali. Callback tidak perlu syarat ini karena ia sudah punya pengamannya sendiri: ia
+menghabiskan cookie transaksi sekali pakai beserta `state`-nya, jadi tetangga tidak bisa
+mengemudikannya. Syarat `Sec-Fetch-*` dipasang persis di satu tempat yang bisa disalahgunakan,
+yaitu rute mulai senyap.
+
+Dua aturan ini bersama-sama menjawab pertanyaan yang berbeda: `__Host-` menjawab *siapa yang boleh
+menulis cookie itu*, `Sec-Fetch-*` menjawab *siapa yang boleh meminta aplikasi menulisnya*.
+
 **Saksi** (isi `<prefix>_gerbang_cek`):
 
 ```text
