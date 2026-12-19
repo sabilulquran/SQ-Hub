@@ -18,6 +18,7 @@ import { HUB_BACKCHANNEL_LOGOUT_PATH, registerBackchannelLogoutRoute } from "./m
 import type { VerifyLogoutToken } from "./modules/hub-auth/logout-token.js";
 import { registerHubAuthRoutes } from "./modules/hub-auth/routes.js";
 import { registerStaffActivationRoutes } from "./modules/staff-activation/routes.js";
+import type { MailDeliveryReader } from "./modules/staff-mail/activation-mail.js";
 import type { HubWorkspaceApplicationSource } from "./modules/hub-auth/workspace-repository.js";
 import type { KirimModule } from "./modules/kirim/module.js";
 import type { OrganPortalModule } from "./modules/organ-portal/module.js";
@@ -81,6 +82,8 @@ export function buildApp(input: {
   staffActivationInvite?: Parameters<typeof registerHcisInviteRoute>[1];
   /** HUB-IMPL-027: absent when the identity-management principal is not configured. */
   staffActivation?: Parameters<typeof registerStaffActivationRoutes>[1];
+  /** HUB-IMPL-028: catatan kiriman surel untuk layar Admin SQ. */
+  staffMail?: MailDeliveryReader;
   organMemberships?: OrganMembershipService;
   governance?: GovernanceService;
   /** HUB-IMPL-023 H-9/H-11: Platform Administrator list, four-eyes proposals and their audit. */
@@ -251,6 +254,7 @@ export function buildApp(input: {
       hubAuth: input.hubAuth,
       platformAdmin: input.platformAdmin,
       service: input.staffLifecycle,
+      ...(input.staffMail ? { mail: input.staffMail } : {}),
       ...(input.adminAllowedOrigin ? { allowedOrigin: input.adminAllowedOrigin } : {}),
     });
   }

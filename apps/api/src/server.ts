@@ -44,7 +44,12 @@ import { startDirectoryScheduler } from "./modules/organization-directory/schedu
 import { PgLifecycleAuditWriter } from "./modules/staff-lifecycle/audit.js";
 import { StaffLifecycleService } from "./modules/staff-lifecycle/service.js";
 import { PgStaffActivationStore } from "./modules/staff-activation/store.js";
-import { StaffActivationService } from "./modules/staff-activation/service.js";
+import { SqHubActivationMail } from "./modules/staff-mail/activation-mail.js";
+import { loadStaffMailConfig } from "./modules/staff-mail/config.js";
+import { PgMailDeliveryStore } from "./modules/staff-mail/deliveries.js";
+import { createStaffMailSender } from "./modules/staff-mail/sender.js";
+import { StaffMailService } from "./modules/staff-mail/service.js";
+import { ACTIVATION_LINK_TTL_HOURS, StaffActivationService } from "./modules/staff-activation/service.js";
 import { createHcisEmployeeVerifier } from "./modules/staff-lifecycle/hcis-client.js";
 import { PgLifecycleOperationStore } from "./modules/staff-lifecycle/operation-store.js";
 
@@ -136,6 +141,26 @@ const staffActivationInvite = staffLifecycle && config.staffActivationAllowedCli
 
 // HUB-IMPL-027: the WhatsApp activation link, its page, and the write to Keycloak. Same allowlist
 // as the invite route: only HCIS's machine client may ask for a link.
+// HUB-IMPL-028: surel aktivasi dan catatan kirimannya. Bawaan `AKUN_MAIL_MODE=keycloak` membuat
+// ini hanya mencatat penyerahan ke Keycloak; `smtp` memindahkan pengirimannya ke SQ Hub sendiri.
+const staffMailConfig = loadStaffMailConfig();
+const activationLinkStore = new PgStaffActivationStore(pool);
+const staffMail = new StaffMailService(
+  staffMailConfig,
+  createStaffMailSender(staffMailConfig),
+  new PgMailDeliveryStore(pool),
+);
+const activationMail = identityManagement
+  ? new SqHubActivationMail(
+      staffMail,
+      activationLinkStore,
+      hubOrigin,
+      ACTIVATION_LINK_TTL_HOURS,
+      identityManagement.issuer,
+    )
+  : undefined;
+if (activationMail) staffLifecycle?.attachActivationMail(activationMail);
+
 const staffActivation = identityManagement && config.staffActivationAllowedClients.size > 0
   ? {
       verifyMachineToken: createKeycloakMachineTokenVerifier({
@@ -146,10 +171,11 @@ const staffActivation = identityManagement && config.staffActivationAllowedClien
       }),
       service: new StaffActivationService(
         identityManagement,
-        new PgStaffActivationStore(pool),
+        activationLinkStore,
         new PgLifecycleAuditWriter(pool),
         hubOrigin,
       ),
+      ...(activationMail ? { mail: activationMail } : {}),
     }
   : undefined;
 
@@ -346,6 +372,7 @@ const app = buildApp({
   accountSelfService,
   ...(staffLifecycle ? { staffLifecycle } : {}),
   ...(staffActivationInvite ? { staffActivationInvite } : {}),
+  ...(activationMail ? { staffMail: activationMail } : {}),
   ...(staffActivation ? { staffActivation } : {}),
   organMemberships,
   governance,

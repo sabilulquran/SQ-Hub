@@ -38,6 +38,14 @@ export const contactStatusSchema = z
   })
   .strict();
 
+/** HUB-IMPL-028 §6: satu halaman panel HC, bukan seluruh pegawai. */
+export const mailDeliveriesSchema = z
+  .object({
+    identitySubjects: z.array(z.string().trim().min(1).max(512)).min(1).max(50),
+    perSubject: z.number().int().min(1).max(20).optional(),
+  })
+  .strict();
+
 export const completeSchema = z
   .object({
     token: z.string().min(16).max(256),
@@ -153,6 +161,7 @@ export class StaffActivationService {
     const link = await this.store.issueLink({
       identity,
       employeeNumber: parsed.employeeNumber,
+      channel: "whatsapp",
       contactHint: contactHint(parsed.whatsapp),
       issuedByRef: actor.ref,
       issuedByClient: clientId,
@@ -225,7 +234,11 @@ export class StaffActivationService {
     // password recovery, so it is done only while there is something to revoke. Keycloak's
     // execute-actions token lives exactly as long as ACTIVATION_LINK_TTL_HOURS; past that the
     // e-mailed link is dead on its own and the address stays where it is.
-    const lastEmail = await this.store.lastPasswordEmailAt(identity);
+    // HUB-IMPL-028 §2: hanya untuk tautan WhatsApp, dan hanya selama masa peralihan. Tautan surel
+    // yang dikirim SQ Hub sendiri adalah baris pada tabel yang sama, jadi indeks parsial "satu
+    // tautan hidup per identitas" sudah menggugurkan pasangannya -- tidak ada token Keycloak untuk
+    // dicabut, dan alamat pegawai tidak perlu dikorbankan.
+    const lastEmail = row.channel === "whatsapp" ? await this.store.lastPasswordEmailAt(identity) : null;
     const revokeEmailLink = lastEmail !== null
       && Date.now() - lastEmail.getTime() < ACTIVATION_LINK_TTL_HOURS * 60 * 60 * 1000;
 
@@ -234,7 +247,7 @@ export class StaffActivationService {
       const result = await this.identityManagement.setActivationPassword(
         row.identitySubject,
         parsed.password,
-        { revokeEmailLink },
+        { revokeEmailLink, markEmailVerified: row.channel === "email" },
       );
       cleared = result.clearedEmail;
     } catch (error) {
@@ -252,15 +265,16 @@ export class StaffActivationService {
     }
 
     const contacts = await this.store.contactsFor(identity);
-    const whatsapp = contacts.find((item) => item.channel === "whatsapp");
-    if (whatsapp) {
-      // Only the holder of that number could have opened this link, so the number is proved now.
+    // Membuka tautan membuktikan kontak yang dikirimi tautan itu, dan hanya itu. Tautan WhatsApp
+    // membuktikan nomornya; tautan surel membuktikan alamatnya. Yang satunya tetap belum terbukti.
+    const proved = contacts.find((item) => item.channel === row.channel);
+    if (proved) {
       await this.store.recordContact({
         identity,
-        channel: "whatsapp",
-        value: whatsapp.value,
+        channel: row.channel,
+        value: proved.value,
         verifiedAt: new Date(),
-        method: "activation_link_whatsapp",
+        method: row.channel === "email" ? "activation_link_email" : "activation_link_whatsapp",
       });
     }
     if (cleared) {
@@ -279,7 +293,7 @@ export class StaffActivationService {
       action: "staff_identity.activation_link_redeemed",
       identity,
       outcome: "succeeded",
-      payload: { linkId: row.id, channel: "whatsapp", emailLinkRevoked: Boolean(cleared) },
+      payload: { linkId: row.id, channel: row.channel, emailLinkRevoked: Boolean(cleared) },
     });
 
     // `account` is the only destination /auth/oidc/start understands; anything else silently

@@ -10,6 +10,9 @@ export interface ActivationIdentity {
   subject: string;
 }
 
+/** HUB-IMPL-028 §2: satu tabel tautan, dua saluran, satu aturan "satu tautan hidup". */
+export type ActivationChannel = "whatsapp" | "email";
+
 export interface IssuedActivationLink {
   id: string;
   token: string;
@@ -21,7 +24,7 @@ export interface ActivationLinkRow {
   identityIssuer: string;
   identitySubject: string;
   employeeNumber: string;
-  channel: "whatsapp";
+  channel: ActivationChannel;
   expiresAt: Date;
   consumedAt: Date | null;
   revokedAt: Date | null;
@@ -51,6 +54,7 @@ export interface StaffActivationStore {
   issueLink(input: {
     identity: ActivationIdentity;
     employeeNumber: string;
+    channel: ActivationChannel;
     contactHint: string | null;
     issuedByRef: string;
     issuedByClient: string;
@@ -86,6 +90,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
   async issueLink(input: {
     identity: ActivationIdentity;
     employeeNumber: string;
+    channel: ActivationChannel;
     contactHint: string | null;
     issuedByRef: string;
     issuedByClient: string;
@@ -117,7 +122,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
         `INSERT INTO staff_activation_links (
            id, identity_issuer, identity_subject, employee_number, token_hash,
            channel, contact_hint, issued_by_ref, issued_by_client, expires_at
-         ) VALUES ($1,$2,$3,$4,$5,'whatsapp',$6,$7,$8, now() + ($9 || ' minutes')::interval)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now() + ($10 || ' minutes')::interval)
          RETURNING expires_at`,
         [
           id,
@@ -125,6 +130,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
           input.identity.subject,
           input.employeeNumber,
           hashActivationToken(token),
+          input.channel,
           input.contactHint,
           input.issuedByRef,
           input.issuedByClient,
@@ -149,7 +155,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
       identity_issuer: string;
       identity_subject: string;
       employee_number: string;
-      channel: "whatsapp";
+      channel: ActivationChannel;
       expires_at: Date;
       consumed_at: Date | null;
       revoked_at: Date | null;

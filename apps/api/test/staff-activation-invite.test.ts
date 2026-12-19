@@ -28,6 +28,8 @@ interface FixtureOptions {
   platformAdmin?: boolean;
   failEmail?: boolean;
   organIdentity?: boolean;
+  /** HUB-IMPL-028: "smtp" berarti SQ Hub mengirim sendiri; "keycloak" berarti seperti sebelumnya. */
+  mail?: "smtp" | "keycloak";
 }
 
 function fixture(options: FixtureOptions = {}) {
@@ -144,6 +146,18 @@ function fixture(options: FixtureOptions = {}) {
     },
     { withIdentityLock: async () => { throw new Error("not used"); } },
   );
+  const mailLog: string[] = [];
+  if (options.mail) {
+    service.attachActivationMail({
+      sendActivationMail: async (input) => {
+        mailLog.push(`send:${input.email}:${input.username}:${input.employeeRef ?? "-"}`);
+        return options.mail === "smtp";
+      },
+      recordKeycloakHandoff: async (input) => {
+        mailLog.push(`handoff:${input.accepted ? "accepted" : "refused"}`);
+      },
+    });
+  }
   if (options.organIdentity) {
     service.attachOrganMemberships({
       endForOffboarding: async () => "noop",
@@ -152,7 +166,7 @@ function fixture(options: FixtureOptions = {}) {
       isOrganProvisionedIdentity: async () => true,
     });
   }
-  return { service, calls, audits, access: () => access };
+  return { service, calls, audits, mailLog, access: () => access };
 }
 
 describe("HUB-IMPL-024 inviteFromHcis", () => {
@@ -392,3 +406,34 @@ describe("HUB-IMPL-024 configuration", () => {
 
 // HUB-IMPL-027: HCIS's WhatsApp activation link redeemed. Hub writes the password to Keycloak,
 // because HCIS deliberately holds no manage-users of its own (ADR-0006 R-1).
+
+/**
+ * HUB-IMPL-028 §2-§3 — siapa yang mengirim surel aktivasi, dan apa yang tercatat.
+ */
+describe("HUB-IMPL-028 activation mail path", () => {
+  it("never asks Keycloak once SQ Hub sends the mail itself", async () => {
+    const { service, calls, mailLog } = fixture({ mail: "smtp" });
+    await service.inviteFromHcis(body, "hcis-api");
+    expect(mailLog).toEqual([`send:staff@example.test:19870001:${employeeId}`]);
+    expect(calls).not.toContain("send-email");
+  });
+
+  it("still asks Keycloak while the mode is keycloak, and records the hand-off", async () => {
+    const { service, calls, mailLog } = fixture({ mail: "keycloak" });
+    await service.inviteFromHcis(body, "hcis-api");
+    expect(calls).toContain("send-email");
+    expect(mailLog).toEqual([`send:staff@example.test:19870001:${employeeId}`, "handoff:accepted"]);
+  });
+
+  it("records a refusal when Keycloak will not take the request", async () => {
+    const { service, mailLog } = fixture({ mail: "keycloak", failEmail: true });
+    await service.inviteFromHcis(body, "hcis-api");
+    expect(mailLog).toContain("handoff:refused");
+  });
+
+  it("behaves exactly as before when no mail port is attached", async () => {
+    const { service, calls } = fixture();
+    await service.inviteFromHcis(body, "hcis-api");
+    expect(calls).toContain("send-email");
+  });
+});

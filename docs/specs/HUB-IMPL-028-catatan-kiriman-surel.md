@@ -1,0 +1,132 @@
+# HUB-IMPL-028 — Catatan kiriman surel Akun SQ
+
+**Status:** `DRAFT` 2026-12-19. Dibangun atas keputusan owner 2026-12-19 (lewat sesi penugas):
+"SQ Hub mengirim sendiri lewat SMTP dan menyimpan kode balasan server surat".
+
+## 1. Mengapa
+
+Pada 17–18 Desember 2026 empat undangan aktivasi tercatat terkirim dan tidak satu pun sampai.
+Yang bisa kita katakan tentang salah satunya — pegawai dengan NIP berakhiran `1181` — hanyalah
+"Keycloak diminta mengirim dan tidak menolak". Itu saja yang kita punya, karena:
+
+- SQ Hub dan HCIS **tidak punya pengirim surel sama sekali**; semua surel berangkat dari Keycloak.
+- Keycloak hanya mencatat admin event `execute-actions-email`; balasan server surat tidak disimpan.
+- Folder Terkirim `akun@` kosong, dan itu wajar: SMTP tidak meninggalkan salinan IMAP.
+- Jejak yang sesungguhnya ada di cPanel → Email → Track Delivery, yang tidak bisa dibaca dari
+  aplikasi, dan yang hanya owner bisa buka.
+
+Jadi pertanyaan "kenapa tidak sampai" tidak bisa dijawab dari dalam SQ Suite. HUB-IMPL-028
+memberi SQ Hub catatan kirimannya sendiri, yang bisa dibaca tanpa membuka cPanel.
+
+## 2. Keputusan rancangan: satu token, bukan dua
+
+Hari ini ada **dua sistem token** untuk hal yang sama:
+
+| | Token | Yang memegang | Yang membatalkannya |
+|---|---|---|---|
+| Tautan WhatsApp (HUB-IMPL-027) | baris `staff_activation_links` | SQ Hub | `consume()`, indeks unik parsial |
+| Surel undangan (AUTH-002-INVITE) | `execute-actions-email` | Keycloak | kata sandi sudah dibuat, **atau alamat surelnya dikosongkan** |
+
+Begitu SQ Hub mengirim surelnya sendiri, surel itu **harus** membawa tautan SQ Hub: tautan
+Keycloak dibuat dan dikirim oleh Keycloak sendiri, URL-nya tidak pernah kita pegang. Jadi
+"mengirim sendiri" dan "satu token" adalah satu keputusan, bukan dua.
+
+**Jaminan saling menggugurkan menjadi lebih kuat, bukan lebih lemah.** Sesudah perubahan ini
+kedua tautan adalah baris pada tabel yang sama untuk identitas yang sama, sehingga:
+
+1. Indeks unik parsial `(issuer, subject) WHERE consumed_at IS NULL AND revoked_at IS NULL`
+   menjamin **paling banyak satu tautan hidup per identitas**, apa pun salurannya. Menerbitkan
+   tautan surel mencabut tautan WhatsApp yang hidup, dan sebaliknya, dalam satu transaksi di
+   bawah advisory lock (diuji di Postgres, `staff-activation-store.integration.test.ts`).
+2. Penukarannya satu `UPDATE` atomik (`consume()`), juga diuji di Postgres.
+3. `setActivationPassword` tetap menolak bila `UPDATE_PASSWORD` tidak lagi menunggu — penjaga
+   kedua yang berdiri sendiri.
+
+Perubahan skemanya hanya satu baris: `staff_activation_links.channel` yang semula hanya menerima
+`whatsapp` kini menerima `email` juga. Indeks, kunci, dan penukarannya tidak disentuh, dan
+migration 0045 menambahkan uji Postgres yang membuktikan kedua arah penggugurannya.
+
+Membuka tautan surel membuktikan alamatnya, persis seperti `VERIFY_EMAIL` milik Keycloak pada
+jalur lama, jadi `emailVerified` kami bubuhkan sendiri. Tautan WhatsApp tetap hanya membuktikan
+nomornya; alamat surel tetap belum terverifikasi sampai pemiliknya membuktikannya.
+
+Yang **hilang** justru bagian paling rapuh dari rancangan lama: mengosongkan alamat surel di
+Keycloak sebagai cara mencabut token. Itu bertumpu pada pembacaan sumber Keycloak 26.7.2 (klaim
+`eml` pada `AbstractActionTokenHandler.verifyEmail`) dan membuat pegawai kehilangan jalur
+pemulihan kata sandinya. Untuk tautan yang diterbitkan sesudah perubahan ini, mekanisme itu tidak
+dipakai lagi.
+
+**Masa peralihan.** Token `execute-actions-email` yang sudah terbit sebelum perubahan ini masih
+hidup paling lama 12 jam. Penjagaan bersyarat yang sudah ada (mengosongkan alamat hanya bila
+`staff_identity.password_initialization` terakhir lebih muda dari 12 jam) menangani persis hal itu
+dan mati dengan sendirinya begitu Keycloak berhenti mengirim. Tidak ada yang perlu dihapus.
+
+**Yang tidak disentuh:** "Lupa kata sandi" Keycloak tetap memakai SMTP realm dan tokennya sendiri.
+Itu kebutaan terpisah dan bukan bagian dari HUB-IMPL-028; dicatat sebagai V1 di §7.
+
+## 3. Saklar, supaya jalur kredensial baru tidak dinyalakan diam-diam
+
+`EMAIL_MODE` menentukan dari mana surel aktivasi berangkat:
+
+| Nilai | Siapa yang mengirim | Tautan di dalamnya | Yang tercatat |
+|---|---|---|---|
+| `keycloak` (bawaan) | Keycloak | `execute-actions-email` | "diminta", dan apakah Keycloak menolak |
+| `smtp` | SQ Hub | `/aktivasi#t=…` milik SQ Hub | **balasan server surat apa adanya** |
+| `log` | tidak ada (pengembangan dan uji) | sama seperti `smtp` | "tidak dikirim (mode log)" |
+
+Production menyala di `keycloak` saat rilis dan hanya pindah ke `smtp` sesudah satu surel uji
+berhasil. Dengan begitu rilisnya sendiri tidak mengubah jalur aktivasi siapa pun.
+
+Kredensialnya memakai pola yang sudah ada di repo Karir SQ, nama demi nama: `EMAIL_MODE`,
+`EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`. Tidak ada
+tempat penyimpanan kredensial baru.
+
+## 4. Apa yang dicatat, dan apa yang tidak
+
+Satu baris `staff_mail_deliveries` per percobaan kirim.
+
+| Kolom | Isi |
+|---|---|
+| `identity_issuer`, `identity_subject` | identitas Akun SQ penerima |
+| `employee_ref` | rujukan pegawai HCIS, supaya baris tetap terbaca bila identitasnya berubah; bukan NIP, yang tidak ada di semua jalur |
+| `kind` | `activation`, `email_verification`, `test` |
+| `to_masked` | alamat tersamar, mis. `pa•••@g•••.com` |
+| `transport` | `smtp`, `keycloak`, `log` |
+| `status` | `sent`, `rejected`, `failed`, `handed_to_keycloak` |
+| `server_reply` | balasan server surat apa adanya, dipotong 500 aksara |
+| `error_code` | kode ringkas untuk disaring (`550`, `ETIMEDOUT`, …) |
+| `requested_by_ref` | siapa yang memintanya |
+| `occurred_at` | kapan |
+
+**Tidak pernah dicatat:** tautan aktivasi, tokennya, kata sandi, isi surel, dan alamat surel utuh.
+Siapa pun yang bisa membaca catatan ini tidak boleh bisa memakai tautannya.
+
+## 5. Yang dilihat orang
+
+- **Admin SQ → Staff Lifecycle:** di bawah identitas yang sedang ditampilkan, daftar kiriman
+  terakhir dengan kalimat yang dimengerti manusia — "Server surat menerima (250)", "Ditolak server
+  surat (550)", "Diserahkan ke Akun SQ; balasan server surat tidak tersimpan" — dan balasan
+  aslinya di baris kedua untuk yang mau membacanya.
+- **HCIS panel Akun & Akses:** riwayat yang sama per pegawai, lewat rute mesin. Itu PR tersendiri
+  di `hcisysq`, karena HC bekerja di sana, bukan di Admin SQ.
+
+## 6. Kontrak
+
+| Rute | Siapa | Isi |
+|---|---|---|
+| `GET /admin/staff-lifecycle/:subject/mail-deliveries` | sesi Admin SQ | 20 kiriman terakhir (`?limit=`, maks 100) |
+| `POST /internal/v1/staff-activation/mail-deliveries` | machine client HCIS | `{identitySubjects:[…≤50]}` → kiriman terakhir per identitas |
+| `POST /admin/staff-lifecycle/mail-test` | sesi Admin SQ | mengirim satu surel uji **hanya ke `EMAIL_FROM`**, alamat milik yayasan; tidak pernah ke alamat pegawai |
+
+## 7. Asumsi DRAFT dan pertanyaan terbuka
+
+1. **Bawaan `EMAIL_MODE=keycloak`.** Rilis tidak mengubah perilaku; perpindahan ke `smtp` adalah
+   satu perubahan env yang disengaja sesudah surel uji berhasil.
+2. **Surel uji hanya boleh ke `EMAIL_FROM`.** Alamat bebas akan menjadikan Admin SQ pengirim surel
+   ke mana saja.
+3. **Catatan disimpan tanpa batas waktu**, karena isinya fakta pengiriman tersamar, bukan data
+   pribadi utuh. Bila nanti perlu retensi, itu keputusan tersendiri.
+4. **Percobaan ulang tidak otomatis.** Satu permintaan = satu baris = satu percobaan; HC mengulang
+   dengan tombol yang sama. Outbox dengan backoff seperti Karir SQ bisa menyusul bila perlu.
+5. **V1 (terbuka):** "Lupa kata sandi" Keycloak masih tidak meninggalkan jejak pada kita. Perlu
+   keputusan tersendiri apakah jalur itu juga pindah ke SQ Hub.

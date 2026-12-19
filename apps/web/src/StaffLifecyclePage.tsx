@@ -2,6 +2,8 @@ import { KeyRound, Search, UserMinus, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useStaffDialog } from "@/admin-staff-dialog";
+import { MailDeliveryList } from "@/MailDeliveryList";
+import type { MailDelivery } from "@/mail-delivery";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
 import type { AdminStaff, WorkspaceSnapshot } from "@/types";
@@ -54,6 +56,8 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
   const [preview, setPreview] = useState<{ activeApplications: Array<{ key: string; name: string }>; platformAdministrator: boolean; organMembership?: boolean; globalIdentityEnabled: boolean; hcisEmployeeStatus: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // HUB-IMPL-028: catatan kiriman surel orang yang pop-upnya sedang terbuka.
+  const [mail, setMail] = useState<{ mode: string; deliveries: MailDelivery[] } | null>(null);
 
   const adminFetch = async <T,>(url: string, init?: RequestInit): Promise<T> => {
     const response = await fetch(url, {
@@ -95,6 +99,15 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
     if (!staffDialog.isOpenFor(entry.username)) return;
     setSelected(entry);
     setPreview(null);
+    setMail(null);
+    try {
+      const log = await adminFetch<{ mode: string; deliveries: MailDelivery[] }>(
+        `/api/admin/staff-lifecycle/${encodeURIComponent(entry.subject)}/mail-deliveries`,
+      );
+      if (staffDialog.isOpenFor(entry.username)) setMail(log);
+    } catch {
+      // Catatan kiriman tidak boleh menghalangi layar offboarding; diamkan dan lanjutkan.
+    }
     try {
       const result = await adminFetch<{ preview: NonNullable<typeof preview> }>(`/api/admin/staff-lifecycle/${encodeURIComponent(entry.subject)}/offboarding-preview`);
       if (staffDialog.isOpenFor(entry.username)) setPreview(result.preview);
@@ -199,7 +212,7 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
         {staffDialog.status === "loading" ? <p className="text-sm text-muted-foreground">Mencari orang di Akun SQ...</p> : null}
         {staffDialog.status === "missing" ? <p className="text-sm text-muted-foreground">Tidak ada Akun SQ dengan nama pengguna pada tautan ini. Tutup lalu cari ulang.</p> : null}
         {staffDialog.status === "error" ? <p className="text-sm text-muted-foreground">Data orang ini belum dapat dimuat. Tutup lalu coba lagi beberapa saat.</p> : null}
-        {shown ? <div>{preview ? <p className="text-xs leading-5 text-muted-foreground">Application Access aktif: {preview.activeApplications.length} · Platform Administrator: {preview.platformAdministrator ? "aktif" : "tidak aktif"} · Organ Yayasan: {preview.organMembership ? "aktif" : "tidak aktif"} · Status HCIS tidak menentukan offboarding otomatis.</p> : busy ? <p className="text-xs text-muted-foreground">Memuat ringkasan akses...</p> : null}<textarea className={input} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Alasan tindakan (wajib)" /><div className="mt-3 flex flex-wrap gap-2">{!shown.enabled ? <button className={secondary} onClick={() => setEnabled(true)}>Aktifkan global</button> : null}<button className={secondary} onClick={initializePassword}><KeyRound className="h-4 w-4" /> Instruksi password</button></div><p className="mt-3 text-xs">Offboarding mencabut semua Application Access dan hak Admin SQ, mengakhiri keanggotaan Organ Yayasan, lalu menonaktifkan Akun SQ.</p><button className={primary} onClick={offboard}><UserMinus className="h-4 w-4" /> Jalankan atau ulangi offboarding</button></div> : null}
+        {shown ? <div>{preview ? <p className="text-xs leading-5 text-muted-foreground">Application Access aktif: {preview.activeApplications.length} · Platform Administrator: {preview.platformAdministrator ? "aktif" : "tidak aktif"} · Organ Yayasan: {preview.organMembership ? "aktif" : "tidak aktif"} · Status HCIS tidak menentukan offboarding otomatis.</p> : busy ? <p className="text-xs text-muted-foreground">Memuat ringkasan akses...</p> : null}<textarea className={input} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Alasan tindakan (wajib)" /><div className="mt-3 flex flex-wrap gap-2">{!shown.enabled ? <button className={secondary} onClick={() => setEnabled(true)}>Aktifkan global</button> : null}<button className={secondary} onClick={initializePassword}><KeyRound className="h-4 w-4" /> Instruksi password</button></div>{mail ? <MailDeliveryList deliveries={mail.deliveries} mode={mail.mode} /> : null}<p className="mt-3 text-xs">Offboarding mencabut semua Application Access dan hak Admin SQ, mengakhiri keanggotaan Organ Yayasan, lalu menonaktifkan Akun SQ.</p><button className={primary} onClick={offboard}><UserMinus className="h-4 w-4" /> Jalankan atau ulangi offboarding</button></div> : null}
       </DetailDialog> : null}
   </AppShell>;
 }
