@@ -1,11 +1,13 @@
 import { createTransport, type Transporter } from "nodemailer";
 
 import type { StaffMailConfig } from "./config.js";
+import { maskEmailsIn } from "./deliveries.js";
 
 /**
- * HUB-IMPL-028 §1. Satu-satunya alasan modul ini ada: menyimpan **balasan server surat apa adanya**.
- * Keycloak tidak menyimpannya, jadi ketika surel tidak sampai kita tidak punya apa-apa untuk dibaca.
- * Karena itu `response` dibawa keluar dari sini pada jalur berhasil maupun gagal, bukan hanya kodenya.
+ * HUB-IMPL-028 §1. Satu-satunya alasan modul ini ada: menyimpan **balasan server surat**, bukan
+ * hanya kodenya. Keycloak tidak menyimpannya, jadi ketika surel tidak sampai kita tidak punya
+ * apa-apa untuk dibaca. Karena itu `response` dibawa keluar dari sini pada jalur berhasil maupun
+ * gagal; satu-satunya yang diubah adalah alamat surel di dalamnya, yang ikut disamarkan.
  *
  * Bentuknya mengikuti `apps/api/src/modules/email/sender.ts` di Karir SQ, dengan satu perbedaan:
  * di sana balasan servernya dibuang dan hanya `responseCode` yang disimpan.
@@ -44,7 +46,9 @@ export class LogStaffMailSender implements StaffMailSender {
 
 function replyOf(value: unknown): string | null {
   const reply = (value as { response?: unknown }).response;
-  return typeof reply === "string" && reply.trim() ? reply.trim() : null;
+  if (typeof reply !== "string" || !reply.trim()) return null;
+  // Alamat di dalam balasan ikut disamarkan, kalau tidak penyamaran di `to_masked` tidak ada artinya.
+  return maskEmailsIn(reply.trim());
 }
 
 export class SmtpStaffMailSender implements StaffMailSender {

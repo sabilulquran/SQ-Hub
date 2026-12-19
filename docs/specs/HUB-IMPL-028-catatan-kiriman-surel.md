@@ -80,7 +80,7 @@ Itu kebutaan terpisah dan bukan bagian dari HUB-IMPL-028; dicatat sebagai V1 di 
 | Nilai | Siapa yang mengirim | Tautan di dalamnya | Yang tercatat |
 |---|---|---|---|
 | `keycloak` (bawaan) | Keycloak | `execute-actions-email` | "diminta", dan apakah Keycloak menolak |
-| `smtp` | SQ Hub | `/aktivasi#t=…` milik SQ Hub | **balasan server surat apa adanya** |
+| `smtp` | SQ Hub | `/aktivasi#t=…` milik SQ Hub | **balasan server surat** (alamat di dalamnya tersamar) |
 | `log` | tidak ada (pengembangan dan uji) | sama seperti `smtp` | "tidak dikirim (mode log)" |
 
 Production menyala di `keycloak` saat rilis dan hanya pindah ke `smtp` sesudah satu surel uji
@@ -102,13 +102,19 @@ Satu baris `staff_mail_deliveries` per percobaan kirim.
 | `to_masked` | alamat tersamar, mis. `pa•••@g•••.com` |
 | `transport` | `smtp`, `keycloak`, `log` |
 | `status` | `sent`, `rejected`, `failed`, `handed_to_keycloak` |
-| `server_reply` | balasan server surat apa adanya, dipotong 500 aksara |
+| `server_reply` | balasan server surat, dipotong 500 aksara; alamat surel di dalamnya ikut disamarkan |
 | `error_code` | kode ringkas untuk disaring (`550`, `ETIMEDOUT`, …) |
 | `requested_by_ref` | siapa yang memintanya |
 | `occurred_at` | kapan |
 
 **Tidak pernah dicatat:** tautan aktivasi, tokennya, kata sandi, isi surel, dan alamat surel utuh.
 Siapa pun yang bisa membaca catatan ini tidak boleh bisa memakai tautannya.
+
+Balasan SMTP hampir selalu mengulang alamat penerimanya — `550 5.1.1 <nama@contoh.test>: Recipient
+address rejected` — jadi menyimpannya mentah akan membatalkan penyamaran di `to_masked`. Alamat di
+dalam balasan karena itu disamarkan dengan aturan yang sama sebelum disimpan (`maskEmailsIn`), dan
+hanya alamatnya: kode dan alasannya tetap utuh, dan itulah yang dibutuhkan untuk menjawab "kenapa
+tidak sampai".
 
 ## 5. Yang dilihat orang
 
