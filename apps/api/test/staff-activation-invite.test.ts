@@ -437,3 +437,36 @@ describe("HUB-IMPL-028 activation mail path", () => {
     expect(calls).toContain("send-email");
   });
 });
+
+/**
+ * HUB-IMPL-028 — jalur SQ Hub harus menolak persis apa yang ditolak jalur Keycloak. Tanpa ini,
+ * "kirim instruksi password" pada akun yang kata sandinya sudah ada akan menerbitkan tautan,
+ * mencabut tautan hidup yang mungkin sedang dipegang pegawai, lalu mengirim surel yang tak bisa
+ * dipakai -- sementara layarnya mengatakan berhasil.
+ */
+describe("HUB-IMPL-028 precondition parity", () => {
+  it("refuses an SQ Hub send when the password action is not pending", async () => {
+    const { service, mailLog } = fixture({
+      mail: "smtp",
+      existing: { subject: "staff-001", requiredActions: ["CONFIGURE_TOTP"] },
+    });
+    await expect(service.sendPasswordInitialization(
+      { subject: "staff-001", reason: "diminta HC", confirm: true },
+      { kind: "human", ref: "account:00000000-0000-4000-8000-000000000009" },
+    )).rejects.toMatchObject({ code: "IDENTITY_ACTION_NOT_PENDING" });
+    expect(mailLog).toEqual([]);
+  });
+
+  it("still sends through SQ Hub when the action is pending", async () => {
+    const { service, mailLog } = fixture({
+      mail: "smtp",
+      existing: { subject: "staff-001", requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD"] },
+    });
+    await service.sendPasswordInitialization(
+      { subject: "staff-001", reason: "diminta HC", confirm: true },
+      { kind: "human", ref: "account:00000000-0000-4000-8000-000000000009" },
+    );
+    expect(mailLog).toHaveLength(1);
+    expect(mailLog[0]).toMatch(/^send:/);
+  });
+});

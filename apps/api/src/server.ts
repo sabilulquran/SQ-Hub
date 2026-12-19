@@ -154,6 +154,7 @@ const activationMail = identityManagement
   ? new SqHubActivationMail(
       staffMail,
       activationLinkStore,
+      new PgLifecycleAuditWriter(pool),
       hubOrigin,
       ACTIVATION_LINK_TTL_HOURS,
       identityManagement.issuer,
@@ -174,6 +175,7 @@ const staffActivation = identityManagement && config.staffActivationAllowedClien
         activationLinkStore,
         new PgLifecycleAuditWriter(pool),
         hubOrigin,
+        staffMail.ownsActivationMail,
       ),
       ...(activationMail ? { mail: activationMail } : {}),
     }

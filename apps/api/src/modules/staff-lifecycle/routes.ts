@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { ActorRef } from "../application-access/types.js";
 import type { MailDeliveryReader } from "../staff-mail/activation-mail.js";
-import { StaffMailUnavailableError } from "../staff-mail/service.js";
+import { StaffMailSendError, StaffMailUnavailableError } from "../staff-mail/service.js";
 import {
   hubRequestCookies,
   type HubCookieRequest,
@@ -177,6 +177,9 @@ function sendLifecycleError(
   if (error instanceof LifecycleSelfMutationError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof PlatformAdminCredentialError) {
     return reply.status(error.statusCode).send({ error: error.code, message: error.message });
+  }
+  if (error instanceof StaffMailSendError) {
+    return reply.status(502).send({ error: error.code });
   }
   if (error instanceof StaffMailUnavailableError) {
     return reply.status(409).send({ error: error.code, message: error.message });

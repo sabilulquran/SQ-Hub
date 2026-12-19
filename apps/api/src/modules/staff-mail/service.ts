@@ -77,6 +77,12 @@ export class StaffMailService {
       errorCode: result.errorCode,
       requestedByRef: request.requestedByRef,
     });
+    if (result.status !== "sent") {
+      // Barisnya sudah ditulis, jadi buktinya tersimpan; yang tidak boleh adalah pemanggilnya
+      // mengira surelnya berangkat. Itu persis kebutaan yang membuat kasus 17-18 Desember tidak
+      // terlihat: layar mengatakan "terkirim" sementara tidak ada yang sampai.
+      throw new StaffMailSendError(result.errorCode);
+    }
     return true;
   }
 
@@ -142,6 +148,15 @@ export class StaffMailService {
 
   recentForMany(identity: { issuer: string; subjects: string[] }, perSubject?: number) {
     return this.store.recentForMany(identity, perSubject);
+  }
+}
+
+/** Server surat menolak atau tidak bisa dihubungi; catatannya sudah ditulis sebelum ini dilempar. */
+export class StaffMailSendError extends Error {
+  readonly code = "MAIL_SEND_FAILED";
+  constructor(readonly serverCode: string | null) {
+    super("Server surat tidak menerima surel ini.");
+    this.name = "StaffMailSendError";
   }
 }
 

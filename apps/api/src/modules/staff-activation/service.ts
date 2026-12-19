@@ -111,6 +111,12 @@ export class StaffActivationService {
     private readonly store: StaffActivationStore,
     private readonly audit: LifecycleAuditWriter,
     private readonly linkOrigin: string,
+    /**
+     * HUB-IMPL-028 §2: benar bila surel aktivasi dikirim SQ Hub sendiri. Maka tidak ada token
+     * Keycloak yang perlu dicabut, sehingga alamat surel pegawai tidak perlu dikosongkan --
+     * pengosongan itu hanya mekanisme peralihan untuk token `execute-actions-email` yang lama.
+     */
+    private readonly ownsActivationMail = false,
     private readonly ttlHours: number = ACTIVATION_LINK_TTL_HOURS,
   ) {}
 
@@ -224,7 +230,7 @@ export class StaffActivationService {
     // The same binding `preview` checks. `preview` is a separate call that nothing forces a client
     // to make, so the check that the subject still belongs to this NIP belongs here too, where the
     // password is actually written.
-    await this.pendingIdentity(row.employeeNumber, row.identitySubject);
+    const current = await this.pendingIdentity(row.employeeNumber, row.identitySubject);
     // Claimed first, so two open tabs cannot both write; reopened if the write never happened.
     if (!(await this.store.consume(row.id))) {
       throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
@@ -238,7 +244,17 @@ export class StaffActivationService {
     // yang dikirim SQ Hub sendiri adalah baris pada tabel yang sama, jadi indeks parsial "satu
     // tautan hidup per identitas" sudah menggugurkan pasangannya -- tidak ada token Keycloak untuk
     // dicabut, dan alamat pegawai tidak perlu dikorbankan.
-    const lastEmail = row.channel === "whatsapp" ? await this.store.lastPasswordEmailAt(identity) : null;
+    // Membuka tautan surel hanya membuktikan alamat yang tautannya dikirimi. Bila alamat Akun SQ
+    // sudah berganti sejak tautan itu terbit, yang terbukti bukan alamat yang sekarang, jadi
+    // `emailVerified` tidak dibubuhkan -- pemiliknya membuktikannya sendiri dari laman akun.
+    const sentTo = row.channel === "email"
+      ? (await this.store.contactsFor(identity)).find((item) => item.channel === "email")?.value ?? null
+      : null;
+    const provesEmail = sentTo !== null && sentTo === (current.email ?? "").trim().toLowerCase();
+
+    const lastEmail = row.channel === "whatsapp" && !this.ownsActivationMail
+      ? await this.store.lastPasswordEmailAt(identity)
+      : null;
     const revokeEmailLink = lastEmail !== null
       && Date.now() - lastEmail.getTime() < ACTIVATION_LINK_TTL_HOURS * 60 * 60 * 1000;
 
@@ -247,7 +263,7 @@ export class StaffActivationService {
       const result = await this.identityManagement.setActivationPassword(
         row.identitySubject,
         parsed.password,
-        { revokeEmailLink, markEmailVerified: row.channel === "email" },
+        { revokeEmailLink, markEmailVerified: provesEmail },
       );
       cleared = result.clearedEmail;
     } catch (error) {
@@ -268,7 +284,7 @@ export class StaffActivationService {
     // Membuka tautan membuktikan kontak yang dikirimi tautan itu, dan hanya itu. Tautan WhatsApp
     // membuktikan nomornya; tautan surel membuktikan alamatnya. Yang satunya tetap belum terbukti.
     const proved = contacts.find((item) => item.channel === row.channel);
-    if (proved) {
+    if (proved && (row.channel !== "email" || provesEmail)) {
       await this.store.recordContact({
         identity,
         channel: row.channel,

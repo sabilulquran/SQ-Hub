@@ -37,7 +37,7 @@ export interface MailDelivery {
 export const SERVER_REPLY_MAX = 500;
 
 /**
- * `pa•••@g•••.com`. Cukup bagi HC untuk mengenali alamat yang dipakai, tanpa menuliskan alamatnya.
+ * `pe•••@co•••.test`. Cukup bagi HC untuk mengenali alamat yang dipakai, tanpa menuliskan alamatnya.
  * Alamat yang tidak berbentuk alamat dikembalikan sebagai `•••`, bukan apa adanya, supaya salah
  * ketik yang memuat sesuatu yang lain tidak ikut tersimpan.
  */

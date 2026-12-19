@@ -46,9 +46,18 @@ Perubahan skemanya hanya satu baris: `staff_activation_links.channel` yang semul
 `whatsapp` kini menerima `email` juga. Indeks, kunci, dan penukarannya tidak disentuh, dan
 migration 0045 menambahkan uji Postgres yang membuktikan kedua arah penggugurannya.
 
-Membuka tautan surel membuktikan alamatnya, persis seperti `VERIFY_EMAIL` milik Keycloak pada
-jalur lama, jadi `emailVerified` kami bubuhkan sendiri. Tautan WhatsApp tetap hanya membuktikan
-nomornya; alamat surel tetap belum terverifikasi sampai pemiliknya membuktikannya.
+Membuka tautan surel membuktikan **alamat yang tautannya dikirimi**, persis seperti `VERIFY_EMAIL`
+milik Keycloak pada jalur lama, jadi `emailVerified` kami bubuhkan sendiri — tetapi hanya bila
+alamat Akun SQ masih sama dengan alamat yang kami tulisi. Bila alamatnya berganti setelah tautan
+terbit, yang terbukti bukan alamat yang sekarang, dan tidak ada yang dibubuhkan. Tautan WhatsApp
+tetap hanya membuktikan nomornya.
+
+Pengirimannya juga tidak boleh terbaca berhasil kalau tidak berhasil: bila server surat menolak
+atau tidak bisa dihubungi, barisnya ditulis lebih dulu (itu buktinya), tautan yang tidak jadi
+berangkat dicabut, lalu galatnya dilempar supaya layar HC mengatakan gagal. Jalur SQ Hub juga
+menolak persis apa yang ditolak jalur Keycloak (`IDENTITY_ACTION_NOT_PENDING`), supaya "kirim
+instruksi password" pada akun yang kata sandinya sudah ada tidak mencabut tautan hidup milik
+pegawai.
 
 Yang **hilang** justru bagian paling rapuh dari rancangan lama: mengosongkan alamat surel di
 Keycloak sebagai cara mencabut token. Itu bertumpu pada pembacaan sumber Keycloak 26.7.2 (klaim

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadStaffMailConfig } from "../src/modules/staff-mail/config.js";
 import { maskEmail, type MailDelivery, type MailDeliveryRecord, type MailDeliveryStore } from "../src/modules/staff-mail/deliveries.js";
 import { LogStaffMailSender, SmtpStaffMailSender, type StaffMailResult, type StaffMailSender } from "../src/modules/staff-mail/sender.js";
-import { activationMailText, StaffMailService, StaffMailUnavailableError } from "../src/modules/staff-mail/service.js";
+import { activationMailText, StaffMailSendError, StaffMailService, StaffMailUnavailableError } from "../src/modules/staff-mail/service.js";
 import { SqHubActivationMail } from "../src/modules/staff-mail/activation-mail.js";
 
 /** HUB-IMPL-028 — catatan kiriman, penyamaran, dan saklar `AKUN_MAIL_MODE`. */
@@ -32,6 +32,12 @@ class StubSender implements StaffMailSender {
 }
 
 const IDENTITY = { issuer: "https://login.example/realms/sq-staff", subject: "subject-1" };
+
+/** Penulis audit sekali pakai; isinya diperiksa pada uji yang memang menguji auditnya. */
+const auditLog: Array<{ action: string; payload: unknown }> = [];
+function audit() {
+  return { write: async (event: { action: string; payload?: unknown }) => { auditLog.push({ action: event.action, payload: event.payload }); } } as never;
+}
 
 describe("maskEmail", () => {
   it("keeps enough to recognise the address and no more", () => {
@@ -179,8 +185,10 @@ describe("SqHubActivationMail", () => {
         return { id: "link-1", token: "tok-1", expiresAt: new Date(Date.now() + 3_600_000) };
       },
       async recordContact() {},
+      async contactsFor() { return []; },
+      async revokeLive() { return null; },
     };
-    const bridge = new SqHubActivationMail(mail, links as never, "https://hub.example", 12, IDENTITY.issuer);
+    const bridge = new SqHubActivationMail(mail, links as never, audit(), "https://hub.example", 12, IDENTITY.issuer);
 
     expect(await bridge.sendActivationMail({
       identity: IDENTITY,
@@ -204,8 +212,10 @@ describe("SqHubActivationMail", () => {
         return { id: "x", token: "y", expiresAt: new Date() };
       },
       async recordContact() {},
+      async contactsFor() { return []; },
+      async revokeLive() { return null; },
     };
-    const bridge = new SqHubActivationMail(mail, links as never, "https://hub.example", 12, IDENTITY.issuer);
+    const bridge = new SqHubActivationMail(mail, links as never, audit(), "https://hub.example", 12, IDENTITY.issuer);
     expect(await bridge.sendActivationMail({
       identity: IDENTITY,
       username: "19870099",
@@ -266,5 +276,131 @@ describe("SmtpStaffMailSender", () => {
       throw new Error("tidak ada responseCode maupun code");
     });
     await expect(sender.send(message)).resolves.toMatchObject({ status: "failed" });
+  });
+});
+
+/** HUB-IMPL-028 — apa yang terjadi ketika server surat menolak. */
+describe("a send the mail server did not take", () => {
+  function failingService(store = new MemoryDeliveryStore()) {
+    const sender = new StubSender({ status: "rejected", serverReply: "550 5.1.1 User unknown", errorCode: "550" });
+    const mail = new StaffMailService(
+      { mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" },
+      sender,
+      store,
+    );
+    return { mail, store };
+  }
+
+  it("records the refusal first, then refuses to call it a success", async () => {
+    const { mail, store } = failingService();
+    await expect(mail.sendActivationLink({
+      identity: IDENTITY,
+      employeeRef: null,
+      email: "x@contoh.test",
+      linkUrl: "https://hub.example/aktivasi#t=a",
+      expiresInHours: 12,
+      requestedByRef: "account:1",
+    })).rejects.toBeInstanceOf(StaffMailSendError);
+    // Buktinya tetap tersimpan: itulah gunanya catatan ini.
+    expect(store.rows[0]).toMatchObject({ status: "rejected", serverReply: "550 5.1.1 User unknown" });
+  });
+
+  it("revokes the link that never went out", async () => {
+    const { mail } = failingService();
+    const revoked: string[] = [];
+    const links = {
+      async issueLink() { return { id: "link-1", token: "tok-1", expiresAt: new Date(Date.now() + 3_600_000) }; },
+      async recordContact() {},
+      async contactsFor() { return []; },
+      async revokeLive(_identity: unknown, reason: string) { revoked.push(reason); return null; },
+    };
+    const bridge = new SqHubActivationMail(mail, links as never, audit(), "https://hub.example", 12, IDENTITY.issuer);
+    await expect(bridge.sendActivationMail({
+      identity: IDENTITY,
+      username: "19870099",
+      employeeRef: null,
+      email: "x@contoh.test",
+      requestedByRef: "account:1",
+    })).rejects.toBeInstanceOf(StaffMailSendError);
+    expect(revoked).toEqual(["send_failed"]);
+  });
+});
+
+describe("an address that is already proved", () => {
+  it("stays proved when the same address is sent another link", async () => {
+    const store = new MemoryDeliveryStore();
+    const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const recorded: unknown[] = [];
+    const links = {
+      async issueLink() { return { id: "l", token: "t", expiresAt: new Date(Date.now() + 3_600_000) }; },
+      async recordContact(input: unknown) { recorded.push(input); },
+      async contactsFor() {
+        return [{ channel: "email" as const, value: "x@contoh.test", verifiedAt: new Date(), verifiedMethod: "activation_link_email" }];
+      },
+      async revokeLive() { return null; },
+    };
+    const bridge = new SqHubActivationMail(mail, links as never, audit(), "https://hub.example", 12, IDENTITY.issuer);
+    await bridge.sendActivationMail({
+      identity: IDENTITY,
+      username: "19870099",
+      employeeRef: null,
+      email: "X@Contoh.test",
+      requestedByRef: "account:1",
+    });
+    expect(recorded).toEqual([]);
+  });
+
+  it("is written afresh, unproved, when the address changed", async () => {
+    const store = new MemoryDeliveryStore();
+    const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const recorded: Array<{ verifiedAt: Date | null }> = [];
+    const links = {
+      async issueLink() { return { id: "l", token: "t", expiresAt: new Date(Date.now() + 3_600_000) }; },
+      async recordContact(input: { verifiedAt: Date | null }) { recorded.push(input); },
+      async contactsFor() {
+        return [{ channel: "email" as const, value: "lama@contoh.test", verifiedAt: new Date(), verifiedMethod: "activation_link_email" }];
+      },
+      async revokeLive() { return null; },
+    };
+    const bridge = new SqHubActivationMail(mail, links as never, audit(), "https://hub.example", 12, IDENTITY.issuer);
+    await bridge.sendActivationMail({
+      identity: IDENTITY,
+      username: "19870099",
+      employeeRef: null,
+      email: "baru@contoh.test",
+      requestedByRef: "account:1",
+    });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.verifiedAt).toBeNull();
+  });
+});
+
+describe("audit of an e-mail activation link", () => {
+  it("records which link and until when, and never the token or the address", async () => {
+    auditLog.length = 0;
+    const store = new MemoryDeliveryStore();
+    const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const links = {
+      async issueLink() { return { id: "link-7", token: "tok-rahasia", expiresAt: new Date("2026-12-20T00:00:00.000Z") }; },
+      async recordContact() {},
+      async contactsFor() { return []; },
+      async revokeLive() { return null; },
+    };
+    const bridge = new SqHubActivationMail(mail, links as never, audit(), "https://hub.example", 12, IDENTITY.issuer);
+    await bridge.sendActivationMail({
+      identity: IDENTITY,
+      username: "19870099",
+      employeeRef: null,
+      email: "x@contoh.test",
+      requestedByRef: "account:1",
+    });
+    const issued = auditLog.find((event) => event.action === "staff_identity.activation_link_issued");
+    expect(issued?.payload).toEqual({ linkId: "link-7", channel: "email", expiresAt: "2026-12-20T00:00:00.000Z" });
+    const written = JSON.stringify(auditLog);
+    expect(written).not.toContain("tok-rahasia");
+    expect(written).not.toContain("x@contoh.test");
   });
 });

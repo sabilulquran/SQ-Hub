@@ -43,6 +43,8 @@ const errors: Record<string, string> = {
   LIFECYCLE_OPERATION_BUSY: "Operasi sedang berjalan. Coba lagi setelah selesai.",
   EMPLOYEE_IDENTITY_CONFLICT: "Akun yang ada tidak cocok dengan referensi pegawai HCIS. Eskalasi untuk penelusuran identitas.",
   IDENTITY_ACTION_NOT_PENDING: "Akun ini tidak menunggu tindakan pembuatan password.",
+  MAIL_SEND_FAILED: "Server surat menolak atau tidak bisa dihubungi; surel tidak berangkat. Alasannya ada di Riwayat kiriman surel.",
+  MAIL_SENDER_UNAVAILABLE: "Pengirim surel SQ Hub belum aktif; surel masih dikirim oleh Akun SQ.",
   PLATFORM_ADMIN_CREDENTIAL_FORBIDDEN: "Akun ini milik Admin Platform. Kata sandinya hanya dapat diurus lewat konsol Keycloak, bukan lewat SQ Hub.",
 };
 

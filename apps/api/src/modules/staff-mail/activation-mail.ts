@@ -1,3 +1,4 @@
+import type { LifecycleAuditWriter } from "../staff-lifecycle/audit.js";
 import type { StaffActivationStore } from "../staff-activation/store.js";
 import type { MailDelivery } from "./deliveries.js";
 import type { StaffMailService } from "./service.js";
@@ -44,7 +45,8 @@ export interface MailDeliveryReader {
 export class SqHubActivationMail implements ActivationMailPort, MailDeliveryReader {
   constructor(
     private readonly mail: StaffMailService,
-    private readonly links: Pick<StaffActivationStore, "issueLink" | "recordContact">,
+    private readonly links: Pick<StaffActivationStore, "issueLink" | "recordContact" | "contactsFor" | "revokeLive">,
+    private readonly audit: LifecycleAuditWriter,
     private readonly linkOrigin: string,
     private readonly ttlHours: number,
     /** Satu-satunya issuer yang dipakai SQ Hub; layar admin hanya memegang subject. */
@@ -77,14 +79,20 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
     if (!this.mail.ownsActivationMail) return false;
 
     // Alamatnya dicatat sebelum tautannya berangkat, supaya menukarkan tautan tinggal
-    // membubuhkan waktunya -- sama seperti nomor WhatsApp pada HUB-IMPL-027.
-    await this.links.recordContact({
-      identity: input.identity,
-      channel: "email",
-      value: input.email.trim().toLowerCase(),
-      verifiedAt: null,
-      method: "activation_link_issued",
-    });
+    // membubuhkan waktunya -- sama seperti nomor WhatsApp pada HUB-IMPL-027. Alamat yang sudah
+    // terbukti tidak diturunkan lagi menjadi belum terbukti hanya karena dikirimi tautan: yang
+    // membatalkan bukti adalah alamatnya berganti, bukan surel yang dikirim ke alamat yang sama.
+    const email = input.email.trim().toLowerCase();
+    const known = (await this.links.contactsFor(input.identity)).find((item) => item.channel === "email");
+    if (!known || known.value !== email) {
+      await this.links.recordContact({
+        identity: input.identity,
+        channel: "email",
+        value: email,
+        verifiedAt: null,
+        method: "activation_link_issued",
+      });
+    }
 
     // Menerbitkan tautan ini mencabut tautan hidup lain untuk identitas yang sama, apa pun
     // salurannya: itulah "satu tautan terpakai, tautan lain kedaluwarsa", kini dalam satu tabel.
@@ -98,14 +106,33 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
       ttlMinutes: this.ttlHours * 60,
     });
 
-    return this.mail.sendActivationLink({
+    // Menerbitkan tautan kredensial adalah peralihan keadaan yang harus punya jejak audit, sama
+    // seperti tautan WhatsApp pada HUB-IMPL-027. Yang dicatat hanya tautan yang mana, salurannya,
+    // dan sampai kapan; tidak pernah tokennya, tidak pernah alamatnya.
+    await this.audit.write({
+      actor: { kind: "service", ref: input.requestedByRef },
+      action: "staff_identity.activation_link_issued",
       identity: input.identity,
-      employeeRef: input.employeeRef,
-      email: input.email,
-      linkUrl: `${this.linkOrigin}/aktivasi#t=${link.token}`,
-      expiresInHours: this.ttlHours,
-      requestedByRef: input.requestedByRef,
+      outcome: "succeeded",
+      payload: { linkId: link.id, channel: "email", expiresAt: link.expiresAt.toISOString() },
     });
+
+    try {
+      return await this.mail.sendActivationLink({
+        identity: input.identity,
+        employeeRef: input.employeeRef,
+        email: input.email,
+        linkUrl: `${this.linkOrigin}/aktivasi#t=${link.token}`,
+        expiresInHours: this.ttlHours,
+        requestedByRef: input.requestedByRef,
+      });
+    } catch (error) {
+      // Tautan yang tidak jadi berangkat tidak boleh tetap hidup: tidak ada yang memegangnya, dan
+      // selama ia hidup tautan berikutnya hanya menggantikan tautan hantu. Catatan kirimannya
+      // sudah ditulis sebelum ini, jadi buktinya tidak ikut hilang.
+      await this.links.revokeLive(input.identity, "send_failed");
+      throw error;
+    }
   }
 
   async recordKeycloakHandoff(input: {

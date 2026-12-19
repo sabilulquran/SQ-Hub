@@ -159,6 +159,14 @@ export class StaffLifecycleService {
     const ref = toRef(identity);
     const employeeRef = identity.employeeId ?? null;
     if (this.activationMail && email) {
+      // Keycloak menolak permintaan ini bila tindakan kata sandinya tidak sedang menunggu
+      // (`IDENTITY_ACTION_NOT_PENDING`). Jalur SQ Hub harus menolak hal yang sama: tanpa ini,
+      // "kirim instruksi password" pada akun yang kata sandinya sudah ada akan menerbitkan tautan
+      // -- mencabut tautan hidup yang mungkin sedang dipegang pegawai -- lalu mengirim surel yang
+      // tidak bisa dipakai, sementara layarnya mengatakan berhasil.
+      if (!identity.employeeId || !(identity.requiredActions ?? []).includes("UPDATE_PASSWORD")) {
+        throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Password initialization is not pending");
+      }
       const sentHere = await this.activationMail.sendActivationMail({
         identity: ref,
         username: identity.username,
