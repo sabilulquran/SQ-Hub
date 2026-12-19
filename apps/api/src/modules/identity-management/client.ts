@@ -44,7 +44,7 @@ export interface IdentityManagement {
   setActivationPassword(
     subject: string,
     password: string,
-    options: { revokeEmailLink: boolean },
+    options: { revokeEmailLink: boolean; markEmailVerified?: boolean },
   ): Promise<SetActivationPasswordResult>;
   restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity>;
   /** HUB-IMPL-027: VERIFY_EMAIL alone, for an account that already has its password. */
@@ -333,7 +333,7 @@ export class KeycloakIdentityManagement implements IdentityManagement {
   async setActivationPassword(
     subject: string,
     password: string,
-    options: { revokeEmailLink: boolean },
+    options: { revokeEmailLink: boolean; markEmailVerified?: boolean },
   ): Promise<SetActivationPasswordResult> {
     const current = await this.inspect(subject);
     if (!current) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
@@ -371,7 +371,9 @@ export class KeycloakIdentityManagement implements IdentityManagement {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...(options.revokeEmailLink ? { email: null } : {}),
-        emailVerified: false,
+        // HUB-IMPL-028 §2: membuka tautan yang dikirim ke alamat itu membuktikan alamat itu, sama
+        // seperti VERIFY_EMAIL milik Keycloak membuktikannya pada jalur lama.
+        emailVerified: options.markEmailVerified === true,
         requiredActions: remaining,
       }),
     });
@@ -391,7 +393,7 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     }
     if (
       verified
-      && (verified.emailVerified
+      && (verified.emailVerified !== (options.markEmailVerified === true)
         || verified.requiredActions?.includes("UPDATE_PASSWORD")
         || verified.requiredActions?.includes("VERIFY_EMAIL")
         || (options.revokeEmailLink && verified.email !== ""))

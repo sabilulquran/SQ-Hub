@@ -5,6 +5,7 @@ import type { ActorRef, IdentityRef } from "../application-access/types.js";
 import type { IdentityManagement, ManagedStaffIdentity } from "../identity-management/client.js";
 import { IdentityManagementError } from "../identity-management/client.js";
 import type { PlatformAdminService } from "../platform-admin/service.js";
+import type { ActivationMailPort } from "../staff-mail/activation-mail.js";
 import type { LifecycleAuditWriter } from "./audit.js";
 import type { VerifiedEmployee, VerifyEmployee } from "./hcis-client.js";
 import { EmployeeVerificationError } from "./hcis-client.js";
@@ -120,6 +121,8 @@ export class PlatformAdminCredentialError extends Error {
 
 export class StaffLifecycleService {
   private organMemberships?: OrganMembershipLifecyclePort;
+  /** HUB-IMPL-028: tidak terpasang berarti modenya `keycloak`, persis seperti sebelum spesifikasi itu. */
+  private activationMail?: ActivationMailPort;
 
   constructor(
     private readonly identityManagement: IdentityManagement,
@@ -135,6 +138,63 @@ export class StaffLifecycleService {
 
   attachOrganMemberships(port: OrganMembershipLifecyclePort) {
     this.organMemberships = port;
+  }
+
+  attachActivationMail(port: ActivationMailPort) {
+    this.activationMail = port;
+  }
+
+  /**
+   * HUB-IMPL-028 §2 — satu tempat yang memutuskan siapa yang mengirim surel aktivasi.
+   *
+   * Mencoba mengirimnya sendiri lebih dulu; bila modenya masih `keycloak` (atau tidak ada port),
+   * meminta Keycloak seperti sebelumnya dan mencatat penyerahannya. Melempar apa adanya bila
+   * Keycloak menolak, supaya pemanggilnya menulis audit gagal seperti selama ini.
+   */
+  private async sendActivationInstructions(
+    identity: ManagedStaffIdentity,
+    email: string | null,
+    requestedByRef: string,
+  ): Promise<void> {
+    const ref = toRef(identity);
+    const employeeRef = identity.employeeId ?? null;
+    if (this.activationMail && email) {
+      // Keycloak menolak permintaan ini bila tindakan kata sandinya tidak sedang menunggu
+      // (`IDENTITY_ACTION_NOT_PENDING`). Jalur SQ Hub harus menolak hal yang sama: tanpa ini,
+      // "kirim instruksi password" pada akun yang kata sandinya sudah ada akan menerbitkan tautan
+      // -- mencabut tautan hidup yang mungkin sedang dipegang pegawai -- lalu mengirim surel yang
+      // tidak bisa dipakai, sementara layarnya mengatakan berhasil.
+      if (!identity.employeeId || !(identity.requiredActions ?? []).includes("UPDATE_PASSWORD")) {
+        throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Password initialization is not pending");
+      }
+      const sentHere = await this.activationMail.sendActivationMail({
+        identity: ref,
+        username: identity.username,
+        employeeRef,
+        email,
+        requestedByRef,
+      });
+      if (sentHere) return;
+    }
+    try {
+      await this.identityManagement.sendPasswordInitialization(identity.subject);
+    } catch (error) {
+      await this.activationMail?.recordKeycloakHandoff({
+        identity: ref,
+        employeeRef,
+        email,
+        accepted: false,
+        requestedByRef,
+      });
+      throw error;
+    }
+    await this.activationMail?.recordKeycloakHandoff({
+      identity: ref,
+      employeeRef,
+      email,
+      accepted: true,
+      requestedByRef,
+    });
   }
 
   async provision(input: unknown, actor: ActorRef) {
@@ -341,7 +401,7 @@ export class StaffLifecycleService {
           payload: { reason: parsed.reason, state: "platform_administrator" },
         });
       } else {
-        await this.identityManagement.sendPasswordInitialization(identity.subject);
+        await this.sendActivationInstructions(identity, email, actor.ref);
       }
     } catch (error) {
       credentialInitialization = "required_action_pending";
@@ -443,7 +503,7 @@ export class StaffLifecycleService {
     });
 
     try {
-      await this.identityManagement.sendPasswordInitialization(parsed.subject);
+      await this.sendActivationInstructions(identity, identity.email || null, actor.ref);
     } catch (error) {
       await this.audit.write({
         actor,

@@ -5,12 +5,14 @@ import {
   readBearerToken,
   type VerifyMachineToken,
 } from "../application-access/machine-auth.js";
-import { StaffActivationError, type StaffActivationService } from "./service.js";
+import type { MailDeliveryReader } from "../staff-mail/activation-mail.js";
+import { mailDeliveriesSchema, StaffActivationError, type StaffActivationService } from "./service.js";
 
 export const ACTIVATION_LINK_PATH = "/internal/v1/staff-activation/link";
 export const ACTIVATION_CONTACT_STATUS_PATH = "/internal/v1/staff-activation/contact-status";
 export const ACTIVATION_PREVIEW_PATH = "/activation/preview";
 export const ACTIVATION_COMPLETE_PATH = "/activation/complete";
+export const ACTIVATION_MAIL_DELIVERIES_PATH = "/internal/v1/staff-activation/mail-deliveries";
 
 /**
  * HUB-IMPL-027 — the two internal routes HCIS calls, and the two public ones the activation page
@@ -19,7 +21,12 @@ export const ACTIVATION_COMPLETE_PATH = "/activation/complete";
  */
 export function registerStaffActivationRoutes(
   app: FastifyInstance,
-  input: { verifyMachineToken: VerifyMachineToken; service: StaffActivationService },
+  input: {
+    verifyMachineToken: VerifyMachineToken;
+    service: StaffActivationService;
+    /** HUB-IMPL-028: tidak terpasang berarti catatan kirimannya kosong, bukan galat. */
+    mail?: MailDeliveryReader;
+  },
 ) {
   async function machineClient(request: FastifyRequest, reply: FastifyReply): Promise<string | null> {
     reply.header("Cache-Control", "no-store");
@@ -86,6 +93,27 @@ export function registerStaffActivationRoutes(
       return reply.code(200).send(await input.service.contactStatus(request.body));
     } catch (error) {
       return answer(reply, request, "contact-status", error);
+    }
+  });
+
+  /**
+   * HUB-IMPL-028 §6 — catatan kiriman untuk panel HC di HCIS. Satu permintaan membawa banyak
+   * identitas sekaligus karena panelnya menampilkan satu halaman pegawai, dan batas per identitas
+   * dijalankan di dalam basis data (ENG-LIST-001).
+   */
+  app.post(ACTIVATION_MAIL_DELIVERIES_PATH, async (request, reply) => {
+    const clientId = await machineClient(request, reply);
+    if (!clientId) return reply;
+    try {
+      const body = mailDeliveriesSchema.parse(request.body);
+      if (!input.mail) return reply.code(200).send({ mode: "keycloak", deliveries: {} });
+      const found = await input.mail.recentForMany(body.identitySubjects, body.perSubject);
+      return reply.code(200).send({
+        mode: input.mail.mode,
+        deliveries: Object.fromEntries(found),
+      });
+    } catch (error) {
+      return answer(reply, request, "mail-deliveries", error);
     }
   });
 

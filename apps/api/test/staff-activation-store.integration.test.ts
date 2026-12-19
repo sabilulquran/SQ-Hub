@@ -27,10 +27,11 @@ const IDENTITY: ActivationIdentity = {
   subject: "11111111-2222-3333-4444-5555activation",
 };
 
-function issue() {
+function issue(channel: "whatsapp" | "email" = "whatsapp") {
   return store.issueLink({
     identity: IDENTITY,
     employeeNumber: "19870099",
+    channel,
     contactHint: "62•••••1234",
     issuedByRef: "account:00000000-0000-4000-8000-000000000001",
     issuedByClient: "hcis-api",
@@ -187,5 +188,56 @@ describe("HUB-IMPL-027 activation link store on Postgres", () => {
     const seen = await store.lastPasswordEmailAt(IDENTITY);
     expect(seen).toBeInstanceOf(Date);
     expect(Date.now() - (seen as Date).getTime()).toBeLessThan(60_000);
+  });
+});
+
+/**
+ * HUB-IMPL-028 §2 — syarat mutlaknya: jaminan saling menggugurkan tidak boleh melemah ketika
+ * tautan surel pindah ke tabel yang sama. Uji ini menegakkannya di kedua arah pada Postgres, di
+ * mana indeks parsial dan advisory lock benar-benar berjalan.
+ */
+describe("HUB-IMPL-028 one live link per identity across both channels", () => {
+  it("an e-mail link revokes a live WhatsApp link", async () => {
+    const whatsapp = await issue("whatsapp");
+    const email = await issue("email");
+
+    // `revokedAt` is what preview() and complete() refuse on: the old link is dead on arrival.
+    const old = await store.findLiveByToken(whatsapp.token);
+    expect(old?.revokedAt).not.toBeNull();
+    const live = await store.findLiveByToken(email.token);
+    expect(live?.channel).toBe("email");
+    expect(live?.revokedAt).toBeNull();
+  });
+
+  it("a WhatsApp link revokes a live e-mail link", async () => {
+    const email = await issue("email");
+    const whatsapp = await issue("whatsapp");
+
+    const old = await store.findLiveByToken(email.token);
+    expect(old?.revokedAt).not.toBeNull();
+    const live = await store.findLiveByToken(whatsapp.token);
+    expect(live?.channel).toBe("whatsapp");
+    expect(live?.revokedAt).toBeNull();
+  });
+
+  it("never holds two live links for one identity, whatever the channel", async () => {
+    await issue("whatsapp");
+    await issue("email");
+    await issue("whatsapp");
+    const open = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM staff_activation_links
+        WHERE identity_issuer = $1 AND identity_subject = $2
+          AND consumed_at IS NULL AND revoked_at IS NULL`,
+      [IDENTITY.issuer, IDENTITY.subject],
+    );
+    expect(open.rows[0]?.count).toBe("1");
+  });
+
+  it("an e-mail link can only be redeemed once", async () => {
+    const email = await issue("email");
+    expect(await store.consume(email.id)).toBe(true);
+    expect(await store.consume(email.id)).toBe(false);
+    const row = await store.findLiveByToken(email.token);
+    expect(row?.consumedAt).not.toBeNull();
   });
 });

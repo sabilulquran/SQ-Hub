@@ -43,6 +43,7 @@ class MemoryStore implements StaffActivationStore {
   async issueLink(input: {
     identity: ActivationIdentity;
     employeeNumber: string;
+    channel?: "whatsapp" | "email";
     contactHint: string | null;
     issuedByRef: string;
     issuedByClient: string;
@@ -66,7 +67,7 @@ class MemoryStore implements StaffActivationStore {
       identityIssuer: input.identity.issuer,
       identitySubject: input.identity.subject,
       employeeNumber: input.employeeNumber,
-      channel: "whatsapp",
+      channel: input.channel ?? "whatsapp",
       expiresAt,
       consumedAt: null,
       revokedAt: null,
@@ -152,7 +153,7 @@ function identity(overrides: Partial<ManagedStaffIdentity> = {}): ManagedStaffId
   };
 }
 
-function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: IdentityManagementError } = {}) {
+function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: IdentityManagementError; ownsActivationMail?: boolean } = {}) {
   const state = { current: options.identity === undefined ? identity() : options.identity };
   const passwords: string[] = [];
   const verifyEmails: string[] = [];
@@ -184,7 +185,8 @@ function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: Id
       state.current = {
         ...current,
         email: opts.revokeEmailLink ? "" : current.email,
-        emailVerified: false,
+        // Seperti klien sungguhan: `emailVerified` mengikuti apa yang dibuktikan tautannya.
+        emailVerified: opts.markEmailVerified === true,
         requiredActions: (current.requiredActions ?? []).filter(
           (action) => action !== "UPDATE_PASSWORD" && action !== "VERIFY_EMAIL",
         ),
@@ -216,6 +218,7 @@ function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: Id
     store,
     audit,
     "https://hub.sabilulquran.or.id",
+    options.ownsActivationMail ?? false,
   );
   return { service, store, state, passwords, verifyEmails, audits };
 }
@@ -310,6 +313,21 @@ describe("HUB-IMPL-027 one link used, the other expires", () => {
     // and never a notBefore value. So the cleared address is the revocation.
     expect(state.current!.email).toBe("");
     expect(keycloakWouldAcceptEmailToken(emailOnTheToken, state.current!.email)).toBe(false);
+  });
+
+  /**
+   * HUB-IMPL-028 §2 — begitu SQ Hub yang mengirim surelnya, tidak ada token `execute-actions-email`
+   * untuk dicabut: tautan surel adalah baris pada tabel yang sama, dan indeks parsialnya sudah
+   * menggugurkannya. Mengosongkan alamat pegawai hanya akan mencabut jalur pemulihannya tanpa guna.
+   */
+  it("keeps the employee's address once SQ Hub sends the activation mail itself", async () => {
+    const { service, state } = fixture({ ownsActivationMail: true });
+    const before = state.current!.email;
+    const link = await service.issueLink(issueBody, "hcis-api");
+
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    expect(state.current!.email).toBe(before);
   });
 });
 
@@ -483,5 +501,49 @@ describe("HUB-IMPL-027 verifying the e-mail from the account page", () => {
   it("refuses a malformed address", async () => {
     const { service } = fixture();
     await expect(service.verifyEmailFromAccount(SUBJECT, { email: "bukan-surel" })).rejects.toBeInstanceOf(Error);
+  });
+});
+
+/**
+ * HUB-IMPL-028 §2 — membuka tautan surel membuktikan alamat yang tautannya dikirimi, dan hanya itu.
+ */
+describe("HUB-IMPL-028 what an e-mail link proves", () => {
+  async function emailLink(fix: ReturnType<typeof fixture>, sentTo: string) {
+    const identity = { issuer: fix.state.current!.issuer, subject: fix.state.current!.subject };
+    await fix.store.recordContact({
+      identity,
+      channel: "email",
+      value: sentTo,
+      verifiedAt: null,
+      method: "activation_link_issued",
+    });
+    return fix.store.issueLink({
+      identity,
+      employeeNumber: fix.state.current!.username,
+      channel: "email",
+      contactHint: null,
+      issuedByRef: "account:1",
+      issuedByClient: "sq-hub",
+      ttlMinutes: 720,
+    });
+  }
+
+  it("marks the address proved when it is still the address we wrote to", async () => {
+    const fix = fixture({ ownsActivationMail: true });
+    const link = await emailLink(fix, fix.state.current!.email.toLowerCase());
+
+    await fix.service.complete({ token: link.token, password: "kataSandiPanjang1" });
+
+    expect(fix.state.current!.emailVerified).toBe(true);
+  });
+
+  it("proves nothing when the address was changed after the link went out", async () => {
+    const fix = fixture({ ownsActivationMail: true });
+    const link = await emailLink(fix, "alamat.lama@contoh.test");
+
+    await fix.service.complete({ token: link.token, password: "kataSandiPanjang1" });
+
+    // Alamat yang sekarang tidak pernah dikirimi tautan apa pun, jadi tidak ada yang terbukti.
+    expect(fix.state.current!.emailVerified).toBe(false);
   });
 });

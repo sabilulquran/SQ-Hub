@@ -4,6 +4,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
 import type { ActorRef } from "../application-access/types.js";
+import type { MailDeliveryReader } from "../staff-mail/activation-mail.js";
+import { StaffMailSendError, StaffMailUnavailableError } from "../staff-mail/service.js";
 import {
   hubRequestCookies,
   type HubCookieRequest,
@@ -41,6 +43,8 @@ export function registerStaffLifecycleRoutes(
     hubAuth: HubAuthRuntime;
     platformAdmin: Pick<PlatformAdminService, "authorize">;
     service: StaffLifecycleService;
+    /** HUB-IMPL-028: tidak terpasang berarti layar catatan kiriman menampilkan keadaan "belum aktif". */
+    mail?: MailDeliveryReader;
     allowedOrigin?: string;
   },
 ) {
@@ -76,6 +80,44 @@ export function registerStaffLifecycleRoutes(
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const body = credentialActionSchema.parse(request.body);
       return reply.send(await input.service.sendPasswordInitialization(body, actorForSession(session)));
+    } catch (error) {
+      return sendLifecycleError(reply, error);
+    }
+  });
+
+  /**
+   * HUB-IMPL-028 §6 — catatan kiriman satu identitas. Isinya sudah tersamar di penyimpanan;
+   * tidak ada tautan maupun token yang bisa keluar lewat sini.
+   */
+  app.get("/admin/staff-lifecycle/:subject/mail-deliveries", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      await authorizeSession(request, input);
+      const params = z.object({ subject: z.string().trim().min(1).max(512) }).parse(request.params);
+      const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) })
+        .parse(request.query ?? {});
+      if (!input.mail) return reply.send({ mode: "keycloak", deliveries: [] });
+      return reply.send({
+        mode: input.mail.mode,
+        deliveries: await input.mail.recent(params.subject, query.limit),
+      });
+    } catch (error) {
+      return sendLifecycleError(reply, error);
+    }
+  });
+
+  /**
+   * HUB-IMPL-028 §7 asumsi 2 — surel uji hanya ke alamat pengirimnya sendiri, milik yayasan.
+   * Alamat tujuan tidak diterima dari badan permintaan, supaya layar ini tidak bisa dipakai
+   * mengirim surel ke alamat mana pun.
+   */
+  app.post("/admin/staff-lifecycle/mail-test", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await authorizeSession(request, input);
+      requireSameOrigin(request.headers.origin, input.allowedOrigin);
+      if (!input.mail) throw new StaffMailUnavailableError("Pengirim surel SQ Hub belum aktif.");
+      return reply.send(await input.mail.sendTest(actorForSession(session).ref));
     } catch (error) {
       return sendLifecycleError(reply, error);
     }
@@ -135,6 +177,12 @@ function sendLifecycleError(
   if (error instanceof LifecycleSelfMutationError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof PlatformAdminCredentialError) {
     return reply.status(error.statusCode).send({ error: error.code, message: error.message });
+  }
+  if (error instanceof StaffMailSendError) {
+    return reply.status(502).send({ error: error.code });
+  }
+  if (error instanceof StaffMailUnavailableError) {
+    return reply.status(409).send({ error: error.code, message: error.message });
   }
   if (error instanceof z.ZodError) return reply.status(400).send({ error: "INVALID_REQUEST" });
   if (error instanceof IdentityManagementError) {
