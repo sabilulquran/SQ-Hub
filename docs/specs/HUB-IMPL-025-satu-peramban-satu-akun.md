@@ -120,9 +120,12 @@ begitu: penanganan 401 memakai `location.replace`, yaitu navigasi tingkat atas d
 aplikasi itu sendiri. Peramban yang tidak mengirim header itu tidak mendapat jedanya; akibat
 terburuknya satu perjalanan OIDC tambahan, bukan kehilangan keamanan.
 
-**Callback dikecualikan, dan harus dikecualikan.** Callback adalah navigasi *cross-site*: ia
-datang dari `login.sabilulquran.or.id`, jadi `Sec-Fetch-Site`-nya tidak akan pernah
-`same-origin`. Menuntut syarat itu di sana akan mematikan saksi pada **setiap** callback yang
+**Callback dikecualikan, dan harus dikecualikan.** Callback datang dari
+`login.sabilulquran.or.id`, jadi `Sec-Fetch-Site`-nya tidak akan pernah `same-origin`. Nilainya
+`same-site`, bukan `cross-site`: Akun SQ berbagi satu *registrable domain* dengan aplikasinya
+(`or.id` ada di Public Suffix List, jadi `sabilulquran.or.id` yang menentukan). Uji yang meniru
+kiriman Keycloak harus memakai `same-site`; fixture ber-`cross-site` menguji keadaan yang tidak
+pernah terjadi. Menuntut syarat itu di sana akan mematikan saksi pada **setiap** callback yang
 berhasil, padahal §4.2 langkah 5 justru mewajibkannya — dan akibatnya pengaman putaran hilang
 sama sekali. Callback tidak perlu syarat ini karena ia sudah punya pengamannya sendiri: ia
 menghabiskan cookie transaksi sekali pakai beserta `state`-nya, jadi tetangga tidak bisa
