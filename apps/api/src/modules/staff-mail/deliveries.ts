@@ -52,6 +52,18 @@ export function maskEmail(value: string): string {
   return `${head(local)}@${head(domain.slice(0, dot))}${domain.slice(dot)}`;
 }
 
+/**
+ * Balasan SMTP hampir selalu mengulang alamat penerimanya -- `550 5.1.1 <nama@contoh.test>:
+ * Recipient address rejected` -- jadi menyimpannya apa adanya akan membatalkan penyamaran di
+ * `to_masked`. Yang disamarkan hanya alamatnya; kode dan alasannya tetap utuh, dan itulah yang
+ * dibutuhkan untuk menjawab "kenapa tidak sampai".
+ */
+const ALAMAT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+
+export function maskEmailsIn(text: string): string {
+  return text.replace(ALAMAT, (alamat) => maskEmail(alamat));
+}
+
 export interface MailDeliveryStore {
   record(input: MailDeliveryRecord): Promise<void>;
   recent(identity: { issuer: string; subject: string }, limit?: number): Promise<MailDelivery[]>;

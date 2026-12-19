@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { loadStaffMailConfig } from "../src/modules/staff-mail/config.js";
-import { maskEmail, type MailDelivery, type MailDeliveryRecord, type MailDeliveryStore } from "../src/modules/staff-mail/deliveries.js";
+import { maskEmail, maskEmailsIn, type MailDelivery, type MailDeliveryRecord, type MailDeliveryStore } from "../src/modules/staff-mail/deliveries.js";
 import { LogStaffMailSender, SmtpStaffMailSender, type StaffMailResult, type StaffMailSender } from "../src/modules/staff-mail/sender.js";
 import { activationMailText, StaffMailSendError, StaffMailService, StaffMailUnavailableError } from "../src/modules/staff-mail/service.js";
 import { SqHubActivationMail } from "../src/modules/staff-mail/activation-mail.js";
@@ -250,16 +250,16 @@ describe("SmtpStaffMailSender", () => {
     });
   });
 
-  it("keeps the server's reply when it refuses, which is the whole point", async () => {
+  it("keeps the server's reply when it refuses, which is the whole point -- with the address masked", async () => {
     const sender = senderWith(async () => {
       throw Object.assign(new Error("rejected"), {
         responseCode: 550,
-        response: "550 5.1.1 <x@y.co>: Recipient address rejected: User unknown",
+        response: "550 5.1.1 <pegawai.contoh@contoh.test>: Recipient address rejected: User unknown",
       });
     });
     expect(await sender.send(message)).toEqual({
       status: "rejected",
-      serverReply: "550 5.1.1 <x@y.co>: Recipient address rejected: User unknown",
+      serverReply: "550 5.1.1 <pe\u2022\u2022\u2022@co\u2022\u2022\u2022.test>: Recipient address rejected: User unknown",
       errorCode: "550",
     });
   });
@@ -402,5 +402,30 @@ describe("audit of an e-mail activation link", () => {
     const written = JSON.stringify(auditLog);
     expect(written).not.toContain("tok-rahasia");
     expect(written).not.toContain("x@contoh.test");
+  });
+});
+
+/**
+ * HUB-IMPL-028: balasan SMTP hampir selalu mengulang alamat penerimanya, jadi menyimpannya apa
+ * adanya akan membatalkan penyamaran di `to_masked`. Batas yang dipegang: catatan ini tidak
+ * pernah memuat alamat utuh, dari mana pun datangnya.
+ */
+describe("penyamaran alamat di dalam balasan server", () => {
+  it("menyamarkan alamat di balasan penolakan, tanpa membuang kode dan alasannya", () => {
+    const hasil = maskEmailsIn("550 5.1.1 <pegawai.contoh@contoh.test>: Recipient address rejected: User unknown");
+    expect(hasil).not.toContain("pegawai.contoh@contoh.test");
+    expect(hasil).toContain("550 5.1.1");
+    expect(hasil).toContain("Recipient address rejected: User unknown");
+    expect(hasil).toContain("pe\u2022\u2022\u2022@co\u2022\u2022\u2022.test");
+  });
+
+  it("menyamarkan setiap alamat bila balasannya memuat lebih dari satu", () => {
+    const hasil = maskEmailsIn("250 2.0.0 from=<akun@contoh.test> to=<pegawai.contoh@contoh.test> queued");
+    expect(hasil).not.toContain("@contoh.test>");
+    expect(hasil.match(/\u2022\u2022\u2022/g)?.length).toBe(4);
+  });
+
+  it("membiarkan balasan tanpa alamat apa adanya", () => {
+    expect(maskEmailsIn("421 4.7.0 Try again later")).toBe("421 4.7.0 Try again later");
   });
 });
