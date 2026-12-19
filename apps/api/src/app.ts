@@ -17,6 +17,7 @@ import { listLauncherApplications } from "./modules/application-access/launcher.
 import { HUB_BACKCHANNEL_LOGOUT_PATH, registerBackchannelLogoutRoute } from "./modules/hub-auth/backchannel-routes.js";
 import type { VerifyLogoutToken } from "./modules/hub-auth/logout-token.js";
 import { registerHubAuthRoutes } from "./modules/hub-auth/routes.js";
+import { registerStaffActivationRoutes } from "./modules/staff-activation/routes.js";
 import type { HubWorkspaceApplicationSource } from "./modules/hub-auth/workspace-repository.js";
 import type { KirimModule } from "./modules/kirim/module.js";
 import type { OrganPortalModule } from "./modules/organ-portal/module.js";
@@ -78,6 +79,8 @@ export function buildApp(input: {
   staffLifecycle?: StaffLifecycleService;
   /** HUB-IMPL-024: present only when STAFF_ACTIVATION_ALLOWED_CLIENTS is set and lifecycle is configured. */
   staffActivationInvite?: Parameters<typeof registerHcisInviteRoute>[1];
+  /** HUB-IMPL-027: absent when the identity-management principal is not configured. */
+  staffActivation?: Parameters<typeof registerStaffActivationRoutes>[1];
   organMemberships?: OrganMembershipService;
   governance?: GovernanceService;
   /** HUB-IMPL-023 H-9/H-11: Platform Administrator list, four-eyes proposals and their audit. */
@@ -122,6 +125,7 @@ export function buildApp(input: {
   app.get("/health", async () => ({ status: "ok" }));
 
   if (input.staffActivationInvite) registerHcisInviteRoute(app, input.staffActivationInvite);
+  if (input.staffActivation) registerStaffActivationRoutes(app, input.staffActivation);
 
   /** One machine-token check for every Application Access internal route; false means already answered. */
   async function machineAuthorized(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
@@ -198,6 +202,13 @@ export function buildApp(input: {
       input.hubRedirectUri,
       input.identityDirectory,
       input.accountSelfService,
+      // HUB-IMPL-027: present only when the identity-management principal is configured.
+      input.staffActivation
+        ? {
+            status: (subject) => input.staffActivation!.service.accountContacts(subject),
+            verifyEmail: (subject, body) => input.staffActivation!.service.verifyEmailFromAccount(subject, body),
+          }
+        : undefined,
     );
 
     if (input.hubLogoutTokenVerifier) {

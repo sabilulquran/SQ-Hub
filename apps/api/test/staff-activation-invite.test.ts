@@ -82,6 +82,28 @@ function fixture(options: FixtureOptions = {}) {
     sendOrganActivation: async () => undefined,
     requireTotpSetup: async () => "already_required" as const,
     linkEmployee: async () => { calls.push("link-organ"); throw new Error("must not link"); },
+    setActivationPassword: async (subject, _password, setOptions) => {
+      calls.push(`set-password:${subject}:revoke=${String(setOptions.revokeEmailLink)}`);
+      if (!identity || !identity.requiredActions?.includes("UPDATE_PASSWORD")) {
+        throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "synthetic");
+      }
+      const cleared = setOptions.revokeEmailLink ? identity.email : null;
+      identity = {
+        ...identity,
+        ...(setOptions.revokeEmailLink ? { email: "" } : {}),
+        emailVerified: false,
+        requiredActions: (identity.requiredActions ?? []).filter(
+          (action) => action !== "UPDATE_PASSWORD" && action !== "VERIFY_EMAIL",
+        ),
+      };
+      return { clearedEmail: cleared };
+    },
+    restoreEmail: async (subject, email) => {
+      calls.push(`restore-email:${subject}`);
+      if (!identity) throw new IdentityManagementError("STAFF_NOT_FOUND", "synthetic");
+      identity = { ...identity, email, emailVerified: false };
+      return identity;
+    },
   };
   const applicationAccess = {
     listApplications: async () => [],
@@ -367,3 +389,6 @@ describe("HUB-IMPL-024 configuration", () => {
     }
   });
 });
+
+// HUB-IMPL-027: HCIS's WhatsApp activation link redeemed. Hub writes the password to Keycloak,
+// because HCIS deliberately holds no manage-users of its own (ADR-0006 R-1).

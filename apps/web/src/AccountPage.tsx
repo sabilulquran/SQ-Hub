@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  BadgeCheck,
   ChevronRight,
   KeyRound,
   Laptop,
@@ -390,7 +391,10 @@ function AccountContent({
         {mutation.status === "error" ? <Notice>{mutation.message}</Notice> : null}
 
         {visibleSection === "profile" ? (
-          <ProfileSection account={account} onMutate={onMutate} />
+          <>
+            <ProfileSection account={account} onMutate={onMutate} />
+            <ContactsSection account={account} onMutate={onMutate} />
+          </>
         ) : null}
         {visibleSection === "security" ? (
           <SecuritySection account={account} onMutate={onMutate} />
@@ -1252,6 +1256,89 @@ function Notice({
     >
       {children}
     </div>
+  );
+}
+
+/**
+ * HUB-IMPL-027 — the two contacts, each with its own verification.
+ *
+ * Owner rule 2026-12-18: activating through the WhatsApp link proves that number and leaves the
+ * e-mail unproved; activating through the e-mailed link does the reverse. Neither is forced at
+ * activation, so whatever is left undone is finished here, by the employee, whenever they like.
+ */
+function ContactsSection({
+  account,
+  onMutate,
+}: {
+  account: AccountSnapshot;
+  onMutate: (
+    label: string,
+    input: { url: string; method?: string; body?: unknown; redirect?: boolean },
+  ) => void | Promise<void>;
+}) {
+  const contacts = account.contacts;
+  const [email, setEmail] = useState(contacts?.pendingEmail ?? account.profile.email ?? "");
+  if (!contacts) return null;
+  const emailVerified = account.profile.emailVerified === true && Boolean(account.profile.email);
+
+  return (
+    <SectionCard
+      icon={BadgeCheck}
+      title="Kontak & Verifikasi"
+      description="Nomor WhatsApp dan alamat surel diverifikasi sendiri-sendiri."
+    >
+      <dl className="divide-y divide-border/70">
+        <ProfileRow
+          label="WhatsApp"
+          value={contacts.whatsappVerified ? "Terverifikasi" : "Belum terverifikasi"}
+        />
+        <ProfileRow
+          label="Surel"
+          value={
+            emailVerified
+              ? `${account.profile.email} · terverifikasi`
+              : account.profile.email
+                ? `${account.profile.email} · belum terverifikasi`
+                : "Belum tercatat"
+          }
+        />
+      </dl>
+      {emailVerified ? null : (
+        <form
+          className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onMutate("Mengirim surel verifikasi", {
+              url: "/api/account/contacts/email",
+              body: { email: email.trim() },
+            });
+          }}
+        >
+          <label className="min-w-0">
+            <span className="sr-only">Alamat surel</span>
+            <input
+              className="w-full rounded-xl border border-border/80 bg-surface px-3 py-2.5 text-sm"
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <button
+            type="submit"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground"
+          >
+            Kirim verifikasi
+          </button>
+        </form>
+      )}
+      {contacts.whatsappVerified ? null : (
+        <p className="mt-3 text-xs leading-5 text-muted-foreground">
+          Nomor WhatsApp terverifikasi ketika Anda membuka tautan aktivasi yang dikirim bagian SDM
+          ke nomor itu. Untuk mengganti nomor, hubungi bagian SDM.
+        </p>
+      )}
+    </SectionCard>
   );
 }
 

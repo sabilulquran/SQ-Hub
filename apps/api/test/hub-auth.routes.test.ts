@@ -215,6 +215,8 @@ describe("SQ Hub browser auth routes", () => {
         availableAccountLinks: [],
         groups: [],
       },
+      // HUB-IMPL-027: absent without the identity-management principal, so this app answers null.
+      contacts: null,
     });
     expect(response.body).not.toContain("synthetic-subject");
     expect(response.body).not.toContain("issuer");

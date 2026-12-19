@@ -1,0 +1,487 @@
+import { describe, expect, it } from "vitest";
+
+import type { LifecycleAuditWriter } from "../src/modules/staff-lifecycle/audit.js";
+import {
+  IdentityManagementError,
+  type IdentityManagement,
+  type ManagedStaffIdentity,
+} from "../src/modules/identity-management/client.js";
+import {
+  StaffActivationError,
+  StaffActivationService,
+} from "../src/modules/staff-activation/service.js";
+import type {
+  ActivationIdentity,
+  ActivationLinkRow,
+  ContactChannel,
+  IssuedActivationLink,
+  StaffActivationStore,
+  StaffContact,
+} from "../src/modules/staff-activation/store.js";
+import { contactKey, hashActivationToken, newActivationToken } from "../src/modules/staff-activation/store.js";
+
+const ISSUER = "https://login.sabilulquran.or.id/realms/sq-staff";
+const SUBJECT = "11111111-2222-3333-4444-555555555555";
+const NIP = "2019070101";
+const REQUESTED_BY = { accountId: "7f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b" };
+
+interface StoredLink extends ActivationLinkRow {
+  tokenHash: string;
+}
+
+/** The same rules as the SQL: one live link per identity, and a hash in place of the token. */
+class MemoryStore implements StaffActivationStore {
+  readonly links: StoredLink[] = [];
+  readonly contacts = new Map<string, StaffContact[]>();
+  /** When Keycloak was last asked to e-mail a password link; the default is "just now". */
+  passwordEmailAt: Date | null = new Date();
+
+  async lastPasswordEmailAt(): Promise<Date | null> {
+    return this.passwordEmailAt;
+  }
+
+  async issueLink(input: {
+    identity: ActivationIdentity;
+    employeeNumber: string;
+    contactHint: string | null;
+    issuedByRef: string;
+    issuedByClient: string;
+    ttlMinutes: number;
+  }): Promise<IssuedActivationLink> {
+    for (const link of this.links) {
+      if (
+        link.identityIssuer === input.identity.issuer &&
+        link.identitySubject === input.identity.subject &&
+        !link.consumedAt &&
+        !link.revokedAt
+      ) {
+        link.revokedAt = new Date();
+      }
+    }
+    const token = newActivationToken();
+    const expiresAt = new Date(Date.now() + input.ttlMinutes * 60_000);
+    const id = `link-${this.links.length + 1}`;
+    this.links.push({
+      id,
+      identityIssuer: input.identity.issuer,
+      identitySubject: input.identity.subject,
+      employeeNumber: input.employeeNumber,
+      channel: "whatsapp",
+      expiresAt,
+      consumedAt: null,
+      revokedAt: null,
+      tokenHash: hashActivationToken(token),
+    });
+    return { id, token, expiresAt };
+  }
+
+  async findLiveByToken(token: string): Promise<ActivationLinkRow | null> {
+    const hash = hashActivationToken(token);
+    return this.links.find((link) => link.tokenHash === hash) ?? null;
+  }
+
+  async consume(id: string): Promise<boolean> {
+    const link = this.links.find((item) => item.id === id);
+    if (!link || link.consumedAt || link.revokedAt || link.expiresAt.getTime() <= Date.now()) return false;
+    link.consumedAt = new Date();
+    return true;
+  }
+
+  async reopen(id: string): Promise<void> {
+    const link = this.links.find((item) => item.id === id);
+    if (link) link.consumedAt = null;
+  }
+
+  async revokeLive(identity: ActivationIdentity): Promise<number> {
+    let count = 0;
+    for (const link of this.links) {
+      if (
+        link.identityIssuer === identity.issuer &&
+        link.identitySubject === identity.subject &&
+        !link.consumedAt &&
+        !link.revokedAt
+      ) {
+        link.revokedAt = new Date();
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async recordContact(input: {
+    identity: ActivationIdentity;
+    channel: ContactChannel;
+    value: string;
+    verifiedAt: Date | null;
+    method: string;
+  }): Promise<void> {
+    const key = contactKey(input.identity);
+    const list = (this.contacts.get(key) ?? []).filter((item) => item.channel !== input.channel);
+    list.push({ channel: input.channel, value: input.value, verifiedAt: input.verifiedAt });
+    this.contacts.set(key, list);
+  }
+
+  async contactsFor(identity: ActivationIdentity): Promise<StaffContact[]> {
+    return this.contacts.get(contactKey(identity)) ?? [];
+  }
+
+  async contactsForMany(identities: ActivationIdentity[]): Promise<Map<string, StaffContact[]>> {
+    const out = new Map<string, StaffContact[]>();
+    for (const identity of identities) {
+      const key = contactKey(identity);
+      const found = this.contacts.get(key);
+      if (found) out.set(key, found);
+    }
+    return out;
+  }
+}
+
+function identity(overrides: Partial<ManagedStaffIdentity> = {}): ManagedStaffIdentity {
+  return {
+    issuer: ISSUER,
+    subject: SUBJECT,
+    username: NIP,
+    email: "pegawai@example.test",
+    emailVerified: false,
+    firstName: "Pegawai",
+    lastName: "Contoh",
+    enabled: true,
+    requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD"],
+    employeeId: "hcis:employee:1",
+    ...overrides,
+  };
+}
+
+function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: IdentityManagementError } = {}) {
+  const state = { current: options.identity === undefined ? identity() : options.identity };
+  const passwords: string[] = [];
+  const verifyEmails: string[] = [];
+  const audits: Array<{ action: string; payload: Record<string, unknown> }> = [];
+
+  const identityManagement: IdentityManagement = {
+    issuer: ISSUER,
+    findByUsername: async () => state.current,
+    createStaff: async () => identity(),
+    inspect: async (subject) => (state.current && state.current.subject === subject ? state.current : null),
+    setEnabled: async () => ({ changed: false, identity: identity() }),
+    sendPasswordInitialization: async () => undefined,
+    findByUsernameOrEmail: async () => [],
+    createOrganMember: async () => identity(),
+    sendOrganActivation: async () => undefined,
+    requireTotpSetup: async () => "set",
+    linkEmployee: async () => identity(),
+    setActivationPassword: async (subject, password, opts) => {
+      if (options.failSet) throw options.failSet;
+      const current = state.current;
+      if (!current || current.subject !== subject) {
+        throw new IdentityManagementError("STAFF_NOT_FOUND", "missing");
+      }
+      if (!(current.requiredActions ?? []).includes("UPDATE_PASSWORD")) {
+        throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "not pending");
+      }
+      passwords.push(password);
+      const cleared = opts.revokeEmailLink ? current.email || null : null;
+      state.current = {
+        ...current,
+        email: opts.revokeEmailLink ? "" : current.email,
+        emailVerified: false,
+        requiredActions: (current.requiredActions ?? []).filter(
+          (action) => action !== "UPDATE_PASSWORD" && action !== "VERIFY_EMAIL",
+        ),
+      };
+      return { clearedEmail: cleared };
+    },
+    restoreEmail: async (subject, email) => {
+      const current = state.current;
+      if (!current || current.subject !== subject) {
+        throw new IdentityManagementError("STAFF_NOT_FOUND", "missing");
+      }
+      state.current = { ...current, email, emailVerified: false };
+      return state.current;
+    },
+    sendEmailVerification: async (subject) => {
+      verifyEmails.push(subject);
+    },
+  };
+
+  const audit: LifecycleAuditWriter = {
+    write: async (input) => {
+      audits.push({ action: input.action, payload: input.payload });
+    },
+  };
+
+  const store = new MemoryStore();
+  const service = new StaffActivationService(
+    identityManagement,
+    store,
+    audit,
+    "https://hub.sabilulquran.or.id",
+  );
+  return { service, store, state, passwords, verifyEmails, audits };
+}
+
+const issueBody = {
+  employeeNumber: NIP,
+  identitySubject: SUBJECT,
+  whatsapp: "0812-3456-7890",
+  requestedBy: REQUESTED_BY,
+};
+
+function tokenOf(url: string): string {
+  return url.slice(url.indexOf("#t=") + 3);
+}
+
+describe("HUB-IMPL-027 issuing the WhatsApp activation link", () => {
+  it("hands back an Akun SQ address with the token in the fragment", async () => {
+    const { service } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    expect(link.url.startsWith("https://hub.sabilulquran.or.id/aktivasi#t=")).toBe(true);
+    expect(link.expiresInHours).toBe(12);
+    expect(new Date(link.expiresAt).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("never writes the token or the number into the audit row", async () => {
+    const { service, audits } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    const written = JSON.stringify(audits);
+    expect(written).toContain("staff_identity.activation_link_issued");
+    expect(written).not.toContain(tokenOf(link.url));
+    expect(written).not.toContain("3456");
+  });
+
+  it("refuses when the account already has a password", async () => {
+    const { service } = fixture({ identity: identity({ requiredActions: ["VERIFY_EMAIL"] }) });
+    await expect(service.issueLink(issueBody, "hcis-api")).rejects.toMatchObject({
+      code: "PASSWORD_ALREADY_SET",
+    });
+  });
+
+  it("refuses when the subject is not this employee's identity", async () => {
+    const { service } = fixture({ identity: identity({ username: "9999999999" }) });
+    await expect(service.issueLink(issueBody, "hcis-api")).rejects.toMatchObject({
+      code: "EMPLOYEE_IDENTITY_CONFLICT",
+    });
+  });
+
+  it("refuses for a disabled account", async () => {
+    const { service } = fixture({ identity: identity({ enabled: false }) });
+    await expect(service.issueLink(issueBody, "hcis-api")).rejects.toMatchObject({
+      code: "STAFF_NOT_FOUND",
+    });
+  });
+
+  it("retires the previous link, so HC re-sending never leaves two doors open", async () => {
+    const { service } = fixture();
+    const first = await service.issueLink(issueBody, "hcis-api");
+    await service.issueLink(issueBody, "hcis-api");
+    await expect(service.preview({ token: tokenOf(first.url) })).rejects.toMatchObject({
+      code: "ACTIVATION_LINK_INVALID",
+    });
+  });
+});
+
+describe("HUB-IMPL-027 one link used, the other expires", () => {
+  it("e-mailed link used first: the WhatsApp link is refused and revoked", async () => {
+    const { service, store, state } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    // What Keycloak looks like once the e-mailed link has set the password.
+    state.current = identity({ requiredActions: [], emailVerified: true });
+
+    await expect(service.preview({ token: tokenOf(link.url) })).rejects.toMatchObject({
+      code: "ACTIVATION_ALREADY_DONE",
+    });
+    expect(store.links[0]?.revokedAt).not.toBeNull();
+    await expect(
+      service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" }),
+    ).rejects.toMatchObject({ code: "ACTIVATION_LINK_INVALID" });
+  });
+
+  it("WhatsApp link used first: Keycloak's e-mail is cleared, which voids the e-mailed token", async () => {
+    const { service, state } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    const emailOnTheToken = state.current!.email;
+
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    // Keycloak 26.7.2 AbstractActionTokenHandler.verifyEmail: the token carries the address it was
+    // issued for (`eml`) and the handler refuses with INVALID_EMAIL unless it still equals the
+    // user's current address. Nothing else an admin can reach voids the token: LoginActionsService
+    // .handleActionToken checks the realm, the user being enabled, the client and the redirect URI,
+    // and never a notBefore value. So the cleared address is the revocation.
+    expect(state.current!.email).toBe("");
+    expect(keycloakWouldAcceptEmailToken(emailOnTheToken, state.current!.email)).toBe(false);
+  });
+});
+
+/** Keycloak's own rule, stated once: `t.getEmail() == null || t.getEmail().equals(user.getEmail())`. */
+function keycloakWouldAcceptEmailToken(tokenEmail: string | null, currentEmail: string): boolean {
+  return tokenEmail === null || tokenEmail === currentEmail;
+}
+
+describe("HUB-IMPL-027 redeeming the link", () => {
+  it("writes the password, clears both activation actions and marks WhatsApp verified", async () => {
+    const { service, state, passwords, store } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+
+    const done = await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    expect(done.employeeNumber).toBe(NIP);
+    expect(passwords).toEqual(["kataSandiPanjang1"]);
+    expect(state.current!.requiredActions).toEqual([]);
+    const contacts = await store.contactsFor({ issuer: ISSUER, subject: SUBJECT });
+    expect(contacts.find((item) => item.channel === "whatsapp")?.verifiedAt).toBeInstanceOf(Date);
+    // The number is kept in its national form, so a later change drops the verified mark.
+    expect(contacts.find((item) => item.channel === "whatsapp")?.value).toBe("81234567890");
+    const email = contacts.find((item) => item.channel === "email");
+    expect(email?.value).toBe("pegawai@example.test");
+    expect(email?.verifiedAt).toBeNull();
+  });
+
+  it("keeps the e-mail when no e-mailed link could still be live", async () => {
+    // Clearing the address is the revocation, and it costs the employee their only self-service
+    // password recovery. Past the 12 jam of Keycloak's own token there is nothing left to revoke,
+    // so taking the address away would be pure loss.
+    const { service, store } = fixture();
+    store.passwordEmailAt = new Date(Date.now() - 13 * 60 * 60 * 1000);
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    const contacts = await store.contactsFor({ issuer: ISSUER, subject: SUBJECT });
+    expect(contacts.find((item) => item.channel === "email")).toBeUndefined();
+  });
+
+  it("still clears the e-mail while the e-mailed link is young enough to work", async () => {
+    const { service, store } = fixture();
+    store.passwordEmailAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    const contacts = await store.contactsFor({ issuer: ISSUER, subject: SUBJECT });
+    expect(contacts.find((item) => item.channel === "email")?.verifiedAt).toBeNull();
+  });
+
+  it("sends the employee to a destination Akun SQ understands", async () => {
+    // /auth/oidc/start knows only `account`; anything else lands on the home page instead.
+    const { service } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    const done = await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    expect(done.signInPath).toBe("/api/auth/oidc/start?returnTo=account");
+  });
+
+  it("is single use", async () => {
+    const { service } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    await expect(
+      service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang2" }),
+    ).rejects.toMatchObject({ code: "ACTIVATION_ALREADY_DONE" });
+  });
+
+  it("never records the password", async () => {
+    const { service, audits } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    expect(JSON.stringify(audits)).not.toContain("kataSandiPanjang1");
+  });
+
+  it("says a weak password was refused, instead of blaming the service", async () => {
+    // Keycloak answers 400 when its realm password policy refuses the value. Reported as an
+    // outage, the employee would retype the same password forever.
+    const { service, store } = fixture({
+      failSet: new IdentityManagementError("PASSWORD_REJECTED", "policy"),
+    });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await expect(
+      service.complete({ token: tokenOf(link.url), password: "kataSandiPendek" }),
+    ).rejects.toMatchObject({ code: "PASSWORD_REJECTED", statusCode: 422 });
+    // The link stays usable: the password was refused, not the link.
+    expect(store.links[0]?.consumedAt).toBeNull();
+  });
+
+  it("reopens the link when Keycloak could not be reached, so nobody is locked out", async () => {
+    const { service, store } = fixture({
+      failSet: new IdentityManagementError("IDENTITY_MANAGEMENT_UNAVAILABLE", "down"),
+    });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await expect(
+      service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" }),
+    ).rejects.toMatchObject({ code: "ACTIVATION_UNAVAILABLE" });
+    expect(store.links[0]?.consumedAt).toBeNull();
+  });
+
+  it("refuses an unknown token", async () => {
+    const { service } = fixture();
+    await expect(service.preview({ token: "x".repeat(32) })).rejects.toBeInstanceOf(StaffActivationError);
+  });
+
+  it("refuses an expired link", async () => {
+    const { service, store } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    store.links[0]!.expiresAt = new Date(Date.now() - 1000);
+    await expect(service.preview({ token: tokenOf(link.url) })).rejects.toMatchObject({
+      code: "ACTIVATION_LINK_EXPIRED",
+    });
+  });
+});
+
+describe("HUB-IMPL-027 contact status", () => {
+  it("answers one row per subject, verified only where it was proved", async () => {
+    const { service } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    const before = await service.contactStatus({ identitySubjects: [SUBJECT] });
+    expect(before.contacts[0]).toMatchObject({ whatsappVerified: false, emailVerified: false });
+
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    const after = await service.contactStatus({ identitySubjects: [SUBJECT, "tidak-dikenal"] });
+    expect(after.contacts).toHaveLength(2);
+    expect(after.contacts[0]).toMatchObject({ whatsappVerified: true, emailVerified: false, emailPresent: true });
+    expect(after.contacts[1]).toMatchObject({ whatsappVerified: false, emailPresent: false });
+  });
+
+  it("picks up the e-mailed path from Keycloak when asked to refresh", async () => {
+    const { service, state } = fixture();
+    state.current = identity({ requiredActions: [], emailVerified: true });
+    const status = await service.contactStatus({ identitySubjects: [SUBJECT], refresh: true });
+    expect(status.contacts[0]).toMatchObject({ emailVerified: true, whatsappVerified: false });
+  });
+
+  it("refuses a refresh for more than one subject", async () => {
+    const { service } = fixture();
+    await expect(
+      service.contactStatus({ identitySubjects: [SUBJECT, "lain"], refresh: true }),
+    ).rejects.toMatchObject({ code: "REFRESH_NEEDS_ONE_SUBJECT" });
+  });
+});
+
+describe("HUB-IMPL-027 verifying the e-mail from the account page", () => {
+  it("puts the address back and asks Keycloak for VERIFY_EMAIL only", async () => {
+    const { service, state, verifyEmails } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    expect(await service.accountContacts(SUBJECT)).toMatchObject({
+      whatsappVerified: true,
+      pendingEmail: "pegawai@example.test",
+    });
+
+    await service.verifyEmailFromAccount(SUBJECT, { email: "Pegawai@Example.test" });
+
+    expect(state.current!.email).toBe("pegawai@example.test");
+    expect(verifyEmails).toEqual([SUBJECT]);
+  });
+
+  it("refuses an address Akun SQ does not already hold for this person", async () => {
+    // Naming any address would let an employee take a colleague's: with loginWithEmailAllowed the
+    // colleague's own address would then reach this account at sign-in, and they could no longer
+    // register it themselves.
+    const { service, verifyEmails } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    await expect(
+      service.verifyEmailFromAccount(SUBJECT, { email: "orang.lain@example.test" }),
+    ).rejects.toMatchObject({ code: "CONTACT_EMAIL_NOT_ON_FILE", statusCode: 409 });
+    expect(verifyEmails).toEqual([]);
+  });
+
+  it("refuses a malformed address", async () => {
+    const { service } = fixture();
+    await expect(service.verifyEmailFromAccount(SUBJECT, { email: "bukan-surel" })).rejects.toBeInstanceOf(Error);
+  });
+});

@@ -56,6 +56,7 @@ export function registerHcisInviteRoute(
       return reply.code(mapped.status).send({ error: mapped.error });
     }
   });
+
 }
 
 function mapInviteError(error: unknown): { status: number; error: string } {

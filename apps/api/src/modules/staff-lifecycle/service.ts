@@ -268,7 +268,12 @@ export class StaffLifecycleService {
     try {
       const existing = await this.identityManagement.findByUsername(parsed.username);
       const organIdentity = existing ? null : await this.findOrganIdentity(email);
-      if (existing && (existing.employeeId !== employee.employeeId || existing.email.toLowerCase() !== email)) {
+      // HUB-IMPL-027: an empty e-mail is not a conflicting e-mail. An activation through HCIS's
+      // WhatsApp link clears it on purpose, to revoke the e-mailed password link, and HCIS stays
+      // the authority for an employee's address, so provisioning puts it back rather than refusing.
+      const emailWasRevoked = Boolean(existing) && existing!.email === "";
+      if (existing && (existing.employeeId !== employee.employeeId
+        || (!emailWasRevoked && existing.email.toLowerCase() !== email))) {
         throw new Error("EMPLOYEE_IDENTITY_CONFLICT");
       }
       // HUB-IMPL-024: turning an Organ Yayasan identity into staff is matched by e-mail, and HCIS
@@ -279,7 +284,9 @@ export class StaffLifecycleService {
         throw new Error("STAFF_IDENTITY_DISABLED");
       }
       if (existing) {
-        identity = existing;
+        identity = emailWasRevoked
+          ? await this.identityManagement.restoreEmail(existing.subject, email)
+          : existing;
       } else if (organIdentity) {
         // HUB-IMPL-021 §1: an organ member who becomes an Employee keeps the same Akun SQ.
         identity = await this.identityManagement.linkEmployee(organIdentity.subject, employee.employeeId);

@@ -1,0 +1,191 @@
+import pg from "pg";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+
+import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
+import {
+  PgStaffActivationStore,
+  hashActivationToken,
+  type ActivationIdentity,
+} from "../src/modules/staff-activation/store.js";
+
+/**
+ * HUB-IMPL-027 against the real schema. The in-memory store in staff-activation-link.test.ts
+ * re-implements the rules in TypeScript, so it cannot show what the partial unique index, the
+ * advisory lock, or `reopen`'s guard actually do when two calls arrive at once. This file runs
+ * them on Postgres, where the two-door rule is actually enforced.
+ */
+
+const { Pool } = pg;
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error("DATABASE_URL is required for integration tests");
+
+const pool = new Pool({ connectionString: databaseUrl });
+const store = new PgStaffActivationStore(pool);
+
+const IDENTITY: ActivationIdentity = {
+  issuer: "https://login.sabilulquran.or.id/realms/sq-staff-itest",
+  subject: "11111111-2222-3333-4444-5555activation",
+};
+
+function issue() {
+  return store.issueLink({
+    identity: IDENTITY,
+    employeeNumber: "19870099",
+    contactHint: "62•••••1234",
+    issuedByRef: "account:00000000-0000-4000-8000-000000000001",
+    issuedByClient: "hcis-api",
+    ttlMinutes: 720,
+  });
+}
+
+beforeEach(async () => {
+  await pool.query("DELETE FROM staff_activation_links WHERE identity_issuer = $1", [IDENTITY.issuer]);
+  await pool.query("DELETE FROM staff_contacts WHERE identity_issuer = $1", [IDENTITY.issuer]);
+  await pool.query("DELETE FROM platform_audit_events WHERE target_ref = $1", [lifecycleTargetRef(IDENTITY)]);
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("HUB-IMPL-027 activation link store on Postgres", () => {
+  it("stores only the hash, and finds the row by the raw token", async () => {
+    const link = await issue();
+    const stored = await pool.query<{ token_hash: string }>(
+      "SELECT token_hash FROM staff_activation_links WHERE id = $1",
+      [link.id],
+    );
+    expect(stored.rows[0]?.token_hash).toBe(hashActivationToken(link.token));
+    expect(stored.rows[0]?.token_hash).not.toBe(link.token);
+    expect((await store.findLiveByToken(link.token))?.id).toBe(link.id);
+  });
+
+  it("waits its turn instead of racing another issue for the same identity", async () => {
+    // Without the lock, two issues that overlap both find nothing to revoke, both insert, and the
+    // loser dies on staff_activation_links_live_idx with an opaque 500 in the HC panel -- HC
+    // double-clicking "buat tautan" is enough. Holding the same lock from outside proves the
+    // transaction really takes it: the issue cannot start until the holder lets go.
+    const holder = await pool.connect();
+    let settled = false;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtext($1 || E'\n' || $2))", [
+        IDENTITY.issuer,
+        IDENTITY.subject,
+      ]);
+      const pending = issue().then((link) => {
+        settled = true;
+        return link;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+      await holder.query("ROLLBACK");
+      await expect(pending).resolves.toMatchObject({ token: expect.any(String) });
+    } finally {
+      await holder.query("ROLLBACK").catch(() => undefined);
+      holder.release();
+    }
+
+    // And the invariant the lock protects still holds afterwards.
+    await issue();
+    const live = await pool.query(
+      `SELECT id FROM staff_activation_links
+        WHERE identity_issuer = $1 AND consumed_at IS NULL AND revoked_at IS NULL`,
+      [IDENTITY.issuer],
+    );
+    expect(live.rowCount).toBe(1);
+  });
+
+  it("retires the previous link when HC issues a replacement", async () => {
+    const first = await issue();
+    await issue();
+    expect(await store.findLiveByToken(first.token)).toMatchObject({ id: first.id });
+    const retired = await pool.query<{ revoked_reason: string }>(
+      "SELECT revoked_reason FROM staff_activation_links WHERE id = $1",
+      [first.id],
+    );
+    expect(retired.rows[0]?.revoked_reason).toBe("superseded");
+  });
+
+  it("claims a link exactly once", async () => {
+    const link = await issue();
+    const [a, b] = await Promise.all([store.consume(link.id), store.consume(link.id)]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+  });
+
+  it("does not reopen a claimed link once a replacement is live", async () => {
+    // reopen() runs when the Keycloak write did not happen. If HC issued a replacement while that
+    // call hung, putting this one back would mean two live links -- and would fail on the index.
+    const first = await issue();
+    expect(await store.consume(first.id)).toBe(true);
+    await issue();
+    await expect(store.reopen(first.id)).resolves.toBeUndefined();
+    const live = await pool.query(
+      `SELECT id FROM staff_activation_links
+        WHERE identity_issuer = $1 AND consumed_at IS NULL AND revoked_at IS NULL`,
+      [IDENTITY.issuer],
+    );
+    expect(live.rowCount).toBe(1);
+    expect(live.rows[0]?.id).not.toBe(first.id);
+  });
+
+  it("reopens a claimed link when nothing has taken its place", async () => {
+    const link = await issue();
+    expect(await store.consume(link.id)).toBe(true);
+    await store.reopen(link.id);
+    expect(await store.findLiveByToken(link.token)).toMatchObject({ consumedAt: null });
+  });
+
+  it("will not claim an expired link", async () => {
+    const link = await issue();
+    await pool.query("UPDATE staff_activation_links SET expires_at = now() - interval '1 minute' WHERE id = $1", [
+      link.id,
+    ]);
+    expect(await store.consume(link.id)).toBe(false);
+  });
+
+  it("reads contacts back one row per channel, in batch", async () => {
+    await store.recordContact({
+      identity: IDENTITY,
+      channel: "whatsapp",
+      value: "628000000000",
+      verifiedAt: new Date(),
+      method: "activation_link_whatsapp",
+    });
+    await store.recordContact({
+      identity: IDENTITY,
+      channel: "email",
+      value: "pegawai@example.test",
+      verifiedAt: null,
+      method: "revoked_for_whatsapp_activation",
+    });
+    // Same channel again: the row is replaced, never added to.
+    await store.recordContact({
+      identity: IDENTITY,
+      channel: "email",
+      value: "pegawai.baru@example.test",
+      verifiedAt: null,
+      method: "revoked_for_whatsapp_activation",
+    });
+    const single = await store.contactsFor(IDENTITY);
+    expect(single).toHaveLength(2);
+    expect(single.find((item) => item.channel === "email")?.value).toBe("pegawai.baru@example.test");
+    expect(single.find((item) => item.channel === "whatsapp")?.verifiedAt).not.toBeNull();
+
+    const batch = await store.contactsForMany([IDENTITY, { issuer: IDENTITY.issuer, subject: "tidak-ada" }]);
+    expect(batch.size).toBe(1);
+  });
+
+  it("reads back when Keycloak was last asked to e-mail a password link", async () => {
+    expect(await store.lastPasswordEmailAt(IDENTITY)).toBeNull();
+    await pool.query(
+      `INSERT INTO platform_audit_events (id, actor_kind, actor_ref, action, target_type, target_ref, outcome, payload)
+       VALUES (gen_random_uuid(), 'service', 'itest', 'staff_identity.password_initialization',
+               'staff_identity', $1, 'succeeded', '{}'::jsonb)`,
+      [lifecycleTargetRef(IDENTITY)],
+    );
+    const seen = await store.lastPasswordEmailAt(IDENTITY);
+    expect(seen).toBeInstanceOf(Date);
+    expect(Date.now() - (seen as Date).getTime()).toBeLessThan(60_000);
+  });
+});
