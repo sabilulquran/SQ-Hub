@@ -264,6 +264,26 @@ describe("SmtpStaffMailSender", () => {
     });
   });
 
+  /**
+   * Gejala kata sandi yang salah, dipasang supaya tetap begitu: owner yang mengisinya, dan yang
+   * menemukan salah ketiknya nanti mungkin orang lain. 535 adalah penolakan tetap, jadi barisnya
+   * merah dengan kodenya terbaca -- bukan "sedang gangguan, coba lagi".
+   */
+  it("marks a refused login as a permanent refusal, with 535 readable in the row", async () => {
+    const sender = senderWith(async () => {
+      throw Object.assign(new Error("auth"), {
+        code: "EAUTH",
+        responseCode: 535,
+        response: "535 Incorrect authentication data",
+      });
+    });
+    expect(await sender.send(message)).toEqual({
+      status: "rejected",
+      serverReply: "535 Incorrect authentication data",
+      errorCode: "535",
+    });
+  });
+
   it("calls a timeout temporary, so HC knows to try again", async () => {
     const sender = senderWith(async () => {
       throw Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
