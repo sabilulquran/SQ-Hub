@@ -114,11 +114,20 @@ atas gerbang yang sedang berlaku, tanpa navigasi, tanpa menyelesaikan perjalanan
 terlihat. Dipanggil tiap 60 detik, ia menahan baris 3 tetap cocok selamanya — sekali lagi lubang
 120 detik, permanen, lewat pintu yang berbeda.
 
-Karena itu saksi hanya ditulis bila permintaannya `Sec-Fetch-Site: same-origin` **dan**
-`Sec-Fetch-Mode: navigate`. Alur yang sebenarnya memang begitu: penanganan 401 memakai
-`location.replace`, yaitu navigasi tingkat atas dari halaman aplikasi itu sendiri. Peramban yang
-tidak mengirim header itu tidak mendapat jedanya; akibat terburuknya satu perjalanan OIDC
-tambahan, bukan kehilangan keamanan.
+Karena itu saksi hanya ditulis **di rute mulai senyap** bila permintaannya
+`Sec-Fetch-Site: same-origin` **dan** `Sec-Fetch-Mode: navigate`. Alur yang sebenarnya memang
+begitu: penanganan 401 memakai `location.replace`, yaitu navigasi tingkat atas dari halaman
+aplikasi itu sendiri. Peramban yang tidak mengirim header itu tidak mendapat jedanya; akibat
+terburuknya satu perjalanan OIDC tambahan, bukan kehilangan keamanan.
+
+**Callback dikecualikan, dan harus dikecualikan.** Callback adalah navigasi *cross-site*: ia
+datang dari `login.sabilulquran.or.id`, jadi `Sec-Fetch-Site`-nya tidak akan pernah
+`same-origin`. Menuntut syarat itu di sana akan mematikan saksi pada **setiap** callback yang
+berhasil, padahal §4.2 langkah 5 justru mewajibkannya — dan akibatnya pengaman putaran hilang
+sama sekali. Callback tidak perlu syarat ini karena ia sudah punya pengamannya sendiri: ia
+menghabiskan cookie transaksi sekali pakai beserta `state`-nya, jadi tetangga tidak bisa
+mengemudikannya. Syarat `Sec-Fetch-*` dipasang persis di satu tempat yang bisa disalahgunakan,
+yaitu rute mulai senyap.
 
 Dua aturan ini bersama-sama menjawab pertanyaan yang berbeda: `__Host-` menjawab *siapa yang boleh
 menulis cookie itu*, `Sec-Fetch-*` menjawab *siapa yang boleh meminta aplikasi menulisnya*.
