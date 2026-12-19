@@ -75,7 +75,7 @@ Itu kebutaan terpisah dan bukan bagian dari HUB-IMPL-028; dicatat sebagai V1 di 
 
 ## 3. Saklar, supaya jalur kredensial baru tidak dinyalakan diam-diam
 
-`EMAIL_MODE` menentukan dari mana surel aktivasi berangkat:
+`AKUN_MAIL_MODE` menentukan dari mana surel aktivasi berangkat:
 
 | Nilai | Siapa yang mengirim | Tautan di dalamnya | Yang tercatat |
 |---|---|---|---|
@@ -86,9 +86,55 @@ Itu kebutaan terpisah dan bukan bagian dari HUB-IMPL-028; dicatat sebagai V1 di 
 Production menyala di `keycloak` saat rilis dan hanya pindah ke `smtp` sesudah satu surel uji
 berhasil. Dengan begitu rilisnya sendiri tidak mengubah jalur aktivasi siapa pun.
 
-Kredensialnya memakai pola yang sudah ada di repo Karir SQ, nama demi nama: `EMAIL_MODE`,
-`EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`. Tidak ada
-tempat penyimpanan kredensial baru.
+Kredensialnya mengikuti pola yang sudah ada di Karir SQ, dengan awalan `AKUN_` supaya kotak surat
+Akun SQ tidak tertukar dengan kotak surat aplikasi lain di mesin yang sama: `AKUN_MAIL_MODE`,
+`AKUN_MAIL_FROM`, `AKUN_SMTP_HOST`, `AKUN_SMTP_PORT`, `AKUN_SMTP_SECURE`, `AKUN_SMTP_USER`,
+`AKUN_SMTP_PASSWORD`. Tidak ada tempat penyimpanan kredensial baru; nilainya hanya di
+`/data/local/ubuntu26/srv/sq-hub/shared/final.env` di Mi8.
+
+### 3.1 Kalau satu kunci pun tidak diisi
+
+`AKUN_MAIL_MODE` bawaannya **`keycloak`** (`config.ts`: `.default("keycloak")`), dan pada mode itu
+`loadStaffMailConfig` langsung mengembalikan `{ mode: "keycloak" }` **sebelum satu kunci SMTP pun
+dibaca**. Jadi env tanpa satu pun kunci `AKUN_*` berarti surel aktivasi tetap dikirim Keycloak,
+persis seperti sebelum HUB-IMPL-028. Dipasang oleh uji `defaults to keycloak, so a release changes
+nobody's activation path`.
+
+Kelalaian yang berbahaya bukan "tidak mengisi apa-apa", melainkan **mengisi `AKUN_MAIL_MODE=smtp`
+dengan salah satu dari `AKUN_SMTP_HOST`, `AKUN_SMTP_USER`, `AKUN_SMTP_PASSWORD` kosong**. Di situ
+`loadStaffMailConfig` melempar galat, dan karena `server.ts` memanggilnya saat boot, **API tidak
+mau hidup sama sekali** — gagal keras, bukan diam-diam mati. Pengawas akan terus mencoba
+menghidupkannya; kembalikan env-nya lalu jalankan ulang.
+
+### 3.2 Kalau kata sandinya salah ketik
+
+Gejalanya terbaca di catatan kiriman, satu baris per percobaan:
+
+| Yang terlihat | Artinya |
+|---|---|
+| `status=rejected`, `error_code=535`, balasan `535 Incorrect authentication data` | Kata sandinya salah. Server surat menolak otentikasinya, tidak ada surel yang berangkat. |
+| `status=failed`, `error_code=ETIMEDOUT` atau `ECONNREFUSED` | Bukan kata sandinya; host atau port yang tidak terjangkau. |
+
+Pada keduanya pegawai **tidak** menerima apa pun, HC melihat baris merah, dan tautan yang sudah
+terlanjur diterbitkan digugurkan di tempat (`revokeLive(..., "send_failed")`) sehingga tidak ada
+tautan hidup yang menggantung. Permintaannya sendiri dijawab `502 MAIL_SEND_FAILED`.
+
+Mengembalikan keadaan, satu langkah, tanpa menyentuh kata sandinya:
+
+```sh
+ssh mi8vps-root
+F=/data/local/ubuntu26/srv/sq-hub/shared/final.env
+sed -i 's/^AKUN_MAIL_MODE=smtp$/AKUN_MAIL_MODE=keycloak/' "$F"
+sh /data/local/mi8vps/sq-corectl.sh restart hub
+```
+
+`sq-corectl.sh restart` menerima **satu** layanan, dan cukup `hub`: hanya API yang membaca
+`AKUN_MAIL_MODE`, `hub-web` tidak perlu disentuh.
+
+Sesudah itu pengiriman kembali ke Keycloak seperti sebelumnya; kunci `AKUN_SMTP_*` boleh tetap
+tertinggal di env karena mode `keycloak` tidak pernah membacanya. Perbaiki kata sandinya dengan
+`/data/local/mi8vps/akun-smtp-set.sh` (skrip itu tidak menyentuh `AKUN_MAIL_MODE`), lalu nyalakan
+lagi dengan urutan yang sama: satu surel uji dulu, pindah mode sesudah balasannya tersimpan.
 
 ## 4. Apa yang dicatat, dan apa yang tidak
 
