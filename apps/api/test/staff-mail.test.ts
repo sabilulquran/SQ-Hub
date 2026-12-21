@@ -16,6 +16,9 @@ class MemoryDeliveryStore implements MailDeliveryStore {
   async recent(): Promise<MailDelivery[]> {
     return [];
   }
+  async lastOfKind(): Promise<MailDelivery | null> {
+    return null;
+  }
   async recentForMany(): Promise<Map<string, MailDelivery[]>> {
     return new Map();
   }

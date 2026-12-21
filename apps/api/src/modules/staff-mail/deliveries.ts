@@ -67,6 +67,15 @@ export function maskEmailsIn(text: string): string {
 export interface MailDeliveryStore {
   record(input: MailDeliveryRecord): Promise<void>;
   recent(identity: { issuer: string; subject: string }, limit?: number): Promise<MailDelivery[]>;
+  /**
+   * Kiriman terakhir dengan satu jenis. Pertanyaannya dijawab database, bukan dengan menyaring
+   * potongan `recent` di memori: potongan itu akan menghilangkan jawabannya diam-diam begitu ada
+   * cukup banyak kiriman jenis lain yang lebih baru (ENG-LIST-001).
+   */
+  lastOfKind(
+    identity: { issuer: string; subject: string },
+    kind: MailKind,
+  ): Promise<MailDelivery | null>;
   recentForMany(
     identity: { issuer: string; subjects: string[] },
     perSubject?: number,
@@ -124,6 +133,20 @@ export class PgMailDeliveryStore implements MailDeliveryStore {
         input.requestedByRef,
       ],
     );
+  }
+
+  async lastOfKind(
+    identity: { issuer: string; subject: string },
+    kind: MailKind,
+  ): Promise<MailDelivery | null> {
+    const result = await this.pool.query<Row>(
+      `SELECT ${SELECT} FROM staff_mail_deliveries
+        WHERE identity_issuer = $1 AND identity_subject = $2 AND kind = $3
+        ORDER BY occurred_at DESC
+        LIMIT 1`,
+      [identity.issuer, identity.subject, kind],
+    );
+    return result.rows[0] ? view(result.rows[0]) : null;
   }
 
   async recent(identity: { issuer: string; subject: string }, limit = 20): Promise<MailDelivery[]> {

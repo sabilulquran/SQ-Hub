@@ -31,11 +31,6 @@ describe("hasilKalimat", () => {
     expect(hasilKalimat(hasil({ status: "failed" }))).toContain("Jangan mengirim aktivasi");
   });
 
-  it("mengatakan tidak ada yang bisa diuji ketika SQ Hub belum jadi pengirimnya", () => {
-    const kalimat = hasilKalimat(hasil({ status: "handed_to_keycloak" }));
-    expect(kalimat).toContain("belum menjadi pengirim");
-  });
-
   it("tidak pernah menyebut alamat pegawai mana pun: hanya alamat pengirim yang dikembalikan server", () => {
     // Satu-satunya alamat dalam kalimat adalah `to` dari jawaban server, yang menurut rancangan
     // selalu alamat pengirim Akun SQ sendiri.
@@ -48,7 +43,6 @@ describe("hasilKalimat", () => {
 describe("hasilNada", () => {
   it("hijau hanya untuk surel yang benar-benar diterima server", () => {
     expect(hasilNada("sent")).toBe("ok");
-    expect(hasilNada("handed_to_keycloak")).toBe("warn");
     expect(hasilNada("rejected")).toBe("bad");
     expect(hasilNada("failed")).toBe("bad");
   });

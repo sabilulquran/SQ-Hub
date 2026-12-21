@@ -12,7 +12,11 @@
  * jawabannya, dan memotongnya menjadi "gagal" membuang satu-satunya hal yang menolong.
  */
 
-export type MailTestStatus = "sent" | "rejected" | "failed" | "handed_to_keycloak";
+/**
+ * Tiga keadaan, bukan empat: `sendTest` menolak dengan MAIL_SENDER_UNAVAILABLE ketika SQ Hub belum
+ * menjadi pengirim surelnya sendiri, jadi `handed_to_keycloak` tidak pernah sampai ke layar ini.
+ */
+export type MailTestStatus = "sent" | "rejected" | "failed";
 
 export interface MailTestResult {
   to: string;
@@ -21,10 +25,8 @@ export interface MailTestResult {
   at: string;
 }
 
-export function hasilNada(status: MailTestStatus): "ok" | "warn" | "bad" {
-  if (status === "sent") return "ok";
-  if (status === "handed_to_keycloak") return "warn";
-  return "bad";
+export function hasilNada(status: MailTestStatus): "ok" | "bad" {
+  return status === "sent" ? "ok" : "bad";
 }
 
 export function hasilKalimat(hasil: MailTestResult): string {
@@ -35,8 +37,6 @@ export function hasilKalimat(hasil: MailTestResult): string {
       return `Server surat menolak surel uji untuk ${hasil.to}. Tidak ada surel yang berangkat, dan surel ke pegawai pun akan ditolak sampai sebabnya diperbaiki.`;
     case "failed":
       return `Server surat tidak bisa dihubungi, jadi surel uji untuk ${hasil.to} tidak berangkat. Jangan mengirim aktivasi ke pegawai sebelum ini bersih.`;
-    case "handed_to_keycloak":
-      return "SQ Hub belum menjadi pengirim surelnya sendiri, jadi tidak ada jalur yang bisa diuji dari sini.";
   }
 }
 

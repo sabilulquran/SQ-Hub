@@ -154,6 +154,10 @@ export class StaffMailService {
     return this.store.recent(identity, limit);
   }
 
+  lastOfKind(identity: { issuer: string; subject: string }, kind: MailKind) {
+    return this.store.lastOfKind(identity, kind);
+  }
+
   recentForMany(identity: { issuer: string; subjects: string[] }, perSubject?: number) {
     return this.store.recentForMany(identity, perSubject);
   }

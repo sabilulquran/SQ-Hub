@@ -163,8 +163,10 @@ function identity(overrides: Partial<ManagedStaffIdentity> = {}): ManagedStaffId
  */
 class MemoryMailLog {
   readonly tercatat: Array<{ kind?: string; email: string | null; accepted: boolean }> = [];
+  gagalMenulis = false;
   constructor(private readonly terakhir: { occurredAt: string } | null = null) {}
   async recordKeycloakHandoff(input: { kind?: string; email: string | null; accepted: boolean }) {
+    if (this.gagalMenulis) throw new Error("DB_DOWN");
     this.tercatat.push({ kind: input.kind, email: input.email, accepted: input.accepted });
   }
   async lastOfKind(_subject: string, kind: string) {
@@ -609,6 +611,21 @@ describe("HUB-IMPL-027 verifying the e-mail from the account page", () => {
 
     await service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" });
     expect(verifyEmails).toEqual([SUBJECT]);
+  });
+
+  it("tidak mengirim apa pun bila barisnya gagal ditulis, supaya kegagalan mencatat tidak menjadi kiriman berulang", async () => {
+    // Urutan terbalik akan membuat setiap kegagalan menulis melepas jedanya sekaligus
+    // menyembunyikan surel yang sudah terkirim: pegawai menekan lagi, dan surelnya berganda.
+    const mailLog = new MemoryMailLog();
+    mailLog.gagalMenulis = true;
+    const { service, verifyEmails } = fixture({ mailLog });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    await expect(
+      service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" }),
+    ).rejects.toBeInstanceOf(Error);
+    expect(verifyEmails).toEqual([]);
   });
 
   it("tetap berjalan tanpa pencatat kiriman, supaya jalurnya tidak bergantung padanya", async () => {

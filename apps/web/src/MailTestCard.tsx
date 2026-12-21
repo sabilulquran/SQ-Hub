@@ -3,9 +3,8 @@ import { useState } from "react";
 
 import { hasilKalimat, hasilNada, jamHasil, type MailTestResult } from "@/mail-test";
 
-const NADA: Record<"ok" | "warn" | "bad", string> = {
+const NADA: Record<"ok" | "bad", string> = {
   ok: "border-l-4 border-l-emerald-500",
-  warn: "border-l-4 border-l-amber-500",
   bad: "border-l-4 border-l-rose-500",
 };
 
@@ -48,7 +47,10 @@ export function MailTestCard({
           kirim()
             .then(setHasil)
             .catch((error: unknown) => {
-              setGalat(error instanceof Error ? error.message : "MAIL_TEST_FAILED");
+              // `adminFetch` melempar "redirecting" ketika sesinya habis dan halaman sedang
+              // berpindah ke layar masuk. Menampilkan "gagal" di situ menuduh jalur suratnya.
+              const pesan = error instanceof Error ? error.message : "MAIL_TEST_FAILED";
+              if (pesan !== "redirecting") setGalat(pesan);
             })
             .finally(() => setSibuk(false));
         }}

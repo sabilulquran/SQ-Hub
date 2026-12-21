@@ -152,10 +152,9 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
 
   /**
    * HUB-IMPL-028 §5: kiriman terakhir dengan jenis tertentu, untuk menjawab "baru saja dikirim".
-   * Membaca catatan yang sudah ada; tidak ada penyimpanan baru untuk ini.
+   * Dijawab database supaya tidak ada pemotongan senyap; tidak ada penyimpanan baru untuk ini.
    */
-  async lastOfKind(subject: string, kind: MailKind): Promise<MailDelivery | null> {
-    const recent = await this.recent(subject, 20);
-    return recent.find((item) => item.kind === kind) ?? null;
+  lastOfKind(subject: string, kind: MailKind): Promise<MailDelivery | null> {
+    return this.mail.lastOfKind({ issuer: this.issuer, subject }, kind);
   }
 }

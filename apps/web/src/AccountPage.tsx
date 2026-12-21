@@ -1310,9 +1310,13 @@ function ContactsSection({
 
   useEffect(() => {
     if (jedaSampai === null) return;
-    const hitung = () => setSisaJeda(Math.max(0, Math.ceil((jedaSampai - Date.now()) / 1000)));
-    hitung();
-    const tick = window.setInterval(hitung, 1000);
+    const tick = window.setInterval(() => {
+      const sisa = Math.max(0, Math.ceil((jedaSampai - Date.now()) / 1000));
+      setSisaJeda(sisa);
+      // Berhenti di nol: tanpa ini detaknya berjalan terus selama halaman terbuka.
+      if (sisa === 0) window.clearInterval(tick);
+    }, 1000);
+    setSisaJeda(Math.max(0, Math.ceil((jedaSampai - Date.now()) / 1000)));
     return () => window.clearInterval(tick);
   }, [jedaSampai]);
 
@@ -1355,12 +1359,13 @@ function ContactsSection({
               body: { email: alamat },
             })
               .then((hasil) => {
-                if (hasil.ok) setTerkirimKe(alamat);
-                // Jeda juga setelah penolakan "baru saja dikirim": surelnya memang sudah berangkat,
-                // dan menekan lagi hanya akan ditolak lagi.
-                if (hasil.ok || hasil.error === "EMAIL_VERIFICATION_TOO_SOON") {
-                  setJedaSampai(Date.now() + JEDA_VERIFIKASI_DETIK * 1000);
-                }
+                if (!hasil.ok) return;
+                setTerkirimKe(alamat);
+                setJedaSampai(Date.now() + JEDA_VERIFIKASI_DETIK * 1000);
+                // Sesudah penolakan "baru saja dikirim" tidak ada hitung mundur: jendela server
+                // sudah berjalan sebelum permintaan ini, dan menghitung 60 detik penuh dari sini
+                // akan menyuruh menunggu hampir dua kali lebih lama daripada yang sebenarnya.
+                // Kalimat penolakannya yang menjelaskan, bukan angka yang dikarang.
               })
               .finally(() => setMengirim(false));
           }}

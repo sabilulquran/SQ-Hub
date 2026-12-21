@@ -97,6 +97,12 @@ export interface VerificationMailLog {
  * pegawai: tombolnya tidak memberi tanda apa pun, jadi ia menekannya berulang kali. Layar sudah
  * diperbaiki, tetapi penjagaan yang sesungguhnya ada di sini -- memuat ulang halaman akan
  * mengembalikan tombol yang bisa ditekan lagi.
+ *
+ * Batasnya, dikatakan apa adanya: ini menahan permintaan yang BERURUTAN. Dua permintaan yang
+ * benar-benar bersamaan (dua tab, dua ketukan dalam milidetik yang sama) sama-sama membaca
+ * keadaan "belum ada kiriman" sebelum salah satunya menulis, jadi keduanya lolos. Menutup itu
+ * menuntut kunci atau unique index beserta migration-nya; tiga surel menjadi dua bukan alasan
+ * yang cukup untuk itu, dan keputusannya dicatat sebagai DRAFT di HUB-IMPL-028 §7.7.
  */
 export const EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60;
 
@@ -417,26 +423,24 @@ export class StaffActivationService {
         throw new StaffActivationError("EMAIL_VERIFICATION_TOO_SOON", 429);
       }
     }
-    try {
-      await this.identityManagement.restoreEmail(subject, email);
-      await this.identityManagement.sendEmailVerification(subject);
-    } catch (error) {
+    const terjemahkan = (error: unknown): never => {
       if (error instanceof IdentityManagementError) {
         if (error.code === "DUPLICATE_EMAIL") throw new StaffActivationError("CONTACT_EMAIL_TAKEN", 409);
         if (error.code === "STAFF_NOT_FOUND") throw new StaffActivationError("STAFF_NOT_FOUND", 404);
         throw new StaffActivationError("ACTIVATION_UNAVAILABLE", 503);
       }
       throw error;
+    };
+    try {
+      await this.identityManagement.restoreEmail(subject, email);
+    } catch (error) {
+      terjemahkan(error);
     }
-    await this.store.recordContact({
-      identity: this.identity(subject),
-      channel: "email",
-      value: email,
-      verifiedAt: null,
-      method: "account_page_verification_sent",
-    });
-    // Dicatat di daftar kiriman yang sama dengan aktivasi. Transport-nya 'keycloak', jadi
-    // kalimatnya jujur: diserahkan untuk dikirim, balasan server suratnya tidak tersimpan.
+    // Dicatat SEBELUM dikirim, dan itu disengaja: baris inilah yang menahan permintaan berikutnya,
+    // jadi pencatatan yang gagal tidak boleh berubah menjadi pengiriman berulang. Bila penulisannya
+    // gagal, tidak ada surel yang berangkat sama sekali dan pegawai boleh mencoba lagi. Urutan
+    // sebaliknya akan membuat setiap kegagalan menulis melepas jedanya sekaligus menyembunyikan
+    // surel yang sudah terkirim.
     await this.mailLog?.recordKeycloakHandoff({
       identity: this.identity(subject),
       employeeRef: null,
@@ -444,6 +448,28 @@ export class StaffActivationService {
       accepted: true,
       requestedByRef: `akun-sq:${subject}`,
       kind: "email_verification",
+    });
+    try {
+      await this.identityManagement.sendEmailVerification(subject);
+    } catch (error) {
+      // Keycloak menolak sesudah barisnya ditulis: baris kedua yang mengatakan itu, supaya riwayat
+      // orang ini tidak berhenti pada "diserahkan" untuk surel yang tidak pernah berangkat.
+      await this.mailLog?.recordKeycloakHandoff({
+        identity: this.identity(subject),
+        employeeRef: null,
+        email,
+        accepted: false,
+        requestedByRef: `akun-sq:${subject}`,
+        kind: "email_verification",
+      });
+      terjemahkan(error);
+    }
+    await this.store.recordContact({
+      identity: this.identity(subject),
+      channel: "email",
+      value: email,
+      verifiedAt: null,
+      method: "account_page_verification_sent",
     });
     await this.audit.write({
       actor: { kind: "human", ref: `akun-sq:${subject}` },

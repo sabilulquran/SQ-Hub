@@ -194,6 +194,18 @@ gagal pada 21 Des 2026. Pencatatnya opsional: tanpa dia jalur verifikasi tetap b
 `EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60`. Permintaan kedua dalam jeda itu dijawab
 `EMAIL_VERIFICATION_TOO_SOON` (429), dan Keycloak tidak diminta mengirim apa pun.
 
+Barisnya **ditulis sebelum Keycloak diminta mengirim**, bukan sesudah. Urutan sebaliknya punya satu
+kegagalan yang buruk: bila penulisannya gagal setelah surelnya berangkat, tidak ada jejak apa pun,
+jedanya lepas, dan layar menjawab "coba lagi" dengan tombol yang hidup — kegagalan mencatat berubah
+menjadi surel berganda. Dengan urutan ini, penulisan yang gagal berarti tidak ada surel yang
+berangkat sama sekali. Bila Keycloak kemudian menolak, baris kedua mengatakannya, supaya riwayat
+orang itu tidak berhenti pada "diserahkan" untuk surel yang tidak pernah ada.
+
+Batasnya dikatakan apa adanya: ini menahan permintaan yang **berurutan**. Dua permintaan yang
+benar-benar bersamaan sama-sama membaca keadaan "belum ada kiriman" sebelum salah satunya menulis,
+jadi keduanya lolos. Menutup itu menuntut kunci atau unique index beserta migration-nya, dan tiga
+surel menjadi dua bukan alasan yang cukup untuk itu (§7.7).
+
 Sebabnya tercatat: pada 21 Des 2026 pukul 08.24 WIB satu pegawai menekan tombol **tiga kali dalam
 satu menit**. Tombolnya tidak memberi tanda apa pun — satu-satunya tanda adalah spanduk di puncak
 kolom, dua kartu di atas tombolnya, di luar layar pada ponsel. Layarnya ikut diperbaiki (keadaan
@@ -246,6 +258,7 @@ Dua hal mengikuti dari itu:
    token dan halaman penerimanya sendiri seperti tautan aktivasi. Itu akan membuat balasan server
    suratnya tersimpan seperti aktivasi. Biayanya satu alur kredensial baru beserta tinjauan
    keamanannya, jadi jangan dibangun sebelum ada keputusan.
-7. **`EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60` adalah `DRAFT`.** Cukup untuk menahan tekanan
-   berulang, cukup pendek supaya orang yang salah ketik tidak menunggu lama. Belum ada keputusan
-   owner atas angkanya.
+7. **`EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60` adalah `DRAFT`**, dan jedanya sengaja tidak
+   dikunci terhadap permintaan yang benar-benar bersamaan (lihat §5a). Angkanya cukup untuk
+   menahan tekanan berulang, cukup pendek supaya orang yang salah ketik tidak menunggu lama.
+   Belum ada keputusan owner atas angkanya maupun atas perlunya kunci.
