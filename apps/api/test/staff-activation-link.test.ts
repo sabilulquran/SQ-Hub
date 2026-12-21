@@ -8,6 +8,7 @@ import {
 } from "../src/modules/identity-management/client.js";
 import {
   StaffActivationError,
+  EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS,
   StaffActivationService,
 } from "../src/modules/staff-activation/service.js";
 import type {
@@ -156,7 +157,24 @@ function identity(overrides: Partial<ManagedStaffIdentity> = {}): ManagedStaffId
   };
 }
 
-function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: IdentityManagementError; ownsActivationMail?: boolean } = {}) {
+/**
+ * HUB-IMPL-028 §5 -- pencatat kiriman surel sekali pakai. `terakhir` adalah kiriman verifikasi
+ * terakhir yang sudah ada sebelum uji berjalan, dipakai menguji jeda minimumnya.
+ */
+class MemoryMailLog {
+  readonly tercatat: Array<{ kind?: string; email: string | null; accepted: boolean }> = [];
+  gagalMenulis = false;
+  constructor(private readonly terakhir: { occurredAt: string } | null = null) {}
+  async recordKeycloakHandoff(input: { kind?: string; email: string | null; accepted: boolean }) {
+    if (this.gagalMenulis) throw new Error("DB_DOWN");
+    this.tercatat.push({ kind: input.kind, email: input.email, accepted: input.accepted });
+  }
+  async lastOfKind(_subject: string, kind: string) {
+    return kind === "email_verification" ? this.terakhir : null;
+  }
+}
+
+function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: IdentityManagementError; ownsActivationMail?: boolean; mailLog?: MemoryMailLog } = {}) {
   const state = { current: options.identity === undefined ? identity() : options.identity };
   const passwords: string[] = [];
   const verifyEmails: string[] = [];
@@ -222,8 +240,10 @@ function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: Id
     audit,
     "https://hub.sabilulquran.or.id",
     options.ownsActivationMail ?? false,
+    undefined,
+    options.mailLog,
   );
-  return { service, store, state, passwords, verifyEmails, audits };
+  return { service, store, state, passwords, verifyEmails, audits, mailLog: options.mailLog };
 }
 
 const issueBody = {
@@ -540,6 +560,80 @@ describe("HUB-IMPL-027 verifying the e-mail from the account page", () => {
   it("refuses a malformed address", async () => {
     const { service } = fixture();
     await expect(service.verifyEmailFromAccount(SUBJECT, { email: "bukan-surel" })).rejects.toBeInstanceOf(Error);
+  });
+
+  it("mencatat permintaannya di daftar kiriman surel, sebagai verifikasi dan bukan aktivasi", async () => {
+    // Tanpa ini riwayat satu orang terbelah: aktivasinya tercatat, verifikasinya tidak, padahal
+    // justru verifikasilah yang gagal pada 21 Des 2026.
+    const mailLog = new MemoryMailLog();
+    const { service } = fixture({ mailLog });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    await service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" });
+
+    expect(mailLog.tercatat).toEqual([
+      { kind: "email_verification", email: "pegawai@example.test", accepted: true },
+    ]);
+  });
+
+  it("tidak mencatat apa pun bila Keycloak menolak permintaannya", async () => {
+    const mailLog = new MemoryMailLog();
+    const { service } = fixture({ mailLog });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    await expect(
+      service.verifyEmailFromAccount(SUBJECT, { email: "orang.lain@example.test" }),
+    ).rejects.toMatchObject({ code: "CONTACT_EMAIL_NOT_ON_FILE" });
+    expect(mailLog.tercatat).toEqual([]);
+  });
+
+  it("menolak permintaan kedua dalam satu menit, dan tidak meminta Keycloak mengirim lagi", async () => {
+    // 21 Des 2026, 08.24 WIB: tiga permintaan beruntun dalam satu menit dari satu pegawai.
+    const mailLog = new MemoryMailLog({ occurredAt: new Date(Date.now() - 10_000).toISOString() });
+    const { service, verifyEmails } = fixture({ mailLog });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    await expect(
+      service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" }),
+    ).rejects.toMatchObject({ code: "EMAIL_VERIFICATION_TOO_SOON", statusCode: 429 });
+    expect(verifyEmails).toEqual([]);
+    expect(mailLog.tercatat).toEqual([]);
+  });
+
+  it("mengizinkan permintaan berikutnya setelah jedanya lewat", async () => {
+    const lewat = EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS * 1000 + 1_000;
+    const mailLog = new MemoryMailLog({ occurredAt: new Date(Date.now() - lewat).toISOString() });
+    const { service, verifyEmails } = fixture({ mailLog });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    await service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" });
+    expect(verifyEmails).toEqual([SUBJECT]);
+  });
+
+  it("tidak mengirim apa pun bila barisnya gagal ditulis, supaya kegagalan mencatat tidak menjadi kiriman berulang", async () => {
+    // Urutan terbalik akan membuat setiap kegagalan menulis melepas jedanya sekaligus
+    // menyembunyikan surel yang sudah terkirim: pegawai menekan lagi, dan surelnya berganda.
+    const mailLog = new MemoryMailLog();
+    mailLog.gagalMenulis = true;
+    const { service, verifyEmails } = fixture({ mailLog });
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+
+    await expect(
+      service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" }),
+    ).rejects.toBeInstanceOf(Error);
+    expect(verifyEmails).toEqual([]);
+  });
+
+  it("tetap berjalan tanpa pencatat kiriman, supaya jalurnya tidak bergantung padanya", async () => {
+    const { service, verifyEmails } = fixture();
+    const link = await service.issueLink(issueBody, "hcis-api");
+    await service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" });
+    await service.verifyEmailFromAccount(SUBJECT, { email: "pegawai@example.test" });
+    expect(verifyEmails).toEqual([SUBJECT]);
   });
 });
 

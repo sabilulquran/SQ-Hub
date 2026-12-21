@@ -70,8 +70,41 @@ export type StaffActivationErrorCode =
   | "REFRESH_NEEDS_ONE_SUBJECT"
   | "CONTACT_EMAIL_TAKEN"
   | "CONTACT_EMAIL_NOT_ON_FILE"
+  | "EMAIL_VERIFICATION_TOO_SOON"
   | "PASSWORD_REJECTED"
   | "ACTIVATION_UNAVAILABLE";
+
+/** Bagian pencatat kiriman surel yang dipakai jalur verifikasi; sengaja sekecil yang dipakai. */
+export interface VerificationMailLog {
+  recordKeycloakHandoff(input: {
+    identity: { issuer: string; subject: string };
+    employeeRef: string | null;
+    email: string | null;
+    accepted: boolean;
+    requestedByRef: string;
+    kind?: "activation" | "email_verification" | "test";
+  }): Promise<void>;
+  lastOfKind(
+    subject: string,
+    kind: "activation" | "email_verification" | "test",
+  ): Promise<{ occurredAt: string } | null>;
+}
+
+/**
+ * Jeda minimum antara dua permintaan verifikasi untuk satu akun.
+ *
+ * Pada 21 Des 2026 pukul 08.24 WIB tercatat tiga permintaan beruntun dalam satu menit dari satu
+ * pegawai: tombolnya tidak memberi tanda apa pun, jadi ia menekannya berulang kali. Layar sudah
+ * diperbaiki, tetapi penjagaan yang sesungguhnya ada di sini -- memuat ulang halaman akan
+ * mengembalikan tombol yang bisa ditekan lagi.
+ *
+ * Batasnya, dikatakan apa adanya: ini menahan permintaan yang BERURUTAN. Dua permintaan yang
+ * benar-benar bersamaan (dua tab, dua ketukan dalam milidetik yang sama) sama-sama membaca
+ * keadaan "belum ada kiriman" sebelum salah satunya menulis, jadi keduanya lolos. Menutup itu
+ * menuntut kunci atau unique index beserta migration-nya; tiga surel menjadi dua bukan alasan
+ * yang cukup untuk itu, dan keputusannya dicatat sebagai DRAFT di HUB-IMPL-028 §7.7.
+ */
+export const EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60;
 
 export class StaffActivationError extends Error {
   constructor(
@@ -140,6 +173,13 @@ export class StaffActivationService {
      */
     private readonly ownsActivationMail = false,
     private readonly ttlHours: number = ACTIVATION_LINK_TTL_HOURS,
+    /**
+     * HUB-IMPL-028 §5: pencatat kiriman surel. Verifikasi alamat tetap dikirim Keycloak -- token
+     * tautannya milik Keycloak dan tidak bisa diminta lewat API mana pun, jadi SQ Hub tidak bisa
+     * mengirimnya sendiri -- tetapi permintaannya dicatat di tempat yang sama dengan aktivasi,
+     * supaya HC melihat seluruh riwayat satu orang pada satu daftar.
+     */
+    private readonly mailLog?: VerificationMailLog,
   ) {}
 
   private identity(subject: string): ActivationIdentity {
@@ -376,16 +416,53 @@ export class StaffActivationService {
     if (email !== known && email !== current) {
       throw new StaffActivationError("CONTACT_EMAIL_NOT_ON_FILE", 409);
     }
-    try {
-      await this.identityManagement.restoreEmail(subject, email);
-      await this.identityManagement.sendEmailVerification(subject);
-    } catch (error) {
+    const last = await this.mailLog?.lastOfKind(subject, "email_verification");
+    if (last) {
+      const sinceSeconds = (Date.now() - new Date(last.occurredAt).getTime()) / 1000;
+      if (sinceSeconds < EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS) {
+        throw new StaffActivationError("EMAIL_VERIFICATION_TOO_SOON", 429);
+      }
+    }
+    const terjemahkan = (error: unknown): never => {
       if (error instanceof IdentityManagementError) {
         if (error.code === "DUPLICATE_EMAIL") throw new StaffActivationError("CONTACT_EMAIL_TAKEN", 409);
         if (error.code === "STAFF_NOT_FOUND") throw new StaffActivationError("STAFF_NOT_FOUND", 404);
         throw new StaffActivationError("ACTIVATION_UNAVAILABLE", 503);
       }
       throw error;
+    };
+    try {
+      await this.identityManagement.restoreEmail(subject, email);
+    } catch (error) {
+      terjemahkan(error);
+    }
+    // Dicatat SEBELUM dikirim, dan itu disengaja: baris inilah yang menahan permintaan berikutnya,
+    // jadi pencatatan yang gagal tidak boleh berubah menjadi pengiriman berulang. Bila penulisannya
+    // gagal, tidak ada surel yang berangkat sama sekali dan pegawai boleh mencoba lagi. Urutan
+    // sebaliknya akan membuat setiap kegagalan menulis melepas jedanya sekaligus menyembunyikan
+    // surel yang sudah terkirim.
+    await this.mailLog?.recordKeycloakHandoff({
+      identity: this.identity(subject),
+      employeeRef: null,
+      email,
+      accepted: true,
+      requestedByRef: `akun-sq:${subject}`,
+      kind: "email_verification",
+    });
+    try {
+      await this.identityManagement.sendEmailVerification(subject);
+    } catch (error) {
+      // Keycloak menolak sesudah barisnya ditulis: baris kedua yang mengatakan itu, supaya riwayat
+      // orang ini tidak berhenti pada "diserahkan" untuk surel yang tidak pernah berangkat.
+      await this.mailLog?.recordKeycloakHandoff({
+        identity: this.identity(subject),
+        employeeRef: null,
+        email,
+        accepted: false,
+        requestedByRef: `akun-sq:${subject}`,
+        kind: "email_verification",
+      });
+      terjemahkan(error);
     }
     await this.store.recordContact({
       identity: this.identity(subject),

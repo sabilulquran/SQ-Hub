@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { MailDeliveryList } from "@/MailDeliveryList";
+import { MailTestCard } from "@/MailTestCard";
+import type { MailTestResult } from "@/mail-test";
 import type { MailDelivery } from "@/mail-delivery";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
@@ -206,6 +208,18 @@ export function StaffLifecyclePage({ workspace, onLogout, onAuthorizationDenied 
           <div className="mt-3 space-y-2">{staff.map((entry) => <button key={entry.subject} className={staffDialog.username === entry.username ? "w-full rounded-xl border border-brand-primary/40 bg-brand-primary-pale/55 p-3 text-left text-sm" : "w-full rounded-xl border border-border p-3 text-left text-sm"} onClick={() => { setMessage(null); setSteps([]); staffDialog.open(entry); }}><strong>{entry.displayName}</strong><span className="block text-xs text-muted-foreground">{entry.username} · {entry.enabled ? "aktif" : "nonaktif"}</span></button>)}</div>
           {staff.length === 0 ? <p className="mt-3 text-xs leading-5 text-muted-foreground">Pilih orang dari hasil pencarian. Status dan offboarding-nya terbuka di jendela pop-up.</p> : null}
         </section>
+        <MailTestCard
+          kelasTombol={secondary}
+          kirim={() =>
+            adminFetch<MailTestResult>("/api/admin/staff-lifecycle/mail-test", {
+              method: "POST",
+              body: JSON.stringify({}),
+            }).catch((error: unknown) => {
+              const kode = error instanceof Error ? error.message : "";
+              throw new Error(errors[kode] ?? "Surel uji gagal dengan aman.");
+            })
+          }
+        />
       </div>
 
       {staffDialog.username ? <DetailDialog title={shown?.displayName ?? "Status dan offboarding"} description={shown ? `${shown.username} · ${shown.enabled ? "aktif" : "nonaktif"}` : undefined} onClose={staffDialog.close}>

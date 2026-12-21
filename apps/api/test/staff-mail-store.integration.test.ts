@@ -91,4 +91,20 @@ describe("HUB-IMPL-028 delivery log on Postgres", () => {
     const rows = await store.recent({ issuer: "https://login.example/realms/other", subject: "subject-a" });
     expect(rows).toEqual([]);
   });
+
+  it("finds the last of one kind inside the database, however many newer rows of other kinds there are", async () => {
+    // Menyaring potongan `recent` di memori akan kehilangan baris ini diam-diam: jedanya lepas
+    // tepat untuk akun yang paling banyak dikirimi surel (ENG-LIST-001).
+    await record("subject-a", { kind: "email_verification" });
+    for (let index = 0; index < 25; index += 1) await record("subject-a", { kind: "activation" });
+
+    const found = await store.lastOfKind({ issuer: ISSUER, subject: "subject-a" }, "email_verification");
+    expect(found?.kind).toBe("email_verification");
+  });
+
+  it("answers nothing when that kind was never sent, and never crosses identities", async () => {
+    await record("subject-a", { kind: "email_verification" });
+    expect(await store.lastOfKind({ issuer: ISSUER, subject: "subject-b" }, "email_verification")).toBeNull();
+    expect(await store.lastOfKind({ issuer: ISSUER, subject: "subject-a" }, "test")).toBeNull();
+  });
 });

@@ -176,6 +176,8 @@ const staffActivation = identityManagement && config.staffActivationAllowedClien
         new PgLifecycleAuditWriter(pool),
         hubOrigin,
         staffMail.ownsActivationMail,
+        undefined,
+        activationMail,
       ),
       ...(activationMail ? { mail: activationMail } : {}),
     }
