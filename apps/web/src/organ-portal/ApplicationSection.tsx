@@ -23,19 +23,6 @@ export function attentionRows(summary: GovernanceSummary) {
   ];
 }
 
-/**
- * True when the application answered but every figure it published is nil. The section then says
- * so in words: an organ member reading a wall of zeros should not have to guess whether the
- * application is broken, empty, or simply not in use yet (owner, 2026-12-21).
- */
-export function hasNoFigures(summary: GovernanceSummary): boolean {
-  return (
-    summary.metrics.length > 0 &&
-    summary.metrics.every((metric) => metric.value === null || metric.value === 0) &&
-    (summary.attention ?? []).every((item) => item.count === 0)
-  );
-}
-
 export function SectionStamp({ value }: { value: string }) {
   return <span className="font-mono text-xs tabular-nums text-muted-foreground">Data per {formatStamp(value)}</span>;
 }
@@ -122,12 +109,6 @@ export function ApplicationSection({ summary }: { summary: GovernanceSummary }) 
           <ChevronRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </a>
       </div>
-      {hasNoFigures(summary) ? (
-        <p className="mt-3 rounded-xl border border-border bg-surface-raised px-5 py-3 text-sm text-muted-foreground">
-          Aplikasi ini sudah berjalan dan terhubung ke portal, tetapi datanya belum diisi — karena itu angkanya masih nol. Angka di
-          bawah adalah angka sungguhan dari aplikasinya, bukan contoh.
-        </p>
-      ) : null}
       {leads.length > 0 ? <div className="mt-4"><FigureBand metrics={leads} /></div> : null}
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         {charts[0] ? <GovernanceChartView chart={charts[0]} /> : <div className="hidden lg:block" />}

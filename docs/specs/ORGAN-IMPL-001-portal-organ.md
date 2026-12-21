@@ -105,7 +105,7 @@ Di bawah bagian per aplikasi, Ringkasan menambah dua bagian:
 
 Angka contoh hanya boleh berasal dari `apps/web/src/organ-portal/catalog.ts` dan hanya boleh dirender lewat `SampleSection`. Angka nyata tidak pernah melewati berkas itu; semuanya datang dari `/governance/summary` tiap aplikasi dan selalu bertanda "Data per <tanggal>".
 
-Sebaliknya, aplikasi yang **sudah** melapor tetapi semua angkanya nol diberi satu kalimat di atas stripnya: angkanya nol karena datanya belum diisi, dan angka itu angka sungguhan, bukan contoh. Tanpa kalimat itu deretan nol tidak bisa dibedakan dari aplikasi yang rusak.
+**Nol dibiarkan nol.** Aplikasi yang sudah melapor tetapi semua angkanya nol tidak diberi kalimat penjelas apa pun; angkanya tampil apa adanya. Keputusan owner 21 Des 2026: "kalau memang aplikasinya sudah hidup tapi masih nol biarkan nol. kasih penjelas untuk aplikasi yg belum jadi boleh." Aplikasi yang hidup dan jujur kosong lebih mudah dijelaskan owner sendiri di depan pengurus daripada kartu yang terlihat membela diri. Aturan yang sama berlaku untuk baris `keadaan` di Peta SQ Suite: baris itu menyebut apa aplikasinya dan sejauh mana ia digelar, bukan kenapa angkanya kecil atau nol. Penjelas untuk bagian "Rencana laporan" dan penanda contoh adalah hal yang berbeda dan tetap wajib.
 
 ### 3.1 Daftar pegawai (R1)
 
