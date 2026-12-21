@@ -53,6 +53,18 @@ export function formatValue(value: number | null, unit?: GovernanceUnit | "poin"
   }
 }
 
+/**
+ * A y-axis tick. The gutter is ~30px wide, so a rupiah figure has to shorten or it is cut off:
+ * 486.000.000 reads "486 jt". Values under ten thousand keep their exact digits.
+ */
+export function formatAxis(value: number): string {
+  const absolute = Math.abs(value);
+  if (absolute >= 1_000_000_000) return `${decimal.format(value / 1_000_000_000)} M`;
+  if (absolute >= 1_000_000) return `${decimal.format(value / 1_000_000)} jt`;
+  if (absolute >= 10_000) return `${decimal.format(value / 1_000)} rb`;
+  return integer.format(value);
+}
+
 export type ChangeTone = "success" | "warning" | "neutral";
 
 export function changeTone(change: NonNullable<GovernanceTrend["change"]>): ChangeTone {

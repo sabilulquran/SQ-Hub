@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 
 import {
   CHART_PALETTE,
+  formatAxis,
   formatPeriod,
   formatValue,
   legendFor,
@@ -21,18 +22,41 @@ type Activate = (index: number | null) => void;
  * fixed palette, thin marks, recessive grid, legend for two or more series, hover/focus
  * tooltip with exact values, and "Lihat tabel" with the same values.
  */
-export function GovernanceChartView({ chart, initialTable = false }: { chart: GovernanceChart; initialTable?: boolean }) {
+export function GovernanceChartView({
+  chart,
+  initialTable = false,
+  sample = false,
+}: {
+  chart: GovernanceChart;
+  initialTable?: boolean;
+  /**
+   * The figures are an invented example, not data from an application. The chart then carries a
+   * standing "Contoh" mark and a watermark over the drawing, so it can never be read as real
+   * (owner, 2026-12-21).
+   */
+  sample?: boolean;
+}) {
   const [showTable, setShowTable] = useState(initialTable);
   const [active, setActive] = useState<number | null>(null);
   const tooltip = active === null ? null : tooltipFor(chart, active);
   const legend = legendFor(chart);
 
   return (
-    <figure className="min-w-0 rounded-2xl border border-border/70 bg-surface-raised p-4 shadow-[var(--shadow-soft)]" data-chart-kind={chart.kind}>
+    <figure
+      className={[
+        "min-w-0 rounded-2xl border p-4",
+        sample ? "border-dashed border-warning-ink/40 bg-warning-soft/30" : "border-border/70 bg-surface-raised shadow-[var(--shadow-soft)]",
+      ].join(" ")}
+      data-chart-kind={chart.kind}
+      data-sample={sample ? "true" : undefined}
+    >
       <figcaption className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-sm font-bold text-brand-heading">{chart.title}</span>
-          <span className="block text-xs text-muted-foreground">Satuan: {chart.unit}</span>
+          <span className="block text-xs text-muted-foreground">
+            {sample ? <span className="font-semibold text-warning-ink">Contoh tampilan · angka rekaan · </span> : null}
+            Satuan: {chart.unit}
+          </span>
         </span>
         <button
           type="button"
@@ -68,6 +92,7 @@ export function GovernanceChartView({ chart, initialTable = false }: { chart: Go
           {chart.kind === "ranking" || chart.kind === "stages" ? <BarList chart={chart} active={active} onActivate={setActive} /> : null}
           {chart.kind === "composition" ? <CompositionChart chart={chart} active={active} onActivate={setActive} /> : null}
           {chart.kind === "target" ? <TargetChart chart={chart} active={active} onActivate={setActive} /> : null}
+          {sample ? <SampleWatermark /> : null}
           {tooltip ? (
             <div role="status" className="pointer-events-none absolute right-0 top-0 z-10 max-w-[14rem] rounded-xl border border-border bg-surface-raised px-3 py-2 text-xs shadow-[var(--shadow-raised)]">
               <p className="font-bold text-foreground">{tooltip.title}</p>
@@ -77,6 +102,17 @@ export function GovernanceChartView({ chart, initialTable = false }: { chart: Go
         </div>
       )}
     </figure>
+  );
+}
+
+/** Laid over an example chart so no screenshot of it can be mistaken for a real report. */
+function SampleWatermark() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center overflow-hidden">
+      <span className="-rotate-12 select-none whitespace-nowrap text-[clamp(1.25rem,7vw,2.25rem)] font-black uppercase tracking-[0.35em] text-warning-ink opacity-25">
+        Contoh
+      </span>
+    </div>
   );
 }
 
@@ -141,7 +177,7 @@ function TrendChart({ chart, active, onActivate }: { chart: Extract<GovernanceCh
         <g key={fraction}>
           <line x1={left} x2={width - right} y1={y(max * fraction)} y2={y(max * fraction)} stroke="var(--border)" strokeWidth={1} />
           <text x={left - 4} y={y(max * fraction) + 3} textAnchor="end" fontSize={9} fill="var(--muted-foreground)">
-            {formatValue(max * fraction)}
+            {formatAxis(max * fraction)}
           </text>
         </g>
       ))}
