@@ -171,6 +171,57 @@ tidak sampai".
 - **HCIS panel Akun & Akses:** riwayat yang sama per pegawai, lewat rute mesin. Itu PR tersendiri
   di `hcisysq`, karena HC bekerja di sana, bukan di Admin SQ.
 
+## 5a. Verifikasi alamat surel, dan tombol surel uji (21 Des 2026)
+
+Ditambahkan sesudah mode `smtp` dinyalakan di production, karena hari itu memperlihatkan dua lubang
+yang tidak terlihat dari rancangan semula.
+
+### Permintaan verifikasi alamat kini tercatat
+
+`verifyEmailFromAccount` tetap meminta **Keycloak** yang mengirim. Itu bukan pilihan: tautan
+verifikasinya memuat token milik Keycloak, dan tidak ada API yang menyerahkan token itu kepada kita,
+jadi SQ Hub tidak dapat mengirimkannya sendiri tanpa memiliki token **dan** halaman penerimanya
+sendiri. Membangun itu adalah fitur tersendiri; belum diputuskan (lihat §7.6).
+
+Yang berubah: permintaannya dicatat di `staff_mail_deliveries` dengan `kind = 'email_verification'`
+dan `transport = 'keycloak'` — jenis yang sejak awal diizinkan skema. Kalimatnya karena itu jujur
+apa adanya: *diserahkan untuk dikirim; balasan server surat tidak tersimpan*. Sebelum ini riwayat
+satu orang terbelah — aktivasinya tercatat, verifikasinya tidak — padahal justru verifikasilah yang
+gagal pada 21 Des 2026. Pencatatnya opsional: tanpa dia jalur verifikasi tetap berjalan.
+
+### Jeda minimum 60 detik, di server
+
+`EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60`. Permintaan kedua dalam jeda itu dijawab
+`EMAIL_VERIFICATION_TOO_SOON` (429), dan Keycloak tidak diminta mengirim apa pun.
+
+Sebabnya tercatat: pada 21 Des 2026 pukul 08.24 WIB satu pegawai menekan tombol **tiga kali dalam
+satu menit**. Tombolnya tidak memberi tanda apa pun — satu-satunya tanda adalah spanduk di puncak
+kolom, dua kartu di atas tombolnya, di luar layar pada ponsel. Layarnya ikut diperbaiki (keadaan
+"Mengirim...", hitung mundur, dan kalimat hasil tepat di bawah tombolnya), tetapi penjagaan yang
+sesungguhnya ada di server: memuat ulang halaman mengembalikan tombol yang bisa ditekan lagi.
+
+### Tombol surel uji, dan kenapa ia lebih penting daripada kelihatannya
+
+Rutenya sudah ada sejak awal (§6) tetapi tidak punya pemanggil di antarmuka mana pun, jadi tidak ada
+cara memeriksanya dari layar. Sekarang ada kartu **"Jalur surat Akun SQ"** di Admin SQ → Pegawai
+masuk dan keluar, dengan status, balasan server, dan jam server.
+
+Kenapa itu penting: pada 20 Des 2026 sebuah surel aktivasi **tidak pernah berangkat**, dan tidak ada
+satu pun galat di SQ Hub maupun di Keycloak. Server suratnya sendiri yang membuangnya —
+*"Domain ... has exceeded the max defers and failures per hour (5/5 (100%)) allowed. Message
+discarded."* — karena jatah kegagalan per jam untuk domain yayasan sudah penuh, terpakai oleh
+penerusan otomatis sebuah kotak surat lain yang ditolak berkali-kali. Sebabnya di luar aplikasi ini,
+tetapi akibatnya mendarat di sini.
+
+Dua hal mengikuti dari itu:
+
+1. **Balasan server tidak pernah dipendekkan**, di kartu uji maupun di daftar kiriman. Kalimat
+   seperti di atas adalah seluruh jawabannya; memotongnya menjadi "gagal" membuang satu-satunya hal
+   yang menolong.
+2. **Surel uji adalah satu-satunya cara memeriksa jalur surat sebelum mengirim ke pegawai
+   sungguhan.** Ia tetap hanya pernah dikirim ke `EMAIL_FROM`, tidak pernah ke alamat pegawai
+   (§7.2), dan batas itu ada di server, bukan di layar.
+
 ## 6. Kontrak
 
 | Rute | Siapa | Isi |
@@ -191,3 +242,10 @@ tidak sampai".
    dengan tombol yang sama. Outbox dengan backoff seperti Karir SQ bisa menyusul bila perlu.
 5. **V1 (terbuka):** "Lupa kata sandi" Keycloak masih tidak meninggalkan jejak pada kita. Perlu
    keputusan tersendiri apakah jalur itu juga pindah ke SQ Hub.
+6. **Gagasan, belum diputuskan:** memindahkan verifikasi alamat surel sepenuhnya ke SQ Hub, dengan
+   token dan halaman penerimanya sendiri seperti tautan aktivasi. Itu akan membuat balasan server
+   suratnya tersimpan seperti aktivasi. Biayanya satu alur kredensial baru beserta tinjauan
+   keamanannya, jadi jangan dibangun sebelum ada keputusan.
+7. **`EMAIL_VERIFICATION_MIN_INTERVAL_SECONDS = 60` adalah `DRAFT`.** Cukup untuk menahan tekanan
+   berulang, cukup pendek supaya orang yang salah ketik tidak menunggu lama. Belum ada keputusan
+   owner atas angkanya.

@@ -40,7 +40,9 @@ export interface ActivationMailPort {
 export interface MailDeliveryReader {
   recent(subject: string, limit?: number): Promise<MailDelivery[]>;
   recentForMany(subjects: string[], perSubject?: number): Promise<Map<string, MailDelivery[]>>;
-  sendTest(requestedByRef: string): Promise<{ to: string; status: string; serverReply: string | null }>;
+  sendTest(
+    requestedByRef: string,
+  ): Promise<{ to: string; status: string; serverReply: string | null; at: string }>;
   readonly mode: string;
 }
 

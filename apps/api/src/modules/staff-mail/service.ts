@@ -112,7 +112,9 @@ export class StaffMailService {
    * Surel uji, hanya ke alamat pengirimnya sendiri. Alamat bebas akan menjadikan Admin SQ pengirim
    * surel ke mana saja, dan alamat pegawai tidak boleh dipakai menguji apa pun (HUB-IMPL-028 §7).
    */
-  async sendTest(requestedByRef: string): Promise<{ to: string; status: MailStatus; serverReply: string | null }> {
+  async sendTest(
+    requestedByRef: string,
+  ): Promise<{ to: string; status: MailStatus; serverReply: string | null; at: string }> {
     if (this.config.mode === "keycloak" || !this.sender) {
       throw new StaffMailUnavailableError("AKUN_MAIL_MODE masih keycloak; tidak ada pengirim sendiri untuk diuji.");
     }
@@ -139,7 +141,13 @@ export class StaffMailService {
       errorCode: result.errorCode,
       requestedByRef,
     });
-    return { to: maskEmail(to), status: result.status, serverReply: result.serverReply };
+    // Jam server, bukan jam peramban: yang dicari HC adalah kapan surelnya benar-benar diserahkan.
+    return {
+      to: maskEmail(to),
+      status: result.status,
+      serverReply: result.serverReply,
+      at: new Date().toISOString(),
+    };
   }
 
   recent(identity: { issuer: string; subject: string }, limit?: number): Promise<MailDelivery[]> {
