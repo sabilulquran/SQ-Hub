@@ -44,10 +44,13 @@ export function SourceMark({ source, className = "" }: { source: FigureSource; c
   );
 }
 
-/** The line that teaches the two marks, so neither has to be guessed at. */
+/**
+ * The line that teaches the two marks, so neither has to be guessed at. It sets no colour of its
+ * own: the caller owns the surface, and a default here would quietly win over what it passes.
+ */
 export function SourceLegend({ className = "" }: { className?: string }) {
   return (
-    <p className={["flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground", className].join(" ")}>
+    <p className={["flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]", className].join(" ")}>
       <SourceMark source="nyata" />
       <span>angka sungguhan dari aplikasinya.</span>
       <SourceMark source="contoh" className="ml-1" />

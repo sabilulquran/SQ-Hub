@@ -25,11 +25,11 @@ export function OverviewPage({ summaries }: { summaries: GovernanceSummary[] }) 
       {hero.length > 0 ? (
         <section
           aria-label="Keadaan yayasan hari ini"
-          className="mt-6 flex flex-col gap-5 rounded-3xl bg-brand-primary-deep p-6 text-white"
+          className="mt-6 flex flex-col gap-5 rounded-3xl bg-brand-primary p-6 text-brand-foreground"
         >
           <div className="flex flex-col gap-1">
             <h2 className="text-[26px] font-extrabold tracking-[-0.02em] sm:text-[28px]">Keadaan yayasan hari ini</h2>
-            <p className="text-[15px] leading-relaxed text-white/75">
+            <p className="text-[15px] leading-relaxed text-brand-foreground/85">
               Ketuk salah satu angka untuk membuka rinciannya.
             </p>
           </div>
@@ -38,9 +38,9 @@ export function OverviewPage({ summaries }: { summaries: GovernanceSummary[] }) 
               <a
                 key={item.key}
                 href={detailHref(item.key)}
-                className="flex flex-col gap-0.5 border-t border-white/25 pt-3.5 text-white transition-colors hover:border-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="flex flex-col gap-0.5 border-t border-brand-foreground/25 pt-3.5 text-brand-foreground transition-colors hover:border-brand-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-foreground"
               >
-                <span className="flex flex-wrap items-center gap-2 text-[13px] text-white/75">
+                <span className="flex flex-wrap items-center gap-2 text-[13px] text-brand-foreground/85">
                   {item.name}
                   <SourceMark source={item.source} />
                 </span>
@@ -48,14 +48,15 @@ export function OverviewPage({ summaries }: { summaries: GovernanceSummary[] }) 
                   <span className="text-[42px] leading-[1.1] font-extrabold tracking-[-0.03em] tabular-nums">{item.value}</span>
                   {item.label ? <span className="text-sm">{item.label}</span> : null}
                 </span>
-                <span className="text-[13px] text-white/75">{item.note}</span>
+                <span className="text-[13px] text-brand-foreground/85">{item.note}</span>
                 {item.spark ? (
                   <svg data-spark="true" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="mt-2 block h-[52px] w-full">
-                    <path d={item.spark.area} fill="#ffffff" fillOpacity={0.14} />
+                    <path d={item.spark.area} fill="currentColor" fillOpacity={0.14} />
                     <path
                       d={item.spark.line}
                       fill="none"
-                      stroke="#8fe0dd"
+                      stroke="currentColor"
+                      strokeOpacity={0.7}
                       strokeWidth={2}
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -66,7 +67,7 @@ export function OverviewPage({ summaries }: { summaries: GovernanceSummary[] }) 
               </a>
             ))}
           </div>
-          <SourceLegend className="border-t border-white/25 pt-4 text-white/75" />
+          <SourceLegend className="border-t border-brand-foreground/25 pt-4 text-brand-foreground/85" />
         </section>
       ) : null}
 
