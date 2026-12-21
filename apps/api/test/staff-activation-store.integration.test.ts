@@ -100,7 +100,12 @@ describe("HUB-IMPL-027 activation link store on Postgres", () => {
   it("retires the previous link when HC issues a replacement", async () => {
     const first = await issue();
     await issue();
-    expect(await store.findLiveByToken(first.token)).toMatchObject({ id: first.id });
+    // Sebab matinya ikut keluar dari pencarian token, bukan hanya tersimpan di tabel: itulah yang
+    // dipakai layanan untuk memilih kalimat yang benar bagi pegawai yang memegang tautan lama.
+    expect(await store.findLiveByToken(first.token)).toMatchObject({
+      id: first.id,
+      revokedReason: "superseded",
+    });
     const retired = await pool.query<{ revoked_reason: string }>(
       "SELECT revoked_reason FROM staff_activation_links WHERE id = $1",
       [first.id],

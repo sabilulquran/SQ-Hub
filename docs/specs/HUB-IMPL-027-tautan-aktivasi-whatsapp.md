@@ -91,9 +91,27 @@ supaya identitas tanpa surel tetap terbaca oleh Admin SQ.
 | `POST /activation/complete` | laman `/aktivasi`, tanpa sesi | `{token, password}` → `{employeeNumber, signInPath}` |
 | `POST /account/contacts/email` | pegawai yang sudah masuk, same-origin | `{email}` → `{sent:true}` |
 
-Penolakan: `ACTIVATION_LINK_INVALID` (404), `ACTIVATION_LINK_EXPIRED` (410),
-`ACTIVATION_ALREADY_DONE` (409), `PASSWORD_ALREADY_SET` (409), `EMPLOYEE_IDENTITY_CONFLICT` (409),
-`STAFF_NOT_FOUND` (404), `CONTACT_EMAIL_TAKEN` (409), `ACTIVATION_UNAVAILABLE` (503).
+Penolakan: `ACTIVATION_LINK_INVALID` (404), `ACTIVATION_LINK_SUPERSEDED` (410),
+`ACTIVATION_LINK_EXPIRED` (410), `ACTIVATION_ALREADY_DONE` (409), `PASSWORD_ALREADY_SET` (409),
+`EMPLOYEE_IDENTITY_CONFLICT` (409), `STAFF_NOT_FOUND` (404), `CONTACT_EMAIL_TAKEN` (409),
+`ACTIVATION_UNAVAILABLE` (503).
+
+**Tautan yang dimatikan, dan kenapa itu dibedakan (2026-12-21).** Tautan baru selalu mematikan
+tautan sebelumnya, dan sebabnya dicatat pada `staff_activation_links.revoked_reason`. Sebab itu
+sekarang ikut dibaca, karena ketiga sebabnya berarti tiga hal yang sama sekali berbeda bagi orang
+yang memegang tautannya:
+
+| `revoked_reason` | Penolakan | Kenapa |
+| --- | --- | --- |
+| `superseded` | `ACTIVATION_LINK_SUPERSEDED` (410) | Ada tautan yang lebih baru. Tautan yang dipegang pegawai **benar dan disalin utuh**; yang menolong dia hanyalah mengetahui bahwa ada pesan yang lebih baru. |
+| `email_link_used` | `ACTIVATION_ALREADY_DONE` (409) | Kata sandinya memang sudah dibuat, lewat tautan surel. Itu persis yang sudah dikatakan kode ini. |
+| `send_failed`, sebab lain, atau token yang tidak dikenal | `ACTIVATION_LINK_INVALID` (404) | Tautannya tidak pernah sampai ke tangan siapa pun. |
+
+Sebelum pembedaan ini ketiganya dijawab `ACTIVATION_LINK_INVALID`, yang di halaman `/aktivasi`
+berbunyi "Pastikan tautan disalin utuh, atau mintalah tautan baru kepada bagian SDM" — menyuruh
+pegawai memeriksa salinan yang sudah benar, dan menyembunyikan satu-satunya hal yang menolong.
+Keadaan yang paling mungkin terjadi justru yang paling salah dijawab: HC menekan tombolnya dua
+kali, lalu mengirim pesan yang pertama.
 
 Tidak satu pun badan permintaan di jalur ini masuk log: dua di antaranya membawa kata sandi, dua
 lagi membawa token. Penolakan hanya menyebut aturan yang menolak.

@@ -64,6 +64,7 @@ export type StaffActivationErrorCode =
   | "EMPLOYEE_IDENTITY_CONFLICT"
   | "PASSWORD_ALREADY_SET"
   | "ACTIVATION_LINK_INVALID"
+  | "ACTIVATION_LINK_SUPERSEDED"
   | "ACTIVATION_LINK_EXPIRED"
   | "ACTIVATION_ALREADY_DONE"
   | "REFRESH_NEEDS_ONE_SUBJECT"
@@ -80,6 +81,27 @@ export class StaffActivationError extends Error {
     super(code);
     this.name = "StaffActivationError";
   }
+}
+
+/**
+ * HUB-IMPL-027 — kenapa sebuah tautan yang dimatikan ditolak, dengan kata yang benar.
+ *
+ * Satu tautan baru mematikan tautan sebelumnya (`superseded`). Itu kejadian yang wajar: HC menekan
+ * tombolnya dua kali, lalu mengirim pesan yang pertama. Tanpa pembedaan ini pegawai yang membuka
+ * tautan itu dijawab `ACTIVATION_LINK_INVALID`, yang di halaman aktivasi berbunyi "Pastikan tautan
+ * disalin utuh" -- menuduh dia salah menyalin tautan yang sebenarnya disalin dengan benar, dan
+ * menyembunyikan satu-satunya hal yang menolong: ada tautan yang lebih baru.
+ *
+ * `email_link_used` berarti kata sandinya memang sudah dibuat, lewat tautan surel. Itu persis yang
+ * sudah dikatakan `ACTIVATION_ALREADY_DONE`.
+ *
+ * `send_failed` dan sebab lain tetap `ACTIVATION_LINK_INVALID`: tautannya tidak pernah sampai ke
+ * tangan siapa pun, jadi yang memegangnya memang bukan pemiliknya.
+ */
+export function penolakanTautanMati(revokedReason: string | null): StaffActivationError {
+  if (revokedReason === "superseded") return new StaffActivationError("ACTIVATION_LINK_SUPERSEDED", 410);
+  if (revokedReason === "email_link_used") return new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+  return new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
 }
 
 export interface ActivationLinkIssued {
@@ -194,7 +216,8 @@ export class StaffActivationService {
   async preview(input: unknown): Promise<{ employeeNumber: string; expiresAt: string }> {
     const parsed = previewSchema.parse(input);
     const row = await this.store.findLiveByToken(parsed.token);
-    if (!row || row.revokedAt) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
+    if (!row) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
+    if (row.revokedAt) throw penolakanTautanMati(row.revokedReason);
     if (row.consumedAt) throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
     if (row.expiresAt.getTime() <= Date.now()) {
       throw new StaffActivationError("ACTIVATION_LINK_EXPIRED", 410);
@@ -220,7 +243,8 @@ export class StaffActivationService {
   async complete(input: unknown): Promise<{ employeeNumber: string; signInPath: string }> {
     const parsed = completeSchema.parse(input);
     const row = await this.store.findLiveByToken(parsed.token);
-    if (!row || row.revokedAt) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
+    if (!row) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
+    if (row.revokedAt) throw penolakanTautanMati(row.revokedReason);
     if (row.consumedAt) throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
     if (row.expiresAt.getTime() <= Date.now()) {
       throw new StaffActivationError("ACTIVATION_LINK_EXPIRED", 410);

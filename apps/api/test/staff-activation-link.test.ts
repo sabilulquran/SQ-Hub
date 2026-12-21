@@ -57,6 +57,7 @@ class MemoryStore implements StaffActivationStore {
         !link.revokedAt
       ) {
         link.revokedAt = new Date();
+        link.revokedReason = "superseded";
       }
     }
     const token = newActivationToken();
@@ -71,6 +72,7 @@ class MemoryStore implements StaffActivationStore {
       expiresAt,
       consumedAt: null,
       revokedAt: null,
+      revokedReason: null,
       tokenHash: hashActivationToken(token),
     });
     return { id, token, expiresAt };
@@ -93,7 +95,7 @@ class MemoryStore implements StaffActivationStore {
     if (link) link.consumedAt = null;
   }
 
-  async revokeLive(identity: ActivationIdentity): Promise<number> {
+  async revokeLive(identity: ActivationIdentity, reason: string): Promise<number> {
     let count = 0;
     for (const link of this.links) {
       if (
@@ -103,6 +105,7 @@ class MemoryStore implements StaffActivationStore {
         !link.revokedAt
       ) {
         link.revokedAt = new Date();
+        link.revokedReason = reason;
         count += 1;
       }
     }
@@ -278,7 +281,9 @@ describe("HUB-IMPL-027 issuing the WhatsApp activation link", () => {
     const first = await service.issueLink(issueBody, "hcis-api");
     await service.issueLink(issueBody, "hcis-api");
     await expect(service.preview({ token: tokenOf(first.url) })).rejects.toMatchObject({
-      code: "ACTIVATION_LINK_INVALID",
+      // Mati, tetapi bukan "tidak dikenali": sebabnya dicatat, dan kalimat untuk pegawainya ikut
+      // dari sebab itu. Lihat uji "tautan yang digantikan tautan baru" di bawah.
+      code: "ACTIVATION_LINK_SUPERSEDED",
     });
   });
 });
@@ -294,9 +299,43 @@ describe("HUB-IMPL-027 one link used, the other expires", () => {
       code: "ACTIVATION_ALREADY_DONE",
     });
     expect(store.links[0]?.revokedAt).not.toBeNull();
+    // Dulu ini `ACTIVATION_LINK_INVALID`, yang di halaman aktivasi berbunyi "Pastikan tautan
+    // disalin utuh". Tautannya disalin dengan benar; kata sandinya memang sudah dibuat lewat
+    // tautan surel. Sebab matinya dicatat, jadi sekarang kalimatnya yang benar yang muncul.
     await expect(
       service.complete({ token: tokenOf(link.url), password: "kataSandiPanjang1" }),
-    ).rejects.toMatchObject({ code: "ACTIVATION_LINK_INVALID" });
+    ).rejects.toMatchObject({ code: "ACTIVATION_ALREADY_DONE" });
+  });
+
+  it("tautan yang digantikan tautan baru tidak dijawab seolah tokennya asing", async () => {
+    const { service, store } = fixture();
+    // HC menekan tombolnya dua kali -- hal yang paling mungkin terjadi di depan orang banyak --
+    // lalu mengirim pesan yang pertama. Tautan pertama mati, dan pegawainya memegang tautan yang
+    // benar-benar pernah sah.
+    const pertama = await service.issueLink(issueBody, "hcis-api");
+    const kedua = await service.issueLink(issueBody, "hcis-api");
+    expect(store.links[0]?.revokedReason).toBe("superseded");
+
+    await expect(service.preview({ token: tokenOf(pertama.url) })).rejects.toMatchObject({
+      code: "ACTIVATION_LINK_SUPERSEDED",
+      statusCode: 410,
+    });
+    await expect(
+      service.complete({ token: tokenOf(pertama.url), password: "kataSandiPanjang1" }),
+    ).rejects.toMatchObject({ code: "ACTIVATION_LINK_SUPERSEDED" });
+
+    // Dan tautan yang terakhir dikirim tetap bisa dipakai: pembedaan ini tidak menyentuhnya.
+    await expect(service.preview({ token: tokenOf(kedua.url) })).resolves.toMatchObject({
+      employeeNumber: issueBody.employeeNumber,
+    });
+  });
+
+  it("token yang memang asing tetap dijawab tidak dikenali", async () => {
+    const { service } = fixture();
+    await expect(service.preview({ token: newActivationToken() })).rejects.toMatchObject({
+      code: "ACTIVATION_LINK_INVALID",
+      statusCode: 404,
+    });
   });
 
   it("WhatsApp link used first: Keycloak's e-mail is cleared, which voids the e-mailed token", async () => {
