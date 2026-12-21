@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { governanceFixture } from "@/dev/governanceFixture";
-import { hasNoFigures } from "@/organ-portal/ApplicationSection";
 import { plannedReports, SUITE_APPLICATIONS, suiteCounts } from "@/organ-portal/catalog";
 import { OrganAppView } from "@/organ-portal/OrganApp";
 import { SuiteMap, SuitePlans } from "@/organ-portal/SuitePlans";
@@ -98,7 +97,12 @@ describe("Peta SQ Suite", () => {
   });
 });
 
-describe("A real application with no data yet says so", () => {
+/**
+ * Owner, 2026-12-21: "kalau memang aplikasinya sudah hidup tapi masih nol biarkan nol." A real
+ * card that happens to be empty shows its zeros plainly — no excuse under it, and none of the
+ * marks that belong to an example.
+ */
+describe("A real application with no data yet is left at zero", () => {
   const nil: GovernanceSummary = {
     contractVersion: 1,
     applicationKey: "aset-sq",
@@ -111,20 +115,21 @@ describe("A real application with no data yet says so", () => {
     ],
   };
 
-  it("tells zeros apart from absent data", () => {
-    expect(hasNoFigures(nil)).toBe(true);
-    expect(hasNoFigures({ ...nil, metrics: [{ key: "total", label: "Aset tercatat", value: 3 }] })).toBe(false);
-    expect(hasNoFigures({ ...nil, metrics: [] })).toBe(false);
-  });
-
-  it("says the zeros are the application's own figures, not an example", () => {
+  it("shows the zeros without explaining them away", () => {
     const snapshot: GovernanceSnapshot = {
       membership: { organ: "pengurus" },
       generatedAt: "2026-12-21T07:00:00+07:00",
       cards: [{ applicationKey: "aset-sq", state: "ready", summary: nil }],
     };
-    const visible = text(renderToStaticMarkup(<OrganAppView route={{ name: "ringkasan" }} state={{ status: "ready", session, snapshot }} />));
-    expect(visible).toContain("datanya belum diisi");
-    expect(visible).toContain("bukan contoh");
+    const html = renderToStaticMarkup(<OrganAppView route={{ name: "ringkasan" }} state={{ status: "ready", session, snapshot }} />);
+    const card = html.slice(html.indexOf('id="aplikasi-aset-sq"'), html.indexOf("Peta SQ Suite"));
+    const visible = text(card);
+    expect(visible).toContain("Aset tercatat");
+    expect(visible).toContain("0 unit");
+    expect(visible).not.toContain("datanya belum diisi");
+    expect(visible).not.toContain("belum diisi");
+    // And nothing on a real card may wear a sample's marks.
+    expect(card).not.toContain("data-sample");
+    expect(visible).not.toContain("Contoh");
   });
 });

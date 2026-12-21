@@ -39,7 +39,12 @@ export interface SuiteApplication {
   bidang: string;
   status: AppStatus;
   reportState: ReportState;
-  /** The real standing today, in the organ's own words. One sentence. */
+  /**
+   * The real standing today, in the organ's own words: what the application is and how far it has
+   * been rolled out. Never why its figures are small or nil — owner, 2026-12-21: "kalau memang
+   * aplikasinya sudah hidup tapi masih nol biarkan nol". A line that reads as a defence of an
+   * empty card does not belong here.
+   */
   keadaan: string;
   /** What the organ will see once the report is live (STRUKTUR-001 §4). */
   isiLaporan: string;
@@ -79,7 +84,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Aset dan serah terima",
     status: "jalan",
     reportState: "aktif",
-    keadaan: "Berjalan di production dan laporannya sudah tersambung ke portal ini; pencatatan asetnya baru akan dimulai.",
+    keadaan: "Berjalan di production; laporannya sudah tersambung ke portal ini.",
     isiLaporan: "Ringkasan aset: jumlah, kondisi, dan pemegangnya.",
   },
   {
@@ -88,7 +93,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Rekrutmen",
     status: "jalan",
     reportState: "aktif",
-    keadaan: "Berjalan di production dan laporannya sudah tersambung ke portal ini; belum ada lowongan yang dibuka.",
+    keadaan: "Berjalan di production; laporannya sudah tersambung ke portal ini.",
     isiLaporan: "Ringkasan rekrutmen dan keputusan kebutuhan tenaga.",
   },
   {
@@ -97,8 +102,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Murid, kelas, asrama",
     status: "jalan",
     reportState: "disiapkan",
-    keadaan:
-      "Tahap pertama berjalan sejak 17 Desember 2026 (induk murid, rombel, kamar, pembina); pengisian data murid baru akan dimulai, dan kehadiran menyusul.",
+    keadaan: "Tahap pertama berjalan sejak 17 Desember 2026: induk murid, rombel, kamar, dan penetapan pembina. Kehadiran menyusul.",
     isiLaporan: "Jumlah murid per unit, mutasi masuk dan keluar, serta kehadiran.",
     sample: {
       metrics: [
@@ -181,7 +185,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Surat dan arsip SK",
     status: "jalan",
     reportState: "disiapkan",
-    keadaan: "Sudah dinyalakan di production (nomor surat, surat masuk, arsip); pemakaiannya baru dimulai.",
+    keadaan: "Sudah dinyalakan di production: nomor surat, surat masuk, dan arsip SK.",
     isiLaporan: "Ringkasan surat keluar dan masuk, serta SK yang berlaku.",
     sample: {
       metrics: [
@@ -208,7 +212,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Papan kerja unit dan kepanitiaan",
     status: "jalan",
     reportState: "disiapkan",
-    keadaan: "Tahap pertama berjalan di production; papan kerja baru mulai dipakai.",
+    keadaan: "Tahap pertama berjalan di production: papan kerja unit dan kepanitiaan.",
     isiLaporan: "Pekerjaan yang lewat tenggat, beban per unit, dan penyerapan anggaran kegiatan.",
     sample: {
       metrics: [
