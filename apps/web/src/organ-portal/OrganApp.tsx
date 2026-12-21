@@ -1,17 +1,18 @@
-import { ArrowUpRight, ChevronLeft, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowUpRight, LoaderCircle, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-import { GovernanceChartView } from "@/governance/GovernanceChartView";
 import { organBadge } from "@/organ";
-import { ApplicationSection, AttentionList, FigureBand, SectionStamp } from "@/organ-portal/ApplicationSection";
+import { ApplicationPage } from "@/organ-portal/ApplicationPage";
+import { findApplication, findReport } from "@/organ-portal/catalog";
 import { collectDecisions, type DecisionRow } from "@/organ-portal/decisions";
 import { DecisionsInbox } from "@/organ-portal/DecisionsInbox";
 import { EmployeeList } from "@/organ-portal/EmployeeList";
 import { formatToday } from "@/organ-portal/format";
 import { OrganShell } from "@/organ-portal/OrganShell";
+import { OverviewPage } from "@/organ-portal/OverviewPage";
+import { ReportPage } from "@/organ-portal/ReportPage";
 import { resolveOrganRoute, type OrganRoute } from "@/organ-portal/routes";
-import { SuiteMap, SuitePlans } from "@/organ-portal/SuitePlans";
-import type { GovernanceCard, GovernanceSnapshot, GovernanceSummary, Organ } from "@/types";
+import type { GovernanceCard, GovernanceSnapshot, Organ } from "@/types";
 import { goToSignIn, refusalCode, signInPath, stepUpPath } from "@/gate";
 
 interface OrganSession {
@@ -162,7 +163,10 @@ export function OrganAppView({
         />
       ) : null}
       {ready?.snapshot && route.name === "aplikasi" ? (
-        <DetailPage card={ready.snapshot.cards.find((card) => card.applicationKey === route.applicationKey)} detail={detail} />
+        <ApplicationRoute card={ready.snapshot.cards.find((card) => card.applicationKey === route.applicationKey)} applicationKey={route.applicationKey} detail={detail} />
+      ) : null}
+      {ready?.snapshot && route.name === "laporan" ? (
+        <ReportRoute applicationKey={route.applicationKey} reportSlug={route.reportSlug} />
       ) : null}
       {route.name === "not-found" && state.status !== "refused" ? (
         <Notice title="Halaman tidak ditemukan" body="Alamat ini tidak ada di Portal Organ" action={{ label: "Ke Ringkasan", onClick: () => window.location.assign("/") }} />
@@ -217,48 +221,66 @@ function Overview({
         </ul>
       ) : null}
 
-      {ready.length === 0 && failed.length === 0 ? (
-        <Notice title="Belum ada ringkasan" body="Belum ada aplikasi yang menghubungkan ringkasan untuk akun Anda. Ringkasan muncul setelah aplikasi memberi akun Anda peran Yayasan." />
-      ) : null}
-
-      {ready.map((card) => <ApplicationSection key={card.applicationKey} summary={card.summary} />)}
-
-      <SuiteMap liveKeys={new Set(ready.map((card) => card.applicationKey))} />
-      <SuitePlans />
+      <OverviewPage summaries={ready.map((card) => card.summary)} />
     </>
   );
 }
 
-function DetailPage({ card, detail }: { card: GovernanceCard | undefined; detail?: ((applicationKey: string) => ReactNode) | undefined }) {
-  if (!card || card.state !== "ready") {
+/**
+ * One application. Its own report where it published one; otherwise the planned shape alone,
+ * which is the only thing the portal can honestly show for an application that reports nothing.
+ */
+function ApplicationRoute({
+  card,
+  applicationKey,
+  detail,
+}: {
+  card: GovernanceCard | undefined;
+  applicationKey: string;
+  detail?: ((applicationKey: string) => ReactNode) | undefined;
+}) {
+  const catalog = findApplication(applicationKey);
+  if (card?.state === "failed" && !catalog) {
     return (
       <Notice
-        title={card ? `${card.name} belum dapat dimuat` : "Rincian tidak ditemukan"}
-        body={card ? "Coba lagi beberapa saat" : "Aplikasi ini tidak menerbitkan ringkasan untuk akun Anda"}
+        title={`${card.name} belum dapat dimuat`}
+        body="Coba lagi beberapa saat"
         action={{ label: "Ke Ringkasan", onClick: () => window.location.assign("/") }}
       />
     );
   }
-  const summary: GovernanceSummary = card.summary;
+  if (!card && !catalog) {
+    return (
+      <Notice
+        title="Rincian tidak ditemukan"
+        body="Aplikasi ini tidak menerbitkan ringkasan untuk akun Anda"
+        action={{ label: "Ke Ringkasan", onClick: () => window.location.assign("/") }}
+      />
+    );
+  }
   return (
-    <>
-      <a href="/" className="inline-flex h-8 items-center gap-1 rounded-lg pr-2 text-sm text-muted-foreground transition-colors hover:text-brand-heading">
-        <ChevronLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /> Ringkasan
-      </a>
-      <header className="mt-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.01em] text-brand-heading sm:text-[32px]">Rincian {summary.title}</h1>
-        <SectionStamp value={summary.dataAsOf} />
-      </header>
-      <div className="mt-6"><FigureBand metrics={summary.metrics.filter((metric) => metric.tone !== "attention")} /></div>
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="grid min-w-0 gap-4">
-          {(summary.charts ?? []).map((chart) => <GovernanceChartView key={chart.key} chart={chart} />)}
-        </div>
-        <AttentionList summary={summary} />
-      </div>
-      {detail?.(summary.applicationKey)}
-    </>
+    <ApplicationPage
+      applicationKey={applicationKey}
+      summary={card?.state === "ready" ? card.summary : undefined}
+      unreachable={card?.state === "failed"}
+      detail={detail}
+    />
   );
+}
+
+function ReportRoute({ applicationKey, reportSlug }: { applicationKey: string; reportSlug: string }) {
+  const application = findApplication(applicationKey);
+  const report = application ? findReport(application, reportSlug) : undefined;
+  if (!application || !report) {
+    return (
+      <Notice
+        title="Laporan tidak ditemukan"
+        body="Alamat ini tidak ada di Portal Organ"
+        action={{ label: "Ke Ringkasan", onClick: () => window.location.assign("/") }}
+      />
+    );
+  }
+  return <ReportPage application={application} report={report} />;
 }
 
 function DecisionsPage({ rows, deciding }: { rows: DecisionRow[]; deciding: boolean }) {

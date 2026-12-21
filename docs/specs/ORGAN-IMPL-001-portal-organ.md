@@ -79,33 +79,50 @@ decisions?: Array<{
 ## 3. Dasbor (R1)
 
 - Fetch mengikuti HUB-IMPL-021 §4 (token exchange per aplikasi atas nama pengguna, timeout 3 detik, cache memori paling lama 60 detik, tidak pernah ditulis ke database). Bedanya hanya `azp` = `sq-organ`.
-- Tata letak mengikuti HUB-IMPL-021 §5: strip headline, bagian per aplikasi, "Perlu perhatian", "Lihat tabel" untuk setiap grafik, dan aturan nilai `null`. Bedanya:
-  - tidak ada "Aplikasi Anda" dan tidak ada launcher modul;
-  - di atasnya ada kartu "Menunggu keputusan Anda" yang menggabungkan `decisions` dari semua aplikasi.
-- "Rincian {aplikasi}" tetap di host portal: `/aplikasi/:applicationKey` (keputusan owner 13 Nov 2026, menggantikan tautan ke HCIS `/board`). Halaman ini memuat ringkasan aplikasi itu secara utuh (semua angka dan grafik) dan, bila aplikasinya menerbitkan, daftar pegawai (§3.1). Key yang tidak ada di snapshot anggota itu menampilkan "Rincian tidak ditemukan".
-- Grafik mengikuti kontrak. Donut hanya dipakai untuk `composition` dengan satu item; selebihnya batang bertumpuk.
-- Tampilan HP: satu kolom tanpa scroll horizontal, dengan navigasi bawah "Ringkasan", "Keputusan", dan "Laporan" (mulai R3).
+- Tata letak: dasbor grafis tiga tingkat (§3.2), bukan kartu per aplikasi. Owner menolak tata letak kotak-kotak pada 21 Des 2026 ("jelek banget masa kotak-kotak begitu. grafis visual lah") dan menyetujui rancangan penggantinya pada hari yang sama. Tidak ada "Aplikasi Anda" dan tidak ada launcher modul; kartu "Menunggu keputusan Anda" tetap berada paling atas.
+- "Rincian {aplikasi}" tetap di host portal: `/aplikasi/:applicationKey` (keputusan owner 13 Nov 2026, menggantikan tautan ke HCIS `/board`). Halaman ini memuat ringkasan aplikasi itu secara utuh dan, bila aplikasinya menerbitkan, daftar pegawai (§3.1).
+- Satu laporan: `/aplikasi/:applicationKey/:laporan` (§3.2). Key atau slug yang tidak dikenal menampilkan "Rincian tidak ditemukan" atau "Laporan tidak ditemukan".
+- Semua ketukan tetap di dalam portal. Organ tidak diberi tautan ke aplikasi lain, karena hampir tidak ada anggota organ yang punya akses ke sana dan tautan itu hanya akan berakhir di 403.
+- Tampilan HP: satu kolom tanpa scroll horizontal mendatar pada halaman (peta panas boleh digeser di dalam panelnya sendiri).
 
-### 3.2 Peta SQ Suite dan contoh laporan (R1, keputusan owner 21 Des 2026)
+### 3.2 Dasbor grafis dan contoh laporan (R1, keputusan owner 21 Des 2026)
 
-Permintaan owner: dasbor organ dilengkapi laporan visual "meskipun aplikasi belum ada atau belum selesai, biar organ yayasan tahu potensi aplikasi ini".
+Permintaan owner: dasbor organ dilengkapi laporan visual "meskipun aplikasi belum ada atau belum selesai, biar organ yayasan tahu potensi aplikasi ini". Rancangan yang disetujui ada di `_rencana/dasbor-organ-grafis/Main.dc.html`.
 
-Di bawah bagian per aplikasi, Ringkasan menambah dua bagian:
+**Tiga tingkat.**
 
-1. **Peta SQ Suite** — setiap aplikasi SQ Suite dengan bidang, status, dan keadaan laporannya. Status diambil dari [STRUKTUR-001](../product/struktur-sq-suite.md) §5.2 dan diperiksa ke production pada tanggal yang tertulis di kanan atas bagian itu ("Keadaan per …"). Keadaan "Laporan aktif" tidak diambil dari katalog melainkan dari snapshot anggota itu sendiri: aplikasi yang kartunya tidak sampai ditampilkan "Laporan disiapkan", bukan "aktif".
-2. **Rencana laporan — belum berjalan** — satu contoh tampilan per aplikasi yang laporannya belum ada.
+1. **Ringkasan** (`/`) — pita hijau tua berisi empat angka utama dengan arah geraknya; panel "Perlu perhatian" berisi enam lampu yang bisa diketuk; grid panel grafik dua belas kolom dengan lebar 7/5/4; lalu "Semua aplikasi" sebagai daftar baris.
+2. **Rincian aplikasi** (`/aplikasi/:key`) — angka utama tanpa kotak, panel grafik, dan daftar laporan yang bisa dibuka.
+3. **Satu laporan** (`/aplikasi/:key/:laporan`) — grafik batang yang diambil dari satu kolom angka tabelnya sendiri, tabelnya, lalu kotak "Mengetuk satu baris akan membuka" (bila ada tingkat ketiga) dan "Tidak ditampilkan di portal".
 
-**Batas yang tidak boleh dilewati.** Angka contoh tidak pernah boleh terbaca sebagai angka yayasan. Karena itu setiap contoh memakai lima penanda sekaligus, semuanya terbaca tanpa kursor dan tetap ada pada tangkapan layar:
+Sembilan bentuk grafik (`area`, `funnel`, `seg`, `bars`, `cols`, `heat`, `ring`, `meters`, dan garis tren kecil) dihitung di `apps/web/src/organ-portal/panels.ts` dan digambar di `PanelView.tsx`. Grafik yang benar-benar diterbitkan aplikasi dipetakan ke bentuk yang sama oleh `panelFromGovernanceChart`, sehingga grafik nyata dan grafik contoh digambar oleh kode yang sama dan hanya berbeda pada tandanya.
 
-- bingkai putus-putus berwarna peringatan mengelilingi seluruh bagian;
-- lencana tetap "Contoh tampilan — angka rekaan" pada judul bagian dan pada judul kelompoknya;
-- kata "CONTOH" di bawah setiap angka;
-- keterangan "Contoh tampilan · angka rekaan" pada tiap grafik, di baris satuan;
-- watermark "CONTOH" melintang di atas gambar grafiknya.
+**Batas yang tidak boleh dilewati: tidak ada angka tanpa tanda.** Setiap angka di portal membawa salah satu dari dua tanda, terbaca tanpa kursor dan tetap ada pada tangkapan layar:
 
-Angka contoh hanya boleh berasal dari `apps/web/src/organ-portal/catalog.ts` dan hanya boleh dirender lewat `SampleSection`. Angka nyata tidak pernah melewati berkas itu; semuanya datang dari `/governance/summary` tiap aplikasi dan selalu bertanda "Data per <tanggal>".
+| Tanda | Artinya | Dari mana |
+|---|---|---|
+| `nyata` (hijau) | angka sungguhan | `/governance/summary` aplikasi itu, lewat `GovernanceSnapshot.cards` |
+| `contoh` (kuning) | angka rekaan, memperlihatkan bentuk laporan | `apps/web/src/organ-portal/catalog.ts` |
 
-**Nol dibiarkan nol.** Aplikasi yang sudah melapor tetapi semua angkanya nol tidak diberi kalimat penjelas apa pun; angkanya tampil apa adanya. Keputusan owner 21 Des 2026: "kalau memang aplikasinya sudah hidup tapi masih nol biarkan nol. kasih penjelas untuk aplikasi yg belum jadi boleh." Aplikasi yang hidup dan jujur kosong lebih mudah dijelaskan owner sendiri di depan pengurus daripada kartu yang terlihat membela diri. Aturan yang sama berlaku untuk baris `keadaan` di Peta SQ Suite: baris itu menyebut apa aplikasinya dan sejauh mana ia digelar, bukan kenapa angkanya kecil atau nol. Penjelas untuk bagian "Rencana laporan" dan penanda contoh adalah hal yang berbeda dan tetap wajib.
+Penegakannya struktural, bukan kebiasaan menulis:
+
+- `SourceMark` wajib pada setiap komponen yang menampilkan angka (`Panel`, `Figure`, baris daftar, lampu peringatan). Tidak ada jalan merender angka tanpa menyebut asalnya.
+- `catalog.ts` **tidak punya field apa pun** yang bisa mengaku nyata, jadi apa pun yang digambar dari sana pasti bertanda `contoh`, dan tanda itu tidak bisa hilang karena salah sunting data.
+- Pita atas memuat satu baris yang menerangkan kedua tanda dengan kata-kata penuh, termasuk "Bukan data Yayasan".
+- Halaman laporan dan bagian "Bentuk laporan yang direncanakan" menyatakan dengan kalimat, sebelum angka pertama, bahwa seluruh angkanya rekaan.
+- Uji `dasbor-organ.test.tsx` gagal bila ada wadah bertanda contoh yang tidak memuat katanya, bila ada entri katalog yang terender sebagai nyata, atau bila sebuah contoh diletakkan mendahului hal nyata yang diwakilinya.
+
+**Yang nyata selalu lebih dulu.** Pada pita, lampu peringatan, dan grid grafik, semua yang nyata dirender sebelum contoh apa pun. Aplikasi yang sudah melapor tidak diberi panel contoh di Ringkasan, supaya pembaca tidak pernah diajak membandingkan angka rekaan dengan angka benar untuk hal yang sama. Di halaman rincian, contohnya tetap ada tetapi berada di bawah angka nyata, di bawah judul yang menyebutkan bahwa angkanya rekaan.
+
+**Angka nyata tidak dipinjami riwayat rekaan.** Garis tren hanya digambar dari riwayat yang benar-benar diterbitkan aplikasi. HCIS belum menerbitkan riwayat apa pun, jadi angkanya tampil tanpa garis — bukan dengan garis buatan.
+
+**Nol dibiarkan nol.** Aplikasi yang sudah melapor tetapi semua angkanya nol tidak diberi kalimat penjelas apa pun; angkanya tampil apa adanya. Keputusan owner 21 Des 2026: "kalau memang aplikasinya sudah hidup tapi masih nol biarkan nol. kasih penjelas untuk aplikasi yg belum jadi boleh." Penjelas hanya untuk aplikasi yang belum dibangun, dan itu tidak menggantikan tanda `contoh`.
+
+**Aplikasi yang tidak dapat dihubungi** menyebutkan itu dengan kalimat di tempat angka nyatanya, lalu tetap menampilkan rencana laporannya di bawahnya. Rencana itu tidak pernah menjadi pengganti angka yang gagal diambil, dan halamannya mengatakan demikian.
+
+**Data perorangan tidak ditampilkan** (§7): tidak ada NIK/NIP, gaji perorangan, alamat, nomor telepon, atau nama murid dan keluarga. Nama orang di contoh adalah nama fiktif. Tiap laporan menyebutkan sendiri apa yang sengaja disembunyikan, dan uji menolak contoh yang memuat pola NIK, NIP, nomor WhatsApp, atau alamat surel.
+
+**`DRAFT` (owner belum memutuskan, diambil default paling masuk akal).** Rancangan yang disetujui hanya menandai angka nyata dengan lencana hijau dan membiarkan angka contoh tanpa tanda, karena di purwarupa ada satu baris global "Rancangan: angka contoh, kecuali yang bertanda nyata" yang tidak ikut ke production. Tidak adanya tanda tidak pernah terbaca sebagai tanda, jadi angka contoh di sini diberi lencana kuning `contoh` tersendiri. Ini menambah pengaman pada aturan owner sendiri, bukan menguranginya.
 
 ### 3.1 Daftar pegawai (R1)
 
