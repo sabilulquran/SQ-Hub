@@ -12,6 +12,10 @@ export function refusalMessage(code: string): string {
   switch (code) {
     case "ACTIVATION_LINK_EXPIRED":
       return "Tautan ini sudah lewat masa berlakunya. Mintalah tautan baru kepada bagian SDM.";
+    case "ACTIVATION_LINK_SUPERSEDED":
+      // Tautannya benar dan disalin utuh; yang terjadi adalah ada tautan yang lebih baru untuk
+      // akun ini, dan tautan baru selalu mematikan yang lama. Jangan menyuruh memeriksa salinan.
+      return "Sudah ada tautan yang lebih baru untuk akun ini, jadi tautan ini dimatikan. Buka pesan terakhir yang Anda terima, atau mintalah tautan baru kepada bagian SDM.";
     case "ACTIVATION_ALREADY_DONE":
       return "Kata sandi akun ini sudah pernah dibuat. Silakan langsung masuk; bila lupa kata sandi, hubungi bagian SDM.";
     case "PASSWORD_REJECTED":

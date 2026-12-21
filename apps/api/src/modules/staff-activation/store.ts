@@ -28,6 +28,13 @@ export interface ActivationLinkRow {
   expiresAt: Date;
   consumedAt: Date | null;
   revokedAt: Date | null;
+  /**
+   * Kenapa tautan ini dimatikan, kalau memang dimatikan: `superseded` (ada tautan yang lebih baru),
+   * `email_link_used` (kata sandinya sudah dibuat lewat tautan surel), `send_failed` (tidak pernah
+   * terkirim). Dibaca supaya halaman aktivasi bisa mengatakan yang sebenarnya, bukan menuduh
+   * pegawainya salah menyalin tautan.
+   */
+  revokedReason: string | null;
 }
 
 export type ContactChannel = "whatsapp" | "email";
@@ -159,9 +166,10 @@ export class PgStaffActivationStore implements StaffActivationStore {
       expires_at: Date;
       consumed_at: Date | null;
       revoked_at: Date | null;
+      revoked_reason: string | null;
     }>(
       `SELECT id, identity_issuer, identity_subject, employee_number, channel,
-              expires_at, consumed_at, revoked_at
+              expires_at, consumed_at, revoked_at, revoked_reason
          FROM staff_activation_links
         WHERE token_hash = $1`,
       [hashActivationToken(token)],
@@ -177,6 +185,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
       expiresAt: row.expires_at,
       consumedAt: row.consumed_at,
       revokedAt: row.revoked_at,
+      revokedReason: row.revoked_reason,
     };
   }
 
