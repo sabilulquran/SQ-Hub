@@ -86,6 +86,27 @@ decisions?: Array<{
 - Grafik mengikuti kontrak. Donut hanya dipakai untuk `composition` dengan satu item; selebihnya batang bertumpuk.
 - Tampilan HP: satu kolom tanpa scroll horizontal, dengan navigasi bawah "Ringkasan", "Keputusan", dan "Laporan" (mulai R3).
 
+### 3.2 Peta SQ Suite dan contoh laporan (R1, keputusan owner 21 Des 2026)
+
+Permintaan owner: dasbor organ dilengkapi laporan visual "meskipun aplikasi belum ada atau belum selesai, biar organ yayasan tahu potensi aplikasi ini".
+
+Di bawah bagian per aplikasi, Ringkasan menambah dua bagian:
+
+1. **Peta SQ Suite** — setiap aplikasi SQ Suite dengan bidang, status, dan keadaan laporannya. Status diambil dari [STRUKTUR-001](../product/struktur-sq-suite.md) §5.2 dan diperiksa ke production pada tanggal yang tertulis di kanan atas bagian itu ("Keadaan per …"). Keadaan "Laporan aktif" tidak diambil dari katalog melainkan dari snapshot anggota itu sendiri: aplikasi yang kartunya tidak sampai ditampilkan "Laporan disiapkan", bukan "aktif".
+2. **Rencana laporan — belum berjalan** — satu contoh tampilan per aplikasi yang laporannya belum ada.
+
+**Batas yang tidak boleh dilewati.** Angka contoh tidak pernah boleh terbaca sebagai angka yayasan. Karena itu setiap contoh memakai lima penanda sekaligus, semuanya terbaca tanpa kursor dan tetap ada pada tangkapan layar:
+
+- bingkai putus-putus berwarna peringatan mengelilingi seluruh bagian;
+- lencana tetap "Contoh tampilan — angka rekaan" pada judul bagian dan pada judul kelompoknya;
+- kata "CONTOH" di bawah setiap angka;
+- keterangan "Contoh tampilan · angka rekaan" pada tiap grafik, di baris satuan;
+- watermark "CONTOH" melintang di atas gambar grafiknya.
+
+Angka contoh hanya boleh berasal dari `apps/web/src/organ-portal/catalog.ts` dan hanya boleh dirender lewat `SampleSection`. Angka nyata tidak pernah melewati berkas itu; semuanya datang dari `/governance/summary` tiap aplikasi dan selalu bertanda "Data per <tanggal>".
+
+Sebaliknya, aplikasi yang **sudah** melapor tetapi semua angkanya nol diberi satu kalimat di atas stripnya: angkanya nol karena datanya belum diisi, dan angka itu angka sungguhan, bukan contoh. Tanpa kalimat itu deretan nol tidak bisa dibedakan dari aplikasi yang rusak.
+
 ### 3.1 Daftar pegawai (R1)
 
 - Sumber: HCIS ORG-014 `GET /governance/employees`, dipanggil server portal lewat `GET /api/organ/applications/:applicationKey/employees` dengan token exchange yang sama seperti ringkasan. Path-nya diturunkan dari `summaryPath` aplikasi (`…/summary` → `…/employees`); aplikasi tanpa `summaryPath` berakhiran `/summary` mendapat `404`.

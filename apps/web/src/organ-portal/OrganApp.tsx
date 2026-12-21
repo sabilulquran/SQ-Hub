@@ -10,6 +10,7 @@ import { EmployeeList } from "@/organ-portal/EmployeeList";
 import { formatToday } from "@/organ-portal/format";
 import { OrganShell } from "@/organ-portal/OrganShell";
 import { resolveOrganRoute, type OrganRoute } from "@/organ-portal/routes";
+import { SuiteMap, SuitePlans } from "@/organ-portal/SuitePlans";
 import type { GovernanceCard, GovernanceSnapshot, GovernanceSummary, Organ } from "@/types";
 import { goToSignIn, refusalCode, signInPath, stepUpPath } from "@/gate";
 
@@ -221,6 +222,9 @@ function Overview({
       ) : null}
 
       {ready.map((card) => <ApplicationSection key={card.applicationKey} summary={card.summary} />)}
+
+      <SuiteMap liveKeys={new Set(ready.map((card) => card.applicationKey))} />
+      <SuitePlans />
     </>
   );
 }
