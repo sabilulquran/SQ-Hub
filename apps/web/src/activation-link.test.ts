@@ -33,6 +33,9 @@ describe("HUB-IMPL-027 reading the activation token", () => {
       "ACTIVATION_LINK_EXPIRED",
       "ACTIVATION_ALREADY_DONE",
       "ACTIVATION_UNAVAILABLE",
+      "EMPLOYEE_IDENTITY_CONFLICT",
+      // `PASSWORD_ALREADY_SET` sengaja tidak di sini: kalimatnya memang sama persis dengan
+      // `ACTIVATION_ALREADY_DONE`, karena bagi pegawainya keadaannya juga sama persis.
     ];
     const messages = codes.map(refusalMessage);
     expect(new Set(messages).size).toBe(codes.length);
@@ -49,5 +52,20 @@ describe("HUB-IMPL-027 reading the activation token", () => {
     expect(digantikan).toContain("lebih baru");
     // Dan tetap menyebut satu jalan keluar yang bisa ditempuh sendiri.
     expect(digantikan).toContain("pesan terakhir");
+  });
+
+  it("tidak menyuruh memeriksa salinan untuk penolakan yang tidak ada hubungannya dengan salinan", () => {
+    // Keduanya bisa sampai ke peramban lewat `complete()`, dan keduanya dulu jatuh ke kalimat
+    // bawaan "Pastikan tautan disalin utuh" -- menyuruh pegawainya memeriksa hal yang sudah benar
+    // untuk keadaan yang sama sekali bukan soal salinan tautan.
+    const sudahAda = refusalMessage("PASSWORD_ALREADY_SET");
+    expect(sudahAda).not.toContain("disalin");
+    expect(sudahAda).toContain("sudah pernah dibuat");
+
+    const bentrok = refusalMessage("EMPLOYEE_IDENTITY_CONFLICT");
+    expect(bentrok).not.toContain("disalin");
+    expect(bentrok).toContain("Hubungi bagian SDM");
+    // Dan jangan menjanjikan jalan keluar yang tidak akan menolong.
+    expect(bentrok).toContain("tautan baru tidak akan menyelesaikannya");
   });
 });

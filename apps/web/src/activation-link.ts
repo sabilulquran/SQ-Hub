@@ -20,6 +20,15 @@ export function refusalMessage(code: string): string {
       return "Kata sandi akun ini sudah pernah dibuat. Silakan langsung masuk; bila lupa kata sandi, hubungi bagian SDM.";
     case "PASSWORD_REJECTED":
       return "Kata sandi ini ditolak Akun SQ karena terlalu mudah ditebak. Pakai kata sandi yang lebih panjang, dengan campuran huruf dan angka.";
+    case "PASSWORD_ALREADY_SET":
+      // `complete()` melemparkan ini ketika kata sandinya ternyata sudah dibuat di sela-sela --
+      // pegawainya membuka tautan surel di tab lain, lalu menekan Simpan di tab ini. Keadaannya
+      // sama persis dengan ACTIVATION_ALREADY_DONE, jadi kalimatnya pun sama.
+      return "Kata sandi akun ini sudah pernah dibuat. Silakan langsung masuk; bila lupa kata sandi, hubungi bagian SDM.";
+    case "EMPLOYEE_IDENTITY_CONFLICT":
+      // Nomor induk pada tautan tidak lagi cocok dengan akun yang dituju. Itu urusan data, bukan
+      // urusan pegawainya; menyuruh dia memeriksa salinan tautan tidak akan pernah menolong.
+      return "Tautan ini tidak lagi cocok dengan data akun Anda. Hubungi bagian SDM; tautan baru tidak akan menyelesaikannya.";
     case "ACTIVATION_UNAVAILABLE":
       return "Akun SQ belum dapat dihubungi. Coba lagi beberapa saat lagi.";
     default:
