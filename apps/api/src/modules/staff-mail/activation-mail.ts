@@ -1,6 +1,6 @@
 import type { LifecycleAuditWriter } from "../staff-lifecycle/audit.js";
 import type { StaffActivationStore } from "../staff-activation/store.js";
-import type { MailDelivery } from "./deliveries.js";
+import type { MailDelivery, MailKind } from "./deliveries.js";
 import type { StaffMailService } from "./service.js";
 
 /**
@@ -31,6 +31,8 @@ export interface ActivationMailPort {
     email: string | null;
     accepted: boolean;
     requestedByRef: string;
+    /** Bawaannya tautan aktivasi; verifikasi alamat surel memakai 'email_verification'. */
+    kind?: MailKind;
   }): Promise<void>;
 }
 
@@ -141,7 +143,17 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
     email: string | null;
     accepted: boolean;
     requestedByRef: string;
+    kind?: MailKind;
   }): Promise<void> {
-    await this.mail.recordKeycloakHandoff({ ...input, kind: "activation" });
+    await this.mail.recordKeycloakHandoff({ ...input, kind: input.kind ?? "activation" });
+  }
+
+  /**
+   * HUB-IMPL-028 §5: kiriman terakhir dengan jenis tertentu, untuk menjawab "baru saja dikirim".
+   * Membaca catatan yang sudah ada; tidak ada penyimpanan baru untuk ini.
+   */
+  async lastOfKind(subject: string, kind: MailKind): Promise<MailDelivery | null> {
+    const recent = await this.recent(subject, 20);
+    return recent.find((item) => item.kind === kind) ?? null;
   }
 }

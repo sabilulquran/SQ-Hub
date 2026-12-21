@@ -55,6 +55,24 @@ type AccountState =
   | { status: "ready"; account: AccountSnapshot }
   | { status: "error"; message: string };
 
+/** Apa yang terjadi pada satu tindakan, supaya bagian pemanggilnya bisa bertindak atasnya. */
+export interface MutationOutcome {
+  ok: boolean;
+  error?: string;
+}
+
+/** Penolakan yang perlu kalimatnya sendiri; sisanya memakai kalimat umum. */
+const PENOLAKAN: Record<string, string> = {
+  EMAIL_VERIFICATION_TOO_SOON:
+    "Surel verifikasi baru saja dikirim. Tunggu sebentar dan periksa kotak masuk serta folder spam sebelum meminta lagi.",
+  CONTACT_EMAIL_NOT_ON_FILE:
+    "Alamat itu bukan alamat yang tercatat untuk akun Anda. Hubungi bagian SDM untuk menggantinya.",
+  CONTACT_EMAIL_TAKEN: "Alamat itu sudah dipakai akun lain.",
+};
+
+/** Jeda di layar setelah satu permintaan verifikasi; penjagaan sebenarnya ada di server. */
+const JEDA_VERIFIKASI_DETIK = 60;
+
 type MutationState =
   | { status: "idle" }
   | { status: "working"; label: string }
@@ -202,8 +220,8 @@ export function AccountPage({
     async (
       label: string,
       input: { url: string; method?: string; body?: unknown; redirect?: boolean },
-    ) => {
-      if (previewAccount) return;
+    ): Promise<MutationOutcome> => {
+      if (previewAccount) return { ok: false };
       setMutation({ status: "working", label });
       try {
         const response = await fetch(input.url, {
@@ -222,27 +240,30 @@ export function AccountPage({
         if (response.status === 401) {
           // HUB-IMPL-025 §4.4: the silent check for GERBANG_PERLU_DIPERIKSA, the ordinary start otherwise.
           goToSignIn(body.error, "account");
-          return;
+          return { ok: false };
         }
         if (response.status === 428 || body.error === "ACCOUNT_REAUTH_REQUIRED") {
           // HUB-IMPL-005: a fresh Akun SQ sign-in, not a gate refusal — the ordinary start route.
           goToSignIn(null, "account");
-          return;
+          return { ok: false };
         }
         if (!response.ok) {
           throw new Error(body.error ?? "ACCOUNT_ACTION_FAILED");
         }
         if (input.redirect && body.authorizationUrl) {
           window.location.assign(body.authorizationUrl);
-          return;
+          return { ok: true };
         }
         setMutation({ status: "success", message: "Perubahan berhasil disimpan." });
         await loadAccount(true);
-      } catch {
+        return { ok: true };
+      } catch (error) {
+        const code = error instanceof Error ? error.message : undefined;
         setMutation({
           status: "error",
-          message: "Perubahan belum dapat diproses. Silakan coba lagi.",
+          message: PENOLAKAN[code ?? ""] ?? "Perubahan belum dapat diproses. Silakan coba lagi.",
         });
+        return { ok: false, error: code };
       }
     },
     [loadAccount, previewAccount],
@@ -323,7 +344,7 @@ function AccountContent({
   onMutate: (
     label: string,
     input: { url: string; method?: string; body?: unknown; redirect?: boolean },
-  ) => void | Promise<void>;
+  ) => Promise<MutationOutcome>;
 }) {
   const hasLinkedAccounts =
     account.management.linkedAccounts.length > 0 ||
@@ -1274,10 +1295,27 @@ function ContactsSection({
   onMutate: (
     label: string,
     input: { url: string; method?: string; body?: unknown; redirect?: boolean },
-  ) => void | Promise<void>;
+  ) => Promise<MutationOutcome>;
 }) {
   const contacts = account.contacts;
   const [email, setEmail] = useState(contacts?.pendingEmail ?? account.profile.email ?? "");
+  // HUB-IMPL-028 §5: tombol ini pernah ditekan tiga kali dalam satu menit oleh satu pegawai
+  // (21 Des 2026, 08.24 WIB), karena satu-satunya tanda bahwa sesuatu terjadi adalah spanduk di
+  // puncak kolom -- dua kartu di atas tombolnya, di luar layar pada ponsel. Keadaannya sekarang
+  // ada pada tombolnya sendiri, dan jedanya menahan tekanan berikutnya.
+  const [mengirim, setMengirim] = useState(false);
+  const [jedaSampai, setJedaSampai] = useState<number | null>(null);
+  const [terkirimKe, setTerkirimKe] = useState<string | null>(null);
+  const [sisaJeda, setSisaJeda] = useState(0);
+
+  useEffect(() => {
+    if (jedaSampai === null) return;
+    const hitung = () => setSisaJeda(Math.max(0, Math.ceil((jedaSampai - Date.now()) / 1000)));
+    hitung();
+    const tick = window.setInterval(hitung, 1000);
+    return () => window.clearInterval(tick);
+  }, [jedaSampai]);
+
   if (!contacts) return null;
   const emailVerified = account.profile.emailVerified === true && Boolean(account.profile.email);
 
@@ -1308,10 +1346,23 @@ function ContactsSection({
           className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
           onSubmit={(event) => {
             event.preventDefault();
+            if (mengirim || sisaJeda > 0) return;
+            const alamat = email.trim();
+            setMengirim(true);
+            setTerkirimKe(null);
             void onMutate("Mengirim surel verifikasi", {
               url: "/api/account/contacts/email",
-              body: { email: email.trim() },
-            });
+              body: { email: alamat },
+            })
+              .then((hasil) => {
+                if (hasil.ok) setTerkirimKe(alamat);
+                // Jeda juga setelah penolakan "baru saja dikirim": surelnya memang sudah berangkat,
+                // dan menekan lagi hanya akan ditolak lagi.
+                if (hasil.ok || hasil.error === "EMAIL_VERIFICATION_TOO_SOON") {
+                  setJedaSampai(Date.now() + JEDA_VERIFIKASI_DETIK * 1000);
+                }
+              })
+              .finally(() => setMengirim(false));
           }}
         >
           <label className="min-w-0">
@@ -1326,11 +1377,28 @@ function ContactsSection({
           </label>
           <button
             type="submit"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground"
+            disabled={mengirim || sisaJeda > 0}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground disabled:opacity-60"
           >
-            Kirim verifikasi
+            {mengirim ? (
+              <>
+                <RefreshCw className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                Mengirim...
+              </>
+            ) : sisaJeda > 0 ? (
+              `Tunggu ${sisaJeda} detik`
+            ) : (
+              "Kirim verifikasi"
+            )}
           </button>
         </form>
+      )}
+      {emailVerified || !terkirimKe ? null : (
+        <p className="mt-3 rounded-xl border border-border/70 bg-surface p-3 text-xs leading-5 text-muted-foreground" role="status">
+          Surel verifikasi dikirim ke <span className="font-semibold">{terkirimKe}</span>. Periksa
+          juga folder spam; kadang butuh beberapa menit. Bila tidak sampai, hubungi bagian SDM --
+          tidak perlu menekan tombolnya berulang kali.
+        </p>
       )}
       {contacts.whatsappVerified ? null : (
         <p className="mt-3 text-xs leading-5 text-muted-foreground">
@@ -1365,7 +1433,7 @@ interface AccountContentProps {
   onMutate: (
     label: string,
     input: { url: string; method?: string; body?: unknown; redirect?: boolean },
-  ) => void | Promise<void>;
+  ) => Promise<MutationOutcome>;
 }
 
 function inputClass(readOnly: boolean): string {
