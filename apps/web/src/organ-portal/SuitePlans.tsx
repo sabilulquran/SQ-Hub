@@ -133,7 +133,7 @@ export function SuiteMap({ liveKeys }: { liveKeys: ReadonlySet<string> }) {
 
       <dl className="mt-4 grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-surface-raised lg:grid-cols-4">
         {[
-          { key: "berjalan", label: "Aplikasi berjalan", value: counts.berjalan },
+          { key: "produksi", label: "Aplikasi sudah di production", value: counts.diProduction },
           { key: "aktif", label: "Laporan aktif di portal ini", value: counts.laporanAktif },
           { key: "disiapkan", label: "Laporan sedang disiapkan", value: counts.laporanDisiapkan },
           { key: "rencana", label: "Aplikasi belum dibangun", value: counts.belumDibangun },

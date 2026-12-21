@@ -78,7 +78,7 @@ describe("Peta SQ Suite", () => {
     const empty = suiteCounts(new Set());
     expect(empty.laporanAktif).toBe(0);
     expect(suiteCounts(new Set(["hcis"])).laporanAktif).toBe(1);
-    expect(empty.berjalan).toBeGreaterThan(0);
+    expect(empty.diProduction).toBeGreaterThan(0);
   });
 
   it("downgrades an application whose card did not arrive", () => {

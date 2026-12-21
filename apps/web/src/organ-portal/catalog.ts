@@ -67,9 +67,10 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     key: "hcis",
     name: "HCIS",
     bidang: "Kepegawaian",
-    status: "jalan",
+    status: "terpasang",
     reportState: "aktif",
-    keadaan: "Berjalan di production; laporannya sudah tampil di portal ini dengan data sungguhan.",
+    keadaan:
+      "Terpasang di production dan sudah melapor ke portal ini dengan data sungguhan; pembukaan ke seluruh pegawai masih disiapkan.",
     isiLaporan: "Ringkasan SDM, daftar pegawai, persetujuan cuti.",
   },
   {
@@ -78,7 +79,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Aset dan serah terima",
     status: "jalan",
     reportState: "aktif",
-    keadaan: "Berjalan di production; laporannya sudah tersambung ke portal ini.",
+    keadaan: "Berjalan di production dan laporannya sudah tersambung ke portal ini; pencatatan asetnya baru akan dimulai.",
     isiLaporan: "Ringkasan aset: jumlah, kondisi, dan pemegangnya.",
   },
   {
@@ -87,7 +88,7 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Rekrutmen",
     status: "jalan",
     reportState: "aktif",
-    keadaan: "Berjalan di production; laporannya sudah tersambung ke portal ini.",
+    keadaan: "Berjalan di production dan laporannya sudah tersambung ke portal ini; belum ada lowongan yang dibuka.",
     isiLaporan: "Ringkasan rekrutmen dan keputusan kebutuhan tenaga.",
   },
   {
@@ -96,7 +97,8 @@ export const SUITE_APPLICATIONS: SuiteApplication[] = [
     bidang: "Murid, kelas, asrama",
     status: "jalan",
     reportState: "disiapkan",
-    keadaan: "Tahap pertama berjalan sejak 17 Desember 2026: induk murid, rombel, kamar, dan pembina. Kehadiran menyusul.",
+    keadaan:
+      "Tahap pertama berjalan sejak 17 Desember 2026 (induk murid, rombel, kamar, pembina); pengisian data murid baru akan dimulai, dan kehadiran menyusul.",
     isiLaporan: "Jumlah murid per unit, mutasi masuk dan keluar, serta kehadiran.",
     sample: {
       metrics: [
@@ -392,7 +394,8 @@ export function plannedReports(): Array<SuiteApplication & { sample: NonNullable
 }
 
 export interface SuiteCounts {
-  berjalan: number;
+  /** Applications already installed on the production server, opened to their users or not. */
+  diProduction: number;
   laporanAktif: number;
   laporanDisiapkan: number;
   belumDibangun: number;
@@ -404,7 +407,7 @@ export interface SuiteCounts {
  */
 export function suiteCounts(liveKeys: ReadonlySet<string>): SuiteCounts {
   return {
-    berjalan: SUITE_APPLICATIONS.filter((application) => application.status === "jalan").length,
+    diProduction: SUITE_APPLICATIONS.filter((application) => application.status === "jalan" || application.status === "terpasang").length,
     laporanAktif: SUITE_APPLICATIONS.filter((application) => liveKeys.has(application.key)).length,
     laporanDisiapkan: SUITE_APPLICATIONS.filter((application) => application.reportState === "disiapkan").length,
     belumDibangun: SUITE_APPLICATIONS.filter((application) => application.reportState === "rencana").length,
