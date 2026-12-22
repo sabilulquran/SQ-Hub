@@ -27,6 +27,11 @@ export interface ActivationMailRequest {
   linkUrl: string;
   expiresInHours: number;
   requestedByRef: string;
+  /**
+   * ORGAN-IMPL-002 §3.5: an Organ Yayasan member signs in to the Portal Organ with their e-mail
+   * as username, not with a NIP. Left out = an employee.
+   */
+  organ?: { username: string };
 }
 
 export interface MailHandoffRecord {
@@ -275,6 +280,22 @@ function decodeURIComponentSafe(value: string): string {
 }
 
 export function activationMailText(request: ActivationMailRequest): string {
+  if (request.organ) {
+    return [
+      "Assalamu'alaikum.",
+      "",
+      "Akun SQ Anda untuk Portal Organ Yayasan Sabilul Qur'an sudah disiapkan. Buka tautan ini untuk membuat kata sandinya:",
+      request.linkUrl,
+      "",
+      `Tautan berlaku ${request.expiresInHours} jam dan hanya bisa dipakai satu kali.`,
+      "",
+      `Sesudah itu masuk ke Portal Organ dengan ${request.organ.username} dan kata sandi baru itu.`,
+      "Saat masuk pertama, Anda diminta memasang aplikasi autentikator di HP.",
+      "",
+      "Tautan ini khusus untuk Anda. Jangan diteruskan kepada siapa pun.",
+      "Bila Anda tidak merasa meminta ini, abaikan surel ini.",
+    ].join("\n");
+  }
   return [
     "Assalamu'alaikum.",
     "",

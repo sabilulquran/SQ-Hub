@@ -77,7 +77,7 @@ Admin memastikan orang yang ditemukan, lalu menyimpan. `POST /admin/organ-member
 2. Catat nomor WhatsApp dan surel di `staff_contacts` sebagai kontak **belum terverifikasi**.
 3. Buat keanggotaan, lalu beri akses aplikasi.
 4. **Aktivasi lewat WhatsApp**: terbitkan tautan HUB-IMPL-027 (kanal `whatsapp`, 12 jam, satu tautan hidup per identitas) dan serahkan pesannya ke Kirim SQ sebagai pemakai kartu aplikasi **Portal Organ Yayasan** (`organ`). Tautannya **tidak pernah tampil di layar** bila penyerahan berhasil, dan statusnya ditulis "diserahkan ke Kirim SQ", bukan "terkirim" — sama seperti aturan aktivasi pegawai di HCIS (hcisysq#513).
-5. **Surel sebagai cadangan**: bila tidak ada nomor WhatsApp, kartu Portal Organ belum tersambung ke WhatsApp, atau Kirim SQ menolak, tautan WhatsApp-nya dimatikan (`send_failed`) dan Akun SQ mengirim surel aktivasi (Keycloak `execute-actions-email`, `VERIFY_EMAIL` + `UPDATE_PASSWORD`, 12 jam). Layar mengatakan dengan jelas kanal mana yang dipakai dan kenapa.
+5. **Surel sebagai cadangan**: bila tidak ada nomor WhatsApp, kartu Portal Organ belum tersambung ke WhatsApp, atau Kirim SQ menolak, tautan WhatsApp-nya dimatikan (`send_failed`) dan surel aktivasi dikirim. Dengan `AKUN_MAIL_MODE=smtp` (production) SQ Hub mengirimnya sendiri seperti surel pegawai (HUB-IMPL-028, 22 Des 2026): tautan SQ Hub bertanda `sq-hub-organ` di `staff_activation_links` (kanal `email`, 12 jam), tercatat di `staff_mail_deliveries` dengan jawaban server surat, dan salinannya disimpan ke folder Sent tanpa tautan. Audit penerbitannya `organ_identity.activation_link_issued` (kanal `email`); bila server surat menolak, tautannya dicabut (`send_failed`) dan audit `organ_identity.activation_email` gagal. Tanpa mode itu Keycloak yang mengirim (`execute-actions-email`, `VERIFY_EMAIL` + `UPDATE_PASSWORD`, 12 jam). Layar mengatakan dengan jelas kanal mana yang dipakai dan kenapa.
 6. `DRAFT`: **tidak ada "salin tautan" untuk organ.** Pada pegawai, salin manual adalah cadangan karena surel sering tidak sampai; di sini cadangannya surel, dan tombol *Kirim ulang* bisa memilih WhatsApp atau surel. Satu jalan lebih sedikit untuk kredensial yang bocor lewat layar.
 7. Satu orang per tekanan. Tidak ada kiriman massal.
 
@@ -115,6 +115,12 @@ Anda dicatat sebagai {Organ} Yayasan Sabilul Qur'an{, jabatan}.
 
 Tautan ini khusus untuk Anda. Jangan diteruskan kepada siapa pun.
 ```
+
+### 3.6 Hasil kiriman di layar (22 Des 2026)
+
+Detail anggota yang belum aktif menampilkan hasil sebenarnya dari kiriman terakhir di tiap kanal, bukan sekadar "terkirim": WhatsApp dibaca dari `kirim_outbox` lewat `ref` `organ-aktivasi:<link>` (antre, **ditahan sampai pukul berapa** karena jam kirim perangkat, diserahkan, sampai, dibaca, gagal beserta sebabnya), surel dari `staff_mail_deliveries` (diterima server surat beserta status salinan Sent, atau ditolak beserta kodenya). Tidak ada nomor, alamat, atau token yang ditampilkan.
+
+`DRAFT`: aktivasi **tidak** dikecualikan dari jam kirim perangkat (06.00–21.00 WIB); pesan di luar jam itu menunggu pukul 06.00 dan Kirim SQ menggagalkannya bila tautannya sudah habis sebelum berangkat. Saat menyimpan di luar jam kirim, langkah WhatsApp memberi tahu admin dan menyarankan kirim ulang lewat surel bila perlu lebih cepat. Alasannya: jam kirim adalah pengaturan owner pada perangkat, dan surel tersedia sebagai jalan cepat.
 
 ## 4. Ubah (tahap b)
 

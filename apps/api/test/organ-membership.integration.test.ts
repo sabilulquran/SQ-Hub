@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PgApplicationAccessRepository } from "../src/modules/application-access/repository.js";
 import { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { PgOrganMembershipRepository } from "../src/modules/organ-membership/repository.js";
+import { StaffMailSendError } from "../src/modules/staff-mail/service.js";
 import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
 import { OrganMembershipService } from "../src/modules/organ-membership/service.js";
 import { PgPlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
@@ -817,3 +818,70 @@ describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
     expect((await access.getAccess({ issuer, subject: "staff-41" }, "organ"))?.status).toBe("active");
   });
 });
+
+/** HUB-IMPL-028 from the organ flow's side: SQ Hub's own mailer, which records or refuses. */
+class FakeMail {
+  readonly ownsActivationMail = true;
+  readonly sent: Array<{ email: string; linkUrl: string; organ?: { username: string } }> = [];
+  refuse = false;
+  async sendActivationLink(request: { email: string; linkUrl: string; organ?: { username: string } }) {
+    if (this.refuse) throw new StaffMailSendError("550");
+    this.sent.push({ email: request.email, linkUrl: request.linkUrl, ...(request.organ ? { organ: request.organ } : {}) });
+    return true;
+  }
+}
+
+describe("ORGAN-IMPL-002 §3.5 activation e-mail through SQ Hub (HUB-IMPL-028)", () => {
+  let mail: FakeMail;
+  beforeEach(() => {
+    mail = new FakeMail();
+    service = new OrganMembershipService(store, access, realm.directory(), realm.management(), lifecycle, undefined, {
+      links,
+      activation: new OrganActivation({
+        links, management: realm.management(), audit: (entry) => store.audit(entry), whatsapp, mail,
+        linkOrigin: "https://hub.example.test", ttlHours: 12,
+      }),
+      today: () => today,
+    });
+  });
+
+  const liveLinks = async () => (await pool.query<{ channel: string; client: string }>(
+    `SELECT channel, issued_by_client AS client FROM staff_activation_links WHERE consumed_at IS NULL AND revoked_at IS NULL`,
+  )).rows;
+
+  it("sends the fallback e-mail itself, with an organ link, and never asks Keycloak", async () => {
+    whatsapp.refuse = "WHATSAPP_NOT_CONNECTED";
+    const result = await addConfirmed(form());
+    expect(stepsOf(result).filter((step) => step.startsWith("activation_"))).toEqual([
+      "activation_whatsapp:akun-sq:failed",
+      "activation_email:akun-sq:succeeded",
+    ]);
+    expect(mail.sent).toHaveLength(1);
+    expect(mail.sent[0]).toMatchObject({ email: "pembina.sintetis@example.test", organ: { username: "pembina.sintetis@example.test" } });
+    expect(mail.sent[0]!.linkUrl).toMatch(/^https:\/\/hub\.example\.test\/aktivasi#t=/);
+    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
+    expect(await liveLinks()).toEqual([{ channel: "email", client: "sq-hub-organ" }]);
+    const actions = await auditActions();
+    expect(actions).toContain("organ_identity.activation_link_issued:succeeded");
+    // That action would make redeeming a WhatsApp link clear the address to kill a Keycloak token.
+    expect(actions).not.toContain("organ_identity.activation_email:succeeded");
+    expect(JSON.stringify(result)).not.toContain("/aktivasi");
+  });
+
+  it("revokes the e-mail link when the mail server refuses it, and says so", async () => {
+    whatsapp.refuse = "WHATSAPP_NOT_CONNECTED";
+    mail.refuse = true;
+    const result = await addConfirmed(form());
+    expect(stepsOf(result)).toContain("activation_email:akun-sq:failed");
+    expect(await liveLinks()).toEqual([]);
+    expect(await auditActions()).toContain("organ_identity.activation_email:failed");
+  });
+
+  it("keeps WhatsApp first: no e-mail while WhatsApp was handed over", async () => {
+    await addConfirmed(form());
+    expect(whatsapp.sent).toHaveLength(1);
+    expect(mail.sent).toEqual([]);
+    expect(await liveLinks()).toEqual([{ channel: "whatsapp", client: "sq-hub-organ" }]);
+  });
+});
+

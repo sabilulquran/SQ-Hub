@@ -5,6 +5,7 @@ import type { IdentityManagement, ManagedStaffIdentity } from "../identity-manag
 import { KirimApiError } from "../kirim/errors.js";
 import type { KirimService } from "../kirim/service.js";
 import { ORGAN_LINK_CLIENT, type StaffActivationStore } from "../staff-activation/store.js";
+import { StaffMailSendError, type StaffMailService } from "../staff-mail/service.js";
 import type { Organ } from "./repository.js";
 
 /**
@@ -111,6 +112,16 @@ export function organActivationMessage(input: {
   ].join("\n");
 }
 
+/**
+ * ORGAN-IMPL-002 §3.5 (DRAFT): activation follows the device's WIB send window like any other
+ * notification. The default window is 06:00–21:00; the outbox status on the member's detail shows
+ * the real hold, this only warns at the moment of sending.
+ */
+export function outsideSendWindow(now: Date): boolean {
+  const hour = new Date(now.getTime() + 7 * 3_600_000).getUTCHours();
+  return hour < 6 || hour >= 21;
+}
+
 /** Last four digits: enough for an administrator to recognise the number, never the number. */
 export function whatsappHint(normalized: string): string {
   return normalized.length <= 4 ? normalized : normalized.slice(-4);
@@ -127,8 +138,13 @@ type AuditWrite = (input: {
 export class OrganActivation {
   constructor(
     private readonly deps: {
-      links: Pick<StaffActivationStore, "issueLink" | "revokeLive" | "contactsFor">;
+      links: Pick<StaffActivationStore, "issueLink" | "revokeLive" | "contactsFor" | "recordContact">;
       management: Pick<IdentityManagement, "sendOrganActivation">;
+      /**
+       * HUB-IMPL-028 for organ members: with AKUN_MAIL_MODE=smtp SQ Hub sends the e-mail itself, with
+       * its own link, a delivery record and a Sent copy without the link. Otherwise Keycloak does.
+       */
+      mail?: Pick<StaffMailService, "ownsActivationMail" | "sendActivationLink">;
       audit: AuditWrite;
       whatsapp?: OrganWhatsAppSender;
       linkOrigin: string;
@@ -246,7 +262,7 @@ export class OrganActivation {
       ok: true,
       step: {
         step: "activation_whatsapp", target: "akun-sq", status: "succeeded",
-        message: `Tautan aktivasi diserahkan ke Kirim SQ untuk WhatsApp nomor berakhiran ${whatsappHint(number)}. Berlaku ${this.deps.ttlHours} jam.`,
+        message: `Tautan aktivasi diserahkan ke Kirim SQ untuk WhatsApp nomor berakhiran ${whatsappHint(number)}. Berlaku ${this.deps.ttlHours} jam.${outsideSendWindow(new Date()) ? " Sekarang di luar jam kirim 06.00–21.00 WIB, jadi pesannya baru berangkat pukul 06.00; bila perlu lebih cepat, kirim ulang lewat surel." : ""}`,
       },
     };
   }
@@ -259,6 +275,7 @@ export class OrganActivation {
     if (!input.identity.email) {
       return { step: "activation_email", target: "akun-sq", status: "failed", message: "Akun SQ ini tidak punya alamat surel, jadi surel aktivasi tidak bisa dikirim." };
     }
+    if (this.deps.mail?.ownsActivationMail) return this.sendHubEmail(input, input.identity.email, fallback);
     try {
       await this.deps.management.sendOrganActivation(input.identity.subject);
       await this.deps.audit({
@@ -277,6 +294,70 @@ export class OrganActivation {
       return {
         step: "activation_email", target: "akun-sq", status: "failed",
         message: "Surel aktivasi belum terkirim. Tekan Kirim ulang dari detail anggota.",
+      };
+    }
+  }
+
+  /** The e-mail sent by SQ Hub itself (ORGAN-IMPL-002 §3.5 with HUB-IMPL-028). */
+  private async sendHubEmail(
+    input: { identity: ManagedStaffIdentity; actor: ActorRef; reason: string },
+    email: string,
+    fallback: boolean,
+  ): Promise<OrganActivationStep> {
+    const ref: IdentityRef = { issuer: input.identity.issuer, subject: input.identity.subject };
+    const address = email.trim().toLowerCase();
+    try {
+      // The address is recorded before the link leaves, so redeeming the link only stamps the time.
+      const known = (await this.deps.links.contactsFor(ref)).find((contact) => contact.channel === "email");
+      if (!known || known.value !== address) {
+        await this.deps.links.recordContact({ identity: ref, channel: "email", value: address, verifiedAt: null, method: "activation_link_issued" });
+      }
+      // Issuing it revokes any other live link of this person, WhatsApp included: one link at a time.
+      const link = await this.deps.links.issueLink({
+        identity: ref,
+        employeeNumber: input.identity.username,
+        channel: "email",
+        contactHint: null,
+        issuedByRef: input.actor.ref,
+        issuedByClient: ORGAN_LINK_CLIENT,
+        ttlMinutes: this.deps.ttlHours * 60,
+      });
+      await this.deps.audit({
+        actor: input.actor,
+        // Not `organ_identity.activation_email`: that action marks a Keycloak token to revoke on redeem.
+        action: "organ_identity.activation_link_issued",
+        identity: ref,
+        outcome: "succeeded",
+        payload: { linkId: link.id, channel: "email", expiresAt: link.expiresAt.toISOString(), fallback, reason: input.reason },
+      });
+      try {
+        await this.deps.mail!.sendActivationLink({
+          identity: ref,
+          employeeRef: null,
+          email: address,
+          linkUrl: `${this.deps.linkOrigin}/aktivasi#t=${link.token}`,
+          expiresInHours: this.deps.ttlHours,
+          requestedByRef: input.actor.ref,
+          organ: { username: input.identity.username },
+        });
+      } catch (error) {
+        // A link nobody received must not stay alive; the delivery record keeps the server's answer.
+        await this.deps.links.revokeLive(ref, "send_failed").catch(() => undefined);
+        throw error;
+      }
+      return {
+        step: "activation_email", target: "akun-sq", status: "succeeded",
+        message: `${fallback ? "Sebagai cadangan, " : ""}SQ Hub mengirim surel aktivasi (berlaku ${this.deps.ttlHours} jam) dan server surel menerimanya. Salinannya tersimpan di folder Sent tanpa tautan.`,
+      };
+    } catch (error) {
+      const code = error instanceof StaffMailSendError ? error.serverCode ?? error.code : null;
+      await this.deps.audit({
+        actor: input.actor, action: "organ_identity.activation_email", identity: ref, outcome: "failed",
+        payload: { reason: input.reason, state: "smtp_not_sent", fallback, ...(code ? { errorCode: code } : {}) },
+      }).catch(() => undefined);
+      return {
+        step: "activation_email", target: "akun-sq", status: "failed",
+        message: "Surel aktivasi belum terkirim; server surel tidak menerimanya. Lihat catatan kiriman di detail anggota, lalu tekan Kirim ulang.",
       };
     }
   }

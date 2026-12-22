@@ -9,6 +9,7 @@ import { splitDisplayName, type StaffLifecycleService } from "../staff-lifecycle
 import type { OrganActivation, OrganActivationChannel } from "./activation.js";
 import { whatsappHint } from "./activation.js";
 import { TERM_EXPIRY_ACTOR } from "./term-expiry.js";
+import type { OrganActivationDelivery, OrganDeliveryReader } from "./deliveries.js";
 import {
   OrganMembershipConflictError,
   OrganMembershipNotFoundError,
@@ -156,6 +157,8 @@ export interface OrganMembershipOptions {
     | "forgetContact" | "revokeLive"
   >;
   activation?: OrganActivation;
+  /** ORGAN-IMPL-002 §2: what became of the last WhatsApp and e-mail activation message. */
+  deliveries?: OrganDeliveryReader;
   /**
    * ORGAN-IMPL-002 §6: whether the person ever used Portal Organ (a portal session, or a decision
    * event). Without it nothing can be deleted: a membership that may have been used is only ended.
@@ -278,7 +281,15 @@ export class OrganMembershipService {
         people.set(subject, await this.safeInspect(record.identity));
       }),
     );
-    return { latest, contacts, people, today: this.today(), now: this.now() };
+    // Only for those who still owe their password; a failure here never hides the list.
+    const pendingSubjects = records
+      .filter((record) => record.status === "active" && record.provisioningPath === "organ_identity")
+      .map((record) => record.identity.subject);
+    const issuer = records[0]?.identity.issuer;
+    const deliveries = this.options.deliveries && issuer && pendingSubjects.length > 0
+      ? await this.options.deliveries.forSubjects(issuer, [...new Set(pendingSubjects)]).catch(() => new Map<string, OrganActivationDelivery>())
+      : new Map<string, OrganActivationDelivery>();
+    return { latest, contacts, people, deliveries, today: this.today(), now: this.now() };
   }
 
   /** ORGAN-IMPL-002 §2: one member, with the state an administrator reads. */
@@ -292,7 +303,13 @@ export class OrganMembershipService {
     const whatsapp = contacts.find((contact) => contact.channel === "whatsapp");
     const daysLeft = record.termEnd ? daysBetween(context.today, record.termEnd) : null;
 
-    let activation: { pending: boolean; live: boolean; channel: OrganActivationChannel | null; expiresAt: string | null } | null = null;
+    let activation: {
+      pending: boolean;
+      live: boolean;
+      channel: OrganActivationChannel | null;
+      expiresAt: string | null;
+      delivery: OrganActivationDelivery | null;
+    } | null = null;
     if (record.status === "active" && record.provisioningPath === "organ_identity") {
       const owes = await this.owesPassword(record.identity);
       if (owes) {
@@ -309,6 +326,7 @@ export class OrganMembershipService {
           live: Boolean(live || emailUntil),
           channel: live ? live.channel : emailUntil ? "email" : null,
           expiresAt: live ? live.expiresAt.toISOString() : emailUntil?.toISOString() ?? null,
+          delivery: context.deliveries.get(record.identity.subject) ?? null,
         };
       }
     }
