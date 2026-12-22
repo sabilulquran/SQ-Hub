@@ -8,6 +8,7 @@ import { normalizeWhatsapp, type LatestActivationLink, type StaffActivationStore
 import { splitDisplayName, type StaffLifecycleService } from "../staff-lifecycle/service.js";
 import type { OrganActivation, OrganActivationChannel } from "./activation.js";
 import { whatsappHint } from "./activation.js";
+import { TERM_EXPIRY_ACTOR } from "./term-expiry.js";
 import {
   OrganMembershipConflictError,
   OrganMembershipNotFoundError,
@@ -886,11 +887,16 @@ export class OrganMembershipService {
     const parsed = endMembershipSchema.parse(input);
     const membership = await this.requireMembership(id);
     assertNotSelf(membership.identity, session);
+    return this.endMembership(membership, parsed.reason, actor);
+  }
+
+  /** ORGAN-IMPL-002 §5: the one way a membership ends, by an administrator or by its term (§7). */
+  private async endMembership(membership: OrganMembershipRecord, reason: string, actor: ActorRef) {
     const reminders = await this.domainRoleReminders(membership.identity);
 
     if (!(await this.isPathB(membership))) {
       // Path A: the person stays staff; identity and Application Access are untouched.
-      const result = await this.store.end({ id, reason: parsed.reason, actor });
+      const result = await this.store.end({ id: membership.id, reason, actor });
       const steps: OrganOperationStep[] = [{
         step: "organ_membership", target: "organ-membership", status: result.outcome,
         message: result.outcome === "succeeded" ? "Keanggotaan organ diakhiri." : "Keanggotaan organ sudah berakhir.",
@@ -898,7 +904,7 @@ export class OrganMembershipService {
       // ORGAN-IMPL-002 §5 (closes ORGAN-IMPL-001 §1.2 TBD): only Portal Organ goes; the employee
       // keeps every other application. The portal already refuses every request once the
       // membership has ended, so no session needs cutting.
-      steps.push(await this.revokeOrganAccess(membership.identity, parsed.reason, actor));
+      steps.push(await this.revokeOrganAccess(membership.identity, reason, actor));
       return {
         path: "existing_staff" as const,
         outcome: steps.some((step) => step.status === "failed") ? "partial_failure" as const : result.outcome,
@@ -911,7 +917,7 @@ export class OrganMembershipService {
     // durable HUB-IMPL-013 offboarding operation (which also ends the membership).
     if (!this.staffLifecycle) throw new OrganMembershipError("ORGAN_PROVISIONING_UNAVAILABLE", 503);
     const result = await this.staffLifecycle.offboard(
-      { subject: membership.identity.subject, reason: parsed.reason, confirm: true },
+      { subject: membership.identity.subject, reason, confirm: true },
       actor,
     );
     return {
@@ -920,6 +926,42 @@ export class OrganMembershipService {
       operationId: result.operationId,
       steps: result.steps,
       domainRoleReminders: reminders,
+    };
+  }
+
+  /**
+   * ORGAN-IMPL-002 §7 (K-1): end every active membership whose last day has passed, through §5,
+   * as `system:organ-term-expiry`. Idempotent: an ended membership is no longer listed. One
+   * failure never stops the others; it is listed again on the next round.
+   */
+  async expireTerms(): Promise<{ ended: number; failed: number }> {
+    const actor: ActorRef = { kind: "system", ref: TERM_EXPIRY_ACTOR };
+    let ended = 0;
+    let failed = 0;
+    for (const membership of await this.store.listExpired(this.today())) {
+      try {
+        const result = await this.endMembership(
+          membership,
+          `Masa jabatan berakhir ${membership.termEnd} (dicabut otomatis)`,
+          actor,
+        );
+        if (result.outcome === "failed") failed += 1;
+        else ended += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return { ended, failed };
+  }
+
+  /** ORGAN-IMPL-002 §7: how many terms end within 30 and within 7 days (inclusive of today). */
+  async termReminders(): Promise<{ within30: number; within7: number }> {
+    const today = this.today();
+    const ending = (await this.store.listEndingWithin(ENDING_SOON_DAYS, today))
+      .filter((record) => record.termEnd !== null && record.termEnd >= today);
+    return {
+      within30: ending.length,
+      within7: ending.filter((record) => daysBetween(today, record.termEnd!) <= 7).length,
     };
   }
 

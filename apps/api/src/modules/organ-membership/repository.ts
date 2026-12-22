@@ -51,6 +51,8 @@ export interface OrganMembershipStore {
   getEffective(identity: IdentityRef, today?: string): Promise<OrganMembershipRecord | null>;
   listActive(): Promise<OrganMembershipRecord[]>;
   listRecentlyEnded(limit: number): Promise<OrganMembershipRecord[]>;
+  /** ORGAN-IMPL-002 §7: active memberships whose last day (inclusive) is before `today`. */
+  listExpired(today: string): Promise<OrganMembershipRecord[]>;
   /** Active memberships whose term ends within `days` days, or has already passed. */
   listEndingWithin(days: number, today?: string): Promise<OrganMembershipRecord[]>;
   create(input: {
@@ -153,7 +155,7 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
       `SELECT ${COLUMNS} FROM organ_memberships
        WHERE identity_issuer = $1 AND identity_subject = $2 AND status = 'active'
          AND term_start <= COALESCE($3::date, ${TODAY_SQL})
-         AND (term_end IS NULL OR term_end > COALESCE($3::date, ${TODAY_SQL}))`,
+         AND (term_end IS NULL OR term_end >= COALESCE($3::date, ${TODAY_SQL}))`,
       [identity.issuer, identity.subject, today ?? null],
     );
     return result.rows[0] ? toRecord(result.rows[0]) : null;
@@ -180,6 +182,16 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
       `SELECT ${COLUMNS} FROM organ_memberships WHERE status = 'ended'
        ORDER BY ended_at DESC LIMIT $1`,
       [Math.max(1, Math.min(limit, 200))],
+    );
+    return result.rows.map(toRecord);
+  }
+
+  async listExpired(today: string): Promise<OrganMembershipRecord[]> {
+    const result = await this.pool.query<Row>(
+      `SELECT ${COLUMNS} FROM organ_memberships
+        WHERE status = 'active' AND term_end IS NOT NULL AND term_end < $1::date
+        ORDER BY term_end, created_at LIMIT 500`,
+      [today],
     );
     return result.rows.map(toRecord);
   }

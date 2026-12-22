@@ -60,6 +60,17 @@ export function registerOrganMembershipRoutes(
     }
   });
 
+  // ORGAN-IMPL-002 §7: the admin dashboard's reminder card (counts only).
+  app.get("/admin/organ-memberships/reminders", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      await authorizeSession(request, input);
+      return reply.send(await input.service.termReminders());
+    } catch (error) {
+      return sendOrganError(reply, error);
+    }
+  });
+
   app.get("/admin/organ-memberships/:id", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {

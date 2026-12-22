@@ -465,6 +465,7 @@ export function AdminCenterPage({
 
           {state.status === "ready" ? (
             <>
+              {!previewApplications ? <OrganTermReminderCard /> : null}
               {section === "applications" ? (
                 <section className="mt-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -657,4 +658,36 @@ function formatDate(value: string) {
 
 function AdminMessage({ title, body, action }: { title: string; body: string; action?: { label: string; onClick: () => void | Promise<void> } }) {
   return <section className="mt-5 rounded-2xl border border-border/70 bg-surface-raised p-6 text-center shadow-[var(--shadow-soft)]"><ShieldEllipsis className="mx-auto h-6 w-6 text-brand-primary-deep" /><h2 className="mt-3 font-display text-xl font-bold text-brand-heading">{title}</h2><p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-muted-foreground">{body}</p>{action ? <button type="button" onClick={() => void action.onClick()} className="mt-4 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]">{action.label}</button> : <a href="/" className="mt-4 inline-flex rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-brand-primary-deep">Kembali ke SQ Hub</a>}</section>;
+}
+
+/**
+ * ORGAN-IMPL-002 §7: the admin dashboard's reminder for Organ Yayasan terms ending within 30
+ * and 7 days. Counts only; silent when nothing is due or when the counts cannot be read.
+ */
+function OrganTermReminderCard() {
+  const [counts, setCounts] = useState<{ within30: number; within7: number } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/admin/organ-memberships/reminders", { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(async (response) => (response.ok ? (await response.json()) as { within30: number; within7: number } : null))
+      .catch(() => null)
+      .then((next) => {
+        if (!cancelled) setCounts(next);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return <OrganTermReminderView counts={counts} />;
+}
+
+export function OrganTermReminderView({ counts }: { counts: { within30: number; within7: number } | null }) {
+  if (!counts || counts.within30 === 0) return null;
+  return (
+    <a href="/admin/organ" className="mt-5 block rounded-2xl border border-warning/40 bg-warning-soft p-4 text-sm text-warning-ink">
+      <span className="font-bold">Masa jabatan Organ Yayasan: </span>
+      {counts.within7 > 0 ? `${counts.within7} habis dalam 7 hari, ` : ""}
+      {counts.within30} habis dalam 30 hari. Buka Organ Yayasan untuk memperpanjang.
+    </a>
+  );
 }

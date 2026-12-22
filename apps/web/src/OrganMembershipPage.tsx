@@ -302,6 +302,7 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
 
       {overview ? (
         <>
+          <TermReminder members={overview.members} />
           <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             <Panel>
               <h2 className="flex items-center gap-2 font-display text-lg font-bold text-brand-heading"><Landmark className="h-5 w-5" /> Daftar anggota</h2>
@@ -835,6 +836,20 @@ function EndPreview({ preview, disabled }: { preview: OrganMembershipEndPreview;
   );
 }
 
+/** ORGAN-IMPL-002 §7: the 30- and 7-day reminders, from the list already on the page. */
+export function TermReminder({ members }: { members: Array<{ status: string; daysLeft: number | null }> }) {
+  const active = members.filter((member) => member.status === "active" && member.daysLeft !== null && member.daysLeft >= 0);
+  const within30 = active.filter((member) => member.daysLeft! <= 30).length;
+  const within7 = active.filter((member) => member.daysLeft! <= 7).length;
+  if (within30 === 0) return null;
+  return (
+    <p className="sq-admin-message mt-5" role="status">
+      {within7 > 0 ? `${within7} anggota masa jabatannya habis dalam 7 hari. ` : ""}
+      {within30} anggota masa jabatannya habis dalam 30 hari. Perpanjang lewat Kelola bila SK baru sudah terbit; bila tidak, akses Portal Organ dicabut otomatis sesudah hari terakhirnya.
+    </p>
+  );
+}
+
 function deleteBlockedText(reason: "ACTIVATED" | "USED" | "HISTORY" | "UNKNOWN" | null): string {
   if (reason === "HISTORY") return "Tidak bisa dihapus: keanggotaan ini punya riwayat (sudah berakhir atau pindah organ). Akhiri saja; riwayatnya tetap tersimpan.";
   if (reason === "ACTIVATED") return "Tidak bisa dihapus: Akun SQ-nya sudah diaktifkan. Akhiri saja; riwayatnya tetap tersimpan.";
@@ -917,7 +932,9 @@ function TermFields({ terms, onChange, requireEnd = false }: { terms: TermForm; 
       </Field>
       <Field
         label={requireEnd ? "Akhir masa jabatan" : "Akhir masa jabatan (kosongkan bila tidak ditentukan)"}
-        helper={requireEnd ? "Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain." : undefined}
+        helper={requireEnd
+          ? "Hari terakhir menjabat. Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain. Akses Portal Organ dicabut otomatis sesudah hari itu."
+          : "Hari terakhir menjabat. Akses Portal Organ dicabut otomatis sesudah hari itu."}
       >
         <input className="sq-admin-input" type="date" value={terms.termEnd} onChange={(event) => onChange({ ...terms, termEnd: event.target.value, termEndTouched: true })} />
       </Field>
