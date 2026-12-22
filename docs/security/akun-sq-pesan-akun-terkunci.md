@@ -111,4 +111,22 @@ dari yang tertulis di atas:
 4. Halaman yang terkunci tidak membedakan kata sandi benar dari kata sandi salah.
 
 Keempatnya dijaga oleh `.github/workflows/keycloak-infra.yml` pada Keycloak sungguhan, bukan oleh
-pembacaan berkas.
+pembacaan berkas. Nomor 2 dijaga dua kali: nilai efektifnya dihitung mengikuti urutan penggabungan
+Keycloak sendiri (Inggris sepanjang rantai induk dulu, lalu locale yang diminta), dan sesudah itu
+sebuah realm sekali pakai bertema `sq-keluarga` benar-benar dikunci lalu halamannya dibaca.
+
+### Satu hal yang belum terverifikasi: realm `master`
+
+`infra/keycloak/realm/master-production-recovery.json` memakai `loginTheme: sq-hub`, jadi halaman
+masuk realm `master` ikut memakai kalimat baru ini. Repositori tidak mengatur brute force untuk
+`master` sama sekali, dan bawaan Keycloak adalah mati, jadi seharusnya kalimat itu tidak pernah
+muncul di sana. Dua hal yang perlu dicatat jujur:
+
+- Nilai `bruteForceProtected` realm `master` di production tidak bisa dibaca dari repositori, jadi
+  pernyataan di atas adalah bawaan Keycloak, bukan hasil pengukuran.
+- Kalaupun menyala, `/admin/` dan `/realms/master/` ditutup di proxy publik, sehingga halaman itu
+  tidak terjangkau dari internet. Nama pengguna admin juga bukan NIP, jadi alasan owner membedakan
+  kalimatnya tidak berlaku di sana.
+
+Kalau realm `master` suatu saat dibuka ke publik, periksa dulu brute force-nya dan beri `master`
+tema sendiri yang mengembalikan kalimat umum, seperti yang dilakukan `sq-karir`.

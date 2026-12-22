@@ -284,26 +284,188 @@ jobs:
           echo "locked-account message verified end to end"
 
       - name: Karir and Keluarga keep the generic message
+        shell: bash
         # The staff realm names the lock because a NIP is already known among colleagues. Karir and Keluarga sign
         # in with a NIK, a WhatsApp number or an email, from the open internet, so naming the lock there would
         # turn their sign-in page into an account-existence oracle. The child themes inherit sq-hub, so they have
         # to put the generic text back; this is the check that they still do.
+        #
+        # It is checked twice, because neither check alone is enough. First the effective value is resolved the
+        # way Keycloak resolves it, so a commented-out line or a later duplicate cannot satisfy a plain text
+        # search while Java ignores it. Then a real sign-in page is locked out and read, because resolving
+        # messages on paper is not the same as Keycloak serving them.
         run: |
-          for theme in sq-karir sq-keluarga; do
-            file=infra/keycloak/themes/$theme/login/messages/messages_id.properties
-            parent=$(sed -n 's/^parent=//p' infra/keycloak/themes/$theme/login/theme.properties | head -n 1)
-            case "$parent" in
-              sq-hub|sq-karir) ;;
-              *) echo "$theme no longer inherits an SQ theme ($parent); re-check this guard" >&2; exit 1 ;;
-            esac
-            [ -f "$file" ] || { echo "$file is missing" >&2; exit 1; }
-            grep -Fq 'accountTemporarilyDisabledMessage=Nama pengguna atau kata sandi tidak valid.' "$file" \
-              || { echo "$theme must keep the generic accountTemporarilyDisabledMessage" >&2; exit 1; }
-            grep -Fq 'accountPermanentlyDisabledMessage=Nama pengguna atau kata sandi tidak valid.' "$file" \
-              || { echo "$theme must keep the generic accountPermanentlyDisabledMessage" >&2; exit 1; }
+          set -euo pipefail
+
+          # Keycloak merges message bundles in a fixed order (ExtendingTheme.getMessages): English across the
+          # whole parent chain first, parent before child, then the requested locale across the same chain. A
+          # child wins over its parent, and the requested locale wins over English. This resolves the keys that
+          # way, instead of looking for a line.
+          python3 - <<'PY'
+          import pathlib, sys
+
+          root = pathlib.Path("infra/keycloak/themes")
+          TEMP, PERM = "accountTemporarilyDisabledMessage", "accountPermanentlyDisabledMessage"
+          GENERIC = {"id": "Nama pengguna atau kata sandi tidak valid.", "en": "Invalid username or password."}
+
+
+          def parse(path):
+              """Java .properties, enough of it for these files: # and ! comments, = : or whitespace as the
+              separator, backslash continuation, and the LAST occurrence of a key winning."""
+              if not path.exists():
+                  return {}
+              out, lines, i = {}, path.read_text(encoding="utf-8").splitlines(), 0
+              while i < len(lines):
+                  line = lines[i].lstrip()
+                  i += 1
+                  if not line or line[0] in "#!":
+                      continue
+                  while line.endswith("\\") and not line.endswith("\\\\") and i < len(lines):
+                      line = line[:-1] + lines[i].lstrip()
+                      i += 1
+                  for pos, ch in enumerate(line):
+                      if ch in "=:" and (pos == 0 or line[pos - 1] != "\\"):
+                          out[line[:pos].strip()] = line[pos + 1:].strip()
+                          break
+                  else:
+                      key, _, value = line.partition(" ")
+                      if value:
+                          out[key.strip()] = value.strip()
+              return out
+
+
+          def parent_of(theme):
+              value = None
+              for raw in (root / theme / "login" / "theme.properties").read_text(encoding="utf-8").splitlines():
+                  line = raw.strip()
+                  if line[:1] in ("#", "!", ""):
+                      continue
+                  key, sep, rest = line.partition("=")
+                  if sep and key.strip() == "parent":
+                      value = rest.strip()
+              return value
+
+
+          def chain(theme):
+              """Parent first, child last: the order Keycloak merges in. Stops at the first parent that is not
+              one of ours, which is where Keycloak's own built-in themes take over."""
+              seen, order = set(), []
+              while theme and theme not in seen and (root / theme / "login" / "theme.properties").is_file():
+                  seen.add(theme)
+                  order.append(theme)
+                  theme = parent_of(theme)
+              return list(reversed(order)), theme
+
+
+          def effective(theme, locale, key):
+              order, _ = chain(theme)
+              merged = {}
+              if locale != "en":
+                  for name in order:
+                      merged.update(parse(root / name / "login" / "messages" / "messages_en.properties"))
+              for name in order:
+                  merged.update(parse(root / name / "login" / "messages" / ("messages_%s.properties" % locale)))
+              return merged.get(key)
+
+
+          bad = []
+          for theme in ("sq-karir", "sq-keluarga"):
+              order, outside = chain(theme)
+              if "sq-hub" not in order:
+                  bad.append("%s no longer inherits sq-hub (chain %s -> %s); re-check this guard"
+                             % (theme, order, outside))
+              for locale, want in GENERIC.items():
+                  for key in (TEMP, PERM):
+                      got = effective(theme, locale, key)
+                      if got != want:
+                          bad.append("%s/%s %s resolves to %r, must be %r" % (theme, locale, key, got, want))
+
+          hub = effective("sq-hub", "id", TEMP) or ""
+          if not hub.startswith("Akun terkunci sementara"):
+              bad.append("sq-hub/id %s resolves to %r, which does not name the lock" % (TEMP, hub))
+
+          for line in bad:
+              print(line, file=sys.stderr)
+          sys.exit(1 if bad else 0)
+          PY
+
+          # Now the same claim through Keycloak itself. A throwaway realm on the sq-keluarga theme, the far end of
+          # the chain sq-keluarga -> sq-karir -> sq-hub, with the stock browser flow, so the built-in form picks
+          # the message key exactly as it would for a family signing in. Locale settings copied from
+          # infra/keycloak/realm/sq-keluarga-desired-state.json, or the page would render in English.
+          base=http://127.0.0.1:8080
+          guard=sq-lock-guard
+          locked_text='Akun terkunci sementara'
+          generic_text='Nama pengguna atau kata sandi tidak valid.'
+
+          token="$({
+            curl --fail --silent \
+              --data-urlencode "client_id=admin-cli" \
+              --data-urlencode "username=$KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME" \
+              --data-urlencode "password=$KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD" \
+              --data-urlencode "grant_type=password" \
+              "$base/realms/master/protocol/openid-connect/token"
+          } | jq -r '.access_token')"
+          test -n "$token" && test "$token" != "null"
+
+          cleanup() {
+            curl --silent --output /dev/null -X DELETE -H "Authorization: Bearer $token" \
+              "$base/admin/realms/$guard" || true
+          }
+          trap cleanup EXIT
+
+          curl --fail --silent -o /dev/null -X POST \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            "$base/admin/realms" -d "{
+              \"realm\":\"$guard\",\"enabled\":true,\"loginTheme\":\"sq-keluarga\",
+              \"internationalizationEnabled\":true,\"supportedLocales\":[\"id\"],\"defaultLocale\":\"id\",
+              \"bruteForceProtected\":true,\"failureFactor\":5,\"waitIncrementSeconds\":900,
+              \"maxFailureWaitSeconds\":900,\"permanentLockout\":false,
+              \"clients\":[{\"clientId\":\"guard\",\"enabled\":true,\"publicClient\":true,
+                \"standardFlowEnabled\":true,\"redirectUris\":[\"http://127.0.0.1:9/*\"]}],
+              \"users\":[{\"username\":\"uji-kunci\",\"enabled\":true,
+                \"credentials\":[{\"type\":\"password\",\"value\":\"Uji-Kunci-Tema-2026\",\"temporary\":false}]}]
+            }"
+
+          guard_attempt() {
+            local out=$1 username=$2 password=$3 jar action
+            jar="$(mktemp)"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output /tmp/guard-form.html --get \
+              --data-urlencode 'client_id=guard' \
+              --data-urlencode 'response_type=code' \
+              --data-urlencode 'scope=openid' \
+              --data-urlencode 'redirect_uri=http://127.0.0.1:9/cb' \
+              "$base/realms/$guard/protocol/openid-connect/auth"
+            grep -Fq 'id="kc-form-login"' /tmp/guard-form.html \
+              || { echo "no sign-in form on the $guard realm:" >&2; head -c 2000 /tmp/guard-form.html >&2; return 1; }
+            action="$(grep -o 'action="[^"]*"' /tmp/guard-form.html | head -n 1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')"
+            test -n "$action"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output "$out" \
+              --data-urlencode "username=$username" --data-urlencode "password=$password" \
+              --data-urlencode 'credentialId=' "$action"
+            rm -f "$jar"
+          }
+
+          # The pause keeps each failure out of the quick-login window, which would otherwise lock the account
+          # early and swallow the remaining attempts.
+          for i in 1 2 3 4 5; do
+            guard_attempt /tmp/guard-$i.html uji-kunci "salah-$i"
+            grep -Fq "$generic_text" /tmp/guard-$i.html
+            sleep 1.5
           done
-          grep -Fq 'accountTemporarilyDisabledMessage=Akun terkunci sementara' \
-            infra/keycloak/themes/sq-hub/login/messages/messages_id.properties
+          uid="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$guard/users?username=uji-kunci&exact=true" | jq -r '.[0].id')"
+          test -n "$uid" && test "$uid" != "null"
+          jq -e '.disabled == true' <<<"$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$guard/attack-detection/brute-force/users/$uid")"
+
+          # Locked, with the correct password. A family must see the same sentence as a wrong password, so that
+          # the page tells a stranger nothing about whether the account exists.
+          guard_attempt /tmp/guard-locked.html uji-kunci "Uji-Kunci-Tema-2026"
+          grep -Fq "$generic_text" /tmp/guard-locked.html
+          ! grep -Fq "$locked_text" /tmp/guard-locked.html
+
+          echo "Karir/Keluarga generic message verified on paper and on a locked sign-in page"
 
       - name: Verify imported realm policy and clients
         shell: bash
