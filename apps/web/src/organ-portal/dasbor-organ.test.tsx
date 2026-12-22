@@ -5,6 +5,8 @@ import { findApplication, OVERVIEW_ALERTS, OVERVIEW_PANELS, reportChart, SUITE_A
 import { ApplicationPage } from "@/organ-portal/ApplicationPage";
 import { alertItems, gridPanels, heroItems, sameCondition } from "@/organ-portal/overview";
 import { OverviewPage } from "@/organ-portal/OverviewPage";
+import { organNavGroups, organPhoneItems, sectionForApplication, SUITE_SECTIONS } from "@/organ-portal/sections";
+import { SectionPage } from "@/organ-portal/SectionPage";
 import { areaBounds, parseFigure, ringDash, sampleSeries } from "@/organ-portal/panels";
 import { ReportPage } from "@/organ-portal/ReportPage";
 import { resolveOrganRoute, reportHref } from "@/organ-portal/routes";
@@ -74,14 +76,23 @@ const asetKosong: GovernanceSummary = {
 };
 
 describe("Tidak ada angka tanpa tanda", () => {
-  it("menandai setiap panel contoh di Ringkasan, sebanyak panelnya", () => {
+  it("menandai setiap angka contoh di Ringkasan", () => {
     const html = renderToStaticMarkup(<OverviewPage summaries={[hcis]} />);
     const contoh = count(html, /data-source="contoh"/g);
-    expect(contoh).toBeGreaterThan(0);
     // Every container marked as an example carries the word where the reader will see it.
     expect(count(html, />contoh</g)).toBeGreaterThanOrEqual(contoh);
     // And the page says once, in full words, what the two marks mean.
     expect(text(html)).toContain("angka rekaan, untuk memperlihatkan bentuk laporannya. Bukan data Yayasan.");
+  });
+
+  it("menandai setiap panel contoh di tiap bagian, sebanyak panelnya", () => {
+    for (const section of SUITE_SECTIONS) {
+      const html = renderToStaticMarkup(<SectionPage section={section} summaries={[hcis]} />);
+      const contoh = count(html, /data-source="contoh"/g);
+      expect(contoh, section.key).toBeGreaterThan(0);
+      expect(count(html, />contoh</g), section.key).toBeGreaterThanOrEqual(contoh);
+      expect(text(html), section.key).toContain("angka rekaan, untuk memperlihatkan bentuk laporannya. Bukan data Yayasan.");
+    }
   });
 
   it("menandai setiap panel contoh di halaman aplikasi dan halaman laporan", () => {
@@ -297,5 +308,54 @@ describe("Perhitungan gambar", () => {
     expect(ringDash(0).startsWith("0.0 ")).toBe(true);
     expect(ringDash(100)).toBe("263.9 263.89");
     expect(ringDash(150)).toBe(ringDash(100));
+  });
+});
+
+/**
+ * The owner's complaint on 22 Dec 2026 was that the Ringkasan ran on down the page, and that the
+ * portal had no navigation of its own. These hold the answer in place: the page stays short, every
+ * application still has a destination, and the phone bar keeps to the shell's five slots.
+ */
+describe("Navigasi portal", () => {
+  it("Ringkasan tidak lagi memuat grid panel", () => {
+    const html = renderToStaticMarkup(<OverviewPage summaries={[hcis]} />);
+    // The drawings moved to the destinations; what stays is the band, the lamps and the way on.
+    expect(count(html, /data-source="contoh"/g)).toBe(0);
+    expect(text(html)).toContain("Laporan selengkapnya");
+  });
+
+  it("setiap aplikasi punya tepat satu bagian", () => {
+    for (const application of SUITE_APPLICATIONS) {
+      const owning = SUITE_SECTIONS.filter((section) => section.applicationKeys.includes(application.key));
+      expect(owning.map((section) => section.key), application.key).toHaveLength(1);
+    }
+    // And no section claims an application that is not in the catalogue.
+    for (const section of SUITE_SECTIONS) {
+      for (const key of section.applicationKeys) expect(findApplication(key), key).toBeDefined();
+    }
+  });
+
+  it("bilah bawah memakai lima slot, dengan Keputusan di antaranya", () => {
+    const items = organPhoneItems();
+    const direct = items.length > 5 ? items.slice(0, 4) : items;
+    expect(direct.length).toBeLessThanOrEqual(5);
+    expect(direct.map((item) => item.key)).toContain("keputusan");
+    expect(direct.map((item) => item.key)).toContain("ringkasan");
+    // Nothing is lost when the rest folds into "Lainnya".
+    expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+    expect(items.map((item) => item.key).sort()).toEqual(
+      organNavGroups().flatMap((group) => group.items.map((item) => item.key)).sort(),
+    );
+  });
+
+  it("rute lama tetap hidup, dan halaman aplikasi menandai bagiannya", () => {
+    expect(resolveOrganRoute("/")).toEqual({ name: "ringkasan" });
+    expect(resolveOrganRoute("/keputusan")).toEqual({ name: "keputusan" });
+    expect(resolveOrganRoute("/aplikasi/hcis")).toEqual({ name: "aplikasi", applicationKey: "hcis" });
+    expect(resolveOrganRoute("/aplikasi/hcis/kehadiran")).toEqual({ name: "laporan", applicationKey: "hcis", reportSlug: "kehadiran" });
+    for (const section of SUITE_SECTIONS) {
+      expect(resolveOrganRoute(section.href)).toEqual({ name: "bagian", sectionKey: section.key });
+    }
+    expect(sectionForApplication("hcis")?.key).toBe("pegawai");
   });
 });

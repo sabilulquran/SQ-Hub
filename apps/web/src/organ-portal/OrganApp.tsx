@@ -12,6 +12,8 @@ import { OrganShell } from "@/organ-portal/OrganShell";
 import { OverviewPage } from "@/organ-portal/OverviewPage";
 import { ReportPage } from "@/organ-portal/ReportPage";
 import { resolveOrganRoute, type OrganRoute } from "@/organ-portal/routes";
+import { findSection } from "@/organ-portal/sections";
+import { SectionPage } from "@/organ-portal/SectionPage";
 import type { GovernanceCard, GovernanceSnapshot, Organ } from "@/types";
 import { goToSignIn, refusalCode, signInPath, stepUpPath } from "@/gate";
 
@@ -162,6 +164,9 @@ export function OrganAppView({
           deciding={ready.session.capabilities?.decisions === true}
         />
       ) : null}
+      {ready?.snapshot && route.name === "bagian" ? (
+        <SectionRoute sectionKey={route.sectionKey} snapshot={ready.snapshot} />
+      ) : null}
       {ready?.snapshot && route.name === "aplikasi" ? (
         <ApplicationRoute card={ready.snapshot.cards.find((card) => card.applicationKey === route.applicationKey)} applicationKey={route.applicationKey} detail={detail} />
       ) : null}
@@ -224,6 +229,22 @@ function Overview({
       <OverviewPage summaries={ready.map((card) => card.summary)} />
     </>
   );
+}
+
+/** One destination of the portal: the drawings of its applications, then those applications. */
+function SectionRoute({ sectionKey, snapshot }: { sectionKey: string; snapshot: GovernanceSnapshot }) {
+  const section = findSection(sectionKey);
+  if (!section) {
+    return (
+      <Notice
+        title="Halaman tidak ditemukan"
+        body="Alamat ini tidak ada di Portal Organ"
+        action={{ label: "Ke Ringkasan", onClick: () => window.location.assign("/") }}
+      />
+    );
+  }
+  const ready = snapshot.cards.filter((card): card is ReadyCard => card.state === "ready");
+  return <SectionPage section={section} summaries={ready.map((card) => card.summary)} />;
 }
 
 /**
