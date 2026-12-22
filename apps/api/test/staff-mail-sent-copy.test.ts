@@ -132,6 +132,35 @@ describe("the copy of an activation mail", () => {
   });
 });
 
+/**
+ * Temuan review PR #357: potongan 12 aksara dari tautan utuh memuat `sabilulquran`, yang selalu ada
+ * di alamat pengirim dan Message-ID production, sehingga setiap salinan aktivasi ditolak. Ujinya
+ * memakai domain production di ketiga tempat: pengirim, tautan, dan penerima.
+ */
+describe("a copy on the foundation's own domain", () => {
+  it("is saved, not refused because the sender shares the link's domain", async () => {
+    const store = new MemoryDeliveryStore();
+    const copier = new MemorySentCopier();
+    const sender = new RecordingSender();
+    Object.assign(sender, { from: "akun@sabilulquran.or.id" });
+    const service = new StaffMailService({ ...SMTP, from: "akun@sabilulquran.or.id" }, sender, store, copier);
+
+    await service.sendActivationLink({ ...activationRequest(), email: "pegawai.contoh@sabilulquran.or.id" });
+    await service.settled();
+
+    expect(store.rows[0]?.copy).toEqual({ status: "saved", detail: "Tersimpan di memori (uji)." });
+    const raw = copier.saved[0]!.toString("utf8");
+    expect(raw).toContain("akun@sabilulquran.or.id");
+    expectNoTokenIn(raw.replace(/=\r?\n/g, ""));
+  });
+
+  it("still refuses the link when only its encoded form is left", async () => {
+    const encoded = encodeURIComponent(LINK);
+    const raw = Buffer.from(`From: akun@sabilulquran.or.id\r\nSubject: s\r\n\r\n${encoded}\r\n`);
+    await expect(assertNoSecretIn(raw, secretsOfLink(LINK))).rejects.toBeInstanceOf(SentCopyLeakError);
+  });
+});
+
 describe("redaction", () => {
   const secrets = secretsOfLink(LINK);
 
@@ -380,6 +409,7 @@ vi.mock("imapflow", () => ({
     async logout() {
       imap.loggedOut += 1;
     }
+    close() {}
   },
 }));
 

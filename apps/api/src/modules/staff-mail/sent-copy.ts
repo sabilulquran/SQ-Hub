@@ -69,9 +69,18 @@ function variantsOf(secret: string): string[] {
 /**
  * Potongan rahasia yang cukup panjang untuk tetap berguna bagi orang yang menemukannya: setiap
  * jendela 12 aksara dari rahasia yang panjangnya 16 aksara ke atas. Token aktivasi 43 aksara,
- * jadi sisa tautan yang terpotong di tengah parameter pun tertangkap.
+ * jadi sisa token yang terpotong di tengah parameter pun tertangkap.
+ *
+ * Hanya untuk rahasia yang **seluruhnya acak** (token, `t=<token>`). Tautan utuh tidak dipotong:
+ * potongannya memuat bagian umum seperti `sabilulquran`, yang selalu ada di alamat pengirim dan
+ * Message-ID, sehingga setiap salinan akan ditolak. Tautan dijaga sebagai tautan utuh, oleh pola
+ * `AKTIVASI_URL`, dan tokennya sendiri lewat potongan-potongan ini.
  */
 const FRAGMENT = 12;
+const OPAQUE = /^[A-Za-z0-9_\-=.~]+$/;
+function isOpaque(secret: string): boolean {
+  return secret.length >= 16 && OPAQUE.test(secret);
+}
 function fragmentsOf(secret: string): string[] {
   if (secret.length < 16) return [secret];
   const fragments: string[] = [];
@@ -146,7 +155,13 @@ export async function assertNoSecretIn(raw: Buffer, secrets: string[]): Promise<
   AKTIVASI_URL.lastIndex = 0;
   for (const secret of cleanSecrets(secrets)) {
     const needles = new Set<string>();
-    for (const variant of variantsOf(secret)) for (const fragment of fragmentsOf(variant)) needles.add(fragment);
+    // Keacakannya dinilai dari rahasia aslinya, bukan dari bentuk terkodenya: tautan yang dikodekan
+    // tidak lagi memuat `//`, tetapi tetap memuat `sabilulquran`.
+    const opaque = isOpaque(secret);
+    for (const variant of variantsOf(secret)) {
+      if (!opaque) needles.add(variant);
+      else for (const fragment of fragmentsOf(variant)) needles.add(fragment);
+    }
     for (const needle of needles) {
       if (haystacks.some((haystack) => haystack.includes(needle))) throw new SentCopyLeakError();
     }
@@ -167,27 +182,42 @@ const SAVE_TIMEOUT_MS = 45_000;
  * berbahasa lain, dan menebak salah berarti membuat folder baru yang tidak dibuka siapa pun.
  */
 export class ImapSentCopier implements SentCopier {
+  /**
+   * Salinan disimpan satu per satu. Undangan massal mengirim banyak surel sekaligus, dan satu login
+   * IMAP per surel secara bersamaan akan menabrak batas sambungan per pengguna di Dovecot cPanel.
+   */
+  private tail: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly options: { host: string; port: number; user: string; password: string },
     private readonly timeoutMs = SAVE_TIMEOUT_MS,
   ) {}
 
-  async save(input: SentCopyInput): Promise<SentCopyResult> {
+  save(input: SentCopyInput): Promise<SentCopyResult> {
+    const run = this.tail.then(() => this.saveNow(input));
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async saveNow(input: SentCopyInput): Promise<SentCopyResult> {
     let timer: NodeJS.Timeout | undefined;
+    // Sambungan yang sedang dipakai, supaya batas waktu menutupnya: tanpa itu salinan bisa tetap
+    // tersimpan sesudah barisnya tercatat gagal.
+    const live: { close?: () => void } = {};
     const timeout = new Promise<SentCopyResult>((resolve) => {
-      timer = setTimeout(
-        () => resolve({ status: "failed", detail: "Server surat tidak menjawab tepat waktu; salinan tidak tersimpan." }),
-        this.timeoutMs,
-      );
+      timer = setTimeout(() => {
+        live.close?.();
+        resolve({ status: "failed", detail: "Server surat tidak menjawab tepat waktu; salinan tidak tersimpan." });
+      }, this.timeoutMs);
     });
     try {
-      return await Promise.race([this.attempt(input), timeout]);
+      return await Promise.race([this.attempt(input, live), timeout]);
     } finally {
       if (timer) clearTimeout(timer);
     }
   }
 
-  private async attempt(input: SentCopyInput): Promise<SentCopyResult> {
+  private async attempt(input: SentCopyInput, live: { close?: () => void } = {}): Promise<SentCopyResult> {
     let raw: Buffer;
     try {
       raw = await composeSentCopy(input);
@@ -215,6 +245,7 @@ export class ImapSentCopier implements SentCopier {
       });
       // Galat soket yang datang sesudah `save` selesai tidak boleh menjatuhkan proses.
       client.on("error", () => undefined);
+      live.close = () => client.close();
       await client.connect();
       try {
         const folders = await client.list();
@@ -248,7 +279,7 @@ function messageOf(error: unknown): string {
   return typeof code === "string" && code.trim() ? `${code.trim()} ${message}` : message;
 }
 
-/** Penyimpan di memori, untuk mode `log` dan uji: menyimpan pesan jadinya supaya bisa diperiksa. */
+/** Penyimpan di memori, hanya untuk uji: menyimpan pesan jadinya supaya bisa diperiksa. */
 export class MemorySentCopier implements SentCopier {
   readonly saved: Buffer[] = [];
   async save(input: SentCopyInput): Promise<SentCopyResult> {

@@ -289,7 +289,9 @@ Penjagaannya berlapis, dan yang terakhir gagal tertutup:
    terkode URL, ter-escape HTML, base64.
 3. Pesan jadinya diperiksa sekali lagi **setelah didekodekan** (quoted-printable bisa memotong token
    dengan `=` di ujung baris; base64 menyamarkannya sama sekali), di badan, header, dan pesan
-   mentahnya, termasuk setiap potongan 12 aksara dari tokennya. Bila masih ada sisa, salinan **tidak
+   mentahnya, termasuk setiap potongan 12 aksara dari tokennya. Tautan utuh dicari sebagai tautan
+   utuh, tidak dipotong: potongannya memuat `sabilulquran`, yang selalu ada di alamat pengirim dan
+   Message-ID, dan akan membuat setiap salinan ditolak (temuan review PR #357). Bila masih ada sisa, salinan **tidak
    disimpan** dan barisnya tercatat gagal dengan keterangan itu.
 
 Ujinya (`apps/api/test/staff-mail-sent-copy.test.ts`) memeriksa tautan biasa, tautan di atribut
@@ -304,8 +306,11 @@ dan token yang terbelah quoted-printable; dan terbukti gagal bila penyaringannya
   dan IMAP yang lambat tidak boleh membuatnya mengira kirimannya gagal lalu mengirim ulang.
 - Untuk surel uji, salinan **ditunggu**, karena tombol itu justru dipakai memeriksa jalurnya; hasil
   salinannya tampil di kartu "Jalur surat Akun SQ".
-- Satu penyimpanan dibatasi 45 detik keseluruhan (plus batas soket imapflow), tidak pernah melempar,
-  dan tidak pernah diulang otomatis.
+- Salinan disimpan **satu per satu**, satu login IMAP untuk masing-masing: undangan massal tidak
+  boleh membuka puluhan sambungan sekaligus ke Dovecot, yang membatasi sambungan per pengguna.
+- Satu penyimpanan dibatasi 45 detik keseluruhan (plus batas soket imapflow); lewat dari itu
+  sambungannya ditutup, supaya salinan tidak tersimpan diam-diam sesudah barisnya tercatat gagal.
+  Ia tidak pernah melempar dan tidak pernah diulang otomatis.
 - Hasilnya dicatat di kolom `sent_copy_*` baris kirimannya, **terpisah** dari `status` kiriman, dan
   hanya sekali (`pending` → `saved`/`failed`). Riwayat kiriman surel menampilkannya dengan kalimat
   yang tidak bisa dibaca sebagai "surel gagal": *"Salinan di folder Sent tidak tersimpan; surelnya
@@ -342,6 +347,8 @@ akan memegang token Keycloak yang tidak bisa kita kenali bentuknya untuk disembu
 
 Kedua rute baca kiriman membawa `sentCopy: {status, detail, at} | null` per baris (§5b). Tambahan
 murni: HCIS mem-parse jawabannya tanpa `strict`, jadi kolom baru tidak memecahkan panel HC.
+`detail` berisi nama folder tujuan atau jawaban server IMAP (alamat surel di dalamnya tersamar,
+maks 300 aksara), tidak pernah isi surel; lewat rute mesin ia ikut sampai ke HCIS.
 
 ## 7. Asumsi DRAFT dan pertanyaan terbuka
 
