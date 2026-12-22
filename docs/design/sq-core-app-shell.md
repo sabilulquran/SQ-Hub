@@ -59,7 +59,7 @@ Aset SQ and SQ Hub's ordinary users get the same header without the switcher (ar
 
 ## Wajib untuk aplikasi baru
 
-Dua hal di bawah ini berlaku untuk **setiap** aplikasi web SQ Suite, termasuk aplikasi yang baru
+Tiga hal di bawah ini berlaku untuk **setiap** aplikasi web SQ Suite, termasuk aplikasi yang baru
 dibuat dan aplikasi di repositori lain (Kesiswaan SQ, HCIS). Keduanya diperiksa otomatis di
 repositori SQ-Hub oleh `apps/web/src/app-shell.test.ts`; repositori lain menyimpan pemeriksaan
 serupa miliknya sendiri. Daftar periksa pembuatan aplikasi baru:
@@ -72,6 +72,37 @@ serupa miliknya sendiri. Daftar periksa pembuatan aplikasi baru:
    akses …"), saat akses ditolak, dan saat aplikasi gagal dibuka. Peluncur tidak bergantung pada
    hasil pemeriksaan akses sama sekali. Menu akun boleh absen hanya bila benar-benar tidak ada
    sesi (belum masuk).
+
+3. **Navigasi: sidebar di desktop, bilah bawah di ponsel** (keputusan owner 22 Desember 2026).
+   Sidebar 248 px yang menyempit jadi rel ikon 56 px antara 768 dan 1023 px, dan bilah mengambang
+   di bawah 768 px dengan **paling banyak lima slot**, yang kelima "Lainnya" membuka lembar berisi
+   sisanya. Komponen bersamanya ada di `apps/web/src/components/ShellNav.tsx`
+   (`ShellSidebar`, `ShellBottomNav`), yang menerima tujuannya sebagai props.
+
+Owner menetapkan nomor 3 setelah melihat Portal Organ: "kalau bisa ini jadi syarat untuk semua
+aplikasi biar ngga kaya website biasa". Sebuah aplikasi yang tujuannya hanya dicapai lewat tautan
+di dalam halaman terbaca seperti situs biasa, bukan seperti aplikasi — dan di ponsel, tanpa bilah
+bawah, tujuan yang tidak sedang terbuka praktis tidak ada.
+
+**Urutan sidebar dan urutan bilah bawah boleh berbeda, dan sering memang harus.** Sidebar dibaca
+sambil diam, jadi urutannya logis. Bilah bawah dijangkau ibu jari dan hanya punya lima slot, jadi
+yang paling sering dipakai — dan yang meminta pengguna berbuat sesuatu — naik ke depan.
+
+**Bilah bawah tidak boleh menutupi isi terakhir halaman.** Ia mengambang di atas halaman, jadi
+`<main>` diberi ruang bawah tambahan di ponsel (`pb-32 md:pb-12` pada rangka yang ada).
+
+### Yang dikecualikan dari nomor 3
+
+Dua hal, dan keduanya ditulis namanya di `app-shell.test.ts` beserta alasannya:
+
+- **Portal publik tanpa sesi**, seperti halaman depan Kesiswaan SQ dan portal kandidat Karir SQ.
+  Pengunjungnya bukan pegawai dan tidak punya tujuan untuk dinavigasi; sidebar di sana hanya
+  mengambil ruang.
+- **Layar yang memang tunggal**, seperti halaman masuk, halaman cek kartu, dan pembaca mushaf
+  Al-Qur'an. Isinya *adalah* halamannya. Memberi Al-Qur'an sidebar 248 px berarti mengambil
+  seperempat layar dari mushafnya untuk dua tautan; tautannya cukup di header.
+
+Pengecualian adalah keputusan, bukan kemudahan. Yang tidak boleh adalah melewatinya diam-diam.
 
 **Layar tolak menyebut akun yang sedang dipakai** — nama tampilan, dan username bila ada — lalu
 cara pindah akun (keluar lewat menu akun, masuk lagi). Jangan menampilkan NIP atau NIK di sana.
@@ -94,7 +125,7 @@ beserta alasannya di dalam uji itu, jangan dilewati diam-diam.
 | Element | Rule |
 | --- | --- |
 | Header | 56 px: compact logo, notifications, launcher, avatar. No switcher in the header. |
-| Bottom navigation | Floating rounded bar with at most 5 destinations. The last one is **Lainnya**. |
+| Bottom navigation | Floating rounded bar with at most 5 destinations. The last one is **Lainnya**. Wajib sejak 22 Des 2026; lihat "Wajib untuk aplikasi baru" nomor 3. |
 | Lainnya sheet | Bottom sheet: **Pindah ruang** at the top (when allowed), then every remaining menu item. |
 | Account | Tapping the avatar opens the account menu as a bottom sheet with the same items as desktop. |
 | Admin on phones | Switching to Administrasi swaps the bottom navigation to admin destinations (for example Ringkasan, Pegawai, Kehadiran, Cuti, Lainnya). |
