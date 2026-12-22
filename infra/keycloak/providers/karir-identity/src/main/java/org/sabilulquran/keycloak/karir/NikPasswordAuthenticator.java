@@ -42,7 +42,12 @@ final class NikPasswordAuthenticator implements Authenticator {
         MultivaluedMap<String, String> input = context.getHttpRequest().getDecodedFormParameters();
         // A previous attempt in this browser must never be charged to the account of this attempt or vice versa.
         context.getAuthenticationSession().removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
-        context.clearUser();
+        if (context.getUser() != null) {
+            // Since 26.8.3 a selected user can only be dropped by restarting the flow (CVE-2026-114461); clearUser() does
+            // the same and also requires returning. This step runs before any user is chosen, so it is a safety net.
+            context.resetFlow();
+            return;
+        }
 
         String ip = KarirForms.clientIp(context.getConnection());
         String abuse = KarirForms.checkAbuse(runtime, AbuseGuard.NikForm.LOGIN, ip, input.getFirst(TurnstileVerifier.FORM_FIELD));
