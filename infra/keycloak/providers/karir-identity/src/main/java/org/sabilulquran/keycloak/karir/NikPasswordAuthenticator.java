@@ -42,12 +42,6 @@ final class NikPasswordAuthenticator implements Authenticator {
         MultivaluedMap<String, String> input = context.getHttpRequest().getDecodedFormParameters();
         // A previous attempt in this browser must never be charged to the account of this attempt or vice versa.
         context.getAuthenticationSession().removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
-        if (context.getUser() != null) {
-            // Since 26.8.3 a selected user can only be dropped by restarting the flow (CVE-2026-114461); clearUser() does
-            // the same and also requires returning. This step runs before any user is chosen, so it is a safety net.
-            context.resetFlow();
-            return;
-        }
 
         String ip = KarirForms.clientIp(context.getConnection());
         String abuse = KarirForms.checkAbuse(runtime, AbuseGuard.NikForm.LOGIN, ip, input.getFirst(TurnstileVerifier.FORM_FIELD));
@@ -75,6 +69,13 @@ final class NikPasswordAuthenticator implements Authenticator {
             context.getEvent().error(KarirEvents.SHARED_CONTACT);
             context.forceChallenge(render(context, KarirForms.SHARED_CONTACT_SAME_PASSWORD));
             return;
+        }
+        UserModel signedIn = context.getUser();
+        if (signedIn != null) {
+            // Signing in again (prompt=login, max_age or a required action): the browser's session already chose the
+            // account, and Keycloak refuses to change it within one sign-in. Any other account is treated as unknown,
+            // before its kata sandi is looked at, because a failure here is charged to the account of the session.
+            accounts = accounts.stream().filter(user -> user.getId().equals(signedIn.getId())).toList();
         }
         if (accounts.isEmpty()) {
             AuthenticatorUtils.dummyHash(context);
