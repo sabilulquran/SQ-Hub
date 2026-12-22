@@ -144,8 +144,21 @@ ditinjau.
 
 ## 9. Pemasangan
 
-Tema hidup di repositori ini (`infra/keycloak/themes/`) dan dipasang ke Mi8 dengan
-`keycloak-release.sh themes`, lalu dibuktikan dengan `keycloak-release.sh themes-verify`
-(repo `sq-core-ops`). Tema di-cache pada mode production, jadi perubahan ini **baru terlihat
-sesudah Keycloak dimulai ulang**, yang memutus seluruh proses masuk SQ Suite selama satu sampai
-enam menit. Jalankan di jam sepi, dan tidak pernah pada jam 19 UTC (jam backup).
+Tema hidup di repositori ini (`infra/keycloak/themes/`). Perubahan yang hanya menyentuh tema tidak
+perlu membangun ulang provider, jadi urutannya (semua di repo `sq-core-ops`):
+
+| Langkah | Perintah | Akibatnya pada pengguna |
+| --- | --- | --- |
+| Bangun bundel | `scripts/build/keycloak-inputs.sh <checkout SQ-Hub> <commit> --themes-only` | tidak ada; berjalan di workstation, tanpa Maven |
+| Salin ke Mi8 | `ssh mi8vps-root 'cat > /data/local/tmp/…' < …` | tidak ada |
+| Periksa dulu | `keycloak-release.sh themes-check` | tidak ada; baca-saja, tanpa kunci rilis |
+| Pasang | `keycloak-release.sh themes /data/local/tmp/keycloak-themes-<sha8>` | **tidak ada**: tema dibaca saat Keycloak mulai |
+| Buktikan | `keycloak-release.sh themes-verify /data/local/tmp/keycloak-themes-<sha8>` | tidak ada; baca-saja |
+| Aktifkan | `keycloak-release.sh restart` | **seluruh proses masuk SQ Suite putus 1–6 menit** |
+
+Hanya langkah terakhir yang terasa. Tema di-cache pada mode production, jadi pemasangannya bisa
+dilakukan kapan saja dan perubahan ini **baru terlihat sesudah Keycloak dimulai ulang**. Jalankan
+`restart` di jam sepi, dan tidak pernah pada jam 19 UTC (jam backup).
+
+`themes` mengembalikan sendiri pemasangannya bila salah satu gerbang menolaknya; untuk membatalkan
+sesudah pemasangan diterima, pasang bundel tema rilis sebelumnya dengan perintah yang sama.
