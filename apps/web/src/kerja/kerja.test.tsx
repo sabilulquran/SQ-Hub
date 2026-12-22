@@ -80,12 +80,12 @@ describe("Asia/Jakarta, 24-hour clock (KERJA-001 §13)", () => {
 });
 
 describe("menu akun dan peluncur di semua keadaan Kerja (sq-core-app-shell.md)", () => {
-  const sesi = { displayName: "M. Imadduddin Muqoyim", username: "sysadmin" };
+  const sesi = { displayName: "Pegawai Contoh", username: "sysadmin" };
 
   it("menampilkan menu akun saat memeriksa akses, bukan hanya saat sesi sah", () => {
     const html = renderToStaticMarkup(<KerjaAppView state={{ status: "loading" }} route={{ name: "tugas" }} sesi={sesi} onLogout={() => undefined} />);
     expect(html).toContain("Memeriksa akses Kerja");
-    expect(html).toContain('aria-label="Menu akun M. Imadduddin Muqoyim"');
+    expect(html).toContain('aria-label="Menu akun Pegawai Contoh"');
     expect(html).toContain('aria-label="Buka peluncur aplikasi"');
   });
 
@@ -94,10 +94,10 @@ describe("menu akun dan peluncur di semua keadaan Kerja (sq-core-app-shell.md)",
       <KerjaAppView state={{ status: "forbidden", code: "kerja_access_denied", message: "" }} route={{ name: "tugas" }} sesi={sesi} onLogout={() => undefined} />,
     );
     expect(html).toContain("Anda belum punya akses aplikasi Kerja");
-    expect(html).toContain("Anda masuk sebagai M. Imadduddin Muqoyim (sysadmin)");
+    expect(html).toContain("Anda masuk sebagai Pegawai Contoh (sysadmin)");
     expect(html).toContain("keluar lewat menu akun di kanan atas");
     // The refusal screen is also where someone must be able to leave the account.
-    expect(html).toContain('aria-label="Menu akun M. Imadduddin Muqoyim"');
+    expect(html).toContain('aria-label="Menu akun Pegawai Contoh"');
     expect(html).not.toMatch(/\b\d{16}\b/);
   });
 
