@@ -830,9 +830,19 @@ export class OrganMembershipService {
       throw new OrganMembershipError("ORGAN_PROVISIONING_UNAVAILABLE", 503);
     }
 
-    // Retry-safe order: access, links and contacts, the account, and the row last; a failure
-    // leaves the membership in place to delete again.
+    // Order: kill the activation link first so nobody can activate mid-way; then the account,
+    // which Keycloak checks once more (a person who activated in between is refused there with
+    // nothing else touched); then access and contacts; the row last. Any failure leaves the row
+    // to delete again, and an account already gone counts as done.
     const steps: OrganOperationStep[] = [];
+    if (check.path === "organ_identity") {
+      await links!.revokeLive(membership.identity, "membership_deleted");
+      const outcome = await management!.deleteOrganMember(membership.identity.subject);
+      steps.push({
+        step: "identity", target: "akun-sq", status: outcome === "deleted" ? "succeeded" : "noop",
+        message: outcome === "deleted" ? "Akun SQ yang belum pernah dipakai dihapus." : "Akun SQ sudah tidak ada.",
+      });
+    }
     const keys = check.path === "organ_identity"
       ? (await this.applicationAccess.listApplications()).map((application) => application.applicationKey)
       : [this.organKey];
@@ -843,14 +853,8 @@ export class OrganMembershipService {
       steps.push({ step: "application_access", target: key, status: "succeeded", message: "Akses aplikasi dicabut." });
     }
     if (check.path === "organ_identity") {
-      await links!.revokeLive(membership.identity, "membership_deleted");
       await links!.forgetContact(membership.identity, "whatsapp");
       await links!.forgetContact(membership.identity, "email");
-      const outcome = await management!.deleteOrganMember(membership.identity.subject);
-      steps.push({
-        step: "identity", target: "akun-sq", status: outcome === "deleted" ? "succeeded" : "noop",
-        message: outcome === "deleted" ? "Akun SQ yang belum pernah dipakai dihapus." : "Akun SQ sudah tidak ada.",
-      });
     }
     await this.store.remove({ id, reason: parsed.reason, actor });
     steps.push({ step: "organ_membership", target: "organ-membership", status: "succeeded", message: "Keanggotaan dihapus." });

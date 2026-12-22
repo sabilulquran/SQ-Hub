@@ -627,6 +627,24 @@ describe("ORGAN-IMPL-002 §6 delete (stage b)", () => {
     expect(await store.getById(staff.membership!.id)).not.toBeNull();
   });
 
+  it("touches nothing but the link when the person activates just before the account is deleted", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    const management = realm.management();
+    const racing = new OrganMembershipService(store, access, realm.directory(), {
+      ...management,
+      deleteOrganMember: async (target: string) => {
+        realm.users.set(target, { ...realm.users.get(target)!, requiredActions: ["CONFIGURE_TOTP"] });
+        return management.deleteOrganMember(target);
+      },
+    }, lifecycle, undefined, { links, usage: new PgOrganPortalUsage(pool, { clientId: "sq-organ", digestKey: "k" }), today: () => today });
+    await expect(racing.remove(added.membership!.id, { reason: "x", confirm: true }, actor, admin)).rejects.toBeTruthy();
+    expect(realm.users.has(subject)).toBe(true);
+    expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
+    expect((await links.contactsFor({ issuer, subject })).length).toBeGreaterThan(0);
+    expect(await store.getById(added.membership!.id)).not.toBeNull();
+  });
+
   it("refuses both rows of a person who moved organ, keeping the account the new one uses", async () => {
     const added = await addConfirmed(form());
     const subject = [...realm.users.keys()][0]!;
