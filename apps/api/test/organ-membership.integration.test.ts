@@ -10,6 +10,8 @@ import { PlatformAdminService } from "../src/modules/platform-admin/service.js";
 import { PgLifecycleAuditWriter } from "../src/modules/staff-lifecycle/audit.js";
 import { PgLifecycleOperationStore } from "../src/modules/staff-lifecycle/operation-store.js";
 import { StaffLifecycleService } from "../src/modules/staff-lifecycle/service.js";
+import { OrganActivation, type OrganWhatsAppSender } from "../src/modules/organ-membership/activation.js";
+import { PgStaffActivationStore } from "../src/modules/staff-activation/store.js";
 import { FakeStaffRealm, issuer } from "./organ-membership.fixture.js";
 
 const { Pool } = pg;
@@ -23,6 +25,20 @@ const platformAdmin = new PlatformAdminService(new PgPlatformAdminRepository(poo
 const actor = { kind: "human" as const, ref: "staff:synthetic-admin-hash" };
 const admin = { issuer, subject: "platform-admin-subject" };
 const terms = { organ: "pengurus", positionLabel: "Bendahara Pengurus", termStart: "2026-01-01", termEnd: "2030-12-31" };
+const links = new PgStaffActivationStore(pool);
+
+/** Kirim SQ as seen from the organ flow: it records what it was handed, or refuses. */
+class FakeWhatsApp implements OrganWhatsAppSender {
+  readonly sent: Array<{ to: string; text: string; ref: string }> = [];
+  refuse: "WHATSAPP_NOT_CONNECTED" | "WHATSAPP_REJECTED" | null = null;
+  async send(input: { to: string; text: string; ref: string }) {
+    if (this.refuse) return { ok: false as const, code: this.refuse };
+    this.sent.push({ to: input.to, text: input.text, ref: input.ref });
+    return { ok: true as const };
+  }
+}
+let whatsapp: FakeWhatsApp;
+let today = "2026-10-17";
 
 let realm: FakeStaffRealm;
 let service: OrganMembershipService;
@@ -46,7 +62,14 @@ function build() {
     }),
     new PgLifecycleOperationStore(pool),
   );
-  service = new OrganMembershipService(store, access, realm.directory(), management, lifecycle);
+  whatsapp = new FakeWhatsApp();
+  service = new OrganMembershipService(store, access, realm.directory(), management, lifecycle, undefined, {
+    links,
+    activation: new OrganActivation({
+      links, management, audit: (entry) => store.audit(entry), whatsapp, linkOrigin: "https://hub.example.test", ttlHours: 12,
+    }),
+    today: () => today,
+  });
   lifecycle.attachOrganMemberships(service);
 }
 
@@ -59,7 +82,7 @@ async function auditActions(): Promise<string[]> {
 
 beforeEach(async () => {
   await pool.query(
-    "TRUNCATE organ_memberships, staff_lifecycle_operations, platform_administrators, platform_audit_events, application_access, applications CASCADE",
+    "TRUNCATE organ_memberships, staff_lifecycle_operations, platform_administrators, platform_audit_events, application_access, applications, staff_activation_links, staff_contacts CASCADE",
   );
   await access.upsertApplication({
     applicationKey: "hcis", name: "HCIS", canonicalUrl: "https://hcis.example.test", status: "active",
@@ -70,9 +93,13 @@ beforeEach(async () => {
     governance: { summaryPath: "/api/governance/summary", audience: "aset-governance", order: 2 }, actor,
   });
   await access.upsertApplication({
+    applicationKey: "organ", name: "Portal Organ Yayasan", canonicalUrl: "https://organ.example.test", status: "active", actor,
+  });
+  await access.upsertApplication({
     applicationKey: "karir", name: "Karir SQ", canonicalUrl: "https://karir.example.test", status: "active", actor,
   });
   await pool.query("TRUNCATE platform_audit_events");
+  today = "2026-10-17";
   build();
 });
 
@@ -108,36 +135,133 @@ describe("Organ Yayasan membership store", () => {
   });
 });
 
-describe("Path A — existing staff identity", () => {
-  it("creates the membership with one audit event, requires TOTP, and grants selected access", async () => {
+const form = (overrides: Record<string, unknown> = {}) => ({
+  fullName: "Pembina Sintetis",
+  email: "pembina.sintetis@example.test",
+  whatsapp: "0812-3456-7890",
+  ...terms,
+  organ: "pembina",
+  reason: "SK Pembina 2026",
+  applicationKeys: ["hcis"],
+  ...overrides,
+});
+
+/** What the page does: look the person up, show them, then save with what was shown. */
+async function addConfirmed(body: Record<string, unknown>) {
+  const found = await service.lookup({ email: body.email, whatsapp: body.whatsapp }, admin);
+  if (found.kind === "blocked") throw new Error(`blocked: ${found.reason}`);
+  const expected = found.kind === "new" ? { kind: "new", subject: null } : { kind: found.kind, subject: found.subject };
+  return service.add({ ...body, expect: expected }, actor, admin);
+}
+
+async function addStaff(subject: string) {
+  const user = realm.users.get(subject) ?? realm.add({ subject, username: `nip-${subject}`, totp: true });
+  return addConfirmed(form({ email: user.email, whatsapp: null, organ: "pengurus" }));
+}
+
+const stepsOf = (result: { steps: Array<{ step: string; target: string; status: string }> }) =>
+  result.steps.map((step) => `${step.step}:${step.target}:${step.status}`);
+
+describe("ORGAN-IMPL-002 §3.2 lookup", () => {
+  it("finds a staff Akun SQ from the e-mail and shows who it is before anything is saved", async () => {
+    realm.add({ subject: "staff-1", username: "19870021", email: "pengurus.staf@example.test", firstName: "Pengurus", lastName: "Staf", totp: false });
+    const found = await service.lookup({ email: "Pengurus.Staf@example.test" }, admin);
+    expect(found).toEqual({
+      kind: "staff",
+      subject: "staff-1",
+      person: { displayName: "Pengurus Staf", username: "19870021", email: "pengurus.staf@example.test", totpConfigured: false },
+    });
+    expect(await auditActions()).toEqual([]);
+  });
+
+  it("finds the account from the WhatsApp number when the e-mail is unknown", async () => {
+    realm.add({ subject: "staff-wa", username: "19870031" });
+    await links.recordContact({ identity: { issuer, subject: "staff-wa" }, channel: "whatsapp", value: "81234567890", verifiedAt: new Date(), method: "activation_link_whatsapp" });
+    const found = await service.lookup({ email: "alamat.lain@example.test", whatsapp: "+62 812-3456-7890" }, admin);
+    expect(found).toMatchObject({ kind: "staff", subject: "staff-wa" });
+  });
+
+  it("finds an employee whose e-mail Keycloak no longer holds, from Hub's own contacts", async () => {
+    realm.add({ subject: "staff-wa-only", username: "19870071", email: "", firstName: "Pegawai", lastName: "Aktif" });
+    await links.recordContact({
+      identity: { issuer, subject: "staff-wa-only" }, channel: "email", value: "Pegawai.Aktif@example.test", verifiedAt: null,
+      method: "revoked_for_whatsapp_activation",
+    });
+    const found = await service.lookup({ email: "pegawai.aktif@example.test", whatsapp: "" }, admin);
+    expect(found).toMatchObject({ kind: "staff", subject: "staff-wa-only" });
+  });
+
+  it("answers new for a person nobody knows", async () => {
+    expect(await service.lookup({ email: "orang.baru@example.test", whatsapp: "081299998888" }, admin)).toEqual({ kind: "new" });
+  });
+
+  it("refuses with a sentence when the e-mail and the number point at two accounts", async () => {
+    realm.add({ subject: "staff-a", username: "19870041", email: "satu@example.test" });
+    realm.add({ subject: "staff-b", username: "19870042" });
+    await links.recordContact({ identity: { issuer, subject: "staff-b" }, channel: "whatsapp", value: "81234567890", verifiedAt: null, method: "x" });
+    const found = await service.lookup({ email: "satu@example.test", whatsapp: "081234567890" }, admin);
+    expect(found).toMatchObject({ kind: "blocked", reason: "AMBIGUOUS" });
+    expect(found.kind === "blocked" && found.message).toMatch(/dua Akun SQ yang berbeda/);
+  });
+
+  it("refuses a disabled staff account, an existing member and the administrator themself", async () => {
+    realm.add({ subject: "staff-off", username: "19870051", email: "keluar@example.test", enabled: false, firstName: "Mantan", lastName: "Pegawai" });
+    expect(await service.lookup({ email: "keluar@example.test" }, admin)).toMatchObject({ kind: "blocked", reason: "STAFF_DISABLED" });
+
+    realm.add({ subject: "staff-m", username: "19870052", totp: true, firstName: "Anggota", lastName: "Lama" });
+    const added = await addStaff("staff-m");
+    const again = await service.lookup({ email: realm.users.get("staff-m")!.email }, admin);
+    expect(again).toMatchObject({ kind: "blocked", reason: "ALREADY_MEMBER", membershipId: added.membership!.id });
+    expect(again.kind === "blocked" && again.message).toMatch(/Anggota Lama sudah tercatat sebagai Pengurus sejak 1 Januari 2026/);
+
+    realm.add({ subject: admin.subject, username: "19870001", email: "admin@example.test" });
+    expect(await service.lookup({ email: "admin@example.test" }, admin)).toMatchObject({ kind: "blocked", reason: "SELF" });
+  });
+
+  it("rejects a number that is not an Indonesian mobile number", async () => {
+    await expect(service.lookup({ email: "a@example.test", whatsapp: "+1 202 555 0101" }, admin)).rejects.toBeTruthy();
+  });
+});
+
+describe("ORGAN-IMPL-002 §3 add, Path A (staff)", () => {
+  it("creates the membership, requires TOTP, and grants Portal Organ plus the chosen applications", async () => {
     realm.add({ subject: "staff-1", username: "19870021", totp: false });
-    const result = await service.addExistingStaff(
-      { subject: "staff-1", ...terms, reason: "SK Pengurus 2026", applicationKeys: ["hcis", "aset"] }, actor, admin,
-    );
+    const result = await addConfirmed(form({ email: "19870021@example.test", whatsapp: null, organ: "pengurus", applicationKeys: ["hcis", "aset"] }));
     expect(result.outcome).toBe("succeeded");
-    expect(result.steps.map((step) => `${step.step}:${step.target}:${step.status}`)).toEqual([
+    expect(stepsOf(result)).toEqual([
       "totp_requirement:akun-sq:succeeded",
       "organ_membership:organ-membership:succeeded",
+      "application_access:organ:succeeded",
       "application_access:hcis:succeeded",
       "application_access:aset:succeeded",
     ]);
     expect(realm.users.get("staff-1")?.requiredActions).toContain("CONFIGURE_TOTP");
+    // Portal Organ is a door, not a domain role: no reminder for it.
     expect(result.domainRoleReminders.map((item) => item.key)).toEqual(["hcis", "aset"]);
-    const actions = await auditActions();
-    expect(actions.filter((action) => action.startsWith("organ_membership."))).toEqual(["organ_membership.grant:succeeded"]);
-    expect(actions.filter((action) => action === "application_access.grant:succeeded")).toHaveLength(2);
+    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
+    expect(whatsapp.sent).toEqual([]);
     expect(await store.getEffective({ issuer, subject: "staff-1" }, "2026-10-17")).not.toBeNull();
   });
 
-  it("refuses self-grant and non-governance applications before any change", async () => {
-    realm.add({ subject: admin.subject, username: "19870001", totp: true });
+  it("refuses to save a person other than the one the administrator confirmed", async () => {
+    const body = form({ email: "nanti.dipakai@example.test" });
+    // The administrator saw "new"; meanwhile the address became a staff account.
+    realm.add({ subject: "staff-late", username: "19870061", email: "nanti.dipakai@example.test" });
+    await expect(service.add({ ...body, expect: { kind: "new", subject: null } }, actor, admin))
+      .rejects.toMatchObject({ code: "ORGAN_LOOKUP_CHANGED" });
+    expect(realm.calls).not.toContain("createOrganMember");
+    expect(await store.listActive()).toEqual([]);
+  });
+
+  it("requires the end of the term for a new member (K-1) and refuses applications outside the list", async () => {
     realm.add({ subject: "staff-2", username: "19870022", totp: true });
-    await expect(service.addExistingStaff({ subject: admin.subject, ...terms, reason: "x", applicationKeys: [] }, actor, admin))
-      .rejects.toMatchObject({ code: "ORGAN_SELF_MUTATION_FORBIDDEN" });
-    await expect(service.addExistingStaff({ subject: "staff-2", ...terms, reason: "x", applicationKeys: ["karir"] }, actor, admin))
-      .rejects.toMatchObject({ code: "NOT_GOVERNANCE_APPLICATION" });
-    await expect(service.addExistingStaff({ subject: "staff-2", ...terms, reason: " ", applicationKeys: [] }, actor, admin))
+    const expect2 = { kind: "staff", subject: "staff-2" };
+    await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, termEnd: undefined }), expect: expect2 }, actor, admin))
       .rejects.toBeTruthy();
+    await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, termEnd: null }), expect: expect2 }, actor, admin))
+      .rejects.toBeTruthy();
+    await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, applicationKeys: ["karir"] }), expect: expect2 }, actor, admin))
+      .rejects.toMatchObject({ code: "NOT_GOVERNANCE_APPLICATION" });
     expect(await store.listActive()).toEqual([]);
     expect(await auditActions()).toEqual([]);
   });
@@ -145,138 +269,138 @@ describe("Path A — existing staff identity", () => {
   it("does not create the membership when the TOTP requirement cannot be set, and a retry is safe", async () => {
     realm.add({ subject: "staff-3", username: "19870023", totp: false });
     realm.failTotpRequirement = true;
-    const failed = await service.addExistingStaff({ subject: "staff-3", ...terms, reason: "SK", applicationKeys: ["hcis"] }, actor, admin);
+    const body = form({ email: "19870023@example.test", whatsapp: null });
+    const failed = await addConfirmed(body);
     expect(failed.outcome).toBe("failed");
     expect(await store.getActive({ issuer, subject: "staff-3" })).toBeNull();
     realm.failTotpRequirement = false;
-    const retried = await service.addExistingStaff({ subject: "staff-3", ...terms, reason: "SK", applicationKeys: ["hcis"] }, actor, admin);
-    expect(retried.outcome).toBe("succeeded");
-    const again = await service.addExistingStaff({ subject: "staff-3", ...terms, reason: "SK", applicationKeys: ["hcis"] }, actor, admin);
-    expect(again.steps.map((step) => step.status)).toEqual(["noop", "noop", "noop"]);
+    expect((await addConfirmed(body)).outcome).toBe("succeeded");
     expect((await auditActions()).filter((action) => action === "organ_membership.grant:succeeded")).toHaveLength(1);
+  });
+
+  it("treats an account Hub never created as staff even without a NIP, and sends it no account action", async () => {
+    realm.add({ subject: "staff-9", username: "staf.tanpa.nip@example.test", email: "staf.tanpa.nip@example.test", totp: true });
+    const result = await addConfirmed(form({ email: "staf.tanpa.nip@example.test" }));
+    expect(result.membership?.provisioningPath).toBe("existing_staff");
+    expect(realm.calls.filter((call) => call.startsWith("activation:") || call === "createOrganMember")).toEqual([]);
+    expect(whatsapp.sent).toEqual([]);
   });
 
   it("changes terms with reason and audit, and ending never disables the identity (AC 3b)", async () => {
     realm.add({ subject: "staff-4", username: "19870024", totp: true });
-    const added = await service.addExistingStaff({ subject: "staff-4", ...terms, reason: "SK", applicationKeys: ["hcis"] }, actor, admin);
+    const added = await addStaff("staff-4");
     const id = added.membership!.id;
     const changed = await service.change(id, { ...terms, organ: "pembina", reason: "Perubahan SK" }, actor, admin);
     expect(changed.membership.organ).toBe("pembina");
-    const preview = await service.endPreview(id);
-    expect(preview.path).toBe("existing_staff");
+    expect((await service.endPreview(id)).path).toBe("existing_staff");
     const ended = await service.end(id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
     expect(ended.outcome).toBe("succeeded");
-    expect(ended.domainRoleReminders.map((item) => item.key)).toEqual(["hcis"]);
     expect(realm.users.get("staff-4")?.enabled).toBe(true);
-    expect((await access.getAccess({ issuer, subject: "staff-4" }, "hcis"))?.status).toBe("active");
     expect(realm.calls.filter((call) => call.startsWith("setEnabled"))).toEqual([]);
-    const actions = (await auditActions()).filter((action) => action.startsWith("organ_membership."));
-    expect(actions).toEqual(["organ_membership.grant:succeeded", "organ_membership.change:succeeded", "organ_membership.end:succeeded"]);
   });
 });
 
-describe("Path B — new organ identity", () => {
-  const pathB = {
-    firstName: "Pembina", lastName: "Sintetis", email: "Pembina.Sintetis@example.test",
-    ...terms, organ: "pembina", reason: "SK Pembina 2026", applicationKeys: ["hcis"],
-  };
-
-  it("refuses an e-mail already used by a staff identity and points to Path A (AC 3a)", async () => {
-    realm.add({ subject: "staff-5", username: "19870025", email: "pembina.sintetis@example.test" });
-    await expect(service.addNewIdentity(pathB, actor)).rejects.toMatchObject({ code: "EMAIL_IN_USE_USE_EXISTING_STAFF" });
-    expect(realm.calls).not.toContain("createOrganMember");
-    expect(await store.listActive()).toEqual([]);
-  });
-
-  it("creates identity, sends activation, and creates the membership as one operation (AC 3a, 3c)", async () => {
-    const result = await service.addNewIdentity(pathB, actor);
+describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", () => {
+  it("creates the account, hands the activation to Kirim SQ, and never shows the link", async () => {
+    const result = await addConfirmed(form());
     expect(result.outcome).toBe("succeeded");
-    expect(result.steps.map((step) => `${step.step}:${step.status}`)).toEqual([
-      "identity:succeeded", "activation_email:succeeded", "organ_membership:succeeded", "application_access:succeeded",
+    expect(stepsOf(result)).toEqual([
+      "identity:akun-sq:succeeded",
+      "organ_membership:organ-membership:succeeded",
+      "application_access:organ:succeeded",
+      "application_access:hcis:succeeded",
+      "activation_whatsapp:akun-sq:succeeded",
     ]);
     const [created] = [...realm.users.values()];
     expect(created!.username).toBe("pembina.sintetis@example.test");
     expect(created!.requiredActions).toEqual(["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"]);
-    expect(JSON.stringify(result)).not.toMatch(/password"?\s*:/i);
-    const membership = await store.getActive({ issuer, subject: created!.subject });
-    expect(membership?.provisioningPath).toBe("organ_identity");
-  });
-
-  it("reports a failed activation e-mail per step and a retry reuses the same identity", async () => {
-    realm.failActivationEmail = true;
-    const first = await service.addNewIdentity(pathB, actor);
-    expect(first.outcome).toBe("partial_failure");
-    expect(first.steps.find((step) => step.step === "activation_email")?.status).toBe("failed");
-    realm.failActivationEmail = false;
-    const second = await service.addNewIdentity(pathB, actor);
-    expect(second.outcome).toBe("succeeded");
-    expect(second.steps.map((step) => `${step.step}:${step.status}`)).toEqual([
-      "identity:noop", "activation_email:succeeded", "organ_membership:noop", "application_access:noop",
+    // The link is a credential: in the message, never in the answer to the screen.
+    expect(JSON.stringify(result)).not.toContain("/aktivasi");
+    expect(whatsapp.sent).toHaveLength(1);
+    expect(whatsapp.sent[0]!.to).toBe("+6281234567890");
+    expect(whatsapp.sent[0]!.text).toContain("https://hub.example.test/aktivasi#t=");
+    expect(whatsapp.sent[0]!.text).toContain("Pembina Yayasan Sabilul Qur'an");
+    expect(whatsapp.sent[0]!.ref).not.toMatch(/pembina|8123/);
+    // No second message alongside a WhatsApp that was handed over.
+    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
+    const contacts = await links.contactsFor({ issuer, subject: created!.subject });
+    expect(contacts.map((contact) => [contact.channel, contact.value, contact.verifiedAt]).sort()).toEqual([
+      ["email", "pembina.sintetis@example.test", null],
+      ["whatsapp", "81234567890", null],
     ]);
-    expect(realm.calls.filter((call) => call === "createOrganMember")).toHaveLength(1);
-    expect(realm.users.size).toBe(1);
+    const audit = await pool.query<{ payload: unknown }>("SELECT payload FROM platform_audit_events WHERE action = 'organ_identity.activation_link_issued'");
+    expect(audit.rows).toHaveLength(1);
+    expect(JSON.stringify(audit.rows)).not.toMatch(/aktivasi#t=|8123|pembina\./);
   });
 
-  it("ending revokes Application Access and disables the identity through offboarding (AC 3b)", async () => {
-    const added = await service.addNewIdentity(pathB, actor);
-    const id = added.membership!.id;
+  it("falls back to e-mail when Kirim SQ refuses, and kills the link nobody received", async () => {
+    whatsapp.refuse = "WHATSAPP_REJECTED";
+    const result = await addConfirmed(form());
     const subject = [...realm.users.keys()][0]!;
-    const preview = await service.endPreview(id);
-    expect(preview.path).toBe("organ_identity");
-    expect(preview.offboarding?.activeApplications.map((item) => item.key)).toEqual(["hcis"]);
-    const ended = await service.end(id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
-    expect(ended.outcome).toBe("succeeded");
-    expect(ended.steps.map((step) => step.step)).toContain("organ_membership");
+    expect(stepsOf(result).slice(-2)).toEqual(["activation_whatsapp:akun-sq:failed", "activation_email:akun-sq:succeeded"]);
+    expect(result.steps.find((step) => step.step === "activation_whatsapp")?.message).toMatch(/Kirim SQ menolak/);
+    // The activation did go out, through the fallback.
+    expect(result.outcome).toBe("succeeded");
+    expect(realm.calls).toContain(`activation:${subject}`);
+    const link = await pool.query<{ revoked_reason: string | null }>("SELECT revoked_reason FROM staff_activation_links");
+    expect(link.rows.map((row) => row.revoked_reason)).toEqual(["send_failed"]);
+  });
+
+  it("uses e-mail straight away when there is no WhatsApp number", async () => {
+    const result = await addConfirmed(form({ whatsapp: "" }));
+    expect(stepsOf(result).slice(-2)).toEqual(["activation_whatsapp:akun-sq:noop", "activation_email:akun-sq:succeeded"]);
+    expect(whatsapp.sent).toEqual([]);
+  });
+
+  it("re-appoints a former organ member on the same Akun SQ instead of creating a second one", async () => {
+    const first = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    await service.end(first.membership!.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
     expect(realm.users.get(subject)?.enabled).toBe(false);
-    expect((await access.getAccess({ issuer, subject }, "hcis"))?.status).toBe("revoked");
-    expect(await store.getActive({ issuer, subject })).toBeNull();
-  });
 
-  it("a Path B member who becomes an Employee keeps the same identity and counts as Path A", async () => {
-    const added = await service.addNewIdentity(pathB, actor);
-    const subject = [...realm.users.keys()][0]!;
-    const provisioned = await lifecycle.provision({
-      staffType: "employee", employeeNumber: "19870099", username: "19870099", firstName: "Pembina", lastName: "Sintetis",
-      email: "pembina.sintetis@example.test", enabled: true, reason: "Diangkat sebagai pegawai",
-    }, actor);
-    expect(provisioned.identity.subject).toBe(subject);
-    expect(realm.users.size).toBe(1);
-    expect((await store.getActive({ issuer, subject }))?.provisioningPath).toBe("existing_staff");
-    const ended = await service.end(added.membership!.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
-    expect(ended.path).toBe("existing_staff");
+    const found = await service.lookup({ email: "pembina.sintetis@example.test", whatsapp: "081234567890" }, admin);
+    expect(found).toMatchObject({ kind: "organ_account", subject, person: { enabled: false, activated: false } });
+    const again = await addConfirmed(form({ organ: "pengawas", termStart: "2031-01-01", termEnd: "2035-12-31" }));
+    expect(again.steps[0]).toMatchObject({ step: "identity", status: "succeeded" });
     expect(realm.users.get(subject)?.enabled).toBe(true);
-  });
-});
-
-describe("Path B without a Keycloak marker attribute (production 2026-10-18)", () => {
-  const resend = { reason: "Kirim ulang aktivasi", confirm: true as const };
-  const pending = ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"];
-
-  it("resends activation after a failed first e-mail, from Hub's own record", async () => {
-    realm.failActivationEmail = true;
-    const added = await service.addNewIdentity({
-      firstName: "Pembina", lastName: "Sintetis", email: "pembina.sintetis@example.test",
-      ...terms, organ: "pembina", reason: "SK Pembina 2026", applicationKeys: ["hcis"],
-    }, actor);
-    expect(added.steps.find((step) => step.step === "activation_email")?.status).toBe("failed");
-    realm.failActivationEmail = false;
-    const result = await service.resendActivation(added.membership!.id, resend, actor, admin);
-    expect(result.step.status).toBe("succeeded");
-    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toHaveLength(2);
+    expect(realm.calls.filter((call) => call === "createOrganMember")).toHaveLength(1);
+    expect((await store.getActive({ issuer, subject }))?.organ).toBe("pengawas");
   });
 
-  it("resends activation for a Path B membership whose identity carries no attribute and no provision audit", async () => {
-    realm.add({ subject: "organ-legacy", username: "pengawas.lama@example.test", email: "pengawas.lama@example.test", emailVerified: false, requiredActions: pending });
-    const membership = await store.create({
-      identity: { issuer, subject: "organ-legacy" }, terms: { organ: "pengawas", positionLabel: null, termStart: "2026-01-01", termEnd: null },
-      reason: "SK", provisioningPath: "organ_identity", actor,
+  it("resends over the chosen channel; a new WhatsApp link supersedes the old one", async () => {
+    const added = await addConfirmed(form());
+    const id = added.membership!.id;
+    const resend = { reason: "Pesan pertama terhapus", confirm: true };
+    const viaWhatsApp = await service.resendActivation(id, { ...resend, channel: "whatsapp" }, actor, admin);
+    expect(viaWhatsApp.steps.map((step) => `${step.step}:${step.status}`)).toEqual(["activation_whatsapp:succeeded"]);
+    const rows = await pool.query<{ revoked_reason: string | null }>("SELECT revoked_reason FROM staff_activation_links ORDER BY created_at");
+    expect(rows.rows.map((row) => row.revoked_reason)).toEqual(["superseded", null]);
+    const viaEmail = await service.resendActivation(id, { ...resend, channel: "email" }, actor, admin);
+    expect(viaEmail.steps.map((step) => `${step.step}:${step.status}`)).toEqual(["activation_email:succeeded"]);
+    // An e-mail chosen on purpose kills the WhatsApp link still alive (e.g. sent to a mistyped number).
+    const after = await pool.query<{ revoked_reason: string | null }>("SELECT revoked_reason FROM staff_activation_links ORDER BY created_at");
+    expect(after.rows.map((row) => row.revoked_reason)).toEqual(["superseded", "superseded"]);
+  });
+
+  it("reports a failed activation step instead of failing a save that already created the membership", async () => {
+    const broken = new OrganActivation({
+      links: Object.assign(Object.create(links) as PgStaffActivationStore, {
+        issueLink: async () => { throw new Error("synthetic database failure"); },
+      }),
+      management: realm.management(), audit: (entry) => store.audit(entry), whatsapp, linkOrigin: "https://hub.example.test", ttlHours: 12,
     });
-    const result = await service.resendActivation(membership.id, resend, actor, admin);
-    expect(result.step.status).toBe("succeeded");
-    expect(realm.calls).toContain("activation:organ-legacy");
+    service = new OrganMembershipService(store, access, realm.directory(), realm.management(), lifecycle, undefined, {
+      links, activation: broken, today: () => today,
+    });
+    const added = await addConfirmed(form());
+    expect(added.membership).not.toBeNull();
+    expect(added.steps.at(-1)).toMatchObject({ step: "activation_whatsapp", status: "failed" });
+    expect(added.outcome).toBe("partial_failure");
   });
 
   it("never sends account actions to a staff identity or a Path A membership", async () => {
+    const resend = { reason: "Kirim ulang", confirm: true, channel: "email" };
+    const pending = ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"];
     realm.add({ subject: "staff-7", username: "19870027", employeeId: "hcis:employee:7", requiredActions: pending });
     const staffRecord = await store.create({
       identity: { issuer, subject: "staff-7" }, terms: { organ: "pengawas", positionLabel: null, termStart: "2026-01-01", termEnd: null },
@@ -290,42 +414,76 @@ describe("Path B without a Keycloak marker attribute (production 2026-10-18)", (
     });
     await expect(service.resendActivation(pathA.id, resend, actor, admin)).rejects.toMatchObject({ code: "ORGAN_PATH_B_ONLY" });
     expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
+    expect(whatsapp.sent).toEqual([]);
   });
 
-  it("does not reuse an unmarked identity Hub never created, even without a NIP", async () => {
-    realm.add({ subject: "staff-9", username: "staf.tanpa.nip@example.test", email: "staf.tanpa.nip@example.test" });
-    await expect(service.addNewIdentity({
-      firstName: "Staf", lastName: "Sintetis", email: "staf.tanpa.nip@example.test",
-      ...terms, organ: "pembina", reason: "SK", applicationKeys: [],
-    }, actor)).rejects.toMatchObject({ code: "EMAIL_IN_USE_USE_EXISTING_STAFF" });
-    expect(realm.calls).toEqual([]);
+  it("ending revokes Application Access and disables the identity through offboarding (AC 3b)", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    const preview = await service.endPreview(added.membership!.id);
+    expect(preview.path).toBe("organ_identity");
+    const ended = await service.end(added.membership!.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
+    expect(ended.outcome).toBe("succeeded");
+    expect(realm.users.get(subject)?.enabled).toBe(false);
+    expect((await access.getAccess({ issuer, subject }, "hcis"))?.status).toBe("revoked");
+    expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("revoked");
   });
 
-  it("ending the term disables only the identity Hub created for Path B", async () => {
-    realm.add({ subject: "organ-legacy", username: "pengawas.lama@example.test", email: "pengawas.lama@example.test" });
-    const membership = await store.create({
-      identity: { issuer, subject: "organ-legacy" }, terms: { organ: "pengawas", positionLabel: null, termStart: "2026-01-01", termEnd: null },
-      reason: "SK", provisioningPath: "organ_identity", actor,
-    });
-    expect((await service.endPreview(membership.id)).path).toBe("organ_identity");
-    const ended = await service.end(membership.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
-    expect(ended.path).toBe("organ_identity");
-    expect(realm.users.get("organ-legacy")?.enabled).toBe(false);
+  it("a Path B member who becomes an Employee keeps the same identity and counts as Path A", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    const provisioned = await lifecycle.provision({
+      staffType: "employee", employeeNumber: "19870099", username: "19870099", firstName: "Pembina", lastName: "Sintetis",
+      email: "pembina.sintetis@example.test", enabled: true, reason: "Diangkat sebagai pegawai",
+    }, actor);
+    expect(provisioned.identity.subject).toBe(subject);
+    expect((await store.getActive({ issuer, subject }))?.provisioningPath).toBe("existing_staff");
+    const ended = await service.end(added.membership!.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
+    expect(ended.path).toBe("existing_staff");
+    expect(realm.users.get(subject)?.enabled).toBe(true);
+  });
+});
 
-    realm.add({ subject: "staff-10", username: "19870030", employeeId: "hcis:employee:10" });
-    const staff = await store.create({
-      identity: { issuer, subject: "staff-10" }, terms: { organ: "pengawas", positionLabel: null, termStart: "2026-01-01", termEnd: null },
-      reason: "SK", provisioningPath: "organ_identity", actor,
+describe("ORGAN-IMPL-002 §2 states", () => {
+  const stateOf = async (id: string) => (await service.overview()).members.find((member) => member.id === id)!;
+
+  it("reads waiting, expired link, active, ending soon and ended in plain words", async () => {
+    const added = await addConfirmed(form({ termEnd: "2030-12-31" }));
+    const id = added.membership!.id;
+    const subject = [...realm.users.keys()][0]!;
+    expect(await stateOf(id)).toMatchObject({
+      state: "menunggu_aktivasi",
+      activation: { pending: true, live: true, channel: "whatsapp" },
+      whatsapp: { hint: "7890", verified: false },
     });
-    expect((await service.end(staff.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin)).path).toBe("existing_staff");
-    expect(realm.users.get("staff-10")?.enabled).toBe(true);
+
+    await pool.query("UPDATE staff_activation_links SET expires_at = now() - interval '1 minute'");
+    expect((await stateOf(id)).state).toBe("tautan_kedaluwarsa");
+
+    const user = realm.users.get(subject)!;
+    realm.users.set(subject, { ...user, requiredActions: ["CONFIGURE_TOTP"] });
+    expect((await stateOf(id)).state).toBe("aktif");
+
+    today = "2030-12-01";
+    expect(await stateOf(id)).toMatchObject({ state: "segera_habis", daysLeft: 30 });
+
+    await service.end(id, { reason: "Selesai", confirm: true }, actor, admin);
+    expect((await stateOf(id)).state).toBe("berakhir");
+  });
+
+  it("counts a fallback e-mail younger than its 12 hours as a live link", async () => {
+    whatsapp.refuse = "WHATSAPP_NOT_CONNECTED";
+    const added = await addConfirmed(form());
+    expect(await stateOf(added.membership!.id)).toMatchObject({ state: "menunggu_aktivasi", activation: { channel: "email" } });
+    await pool.query("UPDATE platform_audit_events SET occurred_at = now() - interval '13 hours' WHERE action = 'organ_identity.activation_email'");
+    expect((await stateOf(added.membership!.id)).state).toBe("tautan_kedaluwarsa");
   });
 });
 
 describe("HUB-IMPL-013 offboarding amendment", () => {
   it("offboarding ends any active organ membership as an additional verified step", async () => {
     realm.add({ subject: "staff-6", username: "19870026", totp: true, firstName: "Staf", lastName: "Sintetis" });
-    await service.addExistingStaff({ subject: "staff-6", ...terms, reason: "SK", applicationKeys: [] }, actor, admin);
+    await addStaff("staff-6");
     const preview = await lifecycle.previewOffboarding("staff-6");
     expect(preview.organMembership).toBe(true);
     const result = await lifecycle.offboard({ subject: "staff-6", reason: "Resign", confirm: true }, actor);

@@ -65,6 +65,8 @@ A membership is **effective** when `status = "active"`, `termStart <= today`, an
 - Organ does not change what Hub shows: Pembina, Pengurus, and Pengawas see the same page (Product Owner decision, 2026-10-17).
 
 ### Adding a member: two paths
+> **Amended by [ORGAN-IMPL-002](ORGAN-IMPL-002-kelola-anggota-organ.md) (owner, 2026-12-22).** The two paths below still describe what happens to the account, but the form no longer asks which path applies: it takes name, e-mail and WhatsApp number, looks the person up itself, and shows who was found before saving. Path B activation goes over WhatsApp through Kirim SQ, with the Keycloak e-mail as the fallback; the end of the term is required; Portal Organ access is always granted. Step 2 of Path B ("refuses the e-mail … offers Path A") is replaced by that lookup.
+
 Organ members are added manually (Product Owner decision, 2026-10-17). Some Pengurus are salaried, so the form first asks whether the person already has an Akun SQ.
 
 **Path A — the person is already staff.** For example a salaried Pengurus, who is an HCIS Employee when paid through HCIS payroll (Product Owner decision, 2026-10-17).

@@ -16,6 +16,7 @@ import { KeycloakIdentityManagement } from "./modules/identity-management/client
 import { KeycloakTokenExchanger } from "./modules/governance/token-exchange.js";
 import { loadKirimConfig } from "./modules/kirim/config.js";
 import { createKirimModule } from "./modules/kirim/module.js";
+import { kirimOrganSender, OrganActivation, type OrganWhatsAppSender } from "./modules/organ-membership/activation.js";
 import { assertOrganPortalDistinct, loadOrganPortalConfig } from "./modules/organ-portal/config.js";
 import { createOrganPortalModule } from "./modules/organ-portal/module.js";
 import { loadKerjaConfig } from "./modules/kerja/config.js";
@@ -111,6 +112,10 @@ const staffLifecycle = identityManagement
       new PgLifecycleOperationStore(pool),
     )
   : undefined;
+const activationLinkStore = new PgStaffActivationStore(pool);
+// ORGAN-IMPL-002 §3.5: Kirim SQ is built further down; the sender is bound to it once it exists.
+let organWhatsApp: OrganWhatsAppSender | undefined;
+const organApplicationKey = organPortalConfig?.applicationKey ?? "organ";
 // HUB-IMPL-021: Path A works with the read-only directory; Path B and ending a Path B
 // membership need the identity-management principal and stay unavailable without it.
 const organMemberships = new OrganMembershipService(
@@ -120,6 +125,26 @@ const organMemberships = new OrganMembershipService(
   identityManagement,
   staffLifecycle,
   governanceObservations,
+  {
+    links: activationLinkStore,
+    organApplicationKey,
+    ...(identityManagement
+      ? {
+          activation: new OrganActivation({
+            links: activationLinkStore,
+            management: identityManagement,
+            audit: (entry) => organMembershipStore.audit(entry),
+            whatsapp: {
+              send: (message) => organWhatsApp
+                ? organWhatsApp.send(message)
+                : Promise.resolve({ ok: false as const, code: "WHATSAPP_NOT_CONNECTED" as const }),
+            },
+            linkOrigin: hubOrigin,
+            ttlHours: ACTIVATION_LINK_TTL_HOURS,
+          }),
+        }
+      : {}),
+  },
 );
 staffLifecycle?.attachOrganMemberships(organMemberships);
 const verifyMachineToken = createKeycloakMachineTokenVerifier({
@@ -145,7 +170,7 @@ const staffActivationInvite = staffLifecycle && config.staffActivationAllowedCli
 // HUB-IMPL-028: surel aktivasi dan catatan kirimannya. Bawaan `AKUN_MAIL_MODE=keycloak` membuat
 // ini hanya mencatat penyerahan ke Keycloak; `smtp` memindahkan pengirimannya ke SQ Hub sendiri.
 const staffMailConfig = loadStaffMailConfig();
-const activationLinkStore = new PgStaffActivationStore(pool);
+// (`activationLinkStore` is created above, before the Organ Yayasan service that also uses it.)
 // HUB-IMPL-028 §5b: salinan tiap kiriman yang diterima server surat ke folder Sent kotak surat
 // pengirimnya, dengan kredensial SMTP yang sama; tautan aktivasi tidak ikut tersalin.
 const staffMail = new StaffMailService(
@@ -189,6 +214,11 @@ const staffActivation = identityManagement && config.staffActivationAllowedClien
         staffMail.ownsActivationMail,
         undefined,
         activationMail,
+        // ORGAN-IMPL-002 §3.4: organ accounts Hub created redeem their link on the same page.
+        {
+          isOrganProvisionedIdentity: (identity) => organMemberships.isOrganProvisionedIdentity(identity),
+          signInUrl: organPortalConfig ? `${organPortalConfig.publicOrigin}/api/auth/oidc/start` : null,
+        },
       ),
       ...(activationMail ? { mail: activationMail } : {}),
     }
@@ -282,6 +312,10 @@ const kirim = kirimConfig
       log: (entry, message) => kirimLog(entry, message),
     })
   : undefined;
+if (kirim) {
+  organWhatsApp = kirimOrganSender(kirim.service, async () =>
+    (await accessService.listApplications()).find((application) => application.applicationKey === organApplicationKey) ?? null);
+}
 
 // ORGAN-IMPL-001 §12: PORTAL_ORGAN_ENABLED=false means no route and `/yayasan` stays in Hub.
 let organLog: (entry: { applicationKey: string; status: unknown; latencyMs: number }) => void = () => undefined;

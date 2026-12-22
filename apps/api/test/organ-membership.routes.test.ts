@@ -75,6 +75,9 @@ const hcis: ApplicationRecord = {
   id: "app-hcis", applicationKey: "hcis", name: "HCIS", canonicalUrl: "https://hcis.example.test", status: "active",
   governanceSummaryPath: "/api/governance/summary", governanceAudience: "hcis-governance", governanceOrder: 1,
 };
+const organPortal: ApplicationRecord = {
+  id: "app-organ", applicationKey: "organ", name: "Portal Organ Yayasan", canonicalUrl: "https://organ.example.test", status: "active",
+};
 
 function makeApp(input: { hubAuth?: HubAuthRuntime; authorize?: () => Promise<void> } = {}) {
   const realm = new FakeStaffRealm();
@@ -85,7 +88,7 @@ function makeApp(input: { hubAuth?: HubAuthRuntime; authorize?: () => Promise<vo
   const service = new OrganMembershipService(
     store,
     {
-      listApplications: async () => [hcis],
+      listApplications: async () => [hcis, organPortal],
       getAccess: async () => null,
       grant: async (payload) => { grants.push(payload.applicationKey); return {} as never; },
     },
@@ -105,9 +108,11 @@ function makeApp(input: { hubAuth?: HubAuthRuntime; authorize?: () => Promise<vo
 }
 
 const headers = { cookie: "sq_hub_session=opaque", origin: hubOrigin, "content-type": "application/json" };
+const addUrl = "/admin/organ-memberships";
 const body = {
-  subject: "staff-1", organ: "pengurus", positionLabel: "Ketua Pengurus", termStart: "2026-01-01",
-  termEnd: "2030-12-31", reason: "SK Pengurus", applicationKeys: ["hcis"],
+  fullName: "Synthetic Person", email: "19870021@example.test", whatsapp: "", organ: "pengurus",
+  positionLabel: "Ketua", termStart: "2026-01-01", termEnd: "2030-12-31", reason: "SK Pengurus",
+  applicationKeys: ["hcis"], expect: { kind: "staff", subject: "staff-1" },
 };
 
 describe("Organ Yayasan admin routes (AC 3)", () => {
@@ -121,7 +126,7 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
   it("requires a Platform Administrator with a fresh session before any change", async () => {
     for (const code of ["ADMIN_FORBIDDEN", "ADMIN_REAUTH_REQUIRED"] as const) {
       const { app, store } = makeApp({ authorize: async () => { throw new PlatformAdminAuthorizationError(code); } });
-      const response = await app.inject({ method: "POST", url: "/admin/organ-memberships/existing-staff", headers, payload: body });
+      const response = await app.inject({ method: "POST", url: addUrl, headers, payload: body });
       await app.close();
       expect(response.statusCode).toBe(403);
       expect(response.json()).toEqual({ error: code });
@@ -134,7 +139,7 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
     const { app, store } = makeApp();
     for (const origin of [undefined, "https://hcis.example.test"]) {
       const response = await app.inject({
-        method: "POST", url: "/admin/organ-memberships/existing-staff",
+        method: "POST", url: addUrl,
         headers: { cookie: headers.cookie, "content-type": "application/json", ...(origin ? { origin } : {}) }, payload: body,
       });
       expect(response.statusCode).toBe(403);
@@ -146,8 +151,8 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
 
   it("requires a reason and rejects forged actor fields", async () => {
     const { app, store } = makeApp();
-    const noReason = await app.inject({ method: "POST", url: "/admin/organ-memberships/existing-staff", headers, payload: { ...body, reason: "  " } });
-    const forged = await app.inject({ method: "POST", url: "/admin/organ-memberships/existing-staff", headers, payload: { ...body, actor: { kind: "human", ref: "forged" } } });
+    const noReason = await app.inject({ method: "POST", url: addUrl, headers, payload: { ...body, reason: "  " } });
+    const forged = await app.inject({ method: "POST", url: addUrl, headers, payload: { ...body, actor: { kind: "human", ref: "forged" } } });
     await app.close();
     expect(noReason.statusCode).toBe(400);
     expect(forged.statusCode).toBe(400);
@@ -156,10 +161,13 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
 
   it("refuses self-grant", async () => {
     const { app, store } = makeApp();
-    const response = await app.inject({ method: "POST", url: "/admin/organ-memberships/existing-staff", headers, payload: { ...body, subject: session.subject } });
+    const response = await app.inject({ method: "POST", url: addUrl, headers, payload: { ...body, email: "19870001@example.test", expect: { kind: "staff", subject: session.subject } } });
+    const lookup = await app.inject({ method: "POST", url: "/admin/organ-memberships/lookup", headers, payload: { email: "19870001@example.test" } });
     await app.close();
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toEqual({ error: "ORGAN_SELF_MUTATION_FORBIDDEN" });
+    expect(response.json()).toEqual({ error: "ORGAN_LOOKUP_CHANGED" });
+    expect(lookup.statusCode).toBe(200);
+    expect(lookup.json()).toMatchObject({ kind: "blocked", reason: "SELF" });
     expect(store.records).toEqual([]);
   });
 
@@ -179,15 +187,15 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
 
   it("grants with per-step results and never returns the raw request actor", async () => {
     const { app, store, grants } = makeApp();
-    const response = await app.inject({ method: "POST", url: "/admin/organ-memberships/existing-staff", headers, payload: body });
+    const response = await app.inject({ method: "POST", url: addUrl, headers, payload: body });
     await app.close();
     expect(response.statusCode).toBe(201);
-    expect(response.json().steps.map((step: { step: string }) => step.step)).toEqual(["totp_requirement", "organ_membership", "application_access"]);
+    expect(response.json().steps.map((step: { step: string }) => step.step)).toEqual(["totp_requirement", "organ_membership", "application_access", "application_access"]);
     expect(store.audits).toEqual(["organ_membership.grant"]);
-    expect(grants).toEqual(["hcis"]);
+    expect(grants).toEqual(["organ", "hcis"]);
   });
 
-  it("reports Path B as unavailable when identity management is not configured", async () => {
+  it("reports adding as unavailable when identity management is not configured", async () => {
     const realm = new FakeStaffRealm();
     const service = new OrganMembershipService(new MemoryStore(), {
       listApplications: async () => [hcis], getAccess: async () => null, grant: async () => ({}) as never,
@@ -199,14 +207,15 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
       platformAdmin: { authorize: async () => undefined }, organMemberships: service,
     });
     const response = await app.inject({
-      method: "POST", url: "/admin/organ-memberships/new-identity", headers,
-      payload: { firstName: "A", lastName: "B", email: "a@example.test", organ: "pembina", termStart: "2026-01-01", reason: "SK", applicationKeys: [] },
+      method: "POST", url: "/admin/organ-memberships/lookup", headers, payload: { email: "a@example.test" },
     });
+    const added = await app.inject({ method: "POST", url: addUrl, headers, payload: { ...body, expect: { kind: "new", subject: null } } });
     const overview = await app.inject({ method: "GET", url: "/admin/organ-memberships", headers });
     await app.close();
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({ error: "ORGAN_PROVISIONING_UNAVAILABLE" });
+    expect(added.statusCode).toBe(503);
     expect(overview.json().capabilities).toEqual({ addNewIdentity: false, endNewIdentity: false });
-    expect(overview.json().governanceApplications).toEqual([{ key: "hcis", name: "HCIS" }]);
+    expect(overview.json().applications).toEqual([{ key: "hcis", name: "HCIS", required: false }]);
   });
 });

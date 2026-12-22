@@ -43,13 +43,13 @@ export function registerOrganMembershipRoutes(
     reply.header("Cache-Control", "no-store");
     try {
       await authorizeSession(request, input);
-      const [overview, governanceApplications] = await Promise.all([
+      const [overview, applications] = await Promise.all([
         input.service.overview(),
-        input.service.governanceApplications(),
+        input.service.formApplications(),
       ]);
       return reply.send({
         ...overview,
-        governanceApplications,
+        applications,
         capabilities: {
           addNewIdentity: input.service.provisioningAvailable,
           endNewIdentity: input.service.pathBEndAvailable,
@@ -71,24 +71,25 @@ export function registerOrganMembershipRoutes(
     }
   });
 
-  app.post("/admin/organ-memberships/existing-staff", async (request, reply) => {
+  // ORGAN-IMPL-002 §3.2: read only, but carries an e-mail and a number, so same rules as a change.
+  app.post("/admin/organ-memberships/lookup", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
       const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
-      const result = await input.service.addExistingStaff(request.body, actorForSession(session), session);
-      return reply.status(result.outcome === "succeeded" ? 201 : 200).send(result);
+      return reply.send(await input.service.lookup(request.body, session));
     } catch (error) {
       return sendOrganError(reply, error);
     }
   });
 
-  app.post("/admin/organ-memberships/new-identity", async (request, reply) => {
+  // ORGAN-IMPL-002 §3: the only way to add a member.
+  app.post("/admin/organ-memberships", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
       const session = await authorizeSession(request, input);
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
-      const result = await input.service.addNewIdentity(request.body, actorForSession(session));
+      const result = await input.service.add(request.body, actorForSession(session), session);
       return reply.status(result.outcome === "succeeded" ? 201 : 200).send(result);
     } catch (error) {
       return sendOrganError(reply, error);
@@ -170,8 +171,9 @@ function sendOrganError(reply: FastifyReply, error: unknown) {
   if (error instanceof z.ZodError) return reply.status(400).send({ error: "INVALID_REQUEST" });
   if (error instanceof IdentityDirectoryError) return reply.status(503).send({ error: "IDENTITY_DIRECTORY_UNAVAILABLE" });
   if (error instanceof IdentityManagementError) {
+    // Someone took the address between the lookup and the save: look again.
     if (error.code === "DUPLICATE_USERNAME" || error.code === "DUPLICATE_EMAIL") {
-      return reply.status(409).send({ error: "EMAIL_IN_USE_USE_EXISTING_STAFF" });
+      return reply.status(409).send({ error: "ORGAN_LOOKUP_CHANGED" });
     }
     if (error.code === "STAFF_NOT_FOUND") return reply.status(404).send({ error: error.code });
     return reply.status(503).send({ error: "IDENTITY_MANAGEMENT_UNAVAILABLE" });

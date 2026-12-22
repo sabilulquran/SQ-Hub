@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowRight, CalendarClock, Landmark, RefreshCw, Search, UserMinus, UserPlus } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Landmark, RefreshCw, Send, UserMinus, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { answerStillWanted } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
@@ -9,11 +9,12 @@ import { useWizardStep } from "@/components/useWizardStep";
 import { WizardSteps } from "@/components/WizardSteps";
 import { organLabel } from "@/organ";
 import type {
-  AdminStaff,
+  OrganLookupResult,
+  OrganMemberState,
+  OrganMemberView,
   OrganMembershipDetail,
   OrganMembershipEndPreview,
   OrganMembershipOverview,
-  OrganMembershipView,
   OrganOperationResult,
   OrganOperationStep,
   Organ,
@@ -29,57 +30,81 @@ interface Props {
 }
 
 const errors: Record<string, string> = {
-  INVALID_REQUEST: "Periksa kembali isian. Alasan wajib diisi dan tanggal berakhir harus setelah tanggal mulai.",
+  INVALID_REQUEST: "Periksa kembali isian. Surel harus benar, nomor WhatsApp ditulis seperti 0812…, alasan wajib diisi, dan akhir masa jabatan harus setelah mulainya.",
   ORGAN_SELF_MUTATION_FORBIDDEN: "Administrator tidak dapat memberi atau mengakhiri keanggotaan organnya sendiri.",
   ORGAN_MEMBERSHIP_EXISTS: "Orang ini sudah memiliki keanggotaan organ aktif.",
   ORGAN_MEMBERSHIP_NOT_FOUND: "Keanggotaan organ tidak ditemukan.",
   ORGAN_MEMBERSHIP_ENDED: "Keanggotaan ini sudah berakhir dan tidak dapat diubah.",
+  ORGAN_LOOKUP_CHANGED: "Data orang ini berubah sejak dicari. Cari lagi, lalu periksa siapa yang ditemukan.",
   STAFF_NOT_FOUND: "Akun SQ tidak ditemukan.",
-  EMAIL_IN_USE_USE_EXISTING_STAFF: "E-mail ini sudah dipakai Akun SQ staf. Gunakan jalur \"Sudah punya Akun SQ\" dan cari orangnya.",
-  ORGAN_IDENTITY_DISABLED: "Akun SQ organ untuk e-mail ini nonaktif. Aktifkan kembali di Pegawai masuk & keluar, lalu gunakan jalur \"Sudah punya Akun SQ\".",
-  ORGAN_PROVISIONING_UNAVAILABLE: "Pembuatan atau penonaktifan Akun SQ belum diaktifkan di lingkungan ini. Tidak ada perubahan.",
-  NOT_GOVERNANCE_APPLICATION: "Aplikasi yang dipilih tidak menerbitkan ringkasan tata kelola.",
-  ORGAN_PATH_B_ONLY: "Kirim ulang aktivasi hanya untuk Akun SQ yang dibuat untuk organ.",
+  ORGAN_PROVISIONING_UNAVAILABLE: "Pembuatan Akun SQ baru belum dinyalakan di server ini. Tidak ada perubahan.",
+  NOT_GOVERNANCE_APPLICATION: "Aplikasi yang dipilih tidak bisa diberikan lewat halaman ini.",
+  ORGAN_PATH_B_ONLY: "Kirim ulang aktivasi hanya untuk Akun SQ yang dibuat khusus untuk organ.",
   IDENTITY_DIRECTORY_UNAVAILABLE: "Direktori Akun SQ sedang tidak tersedia. Coba lagi beberapa saat.",
   IDENTITY_MANAGEMENT_UNAVAILABLE: "Akun SQ sedang tidak dapat diubah. Tidak ada perubahan; coba lagi.",
   LIFECYCLE_OPERATION_BUSY: "Operasi untuk orang ini sedang berjalan. Coba lagi setelah selesai.",
 };
 
-type AddPath = "existing_staff" | "organ_identity";
-
-const PATH_LABELS: Record<AddPath, string> = { existing_staff: "Sudah punya Akun SQ", organ_identity: "Belum punya Akun SQ" };
-
 /**
- * UX-FLOW-001: "Tambah anggota" shows one step at a time, kept in `?langkah=`: pick the path,
- * fill in the person and the term, review, then the result replaces the review.
+ * UX-FLOW-001: "Tambah anggota" shows one step at a time, kept in `?langkah=`. ORGAN-IMPL-002 §3:
+ * there is no "sudah punya Akun SQ?" question; the person is looked up from the e-mail and
+ * WhatsApp number and shown before anything is saved.
  */
-const ADD_STEPS = ["pilih", "isi", "periksa", "selesai"] as const;
-const ADD_STEP_LABELS = ["Pilih jalur", "Isi data", "Periksa"] as const;
+const ADD_STEPS = ["orang", "jabatan", "periksa", "selesai"] as const;
+const ADD_STEP_LABELS = ["Orang", "Jabatan", "Periksa"] as const;
+
+const POSITIONS = ["Ketua", "Sekretaris", "Bendahara", "Anggota"] as const;
+const OTHER_POSITION = "lainnya";
+
+const STATE_LABELS: Record<OrganMemberState, string> = {
+  menunggu_aktivasi: "Menunggu aktivasi",
+  tautan_kedaluwarsa: "Tautan kedaluwarsa",
+  segera_habis: "Masa jabatan segera habis",
+  aktif: "Aktif",
+  berakhir: "Berakhir",
+};
+
+const STATE_TONES: Record<OrganMemberState, string> = {
+  menunggu_aktivasi: "bg-info-soft text-info-ink",
+  tautan_kedaluwarsa: "bg-danger-soft text-danger-ink",
+  segera_habis: "bg-warning-soft text-warning-ink",
+  aktif: "bg-success-soft text-success-ink",
+  berakhir: "bg-muted text-muted-foreground",
+};
+
+interface PersonForm {
+  fullName: string;
+  email: string;
+  whatsapp: string;
+}
 
 interface TermForm {
   organ: Organ;
-  positionLabel: string;
+  position: string;
+  positionOther: string;
   termStart: string;
   termEnd: string;
+  /** The administrator chose the end date; a new start no longer moves it. */
+  termEndTouched: boolean;
   reason: string;
 }
 
-const emptyTerms: TermForm = { organ: "pengurus", positionLabel: "", termStart: "", termEnd: "", reason: "" };
+const emptyPerson: PersonForm = { fullName: "", email: "", whatsapp: "" };
+const emptyTerms: TermForm = { organ: "pengurus", position: "Anggota", positionOther: "", termStart: "", termEnd: "", termEndTouched: false, reason: "" };
 
 export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied, previewOverview }: Props) {
   const [overview, setOverview] = useState<OrganMembershipOverview | null>(previewOverview ?? null);
   const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [path, setPath] = useState<AddPath | null>(null);
+  const [person, setPerson] = useState<PersonForm>(emptyPerson);
+  const [found, setFound] = useState<OrganLookupResult | null>(null);
   const [terms, setTerms] = useState<TermForm>(emptyTerms);
-  const [person, setPerson] = useState({ firstName: "", lastName: "", email: "" });
-  const [query, setQuery] = useState("");
-  const [staff, setStaff] = useState<AdminStaff[]>([]);
-  const [chosen, setChosen] = useState<AdminStaff | null>(null);
   const [selectedApps, setSelectedApps] = useState<string[] | null>(null);
   const [result, setResult] = useState<OrganOperationResult | null>(null);
   const [detail, setDetail] = useState<OrganMembershipDetail | null>(null);
+  const [organFilter, setOrganFilter] = useState<Organ | "semua">("semua");
+  const [stateFilter, setStateFilter] = useState<OrganMemberState | "semua">("semua");
   const addFlowRef = useRef<HTMLDivElement>(null);
   const { step: addStep, index: addIndex, goTo: goToAdd } = useWizardStep(ADD_STEPS, addFlowRef);
   // A member's detail opens as a pop-up, `?anggota=<membership id>` (sq-core-app-shell.md "Detail
@@ -120,8 +145,9 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
     void load();
   }, [load]);
 
-  const governanceApps = overview?.governanceApplications ?? [];
-  const appsToGrant = selectedApps ?? governanceApps.map((app) => app.key);
+  const applications = overview?.applications ?? [];
+  const requiredApps = applications.filter((app) => app.required).map((app) => app.key);
+  const appsToGrant = [...new Set([...requiredApps, ...(selectedApps ?? applications.map((app) => app.key))])];
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -136,78 +162,93 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
     }
   };
 
-  const termPayload = () => ({
-    organ: terms.organ,
-    ...(terms.positionLabel.trim() ? { positionLabel: terms.positionLabel.trim() } : {}),
-    termStart: terms.termStart,
-    termEnd: terms.termEnd || null,
-    reason: terms.reason.trim(),
-  });
-
-  const searchStaff = () => run(async () => {
-    const body = await adminFetch<{ staff: AdminStaff[] }>(`/api/admin/staff?q=${encodeURIComponent(query.trim())}`);
-    setStaff(body.staff);
-    setChosen(null);
-    if (body.staff.length === 0) setMessage("Akun SQ tidak ditemukan. Jika orang ini belum staf, pilih \"Belum punya Akun SQ\".");
-  });
-
-  const reviewReady = Boolean(path && terms.reason.trim() && terms.termStart && (path !== "existing_staff" || chosen));
+  const positionLabel = terms.position === OTHER_POSITION ? terms.positionOther.trim() : terms.position;
+  const personReady = Boolean(person.fullName.trim() && person.email.trim());
+  const foundUsable = found !== null && found.kind !== "blocked";
+  const reviewReady = personReady && foundUsable && Boolean(terms.termStart && terms.termEnd && terms.reason.trim() && positionLabel);
 
   // UX-FLOW-001 rule 7: a later step opened without its data goes back to the first relevant step.
   useEffect(() => {
-    if (addStep === "isi" && !path) goToAdd("pilih", { replace: true });
-    if (addStep === "periksa" && !reviewReady) goToAdd(path ? "isi" : "pilih", { replace: true });
-    if (addStep === "selesai" && !result) goToAdd("pilih", { replace: true });
-  }, [addStep, path, reviewReady, result, goToAdd]);
+    if (addStep === "jabatan" && !foundUsable) goToAdd("orang", { replace: true });
+    if (addStep === "periksa" && !reviewReady) goToAdd(foundUsable ? "jabatan" : "orang", { replace: true });
+    if (addStep === "selesai" && !result) goToAdd("orang", { replace: true });
+  }, [addStep, foundUsable, reviewReady, result, goToAdd]);
+
+  const editPerson = (next: PersonForm) => {
+    setPerson(next);
+    // A different e-mail or number may be a different person: look again before going on.
+    if (next.email !== person.email || next.whatsapp !== person.whatsapp) setFound(null);
+  };
+
+  const lookup = () => run(async () => {
+    if (!personReady) throw new Error("INVALID_REQUEST");
+    const answer = await adminFetch<OrganLookupResult>("/api/admin/organ-memberships/lookup", {
+      method: "POST",
+      body: JSON.stringify({ email: person.email.trim().toLowerCase(), whatsapp: person.whatsapp.trim() }),
+    });
+    setFound(answer);
+    if (answer.kind !== "blocked") goToAdd("jabatan");
+  });
 
   const toReview = () => {
     setMessage(null);
-    if (!terms.reason.trim() || !terms.termStart) {
+    if (!reviewReady) {
       setMessage(errors.INVALID_REQUEST ?? null);
       return;
     }
     goToAdd("periksa");
   };
 
-  const resetAddForm = () => {
-    setTerms(emptyTerms);
-    setPerson({ firstName: "", lastName: "", email: "" });
-    setQuery("");
-    setStaff([]);
-    setChosen(null);
-    setSelectedApps(null);
-  };
-
   const startOver = () => {
-    resetAddForm();
-    setPath(null);
+    setPerson(emptyPerson);
+    setFound(null);
+    setTerms(emptyTerms);
+    setSelectedApps(null);
     setResult(null);
     setMessage(null);
-    goToAdd("pilih");
+    goToAdd("orang");
   };
 
   const submit = () => run(async () => {
-    if (!terms.reason.trim() || !terms.termStart) throw new Error("INVALID_REQUEST");
-    const common = { ...termPayload(), applicationKeys: appsToGrant };
-    const response = path === "existing_staff"
-      ? await adminFetch<OrganOperationResult>("/api/admin/organ-memberships/existing-staff", {
-          method: "POST",
-          body: JSON.stringify({ subject: chosen?.subject, ...common }),
-        })
-      : await adminFetch<OrganOperationResult>("/api/admin/organ-memberships/new-identity", {
-          method: "POST",
-          body: JSON.stringify({ ...person, email: person.email.trim().toLowerCase(), ...common }),
-        });
-    setResult(response);
-    // UX-FLOW-001 rule 6: the result replaces the review step, so Back never reopens a summary
-    // that could be saved twice. A saved person is cleared; a failed or partial save keeps the
-    // entries for "Periksa lalu simpan lagi".
-    goToAdd("selesai", { replace: true });
-    if (response.outcome === "succeeded") resetAddForm();
-    await load();
+    if (!reviewReady || !found) throw new Error("INVALID_REQUEST");
+    try {
+      const response = await adminFetch<OrganOperationResult>("/api/admin/organ-memberships", {
+        method: "POST",
+        body: JSON.stringify({
+          fullName: person.fullName.trim(),
+          email: person.email.trim().toLowerCase(),
+          whatsapp: person.whatsapp.trim(),
+          organ: terms.organ,
+          positionLabel,
+          termStart: terms.termStart,
+          termEnd: terms.termEnd,
+          reason: terms.reason.trim(),
+          applicationKeys: appsToGrant,
+          expect: { kind: found.kind, subject: found.kind === "new" ? null : found.subject },
+        }),
+      });
+      setResult(response);
+      if (response.outcome === "succeeded") {
+        // A saved person is cleared; a failed or partial save keeps the entries for "Periksa lalu simpan lagi".
+        setPerson(emptyPerson);
+        setFound(null);
+        setTerms(emptyTerms);
+        setSelectedApps(null);
+      }
+      // UX-FLOW-001 rule 6: the result replaces the review step, so Back never reopens a summary
+      // that could be saved twice. ORGAN-IMPL-002 §3.4: it shows as a centred dialog.
+      goToAdd("selesai", { replace: true });
+      await load();
+    } catch (error) {
+      if (error instanceof Error && error.message === "ORGAN_LOOKUP_CHANGED") {
+        setFound(null);
+        goToAdd("orang");
+      }
+      throw error;
+    }
   });
 
-  const openDetail = (membership: OrganMembershipView) => {
+  const openDetail = (membership: OrganMemberView) => {
     setDetail(null);
     setMessage(null);
     openMember(membership.id);
@@ -238,13 +279,18 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
   }, [memberParam, overviewReady]);
   const shownDetail = memberParam && detail?.membership.id === memberParam ? detail : null;
 
+  const members = useMemo(
+    () => (overview?.members ?? []).filter((member) =>
+      (organFilter === "semua" || member.organ === organFilter) && (stateFilter === "semua" || member.state === stateFilter)),
+    [overview, organFilter, stateFilter],
+  );
+
   return (
     <AppShell workspace={workspace} space="admin" active="admin-organ" breadcrumb={["Administrasi", "Organ Yayasan"]} onLogout={onLogout}>
       <h1 className="font-display text-2xl font-bold tracking-[-0.02em] text-brand-heading sm:text-3xl">Organ Yayasan</h1>
       <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">
-        Catat Pembina, Pengurus, dan Pengawas beserta masa jabatannya. Keanggotaan hanya membuka Ringkasan Yayasan di SQ Hub; peran tata kelola tetap diberikan oleh masing-masing aplikasi.
+        Satu tempat untuk mencatat Pembina, Pengurus, dan Pengawas beserta masa jabatannya. Aplikasi lain mengikuti catatan di sini; peran tata kelola tetap diberikan oleh masing-masing aplikasi.
       </p>
-      {message && !memberParam && addStep === "pilih" ? <p className="sq-admin-message mt-4" role="status">{message}</p> : null}
       {loadError ? (
         <Panel className="mt-5 text-center">
           <p className="text-sm text-muted-foreground">Daftar Organ Yayasan belum dapat dimuat.</p>
@@ -254,35 +300,46 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
 
       {overview ? (
         <>
-          {overview.endingSoon.length > 0 ? (
-            <Panel className="mt-5 border-warning-ink/20 bg-warning-soft/60">
-              <h2 className="flex items-center gap-2 font-display text-base font-bold text-warning-ink"><CalendarClock className="h-4 w-4" /> Masa jabatan berakhir dalam 30 hari</h2>
-              <ul className="mt-3 space-y-2">
-                {overview.endingSoon.map((membership) => (
-                  <li key={membership.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span><strong>{membership.displayName ?? "Akun SQ"}</strong> · {organLabel(membership.organ)} · berakhir {formatDate(membership.termEnd)}</span>
-                    <button type="button" className={secondary} onClick={() => openDetail(membership)}>Perpanjang atau akhiri</button>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          ) : null}
-
           <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             <Panel>
-              <h2 className="flex items-center gap-2 font-display text-lg font-bold text-brand-heading"><Landmark className="h-5 w-5" /> Anggota aktif</h2>
-              {overview.active.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Belum ada anggota organ yang tercatat.</p> : (
+              <h2 className="flex items-center gap-2 font-display text-lg font-bold text-brand-heading"><Landmark className="h-5 w-5" /> Daftar anggota</h2>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <Field label="Organ">
+                  <select className="sq-admin-input" value={organFilter} onChange={(event) => setOrganFilter(event.target.value as Organ | "semua")}>
+                    <option value="semua">Semua organ</option>
+                    <option value="pembina">Pembina</option>
+                    <option value="pengurus">Pengurus</option>
+                    <option value="pengawas">Pengawas</option>
+                  </select>
+                </Field>
+                <Field label="Status">
+                  <select className="sq-admin-input" value={stateFilter} onChange={(event) => setStateFilter(event.target.value as OrganMemberState | "semua")}>
+                    <option value="semua">Semua status</option>
+                    {(Object.keys(STATE_LABELS) as OrganMemberState[]).map((state) => <option key={state} value={state}>{STATE_LABELS[state]}</option>)}
+                  </select>
+                </Field>
+              </div>
+              {members.length === 0 ? (
+                <p className="mt-3 text-sm text-muted-foreground">
+                  {overview.members.length === 0 ? "Belum ada anggota organ yang tercatat." : "Tidak ada anggota dengan saringan ini."}
+                </p>
+              ) : (
                 <ul className="mt-3 divide-y divide-border/70">
-                  {overview.active.map((membership) => (
-                    <li key={membership.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  {members.map((member) => (
+                    <li key={member.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0">
-                        <p className="truncate font-bold text-brand-heading">{membership.displayName ?? "Akun SQ tidak dapat dimuat"}</p>
+                        <p className="truncate font-bold text-brand-heading">{member.displayName ?? "Akun SQ tidak dapat dimuat"}</p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                          {organLabel(membership.organ)}{membership.positionLabel ? ` · ${membership.positionLabel}` : ""} · {formatTerm(membership)}
+                          {organLabel(member.organ)}{member.positionLabel ? ` · ${member.positionLabel}` : ""} · {formatTerm(member)}
                         </p>
-                        <PathBadge path={membership.provisioningPath} />
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <StateBadge member={member} />
+                          <PathBadge path={member.provisioningPath} />
+                        </div>
                       </div>
-                      <button type="button" className={secondary} onClick={() => openDetail(membership)}>Kelola</button>
+                      <button type="button" className={secondary} onClick={() => openDetail(member)}>
+                        {member.state === "tautan_kedaluwarsa" ? <><Send className="h-4 w-4" /> Kirim ulang</> : "Kelola"}
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -292,126 +349,114 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
             <Panel>
               <div ref={addFlowRef} className="scroll-mt-4">
                 <h2 className="flex items-center gap-2 font-display text-lg font-bold text-brand-heading"><UserPlus className="h-5 w-5" /> Tambah anggota</h2>
-                <WizardSteps steps={ADD_STEP_LABELS} current={addIndex} label="Langkah tambah anggota" />
+                <WizardSteps steps={ADD_STEP_LABELS} current={Math.min(addIndex, ADD_STEP_LABELS.length - 1)} label="Langkah tambah anggota" />
               </div>
-              {message && !memberParam && addStep !== "pilih" ? <p className="sq-admin-message mt-4" role="status">{message}</p> : null}
+              {message && !memberParam ? <p className="sq-admin-message mt-4" role="status">{message}</p> : null}
 
-              {addStep === "pilih" ? (
+              {addStep === "orang" || addStep === "selesai" ? (
                 <>
-                  <fieldset className="mt-4">
-                    <legend className="text-sm font-bold text-foreground">Apakah orang ini sudah memiliki Akun SQ sebagai staf?</legend>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      <Choice checked={path === "existing_staff"} onSelect={() => { setPath("existing_staff"); setResult(null); }} title="Sudah punya Akun SQ" body="Misalnya Pengurus bergaji yang tercatat sebagai pegawai." />
-                      <Choice checked={path === "organ_identity"} onSelect={() => { setPath("organ_identity"); setResult(null); }} title="Belum punya Akun SQ" body="Misalnya Pembina. SQ Hub membuat Akun SQ dengan e-mail sebagai nama pengguna." disabled={!overview.capabilities.addNewIdentity} />
+                  <div className="mt-4 grid gap-3">
+                    <Field label="Nama lengkap"><input className="sq-admin-input" value={person.fullName} onChange={(event) => editPerson({ ...person, fullName: event.target.value })} /></Field>
+                    <Field label="Surel" helper="SQ Hub mencari sendiri apakah orang ini sudah punya Akun SQ. Bila belum, surel ini menjadi nama pengguna Akun SQ barunya.">
+                      <input className="sq-admin-input" type="email" value={person.email} onChange={(event) => editPerson({ ...person, email: event.target.value })} />
+                    </Field>
+                    <Field label="Nomor WhatsApp" helper="Tautan aktivasi dikirim ke nomor ini. Kosongkan bila tidak ada; tautan lalu dikirim lewat surel.">
+                      <input className="sq-admin-input" type="tel" inputMode="tel" value={person.whatsapp} onChange={(event) => editPerson({ ...person, whatsapp: event.target.value })} placeholder="0812…" />
+                    </Field>
+                  </div>
+                  {found?.kind === "blocked" ? (
+                    <div className="mt-4 rounded-xl border border-warning-ink/25 bg-warning-soft/60 p-3 text-sm leading-6 text-warning-ink" role="status">
+                      <p>{found.message}</p>
+                      {found.membershipId ? (
+                        <button type="button" className={`${secondary} mt-2`} onClick={() => openMember(found.membershipId!)}>Buka keanggotaan itu</button>
+                      ) : null}
                     </div>
-                    {!overview.capabilities.addNewIdentity ? <p className="sq-admin-helper">Pembuatan Akun SQ baru belum diaktifkan di lingkungan ini.</p> : null}
-                  </fieldset>
-                  <button type="button" className={primary} disabled={!path} onClick={() => { setMessage(null); goToAdd("isi"); }}>
-                    Lanjutkan <ArrowRight className="h-4 w-4" />
+                  ) : null}
+                  <button type="button" className={primary} disabled={busy || !personReady || !overview.capabilities.addNewIdentity} onClick={() => void lookup()}>
+                    Cari lalu lanjutkan <ArrowRight className="h-4 w-4" />
                   </button>
+                  {!overview.capabilities.addNewIdentity ? <p className="sq-admin-helper">Pembuatan Akun SQ baru belum dinyalakan di server ini.</p> : null}
                 </>
               ) : null}
 
-              {addStep === "isi" && path ? (
+              {addStep === "jabatan" && foundUsable && found ? (
                 <>
-                  <p className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span><span className="text-muted-foreground">Jalur:</span> <strong>{PATH_LABELS[path]}</strong></span>
-                    <button type="button" className="text-sm font-bold text-brand-primary-deep" onClick={() => goToAdd("pilih")}>Ganti jalur</button>
-                  </p>
-                  {path === "existing_staff" ? (
-                    <div className="mt-3">
-                      <div className="flex gap-2">
-                        <input className="sq-admin-input" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void searchStaff(); }} placeholder="Cari NIP, e-mail, atau nama" />
-                        <button type="button" className={secondary} disabled={busy || query.trim().length < 2} onClick={() => void searchStaff()}><Search className="h-4 w-4" /> Cari</button>
-                      </div>
-                      <div className="mt-2 space-y-1.5">
-                        {staff.map((entry) => (
-                          <button key={entry.subject} type="button" onClick={() => setChosen(entry)} className={chosen?.subject === entry.subject ? "w-full rounded-xl border border-brand-primary/40 bg-brand-primary-pale/55 p-3 text-left text-sm" : "w-full rounded-xl border border-border p-3 text-left text-sm"}>
-                            <strong>{entry.displayName}</strong>
-                            <span className="block text-xs text-muted-foreground">{entry.username}{entry.email ? ` · ${entry.email}` : ""} · {entry.security.totpConfigured ? "verifikasi dua langkah aktif" : "verifikasi dua langkah akan diwajibkan"}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      <Field label="Nama depan"><input className="sq-admin-input" value={person.firstName} onChange={(event) => setPerson({ ...person, firstName: event.target.value })} /></Field>
-                      <Field label="Nama belakang"><input className="sq-admin-input" value={person.lastName} onChange={(event) => setPerson({ ...person, lastName: event.target.value })} /></Field>
-                      <div className="sm:col-span-2">
-                        <Field label="E-mail" helper="Menjadi nama pengguna Akun SQ. Akun SQ mengirim tautan verifikasi e-mail dan pembuatan kata sandi (12 jam); verifikasi dua langkah wajib saat masuk pertama. Tidak ada NIP.">
-                          <input className="sq-admin-input" type="email" value={person.email} onChange={(event) => setPerson({ ...person, email: event.target.value })} />
-                        </Field>
-                      </div>
-                    </div>
-                  )}
-                  <TermFields terms={terms} onChange={setTerms} />
-                  {governanceApps.length > 0 ? (
+                  <FoundPerson found={found} person={person} />
+                  <TermFields terms={terms} onChange={setTerms} requireEnd />
+                  {applications.length > 0 ? (
                     <fieldset className="mt-4">
                       <legend className="text-xs font-bold text-brand-heading">Akses aplikasi yang diberikan sekaligus</legend>
                       <div className="mt-2 space-y-1.5">
-                        {governanceApps.map((app) => (
+                        {applications.map((app) => (
                           <label key={app.key} className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border px-3 text-sm">
-                            <input type="checkbox" checked={appsToGrant.includes(app.key)} onChange={(event) => setSelectedApps(event.target.checked ? [...appsToGrant, app.key] : appsToGrant.filter((key) => key !== app.key))} />
-                            {app.name}
+                            <input
+                              type="checkbox"
+                              checked={appsToGrant.includes(app.key)}
+                              disabled={app.required}
+                              onChange={(event) => setSelectedApps(event.target.checked ? [...appsToGrant, app.key] : appsToGrant.filter((key) => key !== app.key))}
+                            />
+                            {app.name}{app.required ? <span className="text-xs text-muted-foreground">(wajib, pintu masuk anggota organ)</span> : null}
                           </label>
                         ))}
                       </div>
                       <p className="sq-admin-helper">Akses aplikasi hanya pintu masuk. Peran tata kelola tetap diberikan oleh aplikasi itu sendiri.</p>
                     </fieldset>
                   ) : null}
-                  <button type="button" className={primary} disabled={busy || (path === "existing_staff" && !chosen)} onClick={toReview}>
-                    Lanjutkan <ArrowRight className="h-4 w-4" />
-                  </button>
-                </>
-              ) : null}
-
-              {addStep === "periksa" && path && reviewReady ? (
-                <>
-                  <dl className="mt-4 divide-y divide-border/70 rounded-xl border border-border text-sm">
-                    <ReviewRow label="Jalur" value={PATH_LABELS[path]} />
-                    {path === "existing_staff" && chosen ? (
-                      <ReviewRow label="Akun SQ" value={`${chosen.displayName} · ${chosen.username}${chosen.email ? ` · ${chosen.email}` : ""}`} />
-                    ) : (
-                      <>
-                        <ReviewRow label="Nama" value={`${person.firstName} ${person.lastName}`.trim() || "-"} />
-                        <ReviewRow label="E-mail" value={person.email.trim().toLowerCase() || "-"} />
-                      </>
-                    )}
-                    <ReviewRow label="Organ" value={`${organLabel(terms.organ)}${terms.positionLabel.trim() ? ` · ${terms.positionLabel.trim()}` : ""}`} />
-                    <ReviewRow label="Masa jabatan" value={formatTerm({ termStart: terms.termStart, termEnd: terms.termEnd || null })} />
-                    <ReviewRow label="Alasan" value={terms.reason.trim()} />
-                    {governanceApps.length > 0 ? (
-                      <ReviewRow label="Akses aplikasi" value={governanceApps.filter((app) => appsToGrant.includes(app.key)).map((app) => app.name).join(", ") || "Tidak ada"} />
-                    ) : null}
-                  </dl>
                   <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <button type="button" className={`${primary} mt-0 justify-center`} disabled={busy} onClick={() => void submit()}>
-                      <UserPlus className="h-4 w-4" /> Simpan keanggotaan
+                    <button type="button" className={`${primary} mt-0 justify-center`} disabled={busy} onClick={toReview}>
+                      Lanjutkan <ArrowRight className="h-4 w-4" />
                     </button>
-                    <button type="button" className={`${secondary} justify-center`} disabled={busy} onClick={() => goToAdd("isi")}>
-                      <ArrowLeft className="h-4 w-4" /> Ubah data
+                    <button type="button" className={`${secondary} justify-center`} disabled={busy} onClick={() => goToAdd("orang")}>
+                      <ArrowLeft className="h-4 w-4" /> Ganti orang
                     </button>
                   </div>
                 </>
               ) : null}
 
-              {addStep === "selesai" && result ? (
+              {addStep === "periksa" && reviewReady && found ? (
                 <>
-                  <OperationResult result={result} />
+                  <dl className="mt-4 divide-y divide-border/70 rounded-xl border border-border text-sm">
+                    <ReviewRow label="Orang" value={found.kind === "new" ? `${person.fullName.trim()} · ${person.email.trim().toLowerCase()}` : `${found.person.displayName} · ${found.person.username}`} />
+                    <ReviewRow label="Akun SQ" value={accountPlan(found)} />
+                    <ReviewRow label="WhatsApp" value={person.whatsapp.trim() ? `berakhiran ${digits(person.whatsapp).slice(-4)}` : "Tidak ada; tautan dikirim lewat surel"} />
+                    <ReviewRow label="Organ" value={`${organLabel(terms.organ)} · ${positionLabel}`} />
+                    <ReviewRow label="Masa jabatan" value={formatTerm({ termStart: terms.termStart, termEnd: terms.termEnd })} />
+                    <ReviewRow label="Alasan" value={terms.reason.trim()} />
+                    <ReviewRow label="Akses aplikasi" value={applications.filter((app) => appsToGrant.includes(app.key)).map((app) => app.name).join(", ") || "Tidak ada"} />
+                  </dl>
                   <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-                    {result.outcome !== "succeeded" && reviewReady ? (
-                      <button type="button" className={`${secondary} justify-center`} onClick={() => goToAdd("periksa")}>
-                        <ArrowLeft className="h-4 w-4" /> Periksa lalu simpan lagi
-                      </button>
-                    ) : null}
-                    <button type="button" className={`${secondary} justify-center`} onClick={startOver}>
-                      <UserPlus className="h-4 w-4" /> Tambah anggota lain
+                    <button type="button" className={`${primary} mt-0 justify-center`} disabled={busy} onClick={() => void submit()}>
+                      <UserPlus className="h-4 w-4" /> Simpan keanggotaan
+                    </button>
+                    <button type="button" className={`${secondary} justify-center`} disabled={busy} onClick={() => goToAdd("jabatan")}>
+                      <ArrowLeft className="h-4 w-4" /> Ubah data
                     </button>
                   </div>
                 </>
               ) : null}
             </Panel>
           </div>
+
+          {addStep === "selesai" && result ? (
+            <DetailDialog title={resultTitle(result)} onClose={startOver}>
+              <OperationResult result={result} />
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+                {result.membership ? (
+                  <button type="button" className={`${secondary} justify-center`} onClick={() => { const id = result.membership!.id; startOver(); openMember(id); }}>
+                    Buka detail anggota
+                  </button>
+                ) : null}
+                {result.outcome !== "succeeded" && !result.membership && reviewReady ? (
+                  <button type="button" className={`${secondary} justify-center`} onClick={() => { setResult(null); goToAdd("periksa"); }}>
+                    <ArrowLeft className="h-4 w-4" /> Periksa lalu simpan lagi
+                  </button>
+                ) : null}
+                <button type="button" className={`${secondary} justify-center`} onClick={startOver}>
+                  <UserPlus className="h-4 w-4" /> Tambah anggota lain
+                </button>
+              </div>
+            </DetailDialog>
+          ) : null}
 
           {memberParam ? (
             <DetailDialog title={shownDetail?.membership.displayName ?? "Keanggotaan organ"} wide onClose={closeMember}>
@@ -440,6 +485,46 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
   );
 }
 
+/** ORGAN-IMPL-002 §3.2: who was found, before anything is saved. */
+function FoundPerson({ found, person }: { found: OrganLookupResult; person: PersonForm }) {
+  if (found.kind === "blocked") return null;
+  return (
+    <div className="mt-4 rounded-xl border border-brand-primary/30 bg-brand-primary-pale/45 p-3 text-sm leading-6">
+      {found.kind === "staff" ? (
+        <>
+          <p className="font-bold text-brand-heading">Sudah punya Akun SQ sebagai pegawai</p>
+          <p>{found.person.displayName} · {found.person.username}{found.person.email ? ` · ${found.person.email}` : ""}</p>
+          <p className="text-xs text-muted-foreground">
+            Tidak ada akun baru. {found.person.totpConfigured ? "Verifikasi dua langkahnya sudah aktif." : "Verifikasi dua langkah akan diwajibkan saat ia masuk berikutnya."}
+          </p>
+        </>
+      ) : found.kind === "organ_account" ? (
+        <>
+          <p className="font-bold text-brand-heading">Akun SQ organ yang dulu sudah ada</p>
+          <p>{found.person.displayName} · {found.person.username}</p>
+          <p className="text-xs text-muted-foreground">
+            Akun yang sama dipakai lagi{found.person.enabled ? "" : " dan diaktifkan kembali"}. {found.person.activated ? "Kata sandinya sudah ada, jadi tidak ada tautan aktivasi." : "Tautan aktivasi dikirim lagi."}
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="font-bold text-brand-heading">Belum punya Akun SQ</p>
+          <p>{person.fullName.trim()} · {person.email.trim().toLowerCase()}</p>
+          <p className="text-xs text-muted-foreground">
+            Akun SQ baru dibuat dengan surel ini sebagai nama pengguna. Tautan aktivasi dikirim {person.whatsapp.trim() ? "lewat WhatsApp; bila WhatsApp gagal, lewat surel" : "lewat surel"}. Verifikasi dua langkah wajib saat masuk pertama.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function accountPlan(found: Exclude<OrganLookupResult, { kind: "blocked" }>): string {
+  if (found.kind === "staff") return "Akun SQ pegawai yang sudah ada";
+  if (found.kind === "organ_account") return found.person.enabled ? "Akun SQ organ yang sudah ada" : "Akun SQ organ yang sudah ada, diaktifkan kembali";
+  return "Akun SQ baru, aktivasi lewat WhatsApp atau surel";
+}
+
 function MembershipDetail({
   detail,
   busy,
@@ -456,16 +541,21 @@ function MembershipDetail({
   canEndNewIdentity: boolean;
 }) {
   const membership = detail.membership;
+  const presetPosition = POSITIONS.find((position) => position === membership.positionLabel);
   const [terms, setTerms] = useState<TermForm>({
     organ: membership.organ,
-    positionLabel: membership.positionLabel ?? "",
+    position: presetPosition ?? (membership.positionLabel ? OTHER_POSITION : "Anggota"),
+    positionOther: presetPosition ? "" : membership.positionLabel ?? "",
     termStart: membership.termStart,
     termEnd: membership.termEnd ?? "",
+    termEndTouched: true,
     reason: "",
   });
   const [preview, setPreview] = useState<OrganMembershipEndPreview | null>(null);
   const [endReason, setEndReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [resendChannel, setResendChannel] = useState<"whatsapp" | "email">(membership.whatsapp ? "whatsapp" : "email");
+  const [resendReason, setResendReason] = useState("");
   const [steps, setSteps] = useState<OrganOperationStep[]>([]);
   // UX-FLOW-001 inside a dialog: ending the membership is its own step that replaces the detail
   // and the edit form, kept in the dialog's state and reset when the dialog closes.
@@ -477,6 +567,7 @@ function MembershipDetail({
   };
   const active = membership.status === "active";
   const refresh = async () => onChanged(await adminFetch<OrganMembershipDetail>(`/api/admin/organ-memberships/${membership.id}`));
+  const positionLabel = terms.position === OTHER_POSITION ? terms.positionOther.trim() : terms.position;
 
   const change = () => run(async () => {
     if (!terms.reason.trim()) throw new Error("INVALID_REQUEST");
@@ -484,7 +575,7 @@ function MembershipDetail({
       method: "POST",
       body: JSON.stringify({
         organ: terms.organ,
-        ...(terms.positionLabel.trim() ? { positionLabel: terms.positionLabel.trim() } : {}),
+        ...(positionLabel ? { positionLabel } : {}),
         termStart: terms.termStart,
         termEnd: terms.termEnd || null,
         reason: terms.reason.trim(),
@@ -512,13 +603,14 @@ function MembershipDetail({
   });
 
   const resend = () => run(async () => {
-    const reason = endReason.trim() || terms.reason.trim();
-    if (!reason) throw new Error("INVALID_REQUEST");
-    const outcome = await adminFetch<{ step: OrganOperationStep }>(`/api/admin/organ-memberships/${membership.id}/resend-activation`, {
+    if (!resendReason.trim()) throw new Error("INVALID_REQUEST");
+    const outcome = await adminFetch<{ steps: OrganOperationStep[] }>(`/api/admin/organ-memberships/${membership.id}/resend-activation`, {
       method: "POST",
-      body: JSON.stringify({ reason, confirm: true }),
+      body: JSON.stringify({ reason: resendReason.trim(), confirm: true, channel: resendChannel }),
     });
-    setSteps([outcome.step]);
+    setSteps(outcome.steps);
+    setResendReason("");
+    await refresh();
   });
 
   if (view === "akhiri" && preview && active) {
@@ -544,20 +636,50 @@ function MembershipDetail({
         <div>
           <p className="text-xs text-muted-foreground">{membership.username ?? ""}{membership.email ? ` · ${membership.email}` : ""}</p>
           <p className="mt-1 text-sm">{organLabel(membership.organ)}{membership.positionLabel ? ` · ${membership.positionLabel}` : ""} · {formatTerm(membership)}</p>
-          <PathBadge path={membership.provisioningPath} />
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <StateBadge member={membership} />
+            <PathBadge path={membership.provisioningPath} />
+          </div>
+          {membership.whatsapp ? (
+            <p className="mt-1 text-xs text-muted-foreground">WhatsApp berakhiran {membership.whatsapp.hint} · {membership.whatsapp.verified ? "terverifikasi" : "belum terverifikasi"}</p>
+          ) : null}
         </div>
         <span className={detail.security.totpConfigured ? "rounded-full bg-success-soft px-2.5 py-1 text-[11px] font-bold text-success-ink" : "rounded-full bg-warning-soft px-2.5 py-1 text-[11px] font-bold text-warning-ink"}>
           {detail.security.totpConfigured ? "Verifikasi dua langkah aktif" : "Verifikasi dua langkah belum aktif"}
         </span>
       </div>
 
-      <h3 className="mt-5 text-sm font-bold text-brand-heading">Aplikasi dengan ringkasan tata kelola</h3>
+      {active && membership.activation?.pending ? (
+        <section className="mt-5 rounded-xl border border-border p-3">
+          <h3 className="text-sm font-bold text-brand-heading">Aktivasi Akun SQ</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {membership.activation.live && membership.activation.expiresAt
+              ? `Tautan ${membership.activation.channel === "whatsapp" ? "WhatsApp" : "surel"} masih berlaku sampai ${formatDateTime(membership.activation.expiresAt)}. Mengirim ulang mematikan tautan itu.`
+              : "Belum ada tautan yang masih berlaku. Kirim ulang agar orang ini bisa membuat kata sandi."}
+          </p>
+          <fieldset className="mt-3">
+            <legend className="text-xs font-bold text-brand-heading">Kirim lewat</legend>
+            <div className="mt-1.5 flex flex-wrap gap-3 text-sm">
+              <label className="flex items-center gap-2"><input type="radio" name="resend-channel" checked={resendChannel === "whatsapp"} disabled={!membership.whatsapp} onChange={() => setResendChannel("whatsapp")} /> WhatsApp{membership.whatsapp ? ` (…${membership.whatsapp.hint})` : " (nomor belum ada)"}</label>
+              <label className="flex items-center gap-2"><input type="radio" name="resend-channel" checked={resendChannel === "email"} onChange={() => setResendChannel("email")} /> Surel</label>
+            </div>
+          </fieldset>
+          <Field label="Alasan"><input className="sq-admin-input" value={resendReason} onChange={(event) => setResendReason(event.target.value)} placeholder="Contoh: tautan pertama kedaluwarsa" /></Field>
+          <button type="button" className={`${secondary} mt-3`} disabled={busy || !resendReason.trim()} onClick={() => void resend()}><Send className="h-4 w-4" /> Kirim ulang tautan aktivasi</button>
+        </section>
+      ) : null}
+
+      <h3 className="mt-5 text-sm font-bold text-brand-heading">Akses aplikasi</h3>
       <ul className="mt-2 divide-y divide-border/70 rounded-xl border border-border">
+        <li className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+          <span className="font-semibold">Portal Organ Yayasan</span>
+          <span className="text-xs text-muted-foreground">Akses aplikasi: {accessLabel(detail.organAccess)}</span>
+        </li>
         {detail.governanceApplications.map((app) => (
           <li key={app.key} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
             <span className="font-semibold">{app.name}</span>
             <span className="text-xs text-muted-foreground">
-              Akses aplikasi: {app.access === "active" ? "aktif" : app.access === "revoked" ? "dicabut" : "belum diberi"}
+              Akses aplikasi: {accessLabel(app.access)}
               {app.summary ? ` · Ringkasan terakhir: ${summaryLabel(app.summary.outcome)}` : " · Ringkasan: belum pernah dibuka"}
             </span>
           </li>
@@ -571,9 +693,6 @@ function MembershipDetail({
             <h3 className="text-sm font-bold text-brand-heading">Ubah organ atau masa jabatan</h3>
             <TermFields terms={terms} onChange={setTerms} />
             <button type="button" className={primary} disabled={busy} onClick={() => void change()}>Simpan perubahan</button>
-            {membership.provisioningPath === "organ_identity" ? (
-              <button type="button" className={`${secondary} mt-3`} disabled={busy} onClick={() => void resend()}>Kirim ulang e-mail aktivasi</button>
-            ) : null}
           </div>
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold text-brand-heading"><UserMinus className="h-4 w-4" /> Akhiri keanggotaan</h3>
@@ -609,12 +728,22 @@ function EndPreview({ preview, disabled }: { preview: OrganMembershipEndPreview;
   );
 }
 
+function resultTitle(result: OrganOperationResult): string {
+  if (result.outcome === "succeeded") return "Anggota organ ditambahkan";
+  if (result.outcome === "failed") return "Belum ada yang dibuat";
+  return "Sebagian langkah gagal";
+}
+
 function OperationResult({ result }: { result: OrganOperationResult }) {
   return (
-    <div className="mt-4">
-      <p className="text-sm font-bold text-brand-heading">
-        {result.outcome === "succeeded" ? "Selesai." : result.outcome === "failed" ? "Belum ada yang dibuat." : "Sebagian langkah gagal. Periksa lalu simpan lagi; langkah yang sudah selesai tidak diulang."}
-      </p>
+    <div>
+      {result.outcome === "partial_failure" ? (
+        <p className="text-sm text-muted-foreground">
+          {result.membership
+            ? "Keanggotaan sudah tercatat. Langkah yang gagal tidak diulang dari formulir ini: kirim ulang aktivasi dari detail anggota, dan beri akses aplikasi yang gagal lewat Akses aplikasi di Admin SQ."
+            : "Periksa lalu simpan lagi; langkah yang sudah selesai tidak diulang."}
+        </p>
+      ) : null}
       <StepList steps={result.steps} />
       {result.domainRoleReminders.length > 0 ? (
         <p className="sq-admin-message mt-3">
@@ -640,7 +769,7 @@ function StepList({ steps }: { steps: OrganOperationStep[] }) {
   );
 }
 
-function TermFields({ terms, onChange }: { terms: TermForm; onChange: (next: TermForm) => void }) {
+function TermFields({ terms, onChange, requireEnd = false }: { terms: TermForm; onChange: (next: TermForm) => void; requireEnd?: boolean }) {
   return (
     <div className="mt-4 grid gap-3 sm:grid-cols-2">
       <Field label="Organ">
@@ -650,9 +779,34 @@ function TermFields({ terms, onChange }: { terms: TermForm; onChange: (next: Ter
           <option value="pengawas">Pengawas</option>
         </select>
       </Field>
-      <Field label="Jabatan (opsional)"><input className="sq-admin-input" value={terms.positionLabel} onChange={(event) => onChange({ ...terms, positionLabel: event.target.value })} placeholder="Contoh: Ketua Pengurus" /></Field>
-      <Field label="Mulai menjabat"><input className="sq-admin-input" type="date" value={terms.termStart} onChange={(event) => onChange({ ...terms, termStart: event.target.value })} /></Field>
-      <Field label="Berakhir (kosongkan bila tidak ditentukan)"><input className="sq-admin-input" type="date" value={terms.termEnd} onChange={(event) => onChange({ ...terms, termEnd: event.target.value })} /></Field>
+      <Field label="Jabatan">
+        <select className="sq-admin-input" value={terms.position} onChange={(event) => onChange({ ...terms, position: event.target.value })}>
+          {POSITIONS.map((position) => <option key={position} value={position}>{position}</option>)}
+          <option value={OTHER_POSITION}>Lainnya…</option>
+        </select>
+      </Field>
+      {terms.position === OTHER_POSITION ? (
+        <div className="sm:col-span-2">
+          <Field label="Nama jabatan"><input className="sq-admin-input" value={terms.positionOther} onChange={(event) => onChange({ ...terms, positionOther: event.target.value })} placeholder="Contoh: Wakil Ketua" /></Field>
+        </div>
+      ) : null}
+      <Field label="Mulai menjabat">
+        <input
+          className="sq-admin-input"
+          type="date"
+          value={terms.termStart}
+          onChange={(event) => {
+            const termStart = event.target.value;
+            onChange({ ...terms, termStart, termEnd: terms.termEndTouched ? terms.termEnd : defaultTermEnd(termStart) });
+          }}
+        />
+      </Field>
+      <Field
+        label={requireEnd ? "Akhir masa jabatan" : "Akhir masa jabatan (kosongkan bila tidak ditentukan)"}
+        helper={requireEnd ? "Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain." : undefined}
+      >
+        <input className="sq-admin-input" type="date" value={terms.termEnd} onChange={(event) => onChange({ ...terms, termEnd: event.target.value, termEndTouched: true })} />
+      </Field>
       <div className="sm:col-span-2">
         <Field label="Alasan" helper="Wajib diisi, misalnya nomor SK. Tercatat di audit platform."><textarea className="sq-admin-input" value={terms.reason} onChange={(event) => onChange({ ...terms, reason: event.target.value })} /></Field>
       </div>
@@ -660,13 +814,13 @@ function TermFields({ terms, onChange }: { terms: TermForm; onChange: (next: Ter
   );
 }
 
-function Choice({ checked, onSelect, title, body, disabled = false }: { checked: boolean; onSelect: () => void; title: string; body: string; disabled?: boolean }) {
-  return (
-    <label className={["flex cursor-pointer gap-2.5 rounded-xl border p-3 text-sm", checked ? "border-brand-primary/45 bg-brand-primary-pale/55" : "border-border", disabled ? "cursor-not-allowed opacity-50" : ""].join(" ")}>
-      <input type="radio" name="organ-path" checked={checked} disabled={disabled} onChange={onSelect} className="mt-1" />
-      <span><span className="block font-bold text-brand-heading">{title}</span><span className="block text-xs leading-5 text-muted-foreground">{body}</span></span>
-    </label>
-  );
+/** ORGAN-IMPL-002 §3.1 (DRAFT): five years, the day before the same date. */
+export function defaultTermEnd(termStart: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(termStart);
+  if (!match) return "";
+  const date = new Date(Date.UTC(Number(match[1]) + 5, Number(match[2]) - 1, Number(match[3])));
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
 }
 
 function ReviewRow({ label, value }: { label: string; value: string }) {
@@ -678,10 +832,21 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function PathBadge({ path }: { path: OrganMembershipView["provisioningPath"] }) {
+function StateBadge({ member }: { member: OrganMemberView }) {
+  const suffix = member.state === "segera_habis" && member.daysLeft !== null
+    ? member.daysLeft <= 0 ? " · hari ini" : ` · ${member.daysLeft} hari lagi`
+    : "";
   return (
-    <span className="mt-1.5 inline-flex rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
-      {path === "existing_staff" ? "Staf dengan Akun SQ" : "Akun SQ khusus organ"}
+    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${STATE_TONES[member.state]}`}>
+      {STATE_LABELS[member.state]}{suffix}
+    </span>
+  );
+}
+
+function PathBadge({ path }: { path: OrganMemberView["provisioningPath"] }) {
+  return (
+    <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+      {path === "existing_staff" ? "Pegawai dengan Akun SQ" : "Akun SQ khusus organ"}
     </span>
   );
 }
@@ -706,7 +871,15 @@ function summaryLabel(outcome: keyof typeof SUMMARY_LABELS) {
   return SUMMARY_LABELS[outcome];
 }
 
-function formatTerm(membership: Pick<OrganMembershipView, "termStart" | "termEnd">) {
+function accessLabel(access: "active" | "revoked" | "none") {
+  return access === "active" ? "aktif" : access === "revoked" ? "dicabut" : "belum diberi";
+}
+
+function digits(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function formatTerm(membership: { termStart: string; termEnd: string | null }) {
   return membership.termEnd ? `${formatDate(membership.termStart)} – ${formatDate(membership.termEnd)}` : `sejak ${formatDate(membership.termStart)}`;
 }
 
@@ -714,6 +887,11 @@ function formatDate(value: string | null) {
   if (!value) return "";
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(date);
+}
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(date);
 }
 
 const primary = "mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)] disabled:cursor-not-allowed disabled:opacity-50";

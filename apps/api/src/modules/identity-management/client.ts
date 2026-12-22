@@ -44,7 +44,7 @@ export interface IdentityManagement {
   setActivationPassword(
     subject: string,
     password: string,
-    options: { revokeEmailLink: boolean; markEmailVerified?: boolean },
+    options: { revokeEmailLink: boolean; markEmailVerified?: boolean; organIdentity?: boolean },
   ): Promise<SetActivationPasswordResult>;
   restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity>;
   /** HUB-IMPL-027: VERIFY_EMAIL alone, for an account that already has its password. */
@@ -333,11 +333,14 @@ export class KeycloakIdentityManagement implements IdentityManagement {
   async setActivationPassword(
     subject: string,
     password: string,
-    options: { revokeEmailLink: boolean; markEmailVerified?: boolean },
+    options: { revokeEmailLink: boolean; markEmailVerified?: boolean; organIdentity?: boolean },
   ): Promise<SetActivationPasswordResult> {
     const current = await this.inspect(subject);
     if (!current) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
-    if (!current.employeeId) {
+    // ORGAN-IMPL-002 §3.4: `organIdentity` is passed only after Hub's own record proved that Hub
+    // created this identity for an Organ Yayasan membership. Any other identity without an HCIS
+    // employee link stays refused.
+    if (!current.employeeId && options.organIdentity !== true) {
       throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Identity is not an employee identity");
     }
     if (!current.enabled) {

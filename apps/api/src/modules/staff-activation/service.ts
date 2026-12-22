@@ -7,7 +7,7 @@ import {
 } from "../identity-management/client.js";
 import type { LifecycleAuditWriter } from "../staff-lifecycle/audit.js";
 import type { ActivationIdentity, StaffActivationStore, StaffContact } from "./store.js";
-import { contactKey } from "./store.js";
+import { contactKey, normalizeWhatsapp, ORGAN_LINK_CLIENT } from "./store.js";
 
 /**
  * HUB-IMPL-027 — the activation link HC sends over WhatsApp.
@@ -137,6 +137,13 @@ export function penolakanTautanMati(revokedReason: string | null): StaffActivati
   return new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
 }
 
+/** ORGAN-IMPL-002 §3.4: what the activation page needs to know about Organ Yayasan accounts. */
+export interface OrganActivationPort {
+  isOrganProvisionedIdentity(identity: { issuer: string; subject: string; employeeId?: string }): Promise<boolean>;
+  /** Where an organ member signs in after setting a password; null while Portal Organ is off. */
+  readonly signInUrl: string | null;
+}
+
 export interface ActivationLinkIssued {
   url: string;
   expiresAt: string;
@@ -154,10 +161,6 @@ export interface ContactStatus {
 function contactHint(value: string): string {
   const digits = value.replace(/[^0-9]/g, "");
   return digits.length <= 4 ? digits : digits.slice(-4);
-}
-
-function normalizeWhatsapp(value: string): string {
-  return value.replace(/[^0-9]/g, "").replace(/^(62|0)/, "");
 }
 
 export class StaffActivationService {
@@ -180,7 +183,26 @@ export class StaffActivationService {
      * supaya HC melihat seluruh riwayat satu orang pada satu daftar.
      */
     private readonly mailLog?: VerificationMailLog,
+    /**
+     * ORGAN-IMPL-002 §3.4: an Organ Yayasan identity SQ Hub created itself redeems its link on the
+     * same page. Hub's own record decides that, never a Keycloak attribute; without this port every
+     * identity without an HCIS employee link is refused exactly as before.
+     */
+    private readonly organ?: OrganActivationPort,
   ) {}
+
+  /**
+   * `organ` only for an identity Hub created for an Organ Yayasan membership and that is not staff,
+   * and only on a link SQ Hub issued itself: a link from a machine client (HCIS) never opens the
+   * organ exception in `setActivationPassword`.
+   */
+  private async accountKind(
+    identity: { issuer: string; subject: string; employeeId?: string },
+    issuedByClient: string,
+  ): Promise<"staff" | "organ"> {
+    if (identity.employeeId || !this.organ || issuedByClient !== ORGAN_LINK_CLIENT) return "staff";
+    return (await this.organ.isOrganProvisionedIdentity(identity)) ? "organ" : "staff";
+  }
 
   private identity(subject: string): ActivationIdentity {
     return { issuer: this.identityManagement.issuer, subject };
@@ -215,7 +237,12 @@ export class StaffActivationService {
       ref: `${clientId}:hcis-account:${parsed.requestedBy.accountId}`,
     };
     const identity = this.identity(parsed.identitySubject);
-    await this.pendingIdentity(parsed.employeeNumber, parsed.identitySubject);
+    const pending = await this.pendingIdentity(parsed.employeeNumber, parsed.identitySubject);
+    // ORGAN-IMPL-002 §3.4: an Organ Yayasan account's activation belongs to SQ Hub alone. A machine
+    // client may neither supersede its link nor overwrite its WhatsApp number.
+    if (!pending.employeeId && this.organ && (await this.organ.isOrganProvisionedIdentity(pending))) {
+      throw new StaffActivationError("EMPLOYEE_IDENTITY_CONFLICT", 409);
+    }
 
     // The number is recorded before the link is sent, so redeeming it only has to stamp the time.
     await this.store.recordContact({
@@ -253,7 +280,7 @@ export class StaffActivationService {
   }
 
   /** What the activation page shows before the employee types anything. */
-  async preview(input: unknown): Promise<{ employeeNumber: string; expiresAt: string }> {
+  async preview(input: unknown): Promise<{ employeeNumber: string; expiresAt: string; account: "staff" | "organ" }> {
     const parsed = previewSchema.parse(input);
     const row = await this.store.findLiveByToken(parsed.token);
     if (!row) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
@@ -264,8 +291,9 @@ export class StaffActivationService {
     }
     // The other direction of "one link used, the other expires": if Keycloak no longer owes a
     // password, the e-mailed link has already been used. Asked live, never cached.
+    let pending;
     try {
-      await this.pendingIdentity(row.employeeNumber, row.identitySubject);
+      pending = await this.pendingIdentity(row.employeeNumber, row.identitySubject);
     } catch (error) {
       if (error instanceof StaffActivationError && error.code === "PASSWORD_ALREADY_SET") {
         await this.store.revokeLive(
@@ -276,11 +304,15 @@ export class StaffActivationService {
       }
       throw error;
     }
-    return { employeeNumber: row.employeeNumber, expiresAt: row.expiresAt.toISOString() };
+    return {
+      employeeNumber: row.employeeNumber,
+      expiresAt: row.expiresAt.toISOString(),
+      account: await this.accountKind(pending, row.issuedByClient),
+    };
   }
 
   /** The employee's own password, written to Akun SQ, and the e-mailed link put beyond use. */
-  async complete(input: unknown): Promise<{ employeeNumber: string; signInPath: string }> {
+  async complete(input: unknown): Promise<{ employeeNumber: string; signInPath: string; account: "staff" | "organ" }> {
     const parsed = completeSchema.parse(input);
     const row = await this.store.findLiveByToken(parsed.token);
     if (!row) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
@@ -295,6 +327,7 @@ export class StaffActivationService {
     // to make, so the check that the subject still belongs to this NIP belongs here too, where the
     // password is actually written.
     const current = await this.pendingIdentity(row.employeeNumber, row.identitySubject);
+    const account = await this.accountKind(current, row.issuedByClient);
     // Claimed first, so two open tabs cannot both write; reopened if the write never happened.
     if (!(await this.store.consume(row.id))) {
       throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
@@ -316,7 +349,9 @@ export class StaffActivationService {
       : null;
     const provesEmail = sentTo !== null && sentTo === (current.email ?? "").trim().toLowerCase();
 
-    const lastEmail = row.channel === "whatsapp" && !this.ownsActivationMail
+    // ORGAN-IMPL-002 §3.4: AKUN_MAIL_MODE=smtp moves only the employee's mail to SQ Hub. An organ
+    // member's fallback is still Keycloak's execute-actions e-mail, so it is revoked the same way.
+    const lastEmail = row.channel === "whatsapp" && (!this.ownsActivationMail || account === "organ")
       ? await this.store.lastPasswordEmailAt(identity)
       : null;
     const revokeEmailLink = lastEmail !== null
@@ -327,7 +362,7 @@ export class StaffActivationService {
       const result = await this.identityManagement.setActivationPassword(
         row.identitySubject,
         parsed.password,
-        { revokeEmailLink, markEmailVerified: provesEmail },
+        { revokeEmailLink, markEmailVerified: provesEmail, organIdentity: account === "organ" },
       );
       cleared = result.clearedEmail;
     } catch (error) {
@@ -378,7 +413,12 @@ export class StaffActivationService {
 
     // `account` is the only destination /auth/oidc/start understands; anything else silently
     // lands on the Hub home page.
-    return { employeeNumber: row.employeeNumber, signInPath: "/api/auth/oidc/start?returnTo=account" };
+    // ORGAN-IMPL-002 §3.4: an organ member signs in at Portal Organ, where Akun SQ then asks for
+    // the authenticator the account still owes.
+    if (account === "organ" && this.organ?.signInUrl) {
+      return { employeeNumber: row.employeeNumber, signInPath: this.organ.signInUrl, account };
+    }
+    return { employeeNumber: row.employeeNumber, signInPath: "/api/auth/oidc/start?returnTo=account", account };
   }
 
   /**

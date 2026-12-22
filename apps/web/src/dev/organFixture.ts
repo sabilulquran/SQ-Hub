@@ -2,7 +2,7 @@ import type { OrganMembershipOverview } from "@/types";
 
 // Synthetic preview data only; no real person.
 export const organOverviewFixture: OrganMembershipOverview = {
-  active: [
+  members: [
     {
       id: "00000000-0000-4000-8000-000000000001",
       subject: "preview-subject-1",
@@ -11,14 +11,18 @@ export const organOverviewFixture: OrganMembershipOverview = {
       email: "pembina.sintetis@example.test",
       enabled: true,
       organ: "pembina",
-      positionLabel: "Ketua Pembina",
+      positionLabel: "Ketua",
       termStart: "2026-01-01",
-      termEnd: null,
+      termEnd: "2030-12-31",
       status: "active",
       reason: "SK sintetis",
       provisioningPath: "organ_identity",
       updatedAt: "2026-10-17T00:00:00.000Z",
       endedAt: null,
+      state: "menunggu_aktivasi",
+      daysLeft: 1470,
+      activation: { pending: true, live: true, channel: "whatsapp", expiresAt: "2026-10-17T12:00:00.000Z" },
+      whatsapp: { hint: "0000", verified: false },
     },
     {
       id: "00000000-0000-4000-8000-000000000002",
@@ -28,7 +32,7 @@ export const organOverviewFixture: OrganMembershipOverview = {
       email: "pengurus.sintetis@example.test",
       enabled: true,
       organ: "pengurus",
-      positionLabel: "Bendahara Pengurus",
+      positionLabel: "Bendahara",
       termStart: "2025-11-01",
       termEnd: "2026-11-10",
       status: "active",
@@ -36,14 +40,37 @@ export const organOverviewFixture: OrganMembershipOverview = {
       provisioningPath: "existing_staff",
       updatedAt: "2026-10-17T00:00:00.000Z",
       endedAt: null,
+      state: "segera_habis",
+      daysLeft: 12,
+      activation: null,
+      whatsapp: null,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000003",
+      subject: "preview-subject-3",
+      displayName: "Pengawas Sintetis",
+      username: "pengawas.sintetis@example.test",
+      email: "pengawas.sintetis@example.test",
+      enabled: true,
+      organ: "pengawas",
+      positionLabel: "Anggota",
+      termStart: "2026-02-01",
+      termEnd: "2031-01-31",
+      status: "active",
+      reason: "SK sintetis",
+      provisioningPath: "organ_identity",
+      updatedAt: "2026-10-17T00:00:00.000Z",
+      endedAt: null,
+      state: "tautan_kedaluwarsa",
+      daysLeft: 1500,
+      activation: { pending: true, live: false, channel: null, expiresAt: null },
+      whatsapp: { hint: "1111", verified: false },
     },
   ],
-  endingSoon: [],
-  recentlyEnded: [],
-  governanceApplications: [
-    { key: "hcis", name: "HCIS" },
-    { key: "aset", name: "Aset SQ" },
+  applications: [
+    { key: "organ", name: "Portal Organ Yayasan", required: true },
+    { key: "hcis", name: "HCIS", required: false },
+    { key: "aset", name: "Aset SQ", required: false },
   ],
   capabilities: { addNewIdentity: true, endNewIdentity: true },
 };
-organOverviewFixture.endingSoon = [organOverviewFixture.active[1]!];

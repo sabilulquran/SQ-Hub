@@ -103,7 +103,7 @@ describe("Organ Yayasan /admin/organ", () => {
   it("lists members without a detail panel and opens a member as a pop-up for ?anggota=<id>", () => {
     at("/admin/organ");
     const closed = renderToStaticMarkup(<OrganMembershipPage workspace={workspaceFixture} previewOverview={organOverviewFixture} />);
-    expect(closed).toContain("Anggota aktif");
+    expect(closed).toContain("Daftar anggota");
     expect(closed).toContain("Kelola");
     expect(closed).not.toContain('role="dialog"');
 

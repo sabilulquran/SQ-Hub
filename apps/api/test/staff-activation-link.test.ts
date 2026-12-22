@@ -74,6 +74,7 @@ class MemoryStore implements StaffActivationStore {
       consumedAt: null,
       revokedAt: null,
       revokedReason: null,
+      issuedByClient: input.issuedByClient,
       tokenHash: hashActivationToken(token),
     });
     return { id, token, expiresAt };
@@ -139,6 +140,14 @@ class MemoryStore implements StaffActivationStore {
     }
     return out;
   }
+
+  async identitiesWithContact(): Promise<ActivationIdentity[]> {
+    return [];
+  }
+
+  async latestLinks(): Promise<Map<string, never>> {
+    return new Map();
+  }
 }
 
 function identity(overrides: Partial<ManagedStaffIdentity> = {}): ManagedStaffIdentity {
@@ -174,7 +183,14 @@ class MemoryMailLog {
   }
 }
 
-function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: IdentityManagementError; ownsActivationMail?: boolean; mailLog?: MemoryMailLog } = {}) {
+function fixture(options: {
+  identity?: ManagedStaffIdentity | null;
+  failSet?: IdentityManagementError;
+  ownsActivationMail?: boolean;
+  mailLog?: MemoryMailLog;
+  /** ORGAN-IMPL-002: whether Hub's own record says it created this identity for an organ. */
+  organ?: { provisioned: boolean; signInUrl: string | null };
+} = {}) {
   const state = { current: options.identity === undefined ? identity() : options.identity };
   const passwords: string[] = [];
   const verifyEmails: string[] = [];
@@ -200,6 +216,10 @@ function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: Id
       }
       if (!(current.requiredActions ?? []).includes("UPDATE_PASSWORD")) {
         throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "not pending");
+      }
+      // Like the real client: an identity without an HCIS link only with the organ vouch.
+      if (!current.employeeId && opts.organIdentity !== true) {
+        throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "not an employee");
       }
       passwords.push(password);
       const cleared = opts.revokeEmailLink ? current.email || null : null;
@@ -242,6 +262,9 @@ function fixture(options: { identity?: ManagedStaffIdentity | null; failSet?: Id
     options.ownsActivationMail ?? false,
     undefined,
     options.mailLog,
+    options.organ
+      ? { isOrganProvisionedIdentity: async () => options.organ!.provisioned, signInUrl: options.organ.signInUrl }
+      : undefined,
   );
   return { service, store, state, passwords, verifyEmails, audits, mailLog: options.mailLog };
 }
@@ -678,5 +701,96 @@ describe("HUB-IMPL-028 what an e-mail link proves", () => {
 
     // Alamat yang sekarang tidak pernah dikirimi tautan apa pun, jadi tidak ada yang terbukti.
     expect(fix.state.current!.emailVerified).toBe(false);
+  });
+});
+
+describe("ORGAN-IMPL-002 an Organ Yayasan account on the same activation page", () => {
+  const organIdentity = () => identity({
+    username: "pembina@example.test",
+    email: "pembina@example.test",
+    employeeId: undefined,
+    requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+  });
+
+  async function organLink(store: MemoryStore, issuedByClient = "sq-hub-organ") {
+    const link = await store.issueLink({
+      identity: { issuer: ISSUER, subject: SUBJECT },
+      employeeNumber: "pembina@example.test",
+      channel: "whatsapp",
+      contactHint: "7890",
+      issuedByRef: "staff:admin",
+      issuedByClient,
+      ttlMinutes: 720,
+    });
+    await store.recordContact({
+      identity: { issuer: ISSUER, subject: SUBJECT }, channel: "whatsapp", value: "81234567890", verifiedAt: null, method: "organ_membership_form",
+    });
+    return link;
+  }
+
+  it("names the account, sets the password, keeps the authenticator owed and sends the member to Portal Organ", async () => {
+    const { service, store, state, passwords } = fixture({
+      identity: organIdentity(),
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const link = await organLink(store);
+    expect(await service.preview({ token: link.token })).toMatchObject({ account: "organ", employeeNumber: "pembina@example.test" });
+    const done = await service.complete({ token: link.token, password: "kataSandiPanjang1" });
+    expect(done.signInPath).toBe("https://organ.example.test/api/auth/oidc/start");
+    expect(done.account).toBe("organ");
+    expect(passwords).toHaveLength(1);
+    expect(state.current?.requiredActions).toEqual(["CONFIGURE_TOTP"]);
+    expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "whatsapp")?.verifiedAt).not.toBeNull();
+  });
+
+  /**
+   * AKUN_MAIL_MODE=smtp moves only the employee's mail to SQ Hub. The organ fallback is still
+   * Keycloak's execute-actions e-mail, so a WhatsApp link used within 12 hours of it must still
+   * put that e-mailed link beyond use.
+   */
+  it("revokes the organ's Keycloak e-mail link even when SQ Hub sends the employee mail itself", async () => {
+    const { service, store, state } = fixture({
+      identity: organIdentity(),
+      ownsActivationMail: true,
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const link = await organLink(store);
+    await service.complete({ token: link.token, password: "kataSandiPanjang1" });
+    expect(state.current!.email).toBe("");
+    expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "email")?.value).toBe("pembina@example.test");
+  });
+
+  it.each(["hcis-api", "sq-hub"])("never lets a link issued by %s set an organ account's password", async (client) => {
+    const { service, store, passwords } = fixture({
+      identity: organIdentity(),
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const link = await organLink(store, client);
+    expect((await service.preview({ token: link.token })).account).toBe("staff");
+    await expect(service.complete({ token: link.token, password: "kataSandiPanjang1" })).rejects.toBeTruthy();
+    expect(passwords).toEqual([]);
+  });
+
+  it("refuses a machine client asking for a link to an organ account, leaving its link and number alone", async () => {
+    const { service, store } = fixture({
+      identity: organIdentity(),
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const own = await organLink(store);
+    await expect(service.issueLink({ ...issueBody, employeeNumber: "pembina@example.test", whatsapp: "081299990000" }, "hcis-api"))
+      .rejects.toMatchObject({ code: "EMPLOYEE_IDENTITY_CONFLICT" });
+    expect(store.links.find((item) => item.id === own.id)?.revokedAt).toBeNull();
+    expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "whatsapp")?.value).toBe("81234567890");
+  });
+
+  it("still refuses an identity without an HCIS link that Hub did not create for an organ", async () => {
+    const { service, store, passwords } = fixture({
+      identity: organIdentity(),
+      organ: { provisioned: false, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const link = await organLink(store);
+    expect((await service.preview({ token: link.token })).account).toBe("staff");
+    await expect(service.complete({ token: link.token, password: "kataSandiPanjang1" })).rejects.toBeTruthy();
+    expect(passwords).toEqual([]);
   });
 });

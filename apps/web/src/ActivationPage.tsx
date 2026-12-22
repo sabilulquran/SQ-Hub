@@ -15,12 +15,19 @@ import { readActivationToken, refusalMessage } from "@/activation-link";
 const MIN_PASSWORD = 12;
 
 
+/** ORGAN-IMPL-002 §3.4: an Organ Yayasan member uses the same page, signed in by e-mail, not NIP. */
+type Account = "staff" | "organ";
+
 type Stage =
   | { name: "checking" }
   | { name: "refused"; code: string }
-  | { name: "form"; employeeNumber: string; expiresAt: string }
-  | { name: "saving"; employeeNumber: string; expiresAt: string }
-  | { name: "done"; signInPath: string };
+  | { name: "form"; employeeNumber: string; expiresAt: string; account: Account }
+  | { name: "saving"; employeeNumber: string; expiresAt: string; account: Account }
+  | { name: "done"; signInPath: string; account: Account };
+
+function accountOf(value: unknown): Account {
+  return value === "organ" ? "organ" : "staff";
+}
 
 function expiryText(expiresAt: string): string {
   const at = new Date(expiresAt);
@@ -66,8 +73,8 @@ export function ActivationPage() {
           setStage({ name: "refused", code: await refusalCode(response) });
           return;
         }
-        const body = (await response.json()) as { employeeNumber: string; expiresAt: string };
-        setStage({ name: "form", employeeNumber: body.employeeNumber, expiresAt: body.expiresAt });
+        const body = (await response.json()) as { employeeNumber: string; expiresAt: string; account?: string };
+        setStage({ name: "form", employeeNumber: body.employeeNumber, expiresAt: body.expiresAt, account: accountOf(body.account) });
       } catch {
         setStage({ name: "refused", code: "ACTIVATION_UNAVAILABLE" });
       }
@@ -87,7 +94,7 @@ export function ActivationPage() {
         return;
       }
       setFormError(null);
-      setStage({ name: "saving", employeeNumber: stage.employeeNumber, expiresAt: stage.expiresAt });
+      setStage({ ...stage, name: "saving" });
       try {
         const response = await fetch("/api/activation/complete", {
           method: "POST",
@@ -99,22 +106,22 @@ export function ActivationPage() {
           // A refused password is the one refusal the employee can act on without a new link.
           if (code === "PASSWORD_REJECTED") {
             setFormError(refusalMessage(code));
-            setStage({ name: "form", employeeNumber: stage.employeeNumber, expiresAt: stage.expiresAt });
+            setStage({ ...stage, name: "form" });
             return;
           }
           setStage({ name: "refused", code });
           return;
         }
-        const body = (await response.json()) as { signInPath: string };
+        const body = (await response.json()) as { signInPath: string; account?: string };
         setPassword("");
         setConfirm("");
         // Done: now it may go. A spent token is no longer a credential, but there is no reason
         // for it to stay on the screen, in the history, or in a shared tab.
         window.history.replaceState(null, "", window.location.pathname);
-        setStage({ name: "done", signInPath: body.signInPath });
+        setStage({ name: "done", signInPath: body.signInPath, account: accountOf(body.account ?? stage.account) });
       } catch {
         setFormError("Kata sandi belum tersimpan. Periksa sambungan, lalu coba lagi.");
-        setStage({ name: "form", employeeNumber: stage.employeeNumber, expiresAt: stage.expiresAt });
+        setStage({ ...stage, name: "form" });
       }
     },
     [confirm, password, stage, token],
@@ -144,32 +151,22 @@ export function ActivationPage() {
             </div>
           ) : null}
 
-          {stage.name === "done" ? (
-            <div>
-              <div className="flex items-center gap-3 text-brand-heading">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                <h1 className="font-display text-xl font-bold">Kata sandi sudah dibuat</h1>
-              </div>
-              <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                Nomor WhatsApp Anda ikut tercatat terverifikasi karena tautan ini hanya sampai ke nomor itu.
-                Alamat surel belum terverifikasi; Anda bisa mengurusnya kapan saja dari halaman Akun.
-              </p>
-              <a
-                className="mt-5 inline-flex items-center justify-center rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]"
-                href={stage.signInPath}
-              >
-                Masuk ke Akun SQ
-              </a>
-            </div>
-          ) : null}
+          {stage.name === "done" ? <ActivationDone stage={stage} /> : null}
 
           {stage.name === "form" || stage.name === "saving" ? (
             <form onSubmit={submit}>
               <h1 className="font-display text-xl font-bold text-brand-heading">Buat kata sandi Akun SQ</h1>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                Untuk NIP <span className="font-semibold text-brand-heading">{stage.employeeNumber}</span>. Tautan ini
+                {stage.account === "organ" ? "Untuk akun " : "Untuk NIP "}
+                <span className="font-semibold text-brand-heading">{stage.employeeNumber}</span>. Tautan ini
                 berlaku sampai {expiryText(stage.expiresAt)} dan hanya dapat dipakai satu kali.
               </p>
+              {stage.account === "organ" ? (
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  Saat masuk pertama kali, Akun SQ meminta Anda memasang aplikasi autentikator di HP (misalnya Google
+                  Authenticator) untuk verifikasi dua langkah. Siapkan HP Anda.
+                </p>
+              ) : null}
 
               <label className="mt-5 block text-sm font-semibold text-brand-heading" htmlFor="activation-password">
                 Kata sandi baru
@@ -222,5 +219,36 @@ export function ActivationPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+/** The last screen. Exported for the page test, which renders it without a token. */
+export function ActivationDone({ stage }: { stage: { signInPath: string; account: Account } }) {
+  const organ = stage.account === "organ";
+  const toPortal = organ && /^https:\/\//.test(stage.signInPath);
+  return (
+    <div>
+      <div className="flex items-center gap-3 text-brand-heading">
+        <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+        <h1 className="font-display text-xl font-bold">Kata sandi sudah dibuat</h1>
+      </div>
+      {organ ? (
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          Masuk dengan alamat surel Anda dan kata sandi yang baru saja dibuat. Saat masuk pertama, Akun SQ meminta Anda
+          memasang aplikasi autentikator di HP; ikuti petunjuknya sampai selesai.
+        </p>
+      ) : (
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          Nomor WhatsApp Anda ikut tercatat terverifikasi karena tautan ini hanya sampai ke nomor itu.
+          Alamat surel belum terverifikasi; Anda bisa mengurusnya kapan saja dari halaman Akun.
+        </p>
+      )}
+      <a
+        className="mt-5 inline-flex items-center justify-center rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)]"
+        href={stage.signInPath}
+      >
+        {toPortal ? "Masuk ke Portal Organ" : "Masuk ke Akun SQ"}
+      </a>
+    </div>
   );
 }
