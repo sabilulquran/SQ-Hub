@@ -441,7 +441,12 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
             <DetailDialog title={resultTitle(result)} onClose={startOver}>
               <OperationResult result={result} />
               <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-                {result.outcome !== "succeeded" && reviewReady ? (
+                {result.membership ? (
+                  <button type="button" className={`${secondary} justify-center`} onClick={() => { const id = result.membership!.id; startOver(); openMember(id); }}>
+                    Buka detail anggota
+                  </button>
+                ) : null}
+                {result.outcome !== "succeeded" && !result.membership && reviewReady ? (
                   <button type="button" className={`${secondary} justify-center`} onClick={() => { setResult(null); goToAdd("periksa"); }}>
                     <ArrowLeft className="h-4 w-4" /> Periksa lalu simpan lagi
                   </button>
@@ -733,7 +738,11 @@ function OperationResult({ result }: { result: OrganOperationResult }) {
   return (
     <div>
       {result.outcome === "partial_failure" ? (
-        <p className="text-sm text-muted-foreground">Periksa lalu simpan lagi; langkah yang sudah selesai tidak diulang.</p>
+        <p className="text-sm text-muted-foreground">
+          {result.membership
+            ? "Keanggotaan sudah tercatat. Langkah yang gagal tidak diulang dari formulir ini: kirim ulang aktivasi dari detail anggota, dan beri akses aplikasi yang gagal lewat Akses aplikasi di Admin SQ."
+            : "Periksa lalu simpan lagi; langkah yang sudah selesai tidak diulang."}
+        </p>
       ) : null}
       <StepList steps={result.steps} />
       {result.domainRoleReminders.length > 0 ? (

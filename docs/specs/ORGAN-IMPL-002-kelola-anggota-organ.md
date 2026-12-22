@@ -89,6 +89,12 @@ Admin memastikan orang yang ditemukan, lalu menyimpan. `POST /admin/organ-member
 - Begitu satu tautan dipakai, tautan lain untuk orang yang sama mati. Arah surel → WhatsApp: `preview`/`complete` membaca langsung ke Keycloak dan menolak bila kata sandi sudah dibuat. Arah WhatsApp → surel: surel Keycloak dicabut dengan mengosongkan alamat surel di Keycloak, **hanya** bila surel aktivasi organ terakhir lebih muda dari 12 jam (dibaca dari audit `organ_identity.activation_email`). Nama pengguna organ adalah alamat surelnya, jadi masuk tetap jalan; alamatnya disimpan di `staff_contacts` dan dipasang lagi dari laman Akun.
 - `setActivationPassword` hanya menerima identitas non-pegawai bila SQ Hub sendiri yang membuatnya untuk organ (catatan Hub, bukan atribut Keycloak — HUB-IMPL-021 §1 langkah 3). Identitas lain tanpa `hcisEmployeeId` tetap ditolak.
 
+- **Hanya SQ Hub yang menerbitkan tautan untuk akun organ.** Pengecualian organ di `setActivationPassword` hanya berlaku untuk tautan yang `issued_by_client`-nya `sq-hub`; tautan dari client mesin (HCIS) untuk akun organ dibaca sebagai akun pegawai dan ditolak. Endpoint mesin `issueLink` menolak (`EMPLOYEE_IDENTITY_CONFLICT`) bila subjeknya akun organ buatan SQ Hub, sehingga tidak bisa menggugurkan tautan organ atau menimpa nomor WhatsApp-nya.
+- **Kirim ulang lewat surel** mematikan tautan WhatsApp yang masih hidup (`superseded`), misalnya yang terkirim ke nomor salah ketik.
+- **Pencarian** juga membaca alamat surel di `staff_contacts`, karena pegawai yang aktivasi lewat WhatsApp bisa tidak punya surel lagi di Keycloak.
+- **Gangguan saat mengirim aktivasi** (database tautan, Kirim) tidak menggagalkan simpanan yang sudah membuat keanggotaan; ia tampil sebagai langkah *Gagal* dengan arahan *Kirim ulang*.
+- `DRAFT` (diterima): *Kirim ulang* lewat WhatsApp ketika kartu Portal Organ ternyata belum siap mematikan tautan lama lebih dulu, lalu jatuh ke surel. Orangnya tetap mendapat satu tautan yang hidup.
+
 **Hasil tombol** tampil sebagai dialog di tengah layar, berisi langkah per langkah dengan kata "Berhasil / Tetap / Gagal".
 
 ### 3.5 Pengirim WhatsApp

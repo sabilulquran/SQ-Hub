@@ -20,6 +20,9 @@ export interface IssuedActivationLink {
   expiresAt: Date;
 }
 
+/** The `issued_by_client` of links SQ Hub issues itself (organ-membership/activation.ts). */
+export const ORGAN_LINK_CLIENT = "sq-hub";
+
 export interface ActivationLinkRow {
   id: string;
   identityIssuer: string;
@@ -36,6 +39,8 @@ export interface ActivationLinkRow {
    * pegawainya salah menyalin tautan.
    */
   revokedReason: string | null;
+  /** The machine client that issued it; `sq-hub` for links SQ Hub issues itself (ORGAN-IMPL-002). */
+  issuedByClient: string;
 }
 
 export type ContactChannel = "whatsapp" | "email";
@@ -189,9 +194,10 @@ export class PgStaffActivationStore implements StaffActivationStore {
       consumed_at: Date | null;
       revoked_at: Date | null;
       revoked_reason: string | null;
+      issued_by_client: string;
     }>(
       `SELECT id, identity_issuer, identity_subject, employee_number, channel,
-              expires_at, consumed_at, revoked_at, revoked_reason
+              expires_at, consumed_at, revoked_at, revoked_reason, issued_by_client
          FROM staff_activation_links
         WHERE token_hash = $1`,
       [hashActivationToken(token)],
@@ -208,6 +214,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
       consumedAt: row.consumed_at,
       revokedAt: row.revoked_at,
       revokedReason: row.revoked_reason,
+      issuedByClient: row.issued_by_client,
     };
   }
 
@@ -338,7 +345,7 @@ export class PgStaffActivationStore implements StaffActivationStore {
     if (!value) return [];
     const result = await this.pool.query<{ identity_issuer: string; identity_subject: string }>(
       `SELECT identity_issuer, identity_subject FROM staff_contacts
-        WHERE channel = $1 AND value = $2
+        WHERE channel = $1 AND (value = $2 OR ($1 = 'email' AND lower(value) = lower($2)))
         ORDER BY identity_subject LIMIT 5`,
       [channel, value],
     );

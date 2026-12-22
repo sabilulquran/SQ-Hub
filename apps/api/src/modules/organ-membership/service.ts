@@ -371,11 +371,19 @@ export class OrganMembershipService {
     });
 
     const byEmail = await management.findByUsernameOrEmail(email);
-    const byWhatsapp = whatsapp && this.options.links
-      ? (await this.options.links.identitiesWithContact("whatsapp", whatsapp))
-          .filter((identity) => normalize(identity.issuer) === normalize(management.issuer))
+    const sameRealm = (identity: IdentityRef) => normalize(identity.issuer) === normalize(management.issuer);
+    const links = this.options.links;
+    const byWhatsapp = whatsapp && links
+      ? (await links.identitiesWithContact("whatsapp", whatsapp)).filter(sameRealm)
       : [];
-    const subjects = new Set([...byEmail.map((identity) => identity.subject), ...byWhatsapp.map((identity) => identity.subject)]);
+    // An employee who activated over WhatsApp may have no e-mail left in Keycloak (HUB-IMPL-027
+    // revokes the e-mailed link by clearing it); Hub keeps the address in its contacts.
+    const byEmailContact = links ? (await links.identitiesWithContact("email", email)).filter(sameRealm) : [];
+    const subjects = new Set([
+      ...byEmail.map((identity) => identity.subject),
+      ...byEmailContact.map((identity) => identity.subject),
+      ...byWhatsapp.map((identity) => identity.subject),
+    ]);
     if (byEmail.length > 1 || subjects.size > 1) {
       return blocked(
         "AMBIGUOUS",

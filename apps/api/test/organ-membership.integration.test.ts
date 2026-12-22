@@ -181,6 +181,16 @@ describe("ORGAN-IMPL-002 §3.2 lookup", () => {
     expect(found).toMatchObject({ kind: "staff", subject: "staff-wa" });
   });
 
+  it("finds an employee whose e-mail Keycloak no longer holds, from Hub's own contacts", async () => {
+    realm.add({ subject: "staff-wa-only", username: "19870071", email: "", firstName: "Pegawai", lastName: "Aktif" });
+    await links.recordContact({
+      identity: { issuer, subject: "staff-wa-only" }, channel: "email", value: "Pegawai.Aktif@example.test", verifiedAt: null,
+      method: "revoked_for_whatsapp_activation",
+    });
+    const found = await service.lookup({ email: "pegawai.aktif@example.test", whatsapp: "" }, admin);
+    expect(found).toMatchObject({ kind: "staff", subject: "staff-wa-only" });
+  });
+
   it("answers new for a person nobody knows", async () => {
     expect(await service.lookup({ email: "orang.baru@example.test", whatsapp: "081299998888" }, admin)).toEqual({ kind: "new" });
   });
@@ -367,6 +377,25 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
     expect(rows.rows.map((row) => row.revoked_reason)).toEqual(["superseded", null]);
     const viaEmail = await service.resendActivation(id, { ...resend, channel: "email" }, actor, admin);
     expect(viaEmail.steps.map((step) => `${step.step}:${step.status}`)).toEqual(["activation_email:succeeded"]);
+    // An e-mail chosen on purpose kills the WhatsApp link still alive (e.g. sent to a mistyped number).
+    const after = await pool.query<{ revoked_reason: string | null }>("SELECT revoked_reason FROM staff_activation_links ORDER BY created_at");
+    expect(after.rows.map((row) => row.revoked_reason)).toEqual(["superseded", "superseded"]);
+  });
+
+  it("reports a failed activation step instead of failing a save that already created the membership", async () => {
+    const broken = new OrganActivation({
+      links: Object.assign(Object.create(links) as PgStaffActivationStore, {
+        issueLink: async () => { throw new Error("synthetic database failure"); },
+      }),
+      management: realm.management(), audit: (entry) => store.audit(entry), whatsapp, linkOrigin: "https://hub.example.test", ttlHours: 12,
+    });
+    service = new OrganMembershipService(store, access, realm.directory(), realm.management(), lifecycle, undefined, {
+      links, activation: broken, today: () => today,
+    });
+    const added = await addConfirmed(form());
+    expect(added.membership).not.toBeNull();
+    expect(added.steps.at(-1)).toMatchObject({ step: "activation_whatsapp", status: "failed" });
+    expect(added.outcome).toBe("partial_failure");
   });
 
   it("never sends account actions to a staff identity or a Path A membership", async () => {

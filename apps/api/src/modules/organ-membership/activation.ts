@@ -4,7 +4,7 @@ import type { ActorRef, ApplicationRecord, IdentityRef } from "../application-ac
 import type { IdentityManagement, ManagedStaffIdentity } from "../identity-management/client.js";
 import { KirimApiError } from "../kirim/errors.js";
 import type { KirimService } from "../kirim/service.js";
-import type { StaffActivationStore } from "../staff-activation/store.js";
+import { ORGAN_LINK_CLIENT, type StaffActivationStore } from "../staff-activation/store.js";
 import type { Organ } from "./repository.js";
 
 /**
@@ -153,12 +153,26 @@ export class OrganActivation {
       return [{ step: "activation_email", target: "akun-sq", status: "noop", message: "Akun SQ sudah diaktifkan pemiliknya; tidak ada tautan yang dikirim." }];
     }
     const steps: OrganActivationStep[] = [];
-    if (input.channel === "whatsapp") {
-      const whatsapp = await this.sendWhatsApp(input);
-      if (whatsapp.ok) return [whatsapp.step];
-      steps.push(whatsapp.step);
+    try {
+      if (input.channel === "whatsapp") {
+        const whatsapp = await this.sendWhatsApp(input);
+        if (whatsapp.ok) return [whatsapp.step];
+        steps.push(whatsapp.step);
+      } else {
+        // An e-mail chosen on purpose replaces any WhatsApp link still alive, for example one sent
+        // to a mistyped number: "one link at a time" holds across channels.
+        await this.deps.links.revokeLive({ issuer: input.identity.issuer, subject: input.identity.subject }, "superseded");
+      }
+      steps.push(await this.sendEmail(input, input.channel === "whatsapp"));
+    } catch {
+      // The membership already exists by now: report the step, never fail the whole save.
+      steps.push({
+        step: input.channel === "whatsapp" && steps.length === 0 ? "activation_whatsapp" : "activation_email",
+        target: "akun-sq",
+        status: "failed",
+        message: "Tautan aktivasi belum terkirim karena gangguan sementara. Tekan Kirim ulang dari detail anggota.",
+      });
     }
-    steps.push(await this.sendEmail(input, input.channel === "whatsapp"));
     return steps;
   }
 
@@ -188,7 +202,7 @@ export class OrganActivation {
       channel: "whatsapp",
       contactHint: whatsappHint(number),
       issuedByRef: input.actor.ref,
-      issuedByClient: "sq-hub",
+      issuedByClient: ORGAN_LINK_CLIENT,
       ttlMinutes: this.deps.ttlHours * 60,
     });
     const url = `${this.deps.linkOrigin}/aktivasi#t=${link.token}`;
@@ -223,8 +237,9 @@ export class OrganActivation {
       },
     }).catch(() => undefined);
     if (!result.ok) {
-      // A link nobody received must not stay alive.
-      await this.deps.links.revokeLive(ref, "send_failed");
+      // A link nobody received must not stay alive. Should that fail, it still reached nobody, so
+      // the e-mail fallback goes on rather than leaving the member with no link at all.
+      await this.deps.links.revokeLive(ref, "send_failed").catch(() => undefined);
       return failed(result.code);
     }
     return {

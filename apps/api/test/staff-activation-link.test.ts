@@ -74,6 +74,7 @@ class MemoryStore implements StaffActivationStore {
       consumedAt: null,
       revokedAt: null,
       revokedReason: null,
+      issuedByClient: input.issuedByClient,
       tokenHash: hashActivationToken(token),
     });
     return { id, token, expiresAt };
@@ -711,14 +712,14 @@ describe("ORGAN-IMPL-002 an Organ Yayasan account on the same activation page", 
     requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"],
   });
 
-  async function organLink(store: MemoryStore) {
+  async function organLink(store: MemoryStore, issuedByClient = "sq-hub") {
     const link = await store.issueLink({
       identity: { issuer: ISSUER, subject: SUBJECT },
       employeeNumber: "pembina@example.test",
       channel: "whatsapp",
       contactHint: "7890",
       issuedByRef: "staff:admin",
-      issuedByClient: "sq-hub",
+      issuedByClient,
       ttlMinutes: 720,
     });
     await store.recordContact({
@@ -740,6 +741,46 @@ describe("ORGAN-IMPL-002 an Organ Yayasan account on the same activation page", 
     expect(passwords).toHaveLength(1);
     expect(state.current?.requiredActions).toEqual(["CONFIGURE_TOTP"]);
     expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "whatsapp")?.verifiedAt).not.toBeNull();
+  });
+
+  /**
+   * AKUN_MAIL_MODE=smtp moves only the employee's mail to SQ Hub. The organ fallback is still
+   * Keycloak's execute-actions e-mail, so a WhatsApp link used within 12 hours of it must still
+   * put that e-mailed link beyond use.
+   */
+  it("revokes the organ's Keycloak e-mail link even when SQ Hub sends the employee mail itself", async () => {
+    const { service, store, state } = fixture({
+      identity: organIdentity(),
+      ownsActivationMail: true,
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const link = await organLink(store);
+    await service.complete({ token: link.token, password: "kataSandiPanjang1" });
+    expect(state.current!.email).toBe("");
+    expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "email")?.value).toBe("pembina@example.test");
+  });
+
+  it("never lets a link from a machine client set an organ account's password", async () => {
+    const { service, store, passwords } = fixture({
+      identity: organIdentity(),
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const link = await organLink(store, "hcis-api");
+    expect((await service.preview({ token: link.token })).account).toBe("staff");
+    await expect(service.complete({ token: link.token, password: "kataSandiPanjang1" })).rejects.toBeTruthy();
+    expect(passwords).toEqual([]);
+  });
+
+  it("refuses a machine client asking for a link to an organ account, leaving its link and number alone", async () => {
+    const { service, store } = fixture({
+      identity: organIdentity(),
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    const own = await organLink(store);
+    await expect(service.issueLink({ ...issueBody, employeeNumber: "pembina@example.test", whatsapp: "081299990000" }, "hcis-api"))
+      .rejects.toMatchObject({ code: "EMPLOYEE_IDENTITY_CONFLICT" });
+    expect(store.links.find((item) => item.id === own.id)?.revokedAt).toBeNull();
+    expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "whatsapp")?.value).toBe("81234567890");
   });
 
   it("still refuses an identity without an HCIS link that Hub did not create for an organ", async () => {
