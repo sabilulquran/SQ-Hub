@@ -36,6 +36,7 @@ Indeks ini membantu maintainer menemukan specification yang berada di `main` dan
 | HUB-IMPL-024 | [Aktivasi pegawai diminta HCIS](HUB-IMPL-024-hcis-staff-activation-invite.md) | **ACCEPTED** 2026-11-04; `POST /internal/v1/staff-activation/invite` untuk machine client HCIS (`STAFF_ACTIVATION_ALLOWED_CLIENTS`): Akun SQ dari data HCIS, email Keycloak `VERIFY_EMAIL`+`UPDATE_PASSWORD`, akses `hcis` bila belum ada catatan. |
 | HUB-IMPL-027 | [Tautan aktivasi Akun SQ untuk WhatsApp](HUB-IMPL-027-tautan-aktivasi-whatsapp.md) | **ACCEPTED** 2026-12-18; HC membuat tautan dari panel HCIS, pegawai membuat kata sandi di `/aktivasi` SQ Hub; WhatsApp dan surel diverifikasi sendiri-sendiri, satu tautan terpakai membatalkan tautan lain di kedua arah. |
 | HUB-IMPL-028 | [Catatan kiriman surel Akun SQ](HUB-IMPL-028-catatan-kiriman-surel.md) | `DRAFT` 2026-12-19; SQ Hub mengirim sendiri surel aktivasi lewat SMTP dan menyimpan balasan server surat, satu token menggantikan dua, saklar `AKUN_MAIL_MODE` bawaan `keycloak`. |
+| HUB-IMPL-029 | [Halaman masuk mengatakan akun terkunci](HUB-IMPL-029-pesan-akun-terkunci.md) | `DRAFT` 2026-12-22; tema `sq-hub` menerjemahkan ulang `accountTemporarilyDisabledMessage`, yang bawaannya sengaja disamakan dengan "kata sandi salah". Tanpa SPI, tanpa hitung mundur, tanpa mengubah setelan brute force; `sq-karir` dan `sq-keluarga` tetap memakai kalimat umum. |
 | KIRIM-IMPL-001 | [Kirim SQ R1: nomor dan kirim](KIRIM-IMPL-001-r1-nomor-dan-kirim.md) | **ACCEPTED** (PO, 2026-10-17); R1 diimplementasikan di repository (bawaan `KIRIM_ENABLED=false`); flag menyala di production per pemeriksaan 2026-11-16 (STRUKTUR-001 §10). |
 | KIRIM-IMPL-002 | [Kirim SQ R2: API percakapan, grup, dan impor riwayat](KIRIM-IMPL-002-r2-api-percakapan.md) | **ACCEPTED** (PO, 2026-10-19); T-1…T-6 disetujui. Langkah production §15 butuh persetujuan owner; J-1 di JalurPesan adalah gate kerja harian SPMB. |
 | KIRIM-IMPL-003 | [Kirim SQ: kartu WhatsApp per modul dan akses otomatis](KIRIM-IMPL-003-kartu-modul.md) | **ACCEPTED** (permintaan PO 2026-11-03). Kartu per aplikasi registry, nomor bersama, akses aplikasi pemakai tanpa salin kredensial; HCIS konsumen pertama. (Judul specification memakai kata "modul" untuk aplikasi pemakai; itu istilah lama.) |
@@ -54,7 +55,7 @@ Indeks ini membantu maintainer menemukan specification yang berada di `main` dan
 
 ## ID proposal aktif yang belum berada di `main`
 
-Tidak ada per 2026-11-16. HUB-IMPL-013, -021, -022, -023, dan -024, yang dahulu tercatat di sini, sudah berada di `main` dan dipindahkan ke tabel di atas. Nomor berikutnya yang bebas: HUB-IMPL-029 (HUB-IMPL-026 dicadangkan untuk lapis 2 ADR-0019, daftar akun dan pindah akun).
+Tidak ada per 2026-11-16. HUB-IMPL-013, -021, -022, -023, dan -024, yang dahulu tercatat di sini, sudah berada di `main` dan dipindahkan ke tabel di atas. Nomor berikutnya yang bebas: HUB-IMPL-030 (HUB-IMPL-026 dicadangkan untuk lapis 2 ADR-0019, daftar akun dan pindah akun).
 
 ## Proposal yang disupersede
 

@@ -172,6 +172,301 @@ jobs:
           curl --fail --silent "$account_mark_url" --output /tmp/keycloak-account-ysq-mark.png
           cmp -s /tmp/keycloak-account-ysq-mark.png infra/keycloak/themes/sq-hub/account/resources/img/ysq-mark.png
 
+      - name: Verify the locked-account message (HUB-IMPL-029)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8080
+          realm=sq-staff-staging
+          locked_text='Akun terkunci sementara karena terlalu banyak percobaan masuk yang gagal.'
+          generic_text='Nama pengguna atau kata sandi tidak valid.'
+
+          token="$({
+            curl --fail --silent \
+              --data-urlencode "client_id=admin-cli" \
+              --data-urlencode "username=$KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME" \
+              --data-urlencode "password=$KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD" \
+              --data-urlencode "grant_type=password" \
+              "$base/realms/master/protocol/openid-connect/token"
+          } | jq -r '.access_token')"
+          test -n "$token" && test "$token" != "null"
+
+          # The message promises "paling lama 15 menit". That number is only true while the realm keeps these
+          # three settings, so it is asserted here rather than trusted.
+          curl --fail --silent -H "Authorization: Bearer $token" "$base/admin/realms/$realm" > /tmp/lockout-realm.json
+          jq -e '
+            .bruteForceProtected == true and
+            .waitIncrementSeconds == 900 and
+            .maxFailureWaitSeconds == 900 and
+            .permanentLockout == false
+          ' /tmp/lockout-realm.json
+
+          # A throwaway account. The realm policy is length(12) and notUsername.
+          user=990000000001
+          curl --fail --silent -o /dev/null -X POST \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            "$base/admin/realms/$realm/users" \
+            -d "{\"username\":\"$user\",\"enabled\":true,\"credentials\":[{\"type\":\"password\",\"value\":\"Uji-Kunci-Akun-2026\",\"temporary\":false}]}"
+          uid="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/users?username=$user&exact=true" | jq -r '.[0].id')"
+          test -n "$uid" && test "$uid" != "null"
+          cleanup() {
+            curl --silent --output /dev/null -X DELETE -H "Authorization: Bearer $token" \
+              "$base/admin/realms/$realm/users/$uid" || true
+          }
+          trap cleanup EXIT
+
+          # One sign-in attempt through the real browser form, into $1.
+          attempt() {
+            local username=$2 password=$3 out=$1 jar action
+            jar="$(mktemp)"
+            # hcis-staging requires PKCE (pkce.code.challenge.method=S256). Without a code_challenge Keycloak
+            # answers with a redirect back to the client instead of the sign-in page, and the host in that
+            # redirect does not resolve on a runner.
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output /tmp/lockout-form.html \
+              --get \
+              --data-urlencode 'client_id=hcis-staging' \
+              --data-urlencode 'response_type=code' \
+              --data-urlencode 'scope=openid' \
+              --data-urlencode 'redirect_uri=https://hcis-staging.sabilulquran.or.id/auth/callback' \
+              --data-urlencode 'code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
+              --data-urlencode 'code_challenge_method=S256' \
+              "$base/realms/$realm/protocol/openid-connect/auth"
+            # Fail here, on the page we actually got, rather than further down on a confusing curl error.
+            grep -Fq 'id="kc-form-login"' /tmp/lockout-form.html \
+              || { echo "no sign-in form at the auth endpoint:" >&2; head -c 2000 /tmp/lockout-form.html >&2; return 1; }
+            action="$(grep -o 'action="[^"]*"' /tmp/lockout-form.html | head -n 1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')"
+            test -n "$action"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output "$out" \
+              --data-urlencode "username=$username" \
+              --data-urlencode "password=$password" \
+              --data-urlencode 'credentialId=' \
+              "$action"
+            rm -f "$jar"
+          }
+
+          # Five real failures lock the account. The pause keeps each failure out of the quick-login window
+          # (quickLoginCheckMilliSeconds), which would otherwise lock the account early for only 60 seconds and
+          # swallow the remaining attempts.
+          for i in 1 2 3 4 5; do
+            attempt /tmp/lockout-$i.html "$user" "salah-sekali-$i"
+            grep -Fq "$generic_text" /tmp/lockout-$i.html
+            ! grep -Fq "$locked_text" /tmp/lockout-$i.html
+            sleep 1.5
+          done
+          jq -e '.disabled == true' <<<"$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/attack-detection/brute-force/users/$uid")"
+
+          # Locked, with the CORRECT password: the page says so instead of blaming the kata sandi.
+          attempt /tmp/lockout-correct.html "$user" "Uji-Kunci-Akun-2026"
+          grep -Fq "$locked_text" /tmp/lockout-correct.html
+          ! grep -Fq "$generic_text" /tmp/lockout-correct.html
+
+          # Locked, with a wrong password: the same page.
+          attempt /tmp/lockout-wrong.html "$user" "salah-lagi-sekali"
+          grep -Fq "$locked_text" /tmp/lockout-wrong.html
+
+          # A username that does not exist must NEVER reach the locked message, even while a real account is
+          # locked. Otherwise this page becomes a way for anyone on the internet to ask "does this account exist?".
+          attempt /tmp/lockout-unknown.html 990000000999 "apa-saja-saja"
+          grep -Fq "$generic_text" /tmp/lockout-unknown.html
+          ! grep -Fq "$locked_text" /tmp/lockout-unknown.html
+
+          # A blocked attempt must not push the unlock moment further away: the message tells people that trying
+          # early costs them nothing, and that has to stay true.
+          before="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/attack-detection/brute-force/users/$uid" | jq -r '.failedLoginNotBefore')"
+          attempt /tmp/lockout-again.html "$user" "salah-lagi-dua"
+          after="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/attack-detection/brute-force/users/$uid" | jq -r '.failedLoginNotBefore')"
+          test "$before" = "$after"
+
+          echo "locked-account message verified end to end"
+
+      - name: Karir and Keluarga keep the generic message
+        shell: bash
+        # The staff realm names the lock because a NIP is already known among colleagues. Karir and Keluarga sign
+        # in with a NIK, a WhatsApp number or an email, from the open internet, so naming the lock there would
+        # turn their sign-in page into an account-existence oracle. The child themes inherit sq-hub, so they have
+        # to put the generic text back; this is the check that they still do.
+        #
+        # It is checked twice, because neither check alone is enough. First the effective value is resolved the
+        # way Keycloak resolves it, so a commented-out line or a later duplicate cannot satisfy a plain text
+        # search while Java ignores it. Then a real sign-in page is locked out and read, because resolving
+        # messages on paper is not the same as Keycloak serving them.
+        run: |
+          set -euo pipefail
+
+          # Keycloak merges message bundles in a fixed order (ExtendingTheme.getMessages): English across the
+          # whole parent chain first, parent before child, then the requested locale across the same chain. A
+          # child wins over its parent, and the requested locale wins over English. This resolves the keys that
+          # way, instead of looking for a line.
+          python3 - <<'PY'
+          import pathlib, sys
+
+          root = pathlib.Path("infra/keycloak/themes")
+          TEMP, PERM = "accountTemporarilyDisabledMessage", "accountPermanentlyDisabledMessage"
+          GENERIC = {"id": "Nama pengguna atau kata sandi tidak valid.", "en": "Invalid username or password."}
+
+
+          def parse(path):
+              """Java .properties, enough of it for these files: # and ! comments, = : or whitespace as the
+              separator, backslash continuation, and the LAST occurrence of a key winning."""
+              if not path.exists():
+                  return {}
+              out, lines, i = {}, path.read_text(encoding="utf-8").splitlines(), 0
+              while i < len(lines):
+                  line = lines[i].lstrip()
+                  i += 1
+                  if not line or line[0] in "#!":
+                      continue
+                  while line.endswith("\\") and not line.endswith("\\\\") and i < len(lines):
+                      line = line[:-1] + lines[i].lstrip()
+                      i += 1
+                  for pos, ch in enumerate(line):
+                      if ch in "=:" and (pos == 0 or line[pos - 1] != "\\"):
+                          out[line[:pos].strip()] = line[pos + 1:].strip()
+                          break
+                  else:
+                      key, _, value = line.partition(" ")
+                      if value:
+                          out[key.strip()] = value.strip()
+              return out
+
+
+          def parent_of(theme):
+              value = None
+              for raw in (root / theme / "login" / "theme.properties").read_text(encoding="utf-8").splitlines():
+                  line = raw.strip()
+                  if line[:1] in ("#", "!", ""):
+                      continue
+                  key, sep, rest = line.partition("=")
+                  if sep and key.strip() == "parent":
+                      value = rest.strip()
+              return value
+
+
+          def chain(theme):
+              """Parent first, child last: the order Keycloak merges in. Stops at the first parent that is not
+              one of ours, which is where Keycloak's own built-in themes take over."""
+              seen, order = set(), []
+              while theme and theme not in seen and (root / theme / "login" / "theme.properties").is_file():
+                  seen.add(theme)
+                  order.append(theme)
+                  theme = parent_of(theme)
+              return list(reversed(order)), theme
+
+
+          def effective(theme, locale, key):
+              order, _ = chain(theme)
+              merged = {}
+              if locale != "en":
+                  for name in order:
+                      merged.update(parse(root / name / "login" / "messages" / "messages_en.properties"))
+              for name in order:
+                  merged.update(parse(root / name / "login" / "messages" / ("messages_%s.properties" % locale)))
+              return merged.get(key)
+
+
+          bad = []
+          for theme in ("sq-karir", "sq-keluarga"):
+              order, outside = chain(theme)
+              if "sq-hub" not in order:
+                  bad.append("%s no longer inherits sq-hub (chain %s -> %s); re-check this guard"
+                             % (theme, order, outside))
+              for locale, want in GENERIC.items():
+                  for key in (TEMP, PERM):
+                      got = effective(theme, locale, key)
+                      if got != want:
+                          bad.append("%s/%s %s resolves to %r, must be %r" % (theme, locale, key, got, want))
+
+          hub = effective("sq-hub", "id", TEMP) or ""
+          if not hub.startswith("Akun terkunci sementara"):
+              bad.append("sq-hub/id %s resolves to %r, which does not name the lock" % (TEMP, hub))
+
+          for line in bad:
+              print(line, file=sys.stderr)
+          sys.exit(1 if bad else 0)
+          PY
+
+          # Now the same claim through Keycloak itself. A throwaway realm on the sq-keluarga theme, the far end of
+          # the chain sq-keluarga -> sq-karir -> sq-hub, with the stock browser flow, so the built-in form picks
+          # the message key exactly as it would for a family signing in. Locale settings copied from
+          # infra/keycloak/realm/sq-keluarga-desired-state.json, or the page would render in English.
+          base=http://127.0.0.1:8080
+          guard=sq-lock-guard
+          locked_text='Akun terkunci sementara'
+          generic_text='Nama pengguna atau kata sandi tidak valid.'
+
+          token="$({
+            curl --fail --silent \
+              --data-urlencode "client_id=admin-cli" \
+              --data-urlencode "username=$KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME" \
+              --data-urlencode "password=$KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD" \
+              --data-urlencode "grant_type=password" \
+              "$base/realms/master/protocol/openid-connect/token"
+          } | jq -r '.access_token')"
+          test -n "$token" && test "$token" != "null"
+
+          cleanup() {
+            curl --silent --output /dev/null -X DELETE -H "Authorization: Bearer $token" \
+              "$base/admin/realms/$guard" || true
+          }
+          trap cleanup EXIT
+
+          curl --fail --silent -o /dev/null -X POST \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            "$base/admin/realms" -d "{
+              \"realm\":\"$guard\",\"enabled\":true,\"loginTheme\":\"sq-keluarga\",
+              \"internationalizationEnabled\":true,\"supportedLocales\":[\"id\"],\"defaultLocale\":\"id\",
+              \"bruteForceProtected\":true,\"failureFactor\":5,\"waitIncrementSeconds\":900,
+              \"maxFailureWaitSeconds\":900,\"permanentLockout\":false,
+              \"clients\":[{\"clientId\":\"guard\",\"enabled\":true,\"publicClient\":true,
+                \"standardFlowEnabled\":true,\"redirectUris\":[\"http://127.0.0.1:9/*\"]}],
+              \"users\":[{\"username\":\"uji-kunci\",\"enabled\":true,
+                \"credentials\":[{\"type\":\"password\",\"value\":\"Uji-Kunci-Tema-2026\",\"temporary\":false}]}]
+            }"
+
+          guard_attempt() {
+            local out=$1 username=$2 password=$3 jar action
+            jar="$(mktemp)"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output /tmp/guard-form.html --get \
+              --data-urlencode 'client_id=guard' \
+              --data-urlencode 'response_type=code' \
+              --data-urlencode 'scope=openid' \
+              --data-urlencode 'redirect_uri=http://127.0.0.1:9/cb' \
+              "$base/realms/$guard/protocol/openid-connect/auth"
+            grep -Fq 'id="kc-form-login"' /tmp/guard-form.html \
+              || { echo "no sign-in form on the $guard realm:" >&2; head -c 2000 /tmp/guard-form.html >&2; return 1; }
+            action="$(grep -o 'action="[^"]*"' /tmp/guard-form.html | head -n 1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')"
+            test -n "$action"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output "$out" \
+              --data-urlencode "username=$username" --data-urlencode "password=$password" \
+              --data-urlencode 'credentialId=' "$action"
+            rm -f "$jar"
+          }
+
+          # The pause keeps each failure out of the quick-login window, which would otherwise lock the account
+          # early and swallow the remaining attempts.
+          for i in 1 2 3 4 5; do
+            guard_attempt /tmp/guard-$i.html uji-kunci "salah-$i"
+            grep -Fq "$generic_text" /tmp/guard-$i.html
+            sleep 1.5
+          done
+          uid="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$guard/users?username=uji-kunci&exact=true" | jq -r '.[0].id')"
+          test -n "$uid" && test "$uid" != "null"
+          jq -e '.disabled == true' <<<"$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$guard/attack-detection/brute-force/users/$uid")"
+
+          # Locked, with the correct password. A family must see the same sentence as a wrong password, so that
+          # the page tells a stranger nothing about whether the account exists.
+          guard_attempt /tmp/guard-locked.html uji-kunci "Uji-Kunci-Tema-2026"
+          grep -Fq "$generic_text" /tmp/guard-locked.html
+          ! grep -Fq "$locked_text" /tmp/guard-locked.html
+
+          echo "Karir/Keluarga generic message verified on paper and on a locked sign-in page"
+
       - name: Verify imported realm policy and clients
         shell: bash
         run: |
