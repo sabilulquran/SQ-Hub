@@ -794,7 +794,7 @@ describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
     // An administrator deliberately kept the account (e.g. enabled it again) after the end.
     await pool.query(
       `INSERT INTO platform_audit_events (id, actor_kind, actor_ref, action, target_type, target_ref, outcome)
-       VALUES (gen_random_uuid(), 'human', 'admin-synthetic', 'staff_identity.enable', 'staff_identity',
+       VALUES (gen_random_uuid(), 'human', 'staff:synthetic-admin', 'staff_identity.enable', 'staff_identity',
                $1, 'succeeded')`,
       [lifecycleTargetRef({ issuer, subject: organSubject })],
     );

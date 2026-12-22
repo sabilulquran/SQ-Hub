@@ -225,7 +225,7 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
           )
           AND NOT EXISTS (
             SELECT 1 FROM platform_audit_events e
-             WHERE e.actor_kind = 'human' AND e.occurred_at > m.ended_at
+             WHERE e.actor_kind = 'human' AND e.actor_ref LIKE 'staff:%' AND e.occurred_at > m.ended_at
                AND ((e.target_type = 'staff_identity'
                      AND e.target_ref = 'staff-identity:' || encode(sha256(convert_to(
                        m.identity_issuer || E'\n' || m.identity_subject, 'UTF8')), 'hex'))
