@@ -284,11 +284,14 @@ class KeluargaIdentityIT {
         Browser.Page other = browser.submit(again, "#kc-form-login",
                 fields("identifier", waB, "password", "Sandi-Ulang-B-2026"));
         assertTrue(other.text().contains(MSG_INVALID), other.text());
-        Browser.Page wrong = browser.submit(other, "#kc-form-login", fields("identifier", waA, "password", "bukan-sandinya"));
-        assertTrue(wrong.text().contains(MSG_INVALID), wrong.text());
-        Browser.Page done = browser.follow(browser.submit(wrong, "#kc-form-login",
+        Browser.Page done = browser.follow(browser.submit(other, "#kc-form-login",
                 fields("identifier", waA, "password", "Sandi-Ulang-A-2026")), keycloak.baseUrl);
         assertEquals(a, subject(keycloak.exchangeCode(callbackCode(done, keycloak.publicBaseUrl), verifier)));
+        // Last, because two failures within a second lock the account for a minute (quickLoginCheckMilliSeconds).
+        Browser.Page third = page(browser, authUrl(verifier(), "auth", "keluarga-web", keycloak.publicBaseUrl) + "&prompt=login",
+                "#kc-form-login");
+        Browser.Page wrong = browser.submit(third, "#kc-form-login", fields("identifier", waA, "password", "bukan-sandinya"));
+        assertTrue(wrong.text().contains(MSG_INVALID), wrong.text());
         assertEquals(0, keycloak.admin("GET", "/admin/realms/" + REALM + "/attack-detection/brute-force/users/" + b, null)
                 .json().path("numFailures").asInt(), "nothing is charged to the other account");
     }
