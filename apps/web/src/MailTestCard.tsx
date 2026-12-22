@@ -1,7 +1,7 @@
 import { MailCheck, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
-import { hasilKalimat, hasilNada, jamHasil, type MailTestResult } from "@/mail-test";
+import { hasilKalimat, hasilNada, jamHasil, salinanKalimat, type MailTestResult } from "@/mail-test";
 
 const NADA: Record<"ok" | "bad", string> = {
   ok: "border-l-4 border-l-emerald-500",
@@ -72,6 +72,15 @@ export function MailTestCard({
             {hasil.status} · {jamHasil(hasil.at)}
           </p>
           <p className="mt-1 text-xs leading-5">{hasilKalimat(hasil)}</p>
+          {salinanKalimat(hasil) ? (
+            <p
+              className={`mt-1 text-xs leading-5 ${
+                hasil.sentCopy?.status === "failed" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
+              }`}
+            >
+              {salinanKalimat(hasil)}
+            </p>
+          ) : null}
           {hasil.serverReply ? (
             <p className="mt-1 break-words font-mono text-[11px] leading-4 text-muted-foreground">
               Balasan server: {hasil.serverReply}

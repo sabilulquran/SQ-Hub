@@ -12,7 +12,9 @@ class MemoryDeliveryStore implements MailDeliveryStore {
   readonly rows: MailDeliveryRecord[] = [];
   async record(input: MailDeliveryRecord) {
     this.rows.push(input);
+    return `row-${this.rows.length}`;
   }
+  async recordSentCopy() {}
   async recent(): Promise<MailDelivery[]> {
     return [];
   }
@@ -26,6 +28,7 @@ class MemoryDeliveryStore implements MailDeliveryStore {
 
 class StubSender implements StaffMailSender {
   readonly mode = "smtp" as const;
+  readonly from = "akun@example.org";
   readonly sent: Array<{ to: string; text: string }> = [];
   constructor(private readonly result: StaffMailResult) {}
   async send(message: { to: string; subject: string; text: string }) {
@@ -82,7 +85,7 @@ describe("StaffMailService", () => {
   it("records the mail server's own reply, verbatim", async () => {
     const store = new MemoryDeliveryStore();
     const sender = new StubSender({ status: "sent", serverReply: "250 2.0.0 Ok: queued as 4F2", errorCode: "250" });
-    const service = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const service = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null }, sender, store);
 
     expect(await service.sendActivationLink({
       identity: IDENTITY,
@@ -148,7 +151,7 @@ describe("StaffMailService", () => {
   it("sends a test only to its own address, never to one the caller names", async () => {
     const store = new MemoryDeliveryStore();
     const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
-    const service = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const service = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null }, sender, store);
     const result = await service.sendTest("account:1");
     expect(sender.sent[0]?.to).toBe("akun@example.org");
     expect(result.to).toBe("ak•••@ex•••.org");
@@ -180,7 +183,7 @@ describe("SqHubActivationMail", () => {
   it("issues an SQ Hub link and sends it itself when SQ Hub owns the mail", async () => {
     const store = new MemoryDeliveryStore();
     const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
-    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null }, sender, store);
     const issued: unknown[] = [];
     const links = {
       async issueLink(input: unknown) {
@@ -234,7 +237,7 @@ describe("SmtpStaffMailSender", () => {
   /** Transport palsu, supaya yang diuji adalah penanganan balasan server, bukan nodemailer. */
   function senderWith(behaviour: () => Promise<unknown>) {
     const sender = new SmtpStaffMailSender({
-      mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p",
+      mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null,
     });
     (sender as unknown as { transport: { sendMail: () => Promise<unknown> } }).transport = {
       sendMail: behaviour,
@@ -243,10 +246,11 @@ describe("SmtpStaffMailSender", () => {
   }
 
   const message = { to: "x@y.co", subject: "s", text: "t" };
+  const envelope = { messageId: "<m-1@example.org>", date: new Date("2026-12-22T03:00:00Z") };
 
   it("keeps the server's reply on success, not only its code", async () => {
     const sender = senderWith(async () => ({ response: "250 2.0.0 Ok: queued as B17", responseCode: 250 }));
-    expect(await sender.send(message)).toEqual({
+    expect(await sender.send(message, envelope)).toEqual({
       status: "sent",
       serverReply: "250 2.0.0 Ok: queued as B17",
       errorCode: "250",
@@ -260,7 +264,7 @@ describe("SmtpStaffMailSender", () => {
         response: "550 5.1.1 <pegawai.contoh@contoh.test>: Recipient address rejected: User unknown",
       });
     });
-    expect(await sender.send(message)).toEqual({
+    expect(await sender.send(message, envelope)).toEqual({
       status: "rejected",
       serverReply: "550 5.1.1 <pe\u2022\u2022\u2022@co\u2022\u2022\u2022.test>: Recipient address rejected: User unknown",
       errorCode: "550",
@@ -280,7 +284,7 @@ describe("SmtpStaffMailSender", () => {
         response: "535 Incorrect authentication data",
       });
     });
-    expect(await sender.send(message)).toEqual({
+    expect(await sender.send(message, envelope)).toEqual({
       status: "rejected",
       serverReply: "535 Incorrect authentication data",
       errorCode: "535",
@@ -291,14 +295,14 @@ describe("SmtpStaffMailSender", () => {
     const sender = senderWith(async () => {
       throw Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
     });
-    expect(await sender.send(message)).toEqual({ status: "failed", serverReply: null, errorCode: "ETIMEDOUT" });
+    expect(await sender.send(message, envelope)).toEqual({ status: "failed", serverReply: null, errorCode: "ETIMEDOUT" });
   });
 
   it("never throws: a send that fails must still leave a record", async () => {
     const sender = senderWith(async () => {
       throw new Error("tidak ada responseCode maupun code");
     });
-    await expect(sender.send(message)).resolves.toMatchObject({ status: "failed" });
+    await expect(sender.send(message, envelope)).resolves.toMatchObject({ status: "failed" });
   });
 });
 
@@ -307,7 +311,7 @@ describe("a send the mail server did not take", () => {
   function failingService(store = new MemoryDeliveryStore()) {
     const sender = new StubSender({ status: "rejected", serverReply: "550 5.1.1 User unknown", errorCode: "550" });
     const mail = new StaffMailService(
-      { mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" },
+      { mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null },
       sender,
       store,
     );
@@ -353,7 +357,7 @@ describe("an address that is already proved", () => {
   it("stays proved when the same address is sent another link", async () => {
     const store = new MemoryDeliveryStore();
     const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
-    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null }, sender, store);
     const recorded: unknown[] = [];
     const links = {
       async issueLink() { return { id: "l", token: "t", expiresAt: new Date(Date.now() + 3_600_000) }; },
@@ -377,7 +381,7 @@ describe("an address that is already proved", () => {
   it("is written afresh, unproved, when the address changed", async () => {
     const store = new MemoryDeliveryStore();
     const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
-    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null }, sender, store);
     const recorded: Array<{ verifiedAt: Date | null }> = [];
     const links = {
       async issueLink() { return { id: "l", token: "t", expiresAt: new Date(Date.now() + 3_600_000) }; },
@@ -405,7 +409,7 @@ describe("audit of an e-mail activation link", () => {
     auditLog.length = 0;
     const store = new MemoryDeliveryStore();
     const sender = new StubSender({ status: "sent", serverReply: "250 OK", errorCode: "250" });
-    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p" }, sender, store);
+    const mail = new StaffMailService({ mode: "smtp", from: "akun@example.org", host: "h", port: 465, secure: true, user: "u", password: "p", sentCopy: null }, sender, store);
     const links = {
       async issueLink() { return { id: "link-7", token: "tok-rahasia", expiresAt: new Date("2026-12-20T00:00:00.000Z") }; },
       async recordContact() {},

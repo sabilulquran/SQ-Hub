@@ -47,6 +47,7 @@ import { PgStaffActivationStore } from "./modules/staff-activation/store.js";
 import { SqHubActivationMail } from "./modules/staff-mail/activation-mail.js";
 import { loadStaffMailConfig } from "./modules/staff-mail/config.js";
 import { PgMailDeliveryStore } from "./modules/staff-mail/deliveries.js";
+import { ImapSentCopier } from "./modules/staff-mail/sent-copy.js";
 import { createStaffMailSender } from "./modules/staff-mail/sender.js";
 import { StaffMailService } from "./modules/staff-mail/service.js";
 import { ACTIVATION_LINK_TTL_HOURS, StaffActivationService } from "./modules/staff-activation/service.js";
@@ -145,10 +146,20 @@ const staffActivationInvite = staffLifecycle && config.staffActivationAllowedCli
 // ini hanya mencatat penyerahan ke Keycloak; `smtp` memindahkan pengirimannya ke SQ Hub sendiri.
 const staffMailConfig = loadStaffMailConfig();
 const activationLinkStore = new PgStaffActivationStore(pool);
+// HUB-IMPL-028 §5b: salinan tiap kiriman yang diterima server surat ke folder Sent kotak surat
+// pengirimnya, dengan kredensial SMTP yang sama; tautan aktivasi tidak ikut tersalin.
 const staffMail = new StaffMailService(
   staffMailConfig,
   createStaffMailSender(staffMailConfig),
   new PgMailDeliveryStore(pool),
+  staffMailConfig.mode === "smtp" && staffMailConfig.sentCopy
+    ? new ImapSentCopier({
+        host: staffMailConfig.sentCopy.host,
+        port: staffMailConfig.sentCopy.port,
+        user: staffMailConfig.user,
+        password: staffMailConfig.password,
+      })
+    : null,
 );
 const activationMail = identityManagement
   ? new SqHubActivationMail(
@@ -415,6 +426,9 @@ const shutdown = async (signal: string) => {
   await stopKerja?.();
   await stopSekretariat?.();
   await app.close();
+  // Salinan Sent yang sedang disimpan diberi waktu singkat untuk mencatat hasilnya; yang tidak
+  // sempat tetap tercatat `pending`, tidak pernah hilang diam-diam (HUB-IMPL-028 §5b).
+  await Promise.race([staffMail.settled(), new Promise((resolve) => setTimeout(resolve, 10_000).unref())]);
   await pool.end();
   process.exit(0);
 };

@@ -7,6 +7,18 @@ import type { Pool } from "pg";
 export type MailKind = "activation" | "email_verification" | "test";
 export type MailTransport = "smtp" | "keycloak" | "log";
 export type MailStatus = "sent" | "rejected" | "failed" | "handed_to_keycloak";
+/**
+ * HUB-IMPL-028 §5b — salinan di folder Sent. `pending` sejak kirimannya diterima server surat
+ * sampai hasil penyimpanannya tercatat; baris yang tetap `pending` berarti hasilnya tidak sempat
+ * tercatat (proses berhenti di tengah).
+ */
+export type SentCopyStatus = "pending" | "saved" | "failed";
+
+export interface SentCopyView {
+  status: SentCopyStatus;
+  detail: string | null;
+  at: string | null;
+}
 
 export interface MailDeliveryRecord {
   identityIssuer: string;
@@ -19,6 +31,8 @@ export interface MailDeliveryRecord {
   serverReply: string | null;
   errorCode: string | null;
   requestedByRef: string;
+  /** `pending` bila salinannya akan disimpan; tidak diisi bila tidak ada salinan sama sekali. */
+  sentCopy?: "pending" | null;
 }
 
 export interface MailDelivery {
@@ -31,6 +45,8 @@ export interface MailDelivery {
   serverReply: string | null;
   errorCode: string | null;
   occurredAt: string;
+  /** Null bila tidak ada salinan yang dicoba: Keycloak, mode log, atau kirimannya gagal. */
+  sentCopy: SentCopyView | null;
 }
 
 /** Panjang maksimum balasan server yang disimpan; kolomnya juga menjaganya (CHECK di 0045). */
@@ -65,7 +81,9 @@ export function maskEmailsIn(text: string): string {
 }
 
 export interface MailDeliveryStore {
-  record(input: MailDeliveryRecord): Promise<void>;
+  /** Mengembalikan id barisnya, supaya hasil salinan Sent bisa dibubuhkan sesudahnya. */
+  record(input: MailDeliveryRecord): Promise<string>;
+  recordSentCopy(id: string, result: { status: "saved" | "failed"; detail: string }): Promise<void>;
   recent(identity: { issuer: string; subject: string }, limit?: number): Promise<MailDelivery[]>;
   /**
    * Kiriman terakhir dengan satu jenis. Pertanyaannya dijawab database, bukan dengan menyaring
@@ -92,6 +110,9 @@ interface Row {
   server_reply: string | null;
   error_code: string | null;
   occurred_at: Date;
+  sent_copy_status: SentCopyStatus | null;
+  sent_copy_detail: string | null;
+  sent_copy_at: Date | null;
 }
 
 function view(row: Row): MailDelivery {
@@ -105,22 +126,34 @@ function view(row: Row): MailDelivery {
     serverReply: row.server_reply,
     errorCode: row.error_code,
     occurredAt: row.occurred_at.toISOString(),
+    sentCopy: row.sent_copy_status
+      ? {
+          status: row.sent_copy_status,
+          detail: row.sent_copy_detail,
+          at: row.sent_copy_at ? row.sent_copy_at.toISOString() : null,
+        }
+      : null,
   };
 }
 
-const SELECT = `id, identity_subject, kind, to_masked, transport, status, server_reply, error_code, occurred_at`;
+const SELECT = `id, identity_subject, kind, to_masked, transport, status, server_reply, error_code, occurred_at,
+  sent_copy_status, sent_copy_detail, sent_copy_at`;
+
+/** Panjang maksimum keterangan hasil salinan; kolomnya juga menjaganya (CHECK di 0046). */
+export const SENT_COPY_DETAIL_MAX = 300;
 
 export class PgMailDeliveryStore implements MailDeliveryStore {
   constructor(private readonly pool: Pool) {}
 
-  async record(input: MailDeliveryRecord): Promise<void> {
+  async record(input: MailDeliveryRecord): Promise<string> {
+    const id = randomUUID();
     await this.pool.query(
       `INSERT INTO staff_mail_deliveries (
          id, identity_issuer, identity_subject, employee_ref, kind, to_masked,
-         transport, status, server_reply, error_code, requested_by_ref
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         transport, status, server_reply, error_code, requested_by_ref, sent_copy_status
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
-        randomUUID(),
+        id,
         input.identityIssuer,
         input.identitySubject,
         input.employeeRef,
@@ -131,7 +164,22 @@ export class PgMailDeliveryStore implements MailDeliveryStore {
         input.serverReply === null ? null : input.serverReply.slice(0, SERVER_REPLY_MAX),
         input.errorCode,
         input.requestedByRef,
+        input.sentCopy ?? null,
       ],
+    );
+    return id;
+  }
+
+  /**
+   * Hanya baris yang masih menunggu yang diubah: hasil salinan ditulis sekali, dan tidak pernah
+   * menimpa status kirimannya sendiri.
+   */
+  async recordSentCopy(id: string, result: { status: "saved" | "failed"; detail: string }): Promise<void> {
+    await this.pool.query(
+      `UPDATE staff_mail_deliveries
+          SET sent_copy_status = $2, sent_copy_detail = $3, sent_copy_at = now()
+        WHERE id = $1 AND sent_copy_status = 'pending'`,
+      [id, result.status, result.detail.slice(0, SENT_COPY_DETAIL_MAX)],
     );
   }
 

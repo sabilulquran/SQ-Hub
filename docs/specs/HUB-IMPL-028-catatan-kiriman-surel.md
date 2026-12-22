@@ -152,6 +152,7 @@ Satu baris `staff_mail_deliveries` per percobaan kirim.
 | `error_code` | kode ringkas untuk disaring (`550`, `ETIMEDOUT`, …) |
 | `requested_by_ref` | siapa yang memintanya |
 | `occurred_at` | kapan |
+| `sent_copy_status`, `sent_copy_detail`, `sent_copy_at` | hasil salinan di folder Sent (§5b): `pending`, `saved`, `failed`, atau NULL bila tidak dicoba |
 
 **Tidak pernah dicatat:** tautan aktivasi, tokennya, kata sandi, isi surel, dan alamat surel utuh.
 Siapa pun yang bisa membaca catatan ini tidak boleh bisa memakai tautannya.
@@ -234,13 +235,120 @@ Dua hal mengikuti dari itu:
    sungguhan.** Ia tetap hanya pernah dikirim ke `EMAIL_FROM`, tidak pernah ke alamat pegawai
    (§7.2), dan batas itu ada di server, bukan di layar.
 
+## 5b. Salinan di folder Sent `akun@` (22 Des 2026)
+
+**Keputusan owner, 22 Des 2026:** *"dibuat tersimpan di sent aja biar saya juga bisa pantau"*. Owner
+membuka webmail `akun@sabilulquran.or.id`, mendapati folder Sent kosong, dan ingin memantau sendiri
+apa yang dikirim aplikasi. Kosongnya wajar (§1): kiriman SMTP tidak pernah meninggalkan salinan;
+hanya aplikasi surel yang menaruhnya di Sent, lewat IMAP APPEND.
+
+### Yang dilakukan
+
+Setiap surel yang **diterima server surat** lewat pengirim SMTP SQ Hub — tautan aktivasi pegawai
+maupun surel uji — disalin ke folder Sent kotak surat pengirimnya:
+
+- **Pesan yang sama.** SQ Hub membuat sendiri Message-ID (`<uuid@domain-pengirim>`) dan tanggalnya
+  (dibulatkan ke detik, karena header Date hanya sampai detik), mengirim dengan keduanya, lalu
+  menyimpan salinan dengan Message-ID, header Date, dan tanggal simpan IMAP yang sama.
+- **Sudah dibaca.** Disimpan dengan tanda `\Seen`, seperti salinan yang dibuat aplikasi surel.
+- **Folder dicari dari penandanya, tidak dari namanya.** Yang dipakai adalah folder yang oleh server
+  sendiri ditandai special-use `\Sent` (RFC 6154). Di cPanel/Dovecot yayasan itu `INBOX.Sent`
+  (diperiksa 22 Des 2026); di server lain bisa `Sent` atau nama berbahasa lain. Tebakan dari nama
+  ditolak, termasuk tebakan imapflow sendiri (`specialUseSource = 'name'`): menebak salah berarti
+  membuat atau mengisi folder yang tidak dibuka siapa pun. Bila tidak ada folder bertanda `\Sent`,
+  salinannya gagal dengan keterangan yang mengatakan itu.
+- **Kredensial yang sama dengan SMTP.** Tidak ada tempat penyimpanan kredensial baru.
+
+| Kunci env | Bawaan | Arti |
+|---|---|---|
+| `AKUN_MAIL_SENT_COPY` | `true` | `false` mematikan salinan; kiriman tidak berubah |
+| `AKUN_IMAP_HOST` | sama dengan `AKUN_SMTP_HOST` | host IMAP bila berbeda |
+| `AKUN_IMAP_PORT` | `993` | 993 = TLS sejak awal; port lain **mewajibkan** STARTTLS, seperti kotak surat Sekretariat |
+
+Ketiganya hanya berlaku pada `AKUN_MAIL_MODE=smtp`. Mode `keycloak` dan `log` tidak menyalin apa pun.
+
+### Tautan aktivasi disembunyikan di salinan — keputusan `DRAFT`
+
+Di salinan, tautan aktivasi diganti kalimat **"[tautan aktivasi disembunyikan — tautan asli hanya
+dikirim ke penerima]"**, di versi teks maupun HTML. Selebihnya utuh: penerima, perihal, jam, dan
+isi pesan.
+
+Ini asumsi `DRAFT` yang diambil atas nama owner (22 Des 2026), dengan alasan: **tautan aktivasi
+setara kata sandi.** Siapa pun yang bisa membuka webmail `akun@` — sekarang atau kelak, termasuk
+siapa saja yang kata sandi kotak surat itu pernah dibagikan kepadanya — akan bisa mengaktifkan akun
+pegawai lain sebelum pegawainya sendiri, lalu masuk ke aplikasi yayasan sebagai pegawai itu. Owner
+tetap bisa memantau yang ia minta: ke siapa, kapan, dan apa isinya. Bila owner ingin tautannya
+tetap utuh di salinan, itu keputusan tersendiri yang membatalkan asumsi ini.
+
+Penjagaannya berlapis, dan yang terakhir gagal tertutup:
+
+1. Salinan surel aktivasi disusun dari teks yang tautannya **sudah diganti**, bukan dari surel
+   aslinya.
+2. Penyimpan salinan menyaring lagi isi teks dan HTML: setiap tautan halaman `/aktivasi` (juga yang
+   terkode `%2F`), dan setiap bentuk tautan, fragmen, dan token yang disebut pemanggil — polos,
+   terkode URL, ter-escape HTML, base64.
+3. Pesan jadinya diperiksa sekali lagi **setelah didekodekan** (quoted-printable bisa memotong token
+   dengan `=` di ujung baris; base64 menyamarkannya sama sekali), di badan, header, dan pesan
+   mentahnya, termasuk setiap potongan 12 aksara dari tokennya. Tautan utuh dicari sebagai tautan
+   utuh, tidak dipotong: potongannya memuat `sabilulquran`, yang selalu ada di alamat pengirim dan
+   Message-ID, dan akan membuat setiap salinan ditolak (temuan review PR #357). Bila masih ada sisa, salinan **tidak
+   disimpan** dan barisnya tercatat gagal dengan keterangan itu.
+
+Ujinya (`apps/api/test/staff-mail-sent-copy.test.ts`) memeriksa tautan biasa, tautan di atribut
+HTML, tautan terkode, token polos, token sebagai parameter alamat lain, token base64, potongan token,
+dan token yang terbelah quoted-printable; dan terbukti gagal bila penyaringannya dicabut.
+
+### Gagal menyimpan salinan tidak pernah menggagalkan kiriman
+
+- Salinan baru dicoba **setelah** server surat menerima kirimannya dan barisnya tercatat. Kiriman
+  yang ditolak atau gagal tidak disalin.
+- Untuk tautan aktivasi, salinan disimpan **di latar**: HCIS menunggu jawaban permintaan aktivasi,
+  dan IMAP yang lambat tidak boleh membuatnya mengira kirimannya gagal lalu mengirim ulang.
+- Untuk surel uji, salinan **ditunggu**, karena tombol itu justru dipakai memeriksa jalurnya; hasil
+  salinannya tampil di kartu "Jalur surat Akun SQ".
+- Salinan disimpan **satu per satu**, satu login IMAP untuk masing-masing: undangan massal tidak
+  boleh membuka puluhan sambungan sekaligus ke Dovecot, yang membatasi sambungan per pengguna.
+- Satu penyimpanan dibatasi 45 detik keseluruhan (plus batas soket imapflow); lewat dari itu
+  sambungannya ditutup, supaya salinan tidak tersimpan diam-diam sesudah barisnya tercatat gagal.
+  Ia tidak pernah melempar dan tidak pernah diulang otomatis.
+- Hasilnya dicatat di kolom `sent_copy_*` baris kirimannya, **terpisah** dari `status` kiriman, dan
+  hanya sekali (`pending` → `saved`/`failed`). Riwayat kiriman surel menampilkannya dengan kalimat
+  yang tidak bisa dibaca sebagai "surel gagal": *"Salinan di folder Sent tidak tersimpan; surelnya
+  sendiri tetap terkirim."* Baris yang tetap `pending` berarti hasilnya tidak sempat tercatat
+  (misalnya proses berhenti di tengah); saat berhenti, server memberi salinan yang sedang berjalan
+  10 detik untuk selesai.
+
+### Yang tetap tidak muncul di Sent
+
+Surel yang dikirim **Keycloak sendiri** tidak lewat pengirim SQ Hub, jadi tidak tersalin, dan
+balasan server suratnya pun tidak tersimpan (§1):
+
+| Surel | Siapa yang memicu | Jalannya |
+|---|---|---|
+| Aktivasi akun Organ Yayasan | Admin SQ | `execute-actions-email` (`sendOrganActivation`) |
+| Verifikasi alamat surel | pegawai, dari halaman Akun SQ | `execute-actions-email` (`sendEmailVerification`, §5a) |
+| Lupa kata sandi | siapa pun, dari layar masuk Akun SQ | langsung oleh Keycloak; tidak tercatat di SQ Hub sama sekali (§7.5) |
+| Aktivasi pegawai **bila** `AKUN_MAIL_MODE` dikembalikan ke `keycloak` | HCIS / Admin SQ | `execute-actions-email` (`sendPasswordInitialization`) |
+
+Cara menyusul yang masuk akal, belum diputuskan: memindahkan jalur-jalur itu ke pengirim SQ Hub
+seperti aktivasi pegawai. Yang paling murah adalah **aktivasi Organ**, karena tabel tautan dan
+halaman `/aktivasi` sudah ada. Verifikasi surel dan lupa kata sandi butuh token dan halaman
+penerima milik SQ Hub sendiri (§7.6), satu alur kredensial baru beserta tinjauan keamanannya.
+Membelokkan SMTP Keycloak lewat perantara yang menyalin ke Sent tidak dianjurkan: perantara itu
+akan memegang token Keycloak yang tidak bisa kita kenali bentuknya untuk disembunyikan.
+
 ## 6. Kontrak
 
 | Rute | Siapa | Isi |
 |---|---|---|
 | `GET /admin/staff-lifecycle/:subject/mail-deliveries` | sesi Admin SQ | 20 kiriman terakhir (`?limit=`, maks 100) |
 | `POST /internal/v1/staff-activation/mail-deliveries` | machine client HCIS | `{identitySubjects:[…≤50]}` → kiriman terakhir per identitas |
-| `POST /admin/staff-lifecycle/mail-test` | sesi Admin SQ | mengirim satu surel uji **hanya ke `EMAIL_FROM`**, alamat milik yayasan; tidak pernah ke alamat pegawai |
+| `POST /admin/staff-lifecycle/mail-test` | sesi Admin SQ | mengirim satu surel uji **hanya ke `EMAIL_FROM`**, alamat milik yayasan; tidak pernah ke alamat pegawai. Jawabannya memuat `sentCopy: {status, detail} \| null` (§5b) |
+
+Kedua rute baca kiriman membawa `sentCopy: {status, detail, at} | null` per baris (§5b). Tambahan
+murni: HCIS mem-parse jawabannya tanpa `strict`, jadi kolom baru tidak memecahkan panel HC.
+`detail` berisi nama folder tujuan atau jawaban server IMAP (alamat surel di dalamnya tersamar,
+maks 300 aksara), tidak pernah isi surel; lewat rute mesin ia ikut sampai ke HCIS.
 
 ## 7. Asumsi DRAFT dan pertanyaan terbuka
 
@@ -262,3 +370,8 @@ Dua hal mengikuti dari itu:
    dikunci terhadap permintaan yang benar-benar bersamaan (lihat §5a). Angkanya cukup untuk
    menahan tekanan berulang, cukup pendek supaya orang yang salah ketik tidak menunggu lama.
    Belum ada keputusan owner atas angkanya maupun atas perlunya kunci.
+8. **Tautan aktivasi disembunyikan di salinan folder Sent adalah `DRAFT`** (§5b), diambil atas nama
+   owner pada 22 Des 2026 karena tautan itu setara kata sandi. Owner bisa membatalkannya.
+9. **Salinan Sent menyala bawaan** (`AKUN_MAIL_SENT_COPY=true`), mengikuti keputusan owner
+   22 Des 2026. Tidak ada percobaan ulang otomatis untuk salinan yang gagal; keterangannya terlihat
+   di Riwayat kiriman surel.
