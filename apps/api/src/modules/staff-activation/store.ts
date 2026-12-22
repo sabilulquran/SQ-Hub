@@ -81,7 +81,8 @@ export interface StaffActivationStore {
   lastPasswordEmailAt(identity: ActivationIdentity): Promise<Date | null>;
   consume(id: string): Promise<boolean>;
   reopen(id: string): Promise<void>;
-  revokeLive(identity: ActivationIdentity, reason: string): Promise<number>;
+  /** With `linkId`, only that link: a send that failed must not kill a newer link issued meanwhile. */
+  revokeLive(identity: ActivationIdentity, reason: string, linkId?: string): Promise<number>;
   recordContact(input: {
     identity: ActivationIdentity;
     channel: ContactChannel;
@@ -274,12 +275,13 @@ export class PgStaffActivationStore implements StaffActivationStore {
     return result.rows[0]?.occurred_at ?? null;
   }
 
-  async revokeLive(identity: ActivationIdentity, reason: string): Promise<number> {
+  async revokeLive(identity: ActivationIdentity, reason: string, linkId?: string): Promise<number> {
     const result = await this.pool.query(
       `UPDATE staff_activation_links SET revoked_at = now(), revoked_reason = $3
         WHERE identity_issuer = $1 AND identity_subject = $2
-          AND consumed_at IS NULL AND revoked_at IS NULL`,
-      [identity.issuer, identity.subject, reason],
+          AND consumed_at IS NULL AND revoked_at IS NULL
+          AND ($4::uuid IS NULL OR id = $4::uuid)`,
+      [identity.issuer, identity.subject, reason, linkId ?? null],
     );
     return result.rowCount ?? 0;
   }

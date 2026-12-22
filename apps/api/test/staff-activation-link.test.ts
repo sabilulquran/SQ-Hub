@@ -760,6 +760,34 @@ describe("ORGAN-IMPL-002 an Organ Yayasan account on the same activation page", 
     expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "email")?.value).toBe("pembina@example.test");
   });
 
+  /** ORGAN-IMPL-002 §3.5 with HUB-IMPL-028: SQ Hub's own e-mail link for an organ member. */
+  it("redeems an organ e-mail link from SQ Hub: proves the address and never clears it", async () => {
+    const { service, store, state, passwords } = fixture({
+      identity: organIdentity(),
+      ownsActivationMail: true,
+      organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
+    });
+    await store.recordContact({
+      identity: { issuer: ISSUER, subject: SUBJECT }, channel: "email", value: "pembina@example.test", verifiedAt: null, method: "activation_link_issued",
+    });
+    const link = await store.issueLink({
+      identity: { issuer: ISSUER, subject: SUBJECT },
+      employeeNumber: "pembina@example.test",
+      channel: "email",
+      contactHint: null,
+      issuedByRef: "staff:admin",
+      issuedByClient: "sq-hub-organ",
+      ttlMinutes: 720,
+    });
+    expect(await service.preview({ token: link.token })).toMatchObject({ account: "organ" });
+    const done = await service.complete({ token: link.token, password: "kataSandiPanjang1" });
+    expect(done.account).toBe("organ");
+    expect(passwords).toHaveLength(1);
+    expect(state.current!.email).toBe("pembina@example.test");
+    expect(state.current!.emailVerified).toBe(true);
+    expect(state.current!.requiredActions).toEqual(["CONFIGURE_TOTP"]);
+  });
+
   it.each(["hcis-api", "sq-hub"])("never lets a link issued by %s set an organ account's password", async (client) => {
     const { service, store, passwords } = fixture({
       identity: organIdentity(),

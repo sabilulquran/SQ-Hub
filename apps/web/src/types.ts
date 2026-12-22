@@ -219,7 +219,14 @@ export type OrganMemberState = "menunggu_aktivasi" | "tautan_kedaluwarsa" | "seg
 export interface OrganMemberView extends OrganMembershipView {
   state: OrganMemberState;
   daysLeft: number | null;
-  activation: { pending: boolean; live: boolean; channel: "whatsapp" | "email" | null; expiresAt: string | null } | null;
+  activation: {
+    pending: boolean;
+    live: boolean;
+    channel: "whatsapp" | "email" | null;
+    expiresAt: string | null;
+    /** ORGAN-IMPL-002 §2: what became of the last message on each channel. */
+    delivery?: OrganActivationDelivery | null;
+  } | null;
   /** The last four digits only; the number itself never reaches the page. */
   whatsapp: { hint: string; verified: boolean } | null;
 }
@@ -422,4 +429,19 @@ export interface PlatformAdministratorAuditEntry {
   actor: PlatformAdministratorPerson | { ref: string };
   target: PlatformAdministratorPerson | null;
   proposedBy: PlatformAdministratorPerson | null;
+}
+
+export interface OrganActivationDelivery {
+  whatsapp: {
+    state: "antre" | "ditahan" | "diserahkan" | "terkirim" | "dibaca" | "gagal" | "dibatalkan" | "diganti";
+    reason: string | null;
+    at: string;
+    heldUntil: string | null;
+  } | null;
+  email: {
+    status: "sent" | "rejected" | "failed" | "handed_to_keycloak";
+    reason: string | null;
+    at: string;
+    sentCopy: string | null;
+  } | null;
 }

@@ -9,6 +9,7 @@ import { useWizardStep } from "@/components/useWizardStep";
 import { WizardSteps } from "@/components/WizardSteps";
 import { organLabel } from "@/organ";
 import type {
+  OrganActivationDelivery,
   OrganLookupResult,
   OrganMemberState,
   OrganMemberView,
@@ -730,6 +731,7 @@ export function MembershipDetail({
               ? `Tautan ${membership.activation.channel === "whatsapp" ? "WhatsApp" : "surel"} masih berlaku sampai ${formatDateTime(membership.activation.expiresAt)}. Mengirim ulang mematikan tautan itu.`
               : "Belum ada tautan yang masih berlaku. Kirim ulang agar orang ini bisa membuat kata sandi."}
           </p>
+          <DeliveryLines delivery={membership.activation.delivery ?? null} expiresAt={membership.activation.live ? membership.activation.expiresAt : null} />
           <fieldset className="mt-3">
             <legend className="text-xs font-bold text-brand-heading">Kirim lewat</legend>
             <div className="mt-1.5 flex flex-wrap gap-3 text-sm">
@@ -1019,6 +1021,52 @@ function formatDate(value: string | null) {
   if (!value) return "";
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(date);
+}
+
+/** Kirim SQ's error codes, in the words an administrator reads. */
+const WHATSAPP_REASON: Record<string, string> = {
+  expired: "tidak sempat berangkat sebelum tautannya habis",
+  not_handed_over: "Kirim SQ tidak menerimanya",
+};
+
+/**
+ * ORGAN-IMPL-002 §2: the real outcome of the last activation message on each channel, so an
+ * administrator never reads "terkirim" for a message still waiting for 06.00 or refused.
+ */
+export function deliveryLines(delivery: OrganActivationDelivery | null, expiresAt: string | null): string[] {
+  const lines: string[] = [];
+  const wa = delivery?.whatsapp;
+  if (wa) {
+    const when = formatDateTime(wa.at);
+    if (wa.state === "ditahan" && wa.heldUntil) {
+      lines.push(`WhatsApp belum berangkat: ditahan sampai ${formatDateTime(wa.heldUntil)} karena di luar jam kirim (06.00–21.00 WIB).${expiresAt ? ` Tautannya habis ${formatDateTime(expiresAt)}; bila perlu lebih cepat, kirim ulang lewat surel.` : ""}`);
+    } else if (wa.state === "antre") lines.push("WhatsApp masih dalam antrean Kirim SQ, belum berangkat.");
+    else if (wa.state === "diserahkan") lines.push(`WhatsApp sudah diserahkan ke WhatsApp (${when}); belum ada tanda sampai.`);
+    else if (wa.state === "terkirim") lines.push(`WhatsApp sampai di HP penerima (${when}); belum dibaca.`);
+    else if (wa.state === "dibaca") lines.push(`WhatsApp sudah dibaca (${when}).`);
+    else if (wa.state === "diganti") lines.push("Tautan di pesan WhatsApp terakhir sudah diganti tautan yang lebih baru; bila pesan itu masih menyusul, tautannya tidak berlaku lagi.");
+    else if (wa.state === "gagal") lines.push(`WhatsApp gagal: ${WHATSAPP_REASON[wa.reason ?? ""] ?? wa.reason ?? "sebab tidak tercatat"} (${when}). Kirim ulang lewat surel.`);
+    else lines.push(`WhatsApp dibatalkan (${when}).`);
+  }
+  const mail = delivery?.email;
+  if (mail) {
+    const when = formatDateTime(mail.at);
+    if (mail.status === "sent") lines.push(`Surel diterima server surel (${when})${mail.sentCopy === "saved" ? "; salinannya ada di folder Sent" : ""}. Sampai di kotak masuk atau tidak, tidak terlihat dari sini.`);
+    else if (mail.status === "handed_to_keycloak") lines.push(`Surel diserahkan ke Akun SQ (${when}); jawaban server surel tidak terlihat dari sini.`);
+    else if (mail.status === "rejected") lines.push(`Surel ditolak server surel (${when})${mail.reason ? `: ${mail.reason}` : ""}. Periksa alamatnya, lalu kirim ulang.`);
+    else lines.push(`Surel gagal dikirim (${when})${mail.reason ? `: ${mail.reason}` : ""}; server surel tidak menjawab atau sambungannya putus. Kirim ulang beberapa saat lagi.`);
+  }
+  return lines;
+}
+
+function DeliveryLines({ delivery, expiresAt }: { delivery: OrganActivationDelivery | null; expiresAt: string | null }) {
+  const lines = deliveryLines(delivery, expiresAt);
+  if (lines.length === 0) return null;
+  return (
+    <ul className="mt-2 space-y-1 text-sm text-muted-foreground" aria-label="Hasil kiriman">
+      {lines.map((line) => <li key={line}>{line}</li>)}
+    </ul>
+  );
 }
 
 function formatDateTime(value: string) {

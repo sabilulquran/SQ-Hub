@@ -6,7 +6,7 @@ import { readWizardStep } from "@/components/useWizardStep";
 import { organOverviewFixture } from "@/dev/organFixture";
 import { workspaceFixture } from "@/dev/workspaceFixture";
 import { OrganTermReminderView } from "@/AdminCenterPageView";
-import { defaultTermEnd, MembershipDetail, OrganMembershipPage, TermReminder } from "@/OrganMembershipPage";
+import { defaultTermEnd, deliveryLines, MembershipDetail, OrganMembershipPage, TermReminder } from "@/OrganMembershipPage";
 import type { OrganMembershipDetail } from "@/types";
 
 function render(overview = organOverviewFixture) {
@@ -126,5 +126,36 @@ describe("Organ Yayasan term reminders (ORGAN-IMPL-002 §7)", () => {
     expect(renderToStaticMarkup(<OrganTermReminderView counts={{ within30: 2, within7: 1 }} />)).toContain("1 habis dalam 7 hari");
     expect(renderToStaticMarkup(<OrganTermReminderView counts={{ within30: 0, within7: 0 }} />)).toBe("");
     expect(renderToStaticMarkup(<OrganTermReminderView counts={null} />)).toBe("");
+  });
+});
+
+describe("Organ activation delivery as the administrator reads it (ORGAN-IMPL-002 §2)", () => {
+  it("says a held WhatsApp has not left yet, and when the link dies", () => {
+    const lines = deliveryLines({
+      whatsapp: { state: "ditahan", reason: null, at: "2026-12-22T15:00:00.000Z", heldUntil: "2026-12-22T23:00:00.000Z" },
+      email: null,
+    }, "2026-12-23T03:00:00.000Z");
+    expect(lines[0]).toContain("WhatsApp belum berangkat");
+    expect(lines[0]).toContain("06.00–21.00 WIB");
+    expect(lines[0]).toContain("kirim ulang lewat surel");
+  });
+
+  it("names a failure and its cause on both channels, and a read message as read", () => {
+    expect(deliveryLines({
+      whatsapp: { state: "gagal", reason: "expired", at: "2026-12-22T15:00:00.000Z", heldUntil: null },
+      email: { status: "rejected", reason: "550", at: "2026-12-22T15:00:00.000Z", sentCopy: null },
+    }, null)).toEqual([
+      expect.stringContaining("tidak sempat berangkat"),
+      expect.stringContaining("ditolak server surel"),
+    ]);
+    expect(deliveryLines({
+      whatsapp: { state: "diganti", reason: "antre", at: "2026-12-22T15:00:00.000Z", heldUntil: null },
+      email: { status: "failed", reason: "ETIMEDOUT", at: "2026-12-22T15:00:00.000Z", sentCopy: null },
+    }, null)).toEqual([expect.stringContaining("sudah diganti"), expect.stringContaining("tidak menjawab")]);
+    expect(deliveryLines({
+      whatsapp: { state: "dibaca", reason: null, at: "2026-12-22T15:00:00.000Z", heldUntil: null },
+      email: { status: "sent", reason: null, at: "2026-12-22T15:00:00.000Z", sentCopy: "saved" },
+    }, null)).toEqual([expect.stringContaining("sudah dibaca"), expect.stringContaining("folder Sent")]);
+    expect(deliveryLines(null, null)).toEqual([]);
   });
 });

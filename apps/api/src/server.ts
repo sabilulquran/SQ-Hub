@@ -21,6 +21,7 @@ import { assertOrganPortalDistinct, loadOrganPortalConfig } from "./modules/orga
 import { createOrganPortalModule } from "./modules/organ-portal/module.js";
 import { PgOrganPortalUsage } from "./modules/organ-membership/usage.js";
 import { startOrganTermExpiry } from "./modules/organ-membership/term-expiry.js";
+import { PgOrganDeliveryReader } from "./modules/organ-membership/deliveries.js";
 import { loadKerjaConfig } from "./modules/kerja/config.js";
 import { createKerjaModule } from "./modules/kerja/module.js";
 import { loadQuranConfig } from "./modules/quran/config.js";
@@ -129,6 +130,7 @@ const organMemberships = new OrganMembershipService(
   governanceObservations,
   {
     links: activationLinkStore,
+    deliveries: new PgOrganDeliveryReader(pool),
     usage: new PgOrganPortalUsage(
       pool,
       organPortalConfig ? { clientId: organPortalConfig.oidc.clientId, digestKey: organPortalConfig.oidc.clientSecret } : null,
@@ -144,6 +146,13 @@ const organMemberships = new OrganMembershipService(
               send: (message) => organWhatsApp
                 ? organWhatsApp.send(message)
                 : Promise.resolve({ ok: false as const, code: "WHATSAPP_NOT_CONNECTED" as const }),
+            },
+            // HUB-IMPL-028: bound late, like organWhatsApp; staffMail is built further down.
+            mail: {
+              get ownsActivationMail() {
+                return staffMail.ownsActivationMail;
+              },
+              sendActivationLink: (request) => staffMail.sendActivationLink(request),
             },
             linkOrigin: hubOrigin,
             ttlHours: ACTIVATION_LINK_TTL_HOURS,

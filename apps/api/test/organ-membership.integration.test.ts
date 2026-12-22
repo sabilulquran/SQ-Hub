@@ -4,6 +4,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PgApplicationAccessRepository } from "../src/modules/application-access/repository.js";
 import { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { PgOrganMembershipRepository } from "../src/modules/organ-membership/repository.js";
+import { StaffMailSendError } from "../src/modules/staff-mail/service.js";
+import { PgOrganDeliveryReader } from "../src/modules/organ-membership/deliveries.js";
 import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
 import { OrganMembershipService } from "../src/modules/organ-membership/service.js";
 import { PgPlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
@@ -815,5 +817,119 @@ describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
     vi.spyOn(store, "listExpiryRetries").mockResolvedValueOnce(listed);
     expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
     expect((await access.getAccess({ issuer, subject: "staff-41" }, "organ"))?.status).toBe("active");
+  });
+});
+
+/** HUB-IMPL-028 from the organ flow's side: SQ Hub's own mailer, which records or refuses. */
+class FakeMail {
+  readonly ownsActivationMail = true;
+  readonly sent: Array<{ email: string; linkUrl: string; organ?: { username: string } }> = [];
+  refuse = false;
+  async sendActivationLink(request: { email: string; linkUrl: string; organ?: { username: string } }) {
+    if (this.refuse) throw new StaffMailSendError("550");
+    this.sent.push({ email: request.email, linkUrl: request.linkUrl, ...(request.organ ? { organ: request.organ } : {}) });
+    return true;
+  }
+}
+
+describe("ORGAN-IMPL-002 §3.5 activation e-mail through SQ Hub (HUB-IMPL-028)", () => {
+  let mail: FakeMail;
+  beforeEach(() => {
+    mail = new FakeMail();
+    service = new OrganMembershipService(store, access, realm.directory(), realm.management(), lifecycle, undefined, {
+      links,
+      activation: new OrganActivation({
+        links, management: realm.management(), audit: (entry) => store.audit(entry), whatsapp, mail,
+        linkOrigin: "https://hub.example.test", ttlHours: 12,
+      }),
+      today: () => today,
+    });
+  });
+
+  const liveLinks = async () => (await pool.query<{ channel: string; client: string }>(
+    `SELECT channel, issued_by_client AS client FROM staff_activation_links WHERE consumed_at IS NULL AND revoked_at IS NULL`,
+  )).rows;
+
+  it("sends the fallback e-mail itself, with an organ link, and never asks Keycloak", async () => {
+    whatsapp.refuse = "WHATSAPP_NOT_CONNECTED";
+    const result = await addConfirmed(form());
+    expect(stepsOf(result).filter((step) => step.startsWith("activation_"))).toEqual([
+      "activation_whatsapp:akun-sq:failed",
+      "activation_email:akun-sq:succeeded",
+    ]);
+    expect(mail.sent).toHaveLength(1);
+    expect(mail.sent[0]).toMatchObject({ email: "pembina.sintetis@example.test", organ: { username: "pembina.sintetis@example.test" } });
+    expect(mail.sent[0]!.linkUrl).toMatch(/^https:\/\/hub\.example\.test\/aktivasi#t=/);
+    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
+    expect(await liveLinks()).toEqual([{ channel: "email", client: "sq-hub-organ" }]);
+    const actions = await auditActions();
+    expect(actions).toContain("organ_identity.activation_link_issued:succeeded");
+    // That action would make redeeming a WhatsApp link clear the address to kill a Keycloak token.
+    expect(actions).not.toContain("organ_identity.activation_email:succeeded");
+    expect(JSON.stringify(result)).not.toContain("/aktivasi");
+  });
+
+  it("revokes the e-mail link when the mail server refuses it, and says so", async () => {
+    whatsapp.refuse = "WHATSAPP_NOT_CONNECTED";
+    mail.refuse = true;
+    const result = await addConfirmed(form());
+    expect(stepsOf(result)).toContain("activation_email:akun-sq:failed");
+    expect(await liveLinks()).toEqual([]);
+    expect(await auditActions()).toContain("organ_identity.activation_email:failed");
+  });
+
+  it("keeps WhatsApp first: no e-mail while WhatsApp was handed over", async () => {
+    await addConfirmed(form());
+    expect(whatsapp.sent).toHaveLength(1);
+    expect(mail.sent).toEqual([]);
+    expect(await liveLinks()).toEqual([{ channel: "whatsapp", client: "sq-hub-organ" }]);
+  });
+});
+
+describe("ORGAN-IMPL-002 §3.6 delivery reader against the real tables", () => {
+  it("reads the newest WhatsApp link, without an outbox row too, and the activation e-mail", async () => {
+    const reader = new PgOrganDeliveryReader(pool);
+    const ident = { issuer, subject: "reader-subject" };
+    const first = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    await pool.query("DELETE FROM kirim_outbox WHERE ref LIKE 'organ-aktivasi:%'");
+    await pool.query(
+      `INSERT INTO kirim_consumers (id, client_id, nama) VALUES ('00000000-0000-4000-8000-0000000000c1', 'sq-organ-reader', 'organ-reader')
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO kirim_devices (id, kode, label, pemilik_consumer_id) VALUES ('00000000-0000-4000-8000-0000000000e1', 'organ-reader', 'Reader', '00000000-0000-4000-8000-0000000000c1')
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO kirim_conversations (id, device_id, kontak_hmac, kontak_enc, kontak_jenis)
+       VALUES ('00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000e1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'synthetic', 'pn')
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `WITH message AS (
+         INSERT INTO kirim_messages (id, conversation_id, device_id, arah, asal, jenis, tipe, provider, status)
+         VALUES (gen_random_uuid(), '00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000e1', 'keluar', 'otomatis', 'notifikasi', 'teks', 'log', 'dibaca')
+         RETURNING id)
+       INSERT INTO kirim_outbox (id, consumer_id, device_id, idempotency_key, request_hash, jenis, prioritas, to_hmac, ref, message_id, status, expires_at)
+       SELECT gen_random_uuid(), '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000e1', gen_random_uuid()::text, repeat('b', 64), 'notifikasi', 'tinggi', repeat('c', 64), $1, message.id, 'dibaca', now() + interval '1 hour'
+         FROM message`,
+      [`organ-aktivasi:${first.id}`],
+    );
+    expect((await reader.forSubjects(issuer, ["reader-subject"])).get("reader-subject")?.whatsapp?.state).toBe("dibaca");
+    // A newer link Kirim SQ refused: its failure, not the older "dibaca", is what the screen shows.
+    const second = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    await links.revokeLive(ident, "send_failed", second.id);
+    const map = await reader.forSubjects(issuer, ["reader-subject", "someone-else"]);
+    expect(map.get("reader-subject")?.whatsapp).toMatchObject({ state: "gagal", reason: "not_handed_over" });
+    expect(map.has("someone-else")).toBe(false);
+  });
+
+  it("revokes only the named link when a send fails", async () => {
+    const ident = { issuer, subject: "revoke-subject" };
+    const older = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "email", contactHint: null, issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    const newer = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:b", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    expect(await links.revokeLive(ident, "send_failed", older.id)).toBe(0);
+    const live = await pool.query("SELECT id FROM staff_activation_links WHERE identity_subject = $1 AND revoked_at IS NULL", ["revoke-subject"]);
+    expect(live.rows.map((row) => row.id)).toEqual([newer.id]);
   });
 });
