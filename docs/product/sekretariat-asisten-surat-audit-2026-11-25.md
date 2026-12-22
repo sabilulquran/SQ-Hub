@@ -166,7 +166,7 @@ Ini perlu dinyatakan tegas, karena mudah disalahpahami:
 | Dokumen | Letak | Status sebenarnya |
 | --- | --- | --- |
 | "Pedoman Tata Naskah Dinas YSQ **v0.11** (draf)" yang dirujuk SEK-001 §8 dan SEK-IMPL-001 | **Tidak ada berkas dengan judul itu di Drive** | Rujukan tanpa berkas yang cocok judulnya |
-| "Pedoman Tata Naskah Dinas YSQ **v0.7** — Draf Pembahasan Terintegrasi" (Google Doc, diubah 2026-11-03) | Drive `humancapital.ysq@gmail.com` | **Inilah isi yang dipakai kode**: Pasal 8 = katalog 21 jenis, Pasal 13 = pola nomor, Pasal 14 = nomor setelah pemeriksaan. Judulnya tertinggal di v0.7 |
+| "Pedoman Tata Naskah Dinas YSQ **v0.7** — Draf Pembahasan Terintegrasi" (Google Doc, diubah 2026-11-03) | Drive pemilik dokumen | **Inilah isi yang dipakai kode**: Pasal 8 = katalog 21 jenis, Pasal 13 = pola nomor, Pasal 14 = nomor setelah pemeriksaan. Judulnya tertinggal di v0.7 |
 | "Pedoman Tata Naskah Dinas YSQ - Draf Final" (Google Doc, 2026-10-12) | Drive yang sama | **Bukan** dokumen yang dirujuk: penomoran pasalnya berbeda (Pasal 4 klasifikasi, Pasal 12 nomor naskah) |
 | "DRAF - … v0.10 Ringkas.docx" (2026-09-29) dan v0.1–v0.3 | Drive, folder arsip | Bahan kerja lama |
 | `lampPERWAL55_2023-PEDOMAN_TATA_NASKAH_DINAS.pdf` | Drive | Pedoman pemerintah kota, bahan banding, bukan aturan yayasan |
@@ -395,7 +395,7 @@ Nomor 1 diputuskan owner pada 2026-11-25. Nomor 2–7 **belum ditanyakan satu pe
 | 4 | **SP pegawai atau SP pihak luar?** | (a) Pihak luar saja; SP pegawai tetap di HCIS · (b) SP pegawai sekalian | **`DRAFT` — (a).** (b) menuntut cutover buku DOC-003 (§14 langkah 8–9) lebih dulu dan menyentuh masa berlaku + tanda terima pegawai. **Ini asumsi yang paling menentukan bentuk versi pertama** |
 | 5 | **Penandatangan SP:** Pedoman menaruh 07 pada Direktur; HCIS menaruh SP pada Kepala HCM | (a) Ikut Pedoman: Direktur · (b) Ikut HCIS: Kepala HCM | **`DRAFT` — (a) untuk SP pihak luar** (Pedoman Pasal 21). SP pegawai di HCIS tidak diubah, jadi benturannya tidak muncul selama nomor 4 = (a) |
 | 6 | **Demo publik: sekarang atau nanti?** | (a) Nanti, spesifikasi tersendiri · (b) Sekarang, satu paket | **`DRAFT` — (a).** Ini halaman tanpa login pertama di `sekretariat.`; layak PR dan review sendiri |
-| 7 | **Rujukan Pedoman:** repo menyebut "v0.11", Drive tidak punya berkas berjudul itu (yang isinya cocok berjudul v0.7) | (a) Rapikan judul Drive menjadi versi sebenarnya dan perbaiki kutipan pasal di SEK-001 · (b) Biarkan | **`DRAFT` — (a).** Pekerjaan beberapa menit, dan tanpa itu rujukan kode menunjuk dokumen yang tidak bisa ditemukan. Penggantian judul di Drive adalah milik pemegang akun `humancapital.ysq@gmail.com`, bukan pekerjaan repo |
+| 7 | **Rujukan Pedoman:** repo menyebut "v0.11", Drive tidak punya berkas berjudul itu (yang isinya cocok berjudul v0.7) | (a) Rapikan judul Drive menjadi versi sebenarnya dan perbaiki kutipan pasal di SEK-001 · (b) Biarkan | **`DRAFT` — (a).** Pekerjaan beberapa menit, dan tanpa itu rujukan kode menunjuk dokumen yang tidak bisa ditemukan. Penggantian judul di Drive adalah milik pemegang akun pemilik dokumen, bukan pekerjaan repo |
 
 ---
 
