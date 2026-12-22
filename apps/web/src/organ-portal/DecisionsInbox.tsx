@@ -332,7 +332,7 @@ function DecisionDialog({
             type="button"
             disabled={sending !== null}
             onClick={() => void decide("approve")}
-            className="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-brand-foreground transition-colors hover:bg-brand/90 disabled:opacity-60"
+            className="rounded-lg bg-brand-primary px-3 py-2 text-sm font-medium text-brand-foreground transition-colors hover:bg-brand-primary-deep disabled:opacity-60"
           >
             {sending?.decision === "approve" ? "Mengirim…" : "Setujui"}
           </button>

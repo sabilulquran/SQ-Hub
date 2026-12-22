@@ -33,7 +33,7 @@ export function AttentionList({ summary, emptyText = "Tidak ada yang perlu perha
           {rows.map((row) => (
             <li key={row.key} className="flex items-start justify-between gap-4 py-3 text-sm">
               <span className="flex min-w-0 items-start gap-2.5">
-                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-accent-orange" />
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-orange" />
                 <span className="text-foreground">{row.label}</span>
               </span>
               <span className="shrink-0 tabular-nums font-medium text-brand-heading">{row.value}</span>
