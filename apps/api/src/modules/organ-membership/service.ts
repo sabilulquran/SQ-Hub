@@ -953,26 +953,42 @@ export class OrganMembershipService {
     let retried = 0;
     const settle = async (membership: OrganMembershipRecord, reason: string) => {
       try {
+        // Re-checked just before acting: a person given a membership again since is never touched.
+        if (await this.store.getActive(membership.identity)) return "skipped" as const;
         const result = await this.endMembership(membership, reason, actor);
         // A partial failure is not done: it is picked up again by listExpiryRetries.
-        return result.outcome !== "failed" && result.outcome !== "partial_failure";
+        return result.outcome !== "failed" && result.outcome !== "partial_failure" ? "done" as const : "failed" as const;
       } catch {
-        return false;
+        return "failed" as const;
       }
     };
     const tried = new Set<string>();
     for (const listed of await this.store.listExpired(today)) {
       // Re-read just before acting: an administrator may have extended, switched or ended it since.
-      const membership = await this.store.getById(listed.id);
+      const membership = await this.store.getById(listed.id).catch(() => undefined);
+      if (membership === undefined) {
+        failed += 1;
+        continue;
+      }
       if (!membership || membership.status !== "active" || membership.termEnd === null || membership.termEnd >= today) continue;
       tried.add(membership.id);
-      if (await settle(membership, `Masa jabatan berakhir ${membership.termEnd} (dicabut otomatis)`)) ended += 1;
+      // The membership itself is active, so getActive finds it; only the retries below use that guard.
+      const outcome = await (async () => {
+        try {
+          const result = await this.endMembership(membership, `Masa jabatan berakhir ${membership.termEnd} (dicabut otomatis)`, actor);
+          return result.outcome !== "failed" && result.outcome !== "partial_failure";
+        } catch {
+          return false;
+        }
+      })();
+      if (outcome) ended += 1;
       else failed += 1;
     }
     for (const membership of await this.store.listExpiryRetries(TERM_EXPIRY_ACTOR, this.organKey)) {
       if (tried.has(membership.id)) continue; // a failure from this round waits for the next one
-      if (await settle(membership, `Masa jabatan berakhir ${membership.termEnd ?? ""} (dicabut otomatis, diulang)`.trim())) retried += 1;
-      else failed += 1;
+      const outcome = await settle(membership, `Masa jabatan berakhir ${membership.termEnd ?? ""} (dicabut otomatis, diulang)`.trim());
+      if (outcome === "done") retried += 1;
+      else if (outcome === "failed") failed += 1;
     }
     return { ended, failed, retried };
   }

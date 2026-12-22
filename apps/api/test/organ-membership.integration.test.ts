@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PgApplicationAccessRepository } from "../src/modules/application-access/repository.js";
 import { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { PgOrganMembershipRepository } from "../src/modules/organ-membership/repository.js";
+import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
 import { OrganMembershipService } from "../src/modules/organ-membership/service.js";
 import { PgPlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
 import { PlatformAdminService } from "../src/modules/platform-admin/service.js";
@@ -780,5 +781,39 @@ describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
     await pool.query("UPDATE organ_memberships SET term_start = '2021-10-17', term_end = '2026-10-16' WHERE id = $1", [id]);
     const changed = await service.change(id, { ...terms, termStart: "2021-10-17", termEnd: "2026-10-16", positionLabel: "Bendahara", reason: "Perubahan SK" }, actor, admin);
     expect(changed.membership?.positionLabel).toBe("Bendahara");
+  });
+
+  it("stops retrying once an administrator has acted on the person since the end", async () => {
+    const organ = await addConfirmed(form());
+    const organSubject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [organ.membership!.id]);
+    realm.failSetEnabledFor.add(organSubject);
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 1, retried: 0 });
+    realm.failSetEnabledFor.clear();
+    await pool.query("UPDATE staff_lifecycle_operations SET updated_at = now() - interval '10 minutes'");
+    // An administrator deliberately kept the account (e.g. enabled it again) after the end.
+    await pool.query(
+      `INSERT INTO platform_audit_events (id, actor_kind, actor_ref, action, target_type, target_ref, outcome)
+       VALUES (gen_random_uuid(), 'human', 'admin-synthetic', 'staff_identity.enable', 'staff_identity',
+               $1, 'succeeded')`,
+      [lifecycleTargetRef({ issuer, subject: organSubject })],
+    );
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+    expect(realm.users.get(organSubject)?.enabled).toBe(true);
+  });
+
+  it("never retries for a person given a membership again after the list was read", async () => {
+    realm.add({ subject: "staff-41", username: "19870141", totp: true });
+    const staff = await addStaff("staff-41");
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [staff.membership!.id]);
+    const revoke = vi.spyOn(access, "revoke").mockRejectedValueOnce(new Error("synthetic outage"));
+    expect(await service.expireTerms()).toMatchObject({ failed: 1 });
+    revoke.mockRestore();
+    const listed = await store.listExpiryRetries("system:organ-term-expiry", "organ");
+    expect(listed).toHaveLength(1);
+    await addStaff("staff-41");
+    vi.spyOn(store, "listExpiryRetries").mockResolvedValueOnce(listed);
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+    expect((await access.getAccess({ issuer, subject: "staff-41" }, "organ"))?.status).toBe("active");
   });
 });

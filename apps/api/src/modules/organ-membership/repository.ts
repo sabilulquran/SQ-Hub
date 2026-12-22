@@ -56,7 +56,8 @@ export interface OrganMembershipStore {
   /**
    * ORGAN-IMPL-002 §7: memberships the expiry round ended in the last 14 days whose §5 steps did
    * not all finish: Path A still holding Portal Organ access, or a Path B offboarding by the round
-   * that is not COMPLETED. Never one whose person has an active membership again.
+   * that is not COMPLETED. Never one whose person has an active membership again, and never once an
+   * administrator has acted on that person's identity or access since the end: a person took over.
    */
   listExpiryRetries(actorRef: string, organKey: string): Promise<OrganMembershipRecord[]>;
   /** Active memberships whose term ends within `days` days, or has already passed. */
@@ -222,6 +223,15 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
                  AND o.actor_ref = $1 AND o.status <> 'COMPLETED'
                  AND o.updated_at < now() - interval '5 minutes'))
           )
+          AND NOT EXISTS (
+            SELECT 1 FROM platform_audit_events e
+             WHERE e.actor_kind = 'human' AND e.occurred_at > m.ended_at
+               AND ((e.target_type = 'staff_identity'
+                     AND e.target_ref = 'staff-identity:' || encode(sha256(convert_to(
+                       m.identity_issuer || E'\n' || m.identity_subject, 'UTF8')), 'hex'))
+                 OR (e.target_type = 'application_access'
+                     AND left(e.target_ref, length(m.identity_issuer || '|' || m.identity_subject || '|'))
+                       = m.identity_issuer || '|' || m.identity_subject || '|')))
         ORDER BY m.identity_issuer, m.identity_subject, m.ended_at DESC
         LIMIT 200`,
       [actorRef, organKey],
