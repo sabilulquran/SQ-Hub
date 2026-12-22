@@ -102,6 +102,15 @@ client_json="$(kcadm get clients -r "${REALM}" -q "clientId=${CLIENT_ID}")"
 client_uuid="$(jq -er '.[0].id' <<<"${client_json}")"
 service_user="$(kcadm get "clients/${client_uuid}/service-account-user" -r "${REALM}")"
 service_user_id="$(jq -er '.id' <<<"${service_user}")"
+# Since Keycloak 26.8 the Admin REST API answers 401 to a token that lacks this built-in scope and its audience.
+admin_api_scope_id="$(kcadm get client-scopes -r "${REALM}" \
+  | jq -er '[.[] | select(.name == "kc-admin-api")] | if length == 1 then .[0].id else error("missing") end')" \
+  || fail "built-in client scope kc-admin-api not found"
+kcadm update "clients/${client_uuid}/default-client-scopes/${admin_api_scope_id}" -r "${REALM}" -n -b '{}' >/dev/null \
+  || fail "unable to assign kc-admin-api"
+kcadm get "clients/${client_uuid}/default-client-scopes" -r "${REALM}" \
+  | jq -e 'any(.[]; .name == "kc-admin-api")' >/dev/null || fail "kc-admin-api did not converge"
+
 realm_management="$(kcadm get clients -r "${REALM}" -q clientId=realm-management)"
 rm_uuid="$(jq -er 'if length == 1 then .[0].id else error("realm-management ambiguous") end' <<<"${realm_management}")"
 

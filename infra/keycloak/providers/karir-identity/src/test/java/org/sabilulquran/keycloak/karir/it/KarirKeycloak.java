@@ -24,7 +24,7 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.MountableFile;
 
 /**
- * The Keycloak under test. By default a Testcontainers Keycloak 26.7.2 with the provider JAR and the themes,
+ * The Keycloak under test. By default a Testcontainers Keycloak 26.8.4 with the provider JAR and the themes,
  * configured by running the realm's reconcile script twice (it must be idempotent): {@link Target#KARIR} runs
  * {@code scripts/reconcile-karir-realm.sh}, {@link Target#KELUARGA} runs {@code scripts/reconcile-keluarga-realm.sh}.
  *
@@ -68,7 +68,7 @@ final class KarirKeycloak implements AutoCloseable {
 
     static final String REALM = Target.KARIR.realm;
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String IMAGE = "quay.io/keycloak/keycloak:26.7.2";
+    private static final String IMAGE = "quay.io/keycloak/keycloak:26.8.4";
     private static final String CONTAINER_ADMIN = "it-admin";
     private static final String CONTAINER_ADMIN_PASSWORD = "it-admin-password-synthetic-only";
 

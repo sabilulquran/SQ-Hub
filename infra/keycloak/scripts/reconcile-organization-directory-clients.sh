@@ -144,6 +144,8 @@ reconcile_client() {
     kcadm update "clients/${client_uuid}/optional-client-scopes/${scope_uuid}" -r "${REALM}" >/dev/null
   fi
 
+  # A custom audience on purpose: since Keycloak 26.8 an audience given as a client is left out of the token when no
+  # client of that name exists, and some of these audiences name an API that is not a client in every realm.
   mapper_payload="$(jq -n \
     --arg name "${mapper_name}" \
     --arg audience "${audience}" \
@@ -153,7 +155,7 @@ reconcile_client() {
       protocolMapper: "oidc-audience-mapper",
       consentRequired: false,
       config: {
-        "included.client.audience": $audience,
+        "included.custom.audience": $audience,
         "id.token.claim": "false",
         "access.token.claim": "true",
         "introspection.token.claim": "true"
@@ -169,7 +171,8 @@ reconcile_client() {
     mapper_uuid="$(jq -er '.[0].id' <<<"${mapper_matches}")"
     if ! jq -e --arg audience "${audience}" '
       .[0].protocolMapper == "oidc-audience-mapper" and
-      .[0].config["included.client.audience"] == $audience and
+      .[0].config["included.custom.audience"] == $audience and
+      (.[0].config["included.client.audience"] // "") == "" and
       .[0].config["id.token.claim"] == "false" and
       .[0].config["access.token.claim"] == "true" and
       .[0].config["introspection.token.claim"] == "true"
@@ -209,7 +212,8 @@ reconcile_client() {
   jq -e --arg name "${mapper_name}" --arg audience "${audience}" '
     [.[] | select(.name == $name)] | length == 1 and
     .[0].protocolMapper == "oidc-audience-mapper" and
-    .[0].config["included.client.audience"] == $audience and
+    .[0].config["included.custom.audience"] == $audience and
+    (.[0].config["included.client.audience"] // "") == "" and
     .[0].config["access.token.claim"] == "true"
   ' >/dev/null <<<"${verify_mapper}" || fail "${client_id} audience mapper did not converge"
 }

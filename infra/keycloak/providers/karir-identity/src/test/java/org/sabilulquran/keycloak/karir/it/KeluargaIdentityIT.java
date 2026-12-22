@@ -265,6 +265,37 @@ class KeluargaIdentityIT {
         assertTrue(decoy.text().contains("Jika akun ini terdaftar"), decoy.text());
     }
 
+    /** prompt=login, as Keluarga SQ asks before a sensitive change: the session's account may sign in again, no other. */
+    @Test
+    @Order(20)
+    void signingInAgainKeepsTheAccountOfTheSession() throws Exception {
+        String waA = waLocal();
+        String waB = waLocal();
+        String a = createFamily(kk(), List.of(e164(waA)), true, "Sandi-Ulang-A-2026", null);
+        String b = createFamily(kk(), List.of(e164(waB)), true, "Sandi-Ulang-B-2026", null);
+        Browser browser = browser();
+        Browser.Page first = page(browser, authUrl(verifier(), "auth", "keluarga-web", keycloak.publicBaseUrl), "#kc-form-login");
+        callbackCode(browser.follow(browser.submit(first, "#kc-form-login",
+                fields("identifier", waA, "password", "Sandi-Ulang-A-2026")), keycloak.baseUrl), keycloak.publicBaseUrl);
+
+        String verifier = verifier();
+        Browser.Page again = page(browser, authUrl(verifier, "auth", "keluarga-web", keycloak.publicBaseUrl) + "&prompt=login",
+                "#kc-form-login");
+        Browser.Page other = browser.submit(again, "#kc-form-login",
+                fields("identifier", waB, "password", "Sandi-Ulang-B-2026"));
+        assertTrue(other.text().contains(MSG_INVALID), other.text());
+        Browser.Page done = browser.follow(browser.submit(other, "#kc-form-login",
+                fields("identifier", waA, "password", "Sandi-Ulang-A-2026")), keycloak.baseUrl);
+        assertEquals(a, subject(keycloak.exchangeCode(callbackCode(done, keycloak.publicBaseUrl), verifier)));
+        // Last, because two failures within a second lock the account for a minute (quickLoginCheckMilliSeconds).
+        Browser.Page third = page(browser, authUrl(verifier(), "auth", "keluarga-web", keycloak.publicBaseUrl) + "&prompt=login",
+                "#kc-form-login");
+        Browser.Page wrong = browser.submit(third, "#kc-form-login", fields("identifier", waA, "password", "bukan-sandinya"));
+        assertTrue(wrong.text().contains(MSG_INVALID), wrong.text());
+        assertEquals(0, keycloak.admin("GET", "/admin/realms/" + REALM + "/attack-detection/brute-force/users/" + b, null)
+                .json().path("numFailures").asInt(), "nothing is charged to the other account");
+    }
+
     @Test
     @Order(21)
     void lockedSharedAccountsDoNotRevealTheRightKataSandi() throws Exception {

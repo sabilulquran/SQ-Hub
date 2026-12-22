@@ -42,7 +42,6 @@ final class NikPasswordAuthenticator implements Authenticator {
         MultivaluedMap<String, String> input = context.getHttpRequest().getDecodedFormParameters();
         // A previous attempt in this browser must never be charged to the account of this attempt or vice versa.
         context.getAuthenticationSession().removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
-        context.clearUser();
 
         String ip = KarirForms.clientIp(context.getConnection());
         String abuse = KarirForms.checkAbuse(runtime, AbuseGuard.NikForm.LOGIN, ip, input.getFirst(TurnstileVerifier.FORM_FIELD));
@@ -71,10 +70,23 @@ final class NikPasswordAuthenticator implements Authenticator {
             context.forceChallenge(render(context, KarirForms.SHARED_CONTACT_SAME_PASSWORD));
             return;
         }
+        UserModel signedIn = context.getUser();
+        if (signedIn != null) {
+            // Signing in again (prompt=login, max_age or a required action): the browser's session already chose the
+            // account, and Keycloak refuses to change it within one sign-in. Any other account is treated as unknown,
+            // before its kata sandi is looked at.
+            accounts = accounts.stream().filter(user -> user.getId().equals(signedIn.getId())).toList();
+        }
         if (accounts.isEmpty()) {
             AuthenticatorUtils.dummyHash(context);
             context.getEvent().error(Errors.USER_NOT_FOUND);
-            context.failureChallenge(AuthenticationFlowError.INVALID_USER, render(context, KarirForms.INVALID_CREDENTIALS));
+            Response page = render(context, KarirForms.INVALID_CREDENTIALS);
+            if (signedIn != null) {
+                // No kata sandi was checked; failureChallenge would count this against the account of the session.
+                context.forceChallenge(page);
+            } else {
+                context.failureChallenge(AuthenticationFlowError.INVALID_USER, page);
+            }
             return;
         }
         if (accounts.size() == 1) {

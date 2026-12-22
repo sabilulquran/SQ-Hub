@@ -25,7 +25,7 @@ COPY infra/keycloak/providers/karir-identity/src ./src
 # Unit tests only; the Testcontainers integration tests run in CI (keycloak-infra.yml).
 RUN set -eux;     for attempt in 1 2 3; do       mvn --batch-mode --no-transfer-progress verify && exit 0;       if [ "$attempt" -eq 3 ]; then exit 1; fi;       sleep "$((attempt * 5))";     done
 
-FROM quay.io/keycloak/keycloak:26.7.2 AS builder
+FROM quay.io/keycloak/keycloak:26.8.4 AS builder
 
 ENV KC_DB=postgres
 ENV KC_HEALTH_ENABLED=true
@@ -40,7 +40,7 @@ COPY --from=trusted-device-builder /workspace/target/sq-trusted-device-1.0.0.jar
 COPY --from=karir-identity-builder /workspace/target/sq-external-identity-1.0.0.jar /opt/keycloak/providers/sq-external-identity.jar
 RUN /opt/keycloak/bin/kc.sh build
 
-FROM quay.io/keycloak/keycloak:26.7.2
+FROM quay.io/keycloak/keycloak:26.8.4
 
 COPY --from=builder /opt/keycloak/ /opt/keycloak/
 # Retired staging realm is never baked into production images. CI mounts its synthetic fixture explicitly.
