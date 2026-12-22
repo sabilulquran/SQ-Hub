@@ -65,8 +65,13 @@ export class PgOrganDeliveryReader implements OrganDeliveryReader {
         continue;
       }
       if (!row.status) {
-        // Kirim SQ refused it at hand-over, so nothing was queued.
-        out.set(row.subject, { whatsapp: { state: "gagal", reason: "not_handed_over", at, heldUntil: null }, email: null });
+        // No outbox row: Kirim SQ refused it at hand-over (link revoked), or the hand-over is still under way.
+        out.set(row.subject, {
+          whatsapp: row.revokedReason
+            ? { state: "gagal", reason: "not_handed_over", at, heldUntil: null }
+            : { state: "antre", reason: null, at, heldUntil: null },
+          email: null,
+        });
         continue;
       }
       // The worker moves a notification due outside the WIB send window to the window's start.

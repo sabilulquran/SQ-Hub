@@ -255,7 +255,8 @@ export class OrganActivation {
     if (!result.ok) {
       // A link nobody received must not stay alive. Should that fail, it still reached nobody, so
       // the e-mail fallback goes on rather than leaving the member with no link at all.
-      await this.deps.links.revokeLive(ref, "send_failed").catch(() => undefined);
+      // Only this link: another administrator may have issued a newer one meanwhile.
+      await this.deps.links.revokeLive(ref, "send_failed", link.id).catch(() => undefined);
       return failed(result.code);
     }
     return {
@@ -351,14 +352,17 @@ export class OrganActivation {
         message: `${fallback ? "Sebagai cadangan, " : ""}SQ Hub mengirim surel aktivasi (berlaku ${this.deps.ttlHours} jam) dan server surel menerimanya. Salinannya tersimpan di folder Sent tanpa tautan.`,
       };
     } catch (error) {
-      const code = error instanceof StaffMailSendError ? error.serverCode ?? error.code : null;
+      const refused = error instanceof StaffMailSendError;
+      const code = refused ? error.serverCode ?? error.code : null;
       await this.deps.audit({
         actor: input.actor, action: "organ_identity.activation_email", identity: ref, outcome: "failed",
-        payload: { reason: input.reason, state: "smtp_not_sent", fallback, ...(code ? { errorCode: code } : {}) },
+        payload: { reason: input.reason, state: refused ? "smtp_not_sent" : "not_sent", fallback, ...(code ? { errorCode: code } : {}) },
       }).catch(() => undefined);
       return {
         step: "activation_email", target: "akun-sq", status: "failed",
-        message: "Surel aktivasi belum terkirim; server surel tidak menerimanya. Lihat catatan kiriman di detail anggota, lalu tekan Kirim ulang.",
+        message: refused
+          ? "Surel aktivasi belum terkirim; server surel tidak menerimanya. Lihat catatan kiriman di detail anggota, lalu tekan Kirim ulang."
+          : "Surel aktivasi belum terkirim karena gangguan di SQ Hub; tautannya dicabut. Tekan Kirim ulang beberapa saat lagi.",
       };
     }
   }

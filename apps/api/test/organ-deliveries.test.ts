@@ -22,16 +22,19 @@ describe("ORGAN-IMPL-002 §2 activation delivery as the administrator reads it",
       { subject: "e", status: "antre", errorCode: null, nextAttemptAt: later, updatedAt: new Date(), linkAt: new Date(), revokedReason: "superseded" },
       // Kirim SQ refused the newest one: no outbox row, so no older "dibaca" may stand for it.
       { subject: "f", status: null, errorCode: null, nextAttemptAt: null, updatedAt: null, linkAt: new Date(), revokedReason: "send_failed" },
+      // Still being handed over: no row yet, link alive — not a failure.
+      { subject: "g", status: null, errorCode: null, nextAttemptAt: null, updatedAt: null, linkAt: new Date(), revokedReason: null },
     ], [
       { subject: "c", status: "failed", errorCode: "550", serverReply: "550 mailbox unavailable", occurredAt: new Date(), sentCopy: null },
       { subject: "d", status: "sent", errorCode: null, serverReply: "250 OK", occurredAt: new Date(), sentCopy: "saved" },
     ]));
-    const map = await reader.forSubjects("https://issuer.example.test", ["a", "b", "c", "d", "e", "f"]);
+    const map = await reader.forSubjects("https://issuer.example.test", ["a", "b", "c", "d", "e", "f", "g"]);
     expect(map.get("a")?.whatsapp).toMatchObject({ state: "ditahan", heldUntil: later.toISOString() });
     expect(map.get("b")?.whatsapp).toMatchObject({ state: "antre", heldUntil: null });
     expect(map.get("c")).toMatchObject({ whatsapp: { state: "gagal", reason: "expired" }, email: { status: "failed", reason: "550" } });
     expect(map.get("e")?.whatsapp).toMatchObject({ state: "diganti", heldUntil: null });
     expect(map.get("f")?.whatsapp).toMatchObject({ state: "gagal", reason: "not_handed_over" });
+    expect(map.get("g")?.whatsapp).toMatchObject({ state: "antre" });
     expect(map.get("d")).toMatchObject({ whatsapp: { state: "dibaca" }, email: { status: "sent", reason: null, sentCopy: "saved" } });
   });
 
