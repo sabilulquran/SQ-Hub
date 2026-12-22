@@ -1026,6 +1026,7 @@ function formatDate(value: string | null) {
 /** Kirim SQ's error codes, in the words an administrator reads. */
 const WHATSAPP_REASON: Record<string, string> = {
   expired: "tidak sempat berangkat sebelum tautannya habis",
+  not_handed_over: "Kirim SQ tidak menerimanya",
 };
 
 /**
@@ -1043,6 +1044,7 @@ export function deliveryLines(delivery: OrganActivationDelivery | null, expiresA
     else if (wa.state === "diserahkan") lines.push(`WhatsApp sudah diserahkan ke WhatsApp (${when}); belum ada tanda sampai.`);
     else if (wa.state === "terkirim") lines.push(`WhatsApp sampai di HP penerima (${when}); belum dibaca.`);
     else if (wa.state === "dibaca") lines.push(`WhatsApp sudah dibaca (${when}).`);
+    else if (wa.state === "diganti") lines.push("Tautan di pesan WhatsApp terakhir sudah diganti tautan yang lebih baru; bila pesan itu masih menyusul, tautannya tidak berlaku lagi.");
     else if (wa.state === "gagal") lines.push(`WhatsApp gagal: ${WHATSAPP_REASON[wa.reason ?? ""] ?? wa.reason ?? "sebab tidak tercatat"} (${when}). Kirim ulang lewat surel.`);
     else lines.push(`WhatsApp dibatalkan (${when}).`);
   }
@@ -1051,7 +1053,8 @@ export function deliveryLines(delivery: OrganActivationDelivery | null, expiresA
     const when = formatDateTime(mail.at);
     if (mail.status === "sent") lines.push(`Surel diterima server surel (${when})${mail.sentCopy === "saved" ? "; salinannya ada di folder Sent" : ""}. Sampai di kotak masuk atau tidak, tidak terlihat dari sini.`);
     else if (mail.status === "handed_to_keycloak") lines.push(`Surel diserahkan ke Akun SQ (${when}); jawaban server surel tidak terlihat dari sini.`);
-    else lines.push(`Surel ditolak server surel (${when})${mail.reason ? `: ${mail.reason}` : ""}. Periksa alamatnya, lalu kirim ulang.`);
+    else if (mail.status === "rejected") lines.push(`Surel ditolak server surel (${when})${mail.reason ? `: ${mail.reason}` : ""}. Periksa alamatnya, lalu kirim ulang.`);
+    else lines.push(`Surel gagal dikirim (${when})${mail.reason ? `: ${mail.reason}` : ""}; server surel tidak menjawab atau sambungannya putus. Kirim ulang beberapa saat lagi.`);
   }
   return lines;
 }

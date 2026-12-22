@@ -143,11 +143,15 @@ describe("Organ activation delivery as the administrator reads it (ORGAN-IMPL-00
   it("names a failure and its cause on both channels, and a read message as read", () => {
     expect(deliveryLines({
       whatsapp: { state: "gagal", reason: "expired", at: "2026-12-22T15:00:00.000Z", heldUntil: null },
-      email: { status: "failed", reason: "550", at: "2026-12-22T15:00:00.000Z", sentCopy: null },
+      email: { status: "rejected", reason: "550", at: "2026-12-22T15:00:00.000Z", sentCopy: null },
     }, null)).toEqual([
       expect.stringContaining("tidak sempat berangkat"),
       expect.stringContaining("ditolak server surel"),
     ]);
+    expect(deliveryLines({
+      whatsapp: { state: "diganti", reason: "antre", at: "2026-12-22T15:00:00.000Z", heldUntil: null },
+      email: { status: "failed", reason: "ETIMEDOUT", at: "2026-12-22T15:00:00.000Z", sentCopy: null },
+    }, null)).toEqual([expect.stringContaining("sudah diganti"), expect.stringContaining("tidak menjawab")]);
     expect(deliveryLines({
       whatsapp: { state: "dibaca", reason: null, at: "2026-12-22T15:00:00.000Z", heldUntil: null },
       email: { status: "sent", reason: null, at: "2026-12-22T15:00:00.000Z", sentCopy: "saved" },

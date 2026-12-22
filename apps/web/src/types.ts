@@ -433,7 +433,7 @@ export interface PlatformAdministratorAuditEntry {
 
 export interface OrganActivationDelivery {
   whatsapp: {
-    state: "antre" | "ditahan" | "diserahkan" | "terkirim" | "dibaca" | "gagal" | "dibatalkan";
+    state: "antre" | "ditahan" | "diserahkan" | "terkirim" | "dibaca" | "gagal" | "dibatalkan" | "diganti";
     reason: string | null;
     at: string;
     heldUntil: string | null;

@@ -5,6 +5,7 @@ import { PgApplicationAccessRepository } from "../src/modules/application-access
 import { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { PgOrganMembershipRepository } from "../src/modules/organ-membership/repository.js";
 import { StaffMailSendError } from "../src/modules/staff-mail/service.js";
+import { PgOrganDeliveryReader } from "../src/modules/organ-membership/deliveries.js";
 import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
 import { OrganMembershipService } from "../src/modules/organ-membership/service.js";
 import { PgPlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
@@ -885,3 +886,50 @@ describe("ORGAN-IMPL-002 §3.5 activation e-mail through SQ Hub (HUB-IMPL-028)",
   });
 });
 
+describe("ORGAN-IMPL-002 §3.6 delivery reader against the real tables", () => {
+  it("reads the newest WhatsApp link, without an outbox row too, and the activation e-mail", async () => {
+    const reader = new PgOrganDeliveryReader(pool);
+    const ident = { issuer, subject: "reader-subject" };
+    const first = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    await pool.query("DELETE FROM kirim_outbox WHERE ref LIKE 'organ-aktivasi:%'");
+    await pool.query(
+      `INSERT INTO kirim_consumers (id, client_id, nama) VALUES ('00000000-0000-4000-8000-0000000000c1', 'sq-organ-reader', 'organ-reader')
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO kirim_devices (id, kode, label, pemilik_consumer_id) VALUES ('00000000-0000-4000-8000-0000000000e1', 'organ-reader', 'Reader', '00000000-0000-4000-8000-0000000000c1')
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO kirim_conversations (id, device_id, kontak_hmac, kontak_enc, kontak_jenis)
+       VALUES ('00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000e1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'synthetic', 'pn')
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `WITH message AS (
+         INSERT INTO kirim_messages (id, conversation_id, device_id, arah, asal, jenis, tipe, provider, status)
+         VALUES (gen_random_uuid(), '00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000e1', 'keluar', 'otomatis', 'notifikasi', 'teks', 'log', 'dibaca')
+         RETURNING id)
+       INSERT INTO kirim_outbox (id, consumer_id, device_id, idempotency_key, request_hash, jenis, prioritas, to_hmac, ref, message_id, status, expires_at)
+       SELECT gen_random_uuid(), '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000e1', gen_random_uuid()::text, repeat('b', 64), 'notifikasi', 'tinggi', repeat('c', 64), $1, message.id, 'dibaca', now() + interval '1 hour'
+         FROM message`,
+      [`organ-aktivasi:${first.id}`],
+    );
+    expect((await reader.forSubjects(issuer, ["reader-subject"])).get("reader-subject")?.whatsapp?.state).toBe("dibaca");
+    // A newer link Kirim SQ refused: its failure, not the older "dibaca", is what the screen shows.
+    const second = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    await links.revokeLive(ident, "send_failed", second.id);
+    const map = await reader.forSubjects(issuer, ["reader-subject", "someone-else"]);
+    expect(map.get("reader-subject")?.whatsapp).toMatchObject({ state: "gagal", reason: "not_handed_over" });
+    expect(map.has("someone-else")).toBe(false);
+  });
+
+  it("revokes only the named link when a send fails", async () => {
+    const ident = { issuer, subject: "revoke-subject" };
+    const older = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "email", contactHint: null, issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    const newer = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:b", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
+    expect(await links.revokeLive(ident, "send_failed", older.id)).toBe(0);
+    const live = await pool.query("SELECT id FROM staff_activation_links WHERE identity_subject = $1 AND revoked_at IS NULL", ["revoke-subject"]);
+    expect(live.rows.map((row) => row.id)).toEqual([newer.id]);
+  });
+});

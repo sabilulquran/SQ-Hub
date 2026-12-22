@@ -14,18 +14,24 @@ describe("ORGAN-IMPL-002 §2 activation delivery as the administrator reads it",
   it("tells a WhatsApp held for the send window apart from one waiting its turn", async () => {
     const later = new Date(Date.now() + 8 * 3_600_000);
     const reader = new PgOrganDeliveryReader(fakePool([
-      { subject: "a", status: "antre", errorCode: null, nextAttemptAt: later, updatedAt: new Date() },
-      { subject: "b", status: "antre", errorCode: null, nextAttemptAt: new Date(), updatedAt: new Date() },
-      { subject: "c", status: "gagal", errorCode: "expired", nextAttemptAt: new Date(), updatedAt: new Date() },
-      { subject: "d", status: "dibaca", errorCode: null, nextAttemptAt: new Date(), updatedAt: new Date() },
+      { subject: "a", status: "antre", errorCode: null, nextAttemptAt: later, updatedAt: new Date(), linkAt: new Date(), revokedReason: null },
+      { subject: "b", status: "antre", errorCode: null, nextAttemptAt: new Date(), updatedAt: new Date(), linkAt: new Date(), revokedReason: null },
+      { subject: "c", status: "gagal", errorCode: "expired", nextAttemptAt: new Date(), updatedAt: new Date(), linkAt: new Date(), revokedReason: null },
+      { subject: "d", status: "dibaca", errorCode: null, nextAttemptAt: new Date(), updatedAt: new Date(), linkAt: new Date(), revokedReason: null },
+      // Replaced while still waiting for 06.00: never "ditahan", the link it carries is dead.
+      { subject: "e", status: "antre", errorCode: null, nextAttemptAt: later, updatedAt: new Date(), linkAt: new Date(), revokedReason: "superseded" },
+      // Kirim SQ refused the newest one: no outbox row, so no older "dibaca" may stand for it.
+      { subject: "f", status: null, errorCode: null, nextAttemptAt: null, updatedAt: null, linkAt: new Date(), revokedReason: "send_failed" },
     ], [
       { subject: "c", status: "failed", errorCode: "550", serverReply: "550 mailbox unavailable", occurredAt: new Date(), sentCopy: null },
       { subject: "d", status: "sent", errorCode: null, serverReply: "250 OK", occurredAt: new Date(), sentCopy: "saved" },
     ]));
-    const map = await reader.forSubjects("https://issuer.example.test", ["a", "b", "c", "d"]);
+    const map = await reader.forSubjects("https://issuer.example.test", ["a", "b", "c", "d", "e", "f"]);
     expect(map.get("a")?.whatsapp).toMatchObject({ state: "ditahan", heldUntil: later.toISOString() });
     expect(map.get("b")?.whatsapp).toMatchObject({ state: "antre", heldUntil: null });
     expect(map.get("c")).toMatchObject({ whatsapp: { state: "gagal", reason: "expired" }, email: { status: "failed", reason: "550" } });
+    expect(map.get("e")?.whatsapp).toMatchObject({ state: "diganti", heldUntil: null });
+    expect(map.get("f")?.whatsapp).toMatchObject({ state: "gagal", reason: "not_handed_over" });
     expect(map.get("d")).toMatchObject({ whatsapp: { state: "dibaca" }, email: { status: "sent", reason: null, sentCopy: "saved" } });
   });
 

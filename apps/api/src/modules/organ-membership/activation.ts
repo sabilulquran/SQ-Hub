@@ -322,15 +322,15 @@ export class OrganActivation {
         issuedByClient: ORGAN_LINK_CLIENT,
         ttlMinutes: this.deps.ttlHours * 60,
       });
-      await this.deps.audit({
-        actor: input.actor,
-        // Not `organ_identity.activation_email`: that action marks a Keycloak token to revoke on redeem.
-        action: "organ_identity.activation_link_issued",
-        identity: ref,
-        outcome: "succeeded",
-        payload: { linkId: link.id, channel: "email", expiresAt: link.expiresAt.toISOString(), fallback, reason: input.reason },
-      });
       try {
+        await this.deps.audit({
+          actor: input.actor,
+          // Not `organ_identity.activation_email`: that action marks a Keycloak token to revoke on redeem.
+          action: "organ_identity.activation_link_issued",
+          identity: ref,
+          outcome: "succeeded",
+          payload: { linkId: link.id, channel: "email", expiresAt: link.expiresAt.toISOString(), fallback, reason: input.reason },
+        });
         await this.deps.mail!.sendActivationLink({
           identity: ref,
           employeeRef: null,
@@ -342,7 +342,8 @@ export class OrganActivation {
         });
       } catch (error) {
         // A link nobody received must not stay alive; the delivery record keeps the server's answer.
-        await this.deps.links.revokeLive(ref, "send_failed").catch(() => undefined);
+        // Only this link: another administrator may have issued a newer one meanwhile.
+        await this.deps.links.revokeLive(ref, "send_failed", link.id).catch(() => undefined);
         throw error;
       }
       return {

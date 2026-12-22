@@ -118,7 +118,11 @@ Tautan ini khusus untuk Anda. Jangan diteruskan kepada siapa pun.
 
 ### 3.6 Hasil kiriman di layar (22 Des 2026)
 
-Detail anggota yang belum aktif menampilkan hasil sebenarnya dari kiriman terakhir di tiap kanal, bukan sekadar "terkirim": WhatsApp dibaca dari `kirim_outbox` lewat `ref` `organ-aktivasi:<link>` (antre, **ditahan sampai pukul berapa** karena jam kirim perangkat, diserahkan, sampai, dibaca, gagal beserta sebabnya), surel dari `staff_mail_deliveries` (diterima server surat beserta status salinan Sent, atau ditolak beserta kodenya). Tidak ada nomor, alamat, atau token yang ditampilkan.
+Detail anggota yang belum aktif menampilkan hasil sebenarnya dari kiriman terakhir di tiap kanal, bukan sekadar "terkirim": WhatsApp dibaca dari `kirim_outbox` lewat `ref` `organ-aktivasi:<link>` (antre, **ditahan sampai pukul berapa** karena jam kirim perangkat, diserahkan, sampai, dibaca, gagal beserta sebabnya), surel dari `staff_mail_deliveries` (diterima server surat beserta status salinan Sent, atau ditolak beserta kodenya). Tidak ada nomor, alamat, atau token yang ditampilkan. Yang dibaca selalu tautan WhatsApp terbaru: bila Kirim SQ menolaknya, layar menyebut gagal (bukan hasil pesan sebelumnya), dan bila tautannya sudah diganti tautan baru, layar menyebut "sudah diganti" karena pesan yang masih menyusul membawa tautan mati. Surel yang gagal tanpa jawaban server (putus, waktu habis) dibedakan dari surel yang ditolak server.
+
+Pesan WhatsApp yang masih antre tidak dibatalkan otomatis saat tautannya diganti; ia tetap berangkat pukul 06.00 dengan tautan yang sudah tidak berlaku. Ini tidak membuka akses apa pun, hanya membingungkan penerima; pembatalan otomatis adalah tindak lanjut.
+
+Bila pengiriman surel gagal, hanya tautan yang baru diterbitkan itu yang dicabut, bukan tautan lebih baru yang mungkin diterbitkan admin lain di antaranya.
 
 `DRAFT`: aktivasi **tidak** dikecualikan dari jam kirim perangkat (06.00–21.00 WIB); pesan di luar jam itu menunggu pukul 06.00 dan Kirim SQ menggagalkannya bila tautannya sudah habis sebelum berangkat. Saat menyimpan di luar jam kirim, langkah WhatsApp memberi tahu admin dan menyarankan kirim ulang lewat surel bila perlu lebih cepat. Alasannya: jam kirim adalah pengaturan owner pada perangkat, dan surel tersedia sebagai jalan cepat.
 

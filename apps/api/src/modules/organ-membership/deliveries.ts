@@ -9,7 +9,10 @@ import { ORGAN_LINK_CLIENT } from "../staff-activation/store.js";
  * ref the organ flow gives every message) and from SQ Hub's mail record (e-mail). No number, no
  * address, no token.
  */
-export type WhatsAppDeliveryState = "antre" | "ditahan" | "diserahkan" | "terkirim" | "dibaca" | "gagal" | "dibatalkan";
+export type WhatsAppDeliveryState =
+  | "antre" | "ditahan" | "diserahkan" | "terkirim" | "dibaca" | "gagal" | "dibatalkan"
+  /** A newer link replaced this one: whatever the message does now, its link no longer works. */
+  | "diganti";
 
 export interface OrganActivationDelivery {
   whatsapp: { state: WhatsAppDeliveryState; reason: string | null; at: string; heldUntil: string | null } | null;
@@ -27,12 +30,18 @@ export class PgOrganDeliveryReader implements OrganDeliveryReader {
     const out = new Map<string, OrganActivationDelivery>();
     if (subjects.length === 0) return out;
     const [whatsapp, email] = await Promise.all([
-      this.pool.query<{ subject: string; status: string; errorCode: string | null; nextAttemptAt: Date; updatedAt: Date }>(
+      // The newest WhatsApp link, with or without an outbox row: one Kirim SQ refused has none, and
+      // must not let an older message's "dibaca" stand for it.
+      this.pool.query<{
+        subject: string; status: string | null; errorCode: string | null; nextAttemptAt: Date | null; updatedAt: Date | null;
+        linkAt: Date; revokedReason: string | null;
+      }>(
         `SELECT DISTINCT ON (l.identity_subject)
                 l.identity_subject AS subject, o.status, o.error_code AS "errorCode",
-                o.next_attempt_at AS "nextAttemptAt", o.updated_at AS "updatedAt"
+                o.next_attempt_at AS "nextAttemptAt", o.updated_at AS "updatedAt",
+                l.created_at AS "linkAt", l.revoked_reason AS "revokedReason"
            FROM staff_activation_links l
-           JOIN kirim_outbox o ON o.ref = 'organ-aktivasi:' || l.id::text
+           LEFT JOIN kirim_outbox o ON o.ref = 'organ-aktivasi:' || l.id::text
           WHERE l.identity_issuer = $1 AND l.identity_subject = ANY($2::text[])
             AND l.channel = 'whatsapp' AND l.issued_by_client = $3
           ORDER BY l.identity_subject, l.created_at DESC`,
@@ -50,14 +59,24 @@ export class PgOrganDeliveryReader implements OrganDeliveryReader {
     ]);
     const now = Date.now();
     for (const row of whatsapp.rows) {
+      const at = (row.updatedAt ?? row.linkAt).toISOString();
+      if (row.revokedReason === "superseded") {
+        out.set(row.subject, { whatsapp: { state: "diganti", reason: row.status, at, heldUntil: null }, email: null });
+        continue;
+      }
+      if (!row.status) {
+        // Kirim SQ refused it at hand-over, so nothing was queued.
+        out.set(row.subject, { whatsapp: { state: "gagal", reason: "not_handed_over", at, heldUntil: null }, email: null });
+        continue;
+      }
       // The worker moves a notification due outside the WIB send window to the window's start.
-      const held = row.status === "antre" && row.nextAttemptAt.getTime() > now + 60_000;
+      const held = row.status === "antre" && row.nextAttemptAt !== null && row.nextAttemptAt.getTime() > now + 60_000;
       out.set(row.subject, {
         whatsapp: {
           state: held ? "ditahan" : (row.status as WhatsAppDeliveryState),
           reason: row.errorCode,
-          at: row.updatedAt.toISOString(),
-          heldUntil: held ? row.nextAttemptAt.toISOString() : null,
+          at,
+          heldUntil: held ? row.nextAttemptAt!.toISOString() : null,
         },
         email: null,
       });
