@@ -172,6 +172,131 @@ jobs:
           curl --fail --silent "$account_mark_url" --output /tmp/keycloak-account-ysq-mark.png
           cmp -s /tmp/keycloak-account-ysq-mark.png infra/keycloak/themes/sq-hub/account/resources/img/ysq-mark.png
 
+      - name: Verify the locked-account message (HUB-IMPL-029)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8080
+          realm=sq-staff-staging
+          locked_text='Akun terkunci sementara karena terlalu banyak percobaan masuk yang gagal.'
+          generic_text='Nama pengguna atau kata sandi tidak valid.'
+
+          token="$({
+            curl --fail --silent \
+              --data-urlencode "client_id=admin-cli" \
+              --data-urlencode "username=$KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME" \
+              --data-urlencode "password=$KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD" \
+              --data-urlencode "grant_type=password" \
+              "$base/realms/master/protocol/openid-connect/token"
+          } | jq -r '.access_token')"
+          test -n "$token" && test "$token" != "null"
+
+          # The message promises "paling lama 15 menit". That number is only true while the realm keeps these
+          # three settings, so it is asserted here rather than trusted.
+          curl --fail --silent -H "Authorization: Bearer $token" "$base/admin/realms/$realm" > /tmp/lockout-realm.json
+          jq -e '
+            .bruteForceProtected == true and
+            .waitIncrementSeconds == 900 and
+            .maxFailureWaitSeconds == 900 and
+            .permanentLockout == false
+          ' /tmp/lockout-realm.json
+
+          # A throwaway account. The realm policy is length(12) and notUsername.
+          user=990000000001
+          curl --fail --silent -o /dev/null -X POST \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            "$base/admin/realms/$realm/users" \
+            -d "{\"username\":\"$user\",\"enabled\":true,\"credentials\":[{\"type\":\"password\",\"value\":\"Uji-Kunci-Akun-2026\",\"temporary\":false}]}"
+          uid="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/users?username=$user&exact=true" | jq -r '.[0].id')"
+          test -n "$uid" && test "$uid" != "null"
+          cleanup() {
+            curl --silent --output /dev/null -X DELETE -H "Authorization: Bearer $token" \
+              "$base/admin/realms/$realm/users/$uid" || true
+          }
+          trap cleanup EXIT
+
+          # One sign-in attempt through the real browser form, into $1.
+          attempt() {
+            local username=$2 password=$3 out=$1 jar action
+            jar="$(mktemp)"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --location --output /tmp/lockout-form.html \
+              --get \
+              --data-urlencode 'client_id=hcis-staging' \
+              --data-urlencode 'response_type=code' \
+              --data-urlencode 'scope=openid' \
+              --data-urlencode 'redirect_uri=https://hcis-staging.sabilulquran.or.id/auth/callback' \
+              "$base/realms/$realm/protocol/openid-connect/auth"
+            action="$(grep -o 'action="[^"]*"' /tmp/lockout-form.html | head -n 1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')"
+            test -n "$action"
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output "$out" \
+              --data-urlencode "username=$username" \
+              --data-urlencode "password=$password" \
+              --data-urlencode 'credentialId=' \
+              "$action"
+            rm -f "$jar"
+          }
+
+          # Five real failures lock the account. The pause keeps each failure out of the quick-login window
+          # (quickLoginCheckMilliSeconds), which would otherwise lock the account early for only 60 seconds and
+          # swallow the remaining attempts.
+          for i in 1 2 3 4 5; do
+            attempt /tmp/lockout-$i.html "$user" "salah-sekali-$i"
+            grep -Fq "$generic_text" /tmp/lockout-$i.html
+            ! grep -Fq "$locked_text" /tmp/lockout-$i.html
+            sleep 1.5
+          done
+          jq -e '.disabled == true' <<<"$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/attack-detection/brute-force/users/$uid")"
+
+          # Locked, with the CORRECT password: the page says so instead of blaming the kata sandi.
+          attempt /tmp/lockout-correct.html "$user" "Uji-Kunci-Akun-2026"
+          grep -Fq "$locked_text" /tmp/lockout-correct.html
+          ! grep -Fq "$generic_text" /tmp/lockout-correct.html
+
+          # Locked, with a wrong password: the same page.
+          attempt /tmp/lockout-wrong.html "$user" "salah-lagi-sekali"
+          grep -Fq "$locked_text" /tmp/lockout-wrong.html
+
+          # A username that does not exist must NEVER reach the locked message, even while a real account is
+          # locked. Otherwise this page becomes a way for anyone on the internet to ask "does this account exist?".
+          attempt /tmp/lockout-unknown.html 990000000999 "apa-saja-saja"
+          grep -Fq "$generic_text" /tmp/lockout-unknown.html
+          ! grep -Fq "$locked_text" /tmp/lockout-unknown.html
+
+          # A blocked attempt must not push the unlock moment further away: the message tells people that trying
+          # early costs them nothing, and that has to stay true.
+          before="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/attack-detection/brute-force/users/$uid" | jq -r '.failedLoginNotBefore')"
+          attempt /tmp/lockout-again.html "$user" "salah-lagi-dua"
+          after="$(curl --fail --silent -H "Authorization: Bearer $token" \
+            "$base/admin/realms/$realm/attack-detection/brute-force/users/$uid" | jq -r '.failedLoginNotBefore')"
+          test "$before" = "$after"
+
+          echo "locked-account message verified end to end"
+
+      - name: Karir and Keluarga keep the generic message
+        # The staff realm names the lock because a NIP is already known among colleagues. Karir and Keluarga sign
+        # in with a NIK, a WhatsApp number or an email, from the open internet, so naming the lock there would
+        # turn their sign-in page into an account-existence oracle. The child themes inherit sq-hub, so they have
+        # to put the generic text back; this is the check that they still do.
+        run: |
+          for theme in sq-karir sq-keluarga; do
+            file=infra/keycloak/themes/$theme/login/messages/messages_id.properties
+            parent=$(sed -n 's/^parent=//p' infra/keycloak/themes/$theme/login/theme.properties | head -n 1)
+            case "$parent" in
+              sq-hub|sq-karir) ;;
+              *) echo "$theme no longer inherits an SQ theme ($parent); re-check this guard" >&2; exit 1 ;;
+            esac
+            [ -f "$file" ] || { echo "$file is missing" >&2; exit 1; }
+            grep -Fq 'accountTemporarilyDisabledMessage=Nama pengguna atau kata sandi tidak valid.' "$file" \
+              || { echo "$theme must keep the generic accountTemporarilyDisabledMessage" >&2; exit 1; }
+            grep -Fq 'accountPermanentlyDisabledMessage=Nama pengguna atau kata sandi tidak valid.' "$file" \
+              || { echo "$theme must keep the generic accountPermanentlyDisabledMessage" >&2; exit 1; }
+          done
+          grep -Fq 'accountTemporarilyDisabledMessage=Akun terkunci sementara' \
+            infra/keycloak/themes/sq-hub/login/messages/messages_id.properties
+
       - name: Verify imported realm policy and clients
         shell: bash
         run: |
