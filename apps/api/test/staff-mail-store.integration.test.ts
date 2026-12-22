@@ -108,3 +108,45 @@ describe("HUB-IMPL-028 delivery log on Postgres", () => {
     expect(await store.lastOfKind({ issuer: ISSUER, subject: "subject-a" }, "test")).toBeNull();
   });
 });
+
+/** HUB-IMPL-028 §5b — hasil salinan Sent, dicatat terpisah dari hasil kirimannya. */
+describe("HUB-IMPL-028 sent copy outcome on Postgres", () => {
+  it("records a copy as pending, then once as saved, without touching the send's own status", async () => {
+    const id = await record("subject-a", { sentCopy: "pending" });
+    let [row] = await store.recent({ issuer: ISSUER, subject: "subject-a" });
+    expect(row?.sentCopy).toMatchObject({ status: "pending", detail: null, at: null });
+
+    await store.recordSentCopy(id, { status: "saved", detail: "Tersimpan di INBOX.Sent." });
+    [row] = await store.recent({ issuer: ISSUER, subject: "subject-a" });
+    expect(row?.status).toBe("sent");
+    expect(row?.sentCopy).toMatchObject({ status: "saved", detail: "Tersimpan di INBOX.Sent." });
+    expect(row?.sentCopy?.at).not.toBeNull();
+
+    // Hasilnya ditulis sekali: tidak ada yang bisa membalik "tersimpan" menjadi "gagal" sesudahnya.
+    await store.recordSentCopy(id, { status: "failed", detail: "terlambat" });
+    [row] = await store.recent({ issuer: ISSUER, subject: "subject-a" });
+    expect(row?.sentCopy?.status).toBe("saved");
+  });
+
+  it("shows no copy for a row that never had one", async () => {
+    const id = await record("subject-a");
+    await store.recordSentCopy(id, { status: "saved", detail: "tidak boleh tertulis" });
+    const [row] = await store.recent({ issuer: ISSUER, subject: "subject-a" });
+    expect(row?.sentCopy).toBeNull();
+  });
+
+  it("cuts an over-long detail instead of letting the update be refused", async () => {
+    const id = await record("subject-a", { sentCopy: "pending" });
+    await store.recordSentCopy(id, { status: "failed", detail: "y".repeat(1000) });
+    const [row] = await store.recent({ issuer: ISSUER, subject: "subject-a" });
+    expect(row?.sentCopy?.detail).toHaveLength(300);
+  });
+
+  it("refuses a copy status the code does not know", async () => {
+    await expect(pool.query(
+      `INSERT INTO staff_mail_deliveries (id, identity_issuer, identity_subject, kind, to_masked, transport, status, requested_by_ref, sent_copy_status)
+       VALUES (gen_random_uuid(), $1, 'subject-a', 'test', '•••', 'smtp', 'sent', 'x', 'copied')`,
+      [ISSUER],
+    )).rejects.toThrow(/sent_copy_status_check/);
+  });
+});

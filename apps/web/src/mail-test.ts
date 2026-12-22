@@ -23,6 +23,17 @@ export interface MailTestResult {
   status: MailTestStatus;
   serverReply: string | null;
   at: string;
+  /** HUB-IMPL-028 §5b: salinan di folder Sent. Null bila tidak dicoba (kirimannya gagal, atau dimatikan). */
+  sentCopy?: { status: "saved" | "failed"; detail: string } | null;
+}
+
+/** Satu kalimat tentang salinan surel uji di folder Sent; null bila tidak ada yang perlu dikatakan. */
+export function salinanKalimat(hasil: MailTestResult): string | null {
+  if (!hasil.sentCopy) return null;
+  if (hasil.sentCopy.status === "saved") {
+    return `Salinannya tersimpan di folder Sent. ${hasil.sentCopy.detail}`;
+  }
+  return `Salinan di folder Sent tidak tersimpan, walaupun surelnya terkirim. ${hasil.sentCopy.detail}`;
 }
 
 export function hasilNada(status: MailTestStatus): "ok" | "bad" {

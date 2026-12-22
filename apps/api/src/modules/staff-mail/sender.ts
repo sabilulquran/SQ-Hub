@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { createTransport, type Transporter } from "nodemailer";
 
 import type { StaffMailConfig } from "./config.js";
@@ -17,6 +19,13 @@ export interface StaffMailMessage {
   to: string;
   subject: string;
   text: string;
+  html?: string | undefined;
+}
+
+/** Identitas surel yang benar-benar berangkat, supaya salinannya di Sent adalah pesan yang sama. */
+export interface StaffMailEnvelope {
+  messageId: string;
+  date: Date;
 }
 
 export interface StaffMailResult {
@@ -30,16 +39,32 @@ export interface StaffMailResult {
 
 export interface StaffMailSender {
   readonly mode: "log" | "smtp";
-  send(message: StaffMailMessage): Promise<StaffMailResult>;
+  readonly from: string;
+  /**
+   * `envelope` dibuat pemanggilnya, supaya Message-ID dan tanggal yang sama bisa dipakai lagi
+   * untuk salinan di folder Sent (HUB-IMPL-028 §5b).
+   */
+  send(message: StaffMailMessage, envelope: StaffMailEnvelope): Promise<StaffMailResult>;
+}
+
+/** Message-ID dengan domain pengirimnya sendiri, seperti yang dibuat aplikasi surel. */
+export function newEnvelope(from: string, now = new Date()): StaffMailEnvelope {
+  const at = from.lastIndexOf("@");
+  const domain = at > 0 && at < from.length - 1 ? from.slice(at + 1) : "sq-hub.invalid";
+  // Header Date hanya sampai detik; dibulatkan di sini supaya surel asli, header salinan, dan tanggal
+  // simpan IMAP-nya menyebut saat yang persis sama.
+  return { messageId: `<${randomUUID()}@${domain}>`, date: new Date(Math.floor(now.getTime() / 1000) * 1000) };
 }
 
 /** Tidak ada yang berangkat. Dipakai pengembangan dan uji; pesannya disimpan di memori. */
 export class LogStaffMailSender implements StaffMailSender {
   readonly mode = "log" as const;
-  readonly sent: StaffMailMessage[] = [];
+  readonly sent: Array<StaffMailMessage & StaffMailEnvelope> = [];
 
-  async send(message: StaffMailMessage): Promise<StaffMailResult> {
-    this.sent.push(message);
+  constructor(readonly from = "akun@sq-hub.invalid") {}
+
+  async send(message: StaffMailMessage, envelope: StaffMailEnvelope): Promise<StaffMailResult> {
+    this.sent.push({ ...message, ...envelope });
     return { status: "sent", serverReply: "mode log: tidak ada surel yang dikirim", errorCode: null };
   }
 }
@@ -53,9 +78,11 @@ function replyOf(value: unknown): string | null {
 
 export class SmtpStaffMailSender implements StaffMailSender {
   readonly mode = "smtp" as const;
+  readonly from: string;
   private readonly transport: Transporter;
 
   constructor(private readonly config: Extract<StaffMailConfig, { mode: "smtp" }>) {
+    this.from = config.from;
     this.transport = createTransport({
       host: config.host,
       port: config.port,
@@ -67,13 +94,16 @@ export class SmtpStaffMailSender implements StaffMailSender {
     });
   }
 
-  async send(message: StaffMailMessage): Promise<StaffMailResult> {
+  async send(message: StaffMailMessage, envelope: StaffMailEnvelope): Promise<StaffMailResult> {
     try {
       const info = await this.transport.sendMail({
         from: this.config.from,
         to: message.to,
         subject: message.subject,
         text: message.text,
+        ...(message.html === undefined ? {} : { html: message.html }),
+        messageId: envelope.messageId,
+        date: envelope.date,
       });
       return { status: "sent", serverReply: replyOf(info), errorCode: codeOf(info) };
     } catch (error) {
@@ -99,6 +129,6 @@ function codeOf(value: unknown): string | null {
 
 export function createStaffMailSender(config: StaffMailConfig): StaffMailSender | null {
   if (config.mode === "keycloak") return null;
-  if (config.mode === "log") return new LogStaffMailSender();
+  if (config.mode === "log") return new LogStaffMailSender(config.from);
   return new SmtpStaffMailSender(config);
 }

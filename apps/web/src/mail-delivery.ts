@@ -14,6 +14,36 @@ export interface MailDelivery {
   serverReply: string | null;
   errorCode: string | null;
   occurredAt: string;
+  /** HUB-IMPL-028 §5b. Null (atau tidak ada, dari API lama) bila tidak ada salinan yang dicoba. */
+  sentCopy?: SentCopy | null;
+}
+
+export interface SentCopy {
+  status: "pending" | "saved" | "failed";
+  detail: string | null;
+  at?: string | null;
+}
+
+/**
+ * HUB-IMPL-028 §5b — salinan di folder Sent `akun@`, terpisah dari kirimannya. Salinan yang gagal
+ * tidak berarti surelnya tidak sampai; kalimatnya harus mengatakan itu, supaya HC tidak mengirim
+ * ulang tautan yang sudah diterima pegawai.
+ */
+export function sentCopySentence(copy: SentCopy | null | undefined): string | null {
+  if (!copy) return null;
+  if (copy.status === "saved") {
+    return "Salinannya tersimpan di folder Sent akun@ (tautan aktivasinya disembunyikan).";
+  }
+  if (copy.status === "pending") {
+    return "Salinan di folder Sent sedang disimpan, atau hasilnya tidak sempat tercatat.";
+  }
+  const sebab = copy.detail ? ` ${copy.detail}` : "";
+  return `Salinan di folder Sent tidak tersimpan; surelnya sendiri tetap terkirim.${sebab}`;
+}
+
+export function sentCopyTone(copy: SentCopy | null | undefined): "ok" | "warn" | null {
+  if (!copy) return null;
+  return copy.status === "saved" ? "ok" : "warn";
 }
 
 export const KIND: Record<MailDelivery["kind"], string> = {
