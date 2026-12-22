@@ -83,7 +83,8 @@ decisions?: Array<{
 - "Rincian {aplikasi}" tetap di host portal: `/aplikasi/:applicationKey` (keputusan owner 13 Nov 2026, menggantikan tautan ke HCIS `/board`). Halaman ini memuat ringkasan aplikasi itu secara utuh dan, bila aplikasinya menerbitkan, daftar pegawai (§3.1).
 - Satu laporan: `/aplikasi/:applicationKey/:laporan` (§3.2). Key atau slug yang tidak dikenal menampilkan "Rincian tidak ditemukan" atau "Laporan tidak ditemukan".
 - Semua ketukan tetap di dalam portal. Organ tidak diberi tautan ke aplikasi lain, karena hampir tidak ada anggota organ yang punya akses ke sana dan tautan itu hanya akan berakhir di 403.
-- Tampilan HP: satu kolom tanpa scroll horizontal mendatar pada halaman (peta panas boleh digeser di dalam panelnya sendiri).
+- Navigasi: shell SQ Suite (§3.3) — sidebar di laptop, bilah bawah di ponsel. Menggantikan dua tab mendatar di header sejak 22 Des 2026.
+- Tampilan HP: satu kolom tanpa scroll horizontal mendatar pada halaman (peta panas boleh digeser di dalam panelnya sendiri), dan bilah bawah tidak pernah menutupi isi terakhir halaman.
 
 ### 3.2 Dasbor grafis dan contoh laporan (R1, keputusan owner 21 Des 2026)
 
@@ -123,6 +124,33 @@ Penegakannya struktural, bukan kebiasaan menulis:
 **Data perorangan tidak ditampilkan** (§7): tidak ada NIK/NIP, gaji perorangan, alamat, nomor telepon, atau nama murid dan keluarga. Nama orang di contoh adalah nama fiktif. Tiap laporan menyebutkan sendiri apa yang sengaja disembunyikan, dan uji menolak contoh yang memuat pola NIK, NIP, nomor WhatsApp, atau alamat surel.
 
 **`DRAFT` (owner belum memutuskan, diambil default paling masuk akal).** Rancangan yang disetujui hanya menandai angka nyata dengan lencana hijau dan membiarkan angka contoh tanpa tanda, karena di purwarupa ada satu baris global "Rancangan: angka contoh, kecuali yang bertanda nyata" yang tidak ikut ke production. Tidak adanya tanda tidak pernah terbaca sebagai tanda, jadi angka contoh di sini diberi lencana kuning `contoh` tersendiri. Ini menambah pengaman pada aturan owner sendiri, bukan menguranginya.
+
+### 3.3 Tujuan dan navigasinya (R1, keputusan owner 22 Des 2026)
+
+Keluhan owner setelah melihat §3.2 hidup: "yg organ sibuk bgt ya dasbornya panjang sampe ke bawah. apa ngga sebaiknya sebagian dipindahkan, bikin navigasinya, kalau desktop sidebar, kalau mobile bottom navigation."
+
+Keluhannya adalah panjang, bukan isi. Tidak ada yang dibuang dari portal; satu Ringkasan panjang dipotong menjadi beberapa tujuan.
+
+| Tujuan | Alamat | Isi |
+|---|---|---|
+| Ringkasan | `/` | Pita angka utama, lampu "Perlu perhatian", lalu tautan ke keempat bagian. Hanya yang terbaca dalam lima detik. |
+| Pegawai | `/pegawai` | HCIS, Karir SQ, Akun SQ |
+| Murid | `/murid` | SPMB SQ, Kesiswaan SQ, Keluarga SQ, Al-Qur'an, SQ Learning Center, Sosial & Dakwah |
+| Uang & Aset | `/uang` | Keuangan, Aset SQ |
+| Pekerjaan | `/pekerjaan` | Kerja SQ, Sekretariat SQ, Kirim SQ, Rapat SQ |
+| Keputusan | `/keputusan` | Tidak berubah (§4) |
+
+**Dikelompokkan menurut pertanyaan, bukan menurut aplikasi.** Anggota organ yang bertanya "bagaimana keadaan pegawai kita?" tidak tahu, dan tidak perlu tahu, bahwa jawabannya terbagi antara HCIS, Karir SQ dan Akun SQ. Setiap aplikasi milik **tepat satu** bagian; `dasbor-organ.test.tsx` gagal bila ada aplikasi katalog yang tidak punya bagian atau punya dua, sehingga tidak ada angka yang hilang saat aplikasi baru ditambahkan.
+
+**Navigasi memakai shell SQ Suite** (`docs/design/sq-core-app-shell.md`): sidebar 248 px yang menyempit jadi rel ikon 56 px antara 768 dan 1023 px, dan bilah mengambang di ponsel dengan paling banyak lima slot, yang kelima "Lainnya". Portal Organ adalah satu-satunya bagian SQ Hub yang belum memakainya.
+
+Komponennya ada di `apps/web/src/components/ShellNav.tsx` dan menerima tujuannya sebagai props. Bentuk yang sama sebelumnya disalin tangan ke SQ Hub, Kerja, Kirim dan Sekretariat; Portal Organ pemakai pertama komponen bersama itu, dan keempat shell lain sebaiknya pindah ke sana daripada memelihara salinannya masing-masing.
+
+**Urutan sidebar dan urutan bilah bawah berbeda, dengan sengaja.** Sidebar dibaca sambil diam, jadi urutannya logis: Ringkasan, lalu keempat bagian laporan, lalu Keputusan. Bilah bawah dijangkau ibu jari dan hanya punya lima slot, jadi Keputusan naik ke urutan keempat — satu-satunya tujuan yang meminta anggota organ berbuat sesuatu — dan Uang & Aset serta Pekerjaan melipat ke "Lainnya".
+
+**Rute lama tidak putus.** `/aplikasi/:key` dan `/aplikasi/:key/:laporan` tetap seperti semula, dan tautan dari lampu peringatan maupun daftar aplikasi tetap menuju tempat yang sama. Halaman sebuah aplikasi menandai bagian aplikasinya di sidebar, sehingga membuka HCIS dari mana pun tetap memperlihatkan posisi pembaca.
+
+**Aturan §3.2 berlaku utuh di setiap tujuan**: dua tanda `nyata`/`contoh` pada tiap angka, yang nyata selalu lebih dulu, aplikasi yang sudah melapor tidak diberi panel contoh, angka nyata tanpa garis tren rekaan, nol dibiarkan nol, dan tidak ada data perorangan.
 
 ### 3.1 Daftar pegawai (R1)
 

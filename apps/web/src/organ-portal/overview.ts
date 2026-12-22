@@ -1,5 +1,6 @@
 import { formatValue } from "@/governance/chartModel";
 import { findApplication, OVERVIEW_ALERTS, OVERVIEW_PANELS } from "@/organ-portal/catalog";
+import { sectionApplications, type SuiteSection } from "@/organ-portal/sections";
 import { headlineMetric, realSpark, sampleSpark, splitFigure } from "@/organ-portal/figures";
 import type { FigureSource } from "@/organ-portal/PanelView";
 import { panelFromGovernanceChart, parseFigure, type PanelChart } from "@/organ-portal/panels";
@@ -7,7 +8,7 @@ import { detailHref, reportHref } from "@/organ-portal/routes";
 import type { GovernanceSummary } from "@/types";
 
 /**
- * ORGAN-IMPL-001 §3.2: what goes on the Ringkasan, and in what order. Kept apart from the markup
+ * ORGAN-IMPL-001 §3.2–§3.3: what goes on the Ringkasan and on each destination, and in what order. Kept apart from the markup
  * so the ordering rule can be tested on its own: wherever both exist, what an application really
  * published comes before any example, and nothing reaches the page without a source.
  */
@@ -147,6 +148,8 @@ export function alertItems(summaries: ReadySummary[]): AlertItem[] {
 
 interface GridPanel {
   key: string;
+  /** Which application the drawing belongs to, so a section can take only its own. */
+  applicationKey: string;
   kicker: string;
   title: string;
   sub: string;
@@ -164,6 +167,7 @@ export function gridPanels(summaries: ReadySummary[]): GridPanel[] {
       if (!drawn) continue;
       panels.push({
         key: `${summary.applicationKey}-${chart.key}`,
+        applicationKey: summary.applicationKey,
         kicker: summary.title,
         title: chart.title,
         sub: "",
@@ -180,6 +184,7 @@ export function gridPanels(summaries: ReadySummary[]): GridPanel[] {
     if (!application || !panel) continue;
     panels.push({
       key: `${choice.key}-${choice.panel}`,
+      applicationKey: application.key,
       kicker: application.name,
       title: panel.title,
       sub: panel.sub,
@@ -190,3 +195,47 @@ export function gridPanels(summaries: ReadySummary[]): GridPanel[] {
   }
   return panels;
 }
+
+/**
+ * The drawings of one destination (§3.3). The Ringkasan shows one panel per application so it
+ * stays short; a section page is about those applications, so it shows all of them — but the rule
+ * is the same one: an application that published real figures contributes only those, and never
+ * an invented panel beside them.
+ */
+export function sectionPanels(section: SuiteSection, summaries: ReadySummary[]): GridPanel[] {
+  const panels: GridPanel[] = [];
+  for (const application of sectionApplications(section)) {
+    const summary = summaries.find((candidate) => candidate.applicationKey === application.key);
+    if (summary) {
+      for (const chart of summary.charts ?? []) {
+        const drawn = panelFromGovernanceChart(chart);
+        if (!drawn) continue;
+        panels.push({
+          key: `${application.key}-${chart.key}`,
+          applicationKey: application.key,
+          kicker: summary.title,
+          title: chart.title,
+          sub: "",
+          href: detailHref(application.key),
+          source: "nyata",
+          chart: drawn,
+        });
+      }
+      continue;
+    }
+    for (const [index, panel] of application.panels.entries()) {
+      panels.push({
+        key: `${application.key}-${index}`,
+        applicationKey: application.key,
+        kicker: application.name,
+        title: panel.title,
+        sub: panel.sub,
+        href: detailHref(application.key),
+        source: "contoh",
+        chart: panel.chart,
+      });
+    }
+  }
+  return panels;
+}
+
