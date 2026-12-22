@@ -12,6 +12,7 @@ import { PgLifecycleOperationStore } from "../src/modules/staff-lifecycle/operat
 import { StaffLifecycleService } from "../src/modules/staff-lifecycle/service.js";
 import { OrganActivation, type OrganWhatsAppSender } from "../src/modules/organ-membership/activation.js";
 import { PgStaffActivationStore } from "../src/modules/staff-activation/store.js";
+import { PgOrganPortalUsage } from "../src/modules/organ-membership/usage.js";
 import { FakeStaffRealm, issuer } from "./organ-membership.fixture.js";
 
 const { Pool } = pg;
@@ -68,6 +69,7 @@ function build() {
     activation: new OrganActivation({
       links, management, audit: (entry) => store.audit(entry), whatsapp, linkOrigin: "https://hub.example.test", ttlHours: 12,
     }),
+    usage: new PgOrganPortalUsage(pool, { clientId: "sq-organ", digestKey: "synthetic-digest-key" }),
     today: () => today,
   });
   lifecycle.attachOrganMemberships(service);
@@ -82,7 +84,7 @@ async function auditActions(): Promise<string[]> {
 
 beforeEach(async () => {
   await pool.query(
-    "TRUNCATE organ_memberships, staff_lifecycle_operations, platform_administrators, platform_audit_events, application_access, applications, staff_activation_links, staff_contacts CASCADE",
+    "TRUNCATE organ_memberships, hub_sessions, organ_decision_events, staff_lifecycle_operations, platform_administrators, platform_audit_events, application_access, applications, staff_activation_links, staff_contacts CASCADE",
   );
   await access.upsertApplication({
     applicationKey: "hcis", name: "HCIS", canonicalUrl: "https://hcis.example.test", status: "active",
@@ -290,8 +292,9 @@ describe("ORGAN-IMPL-002 §3 add, Path A (staff)", () => {
     realm.add({ subject: "staff-4", username: "19870024", totp: true });
     const added = await addStaff("staff-4");
     const id = added.membership!.id;
-    const changed = await service.change(id, { ...terms, organ: "pembina", reason: "Perubahan SK" }, actor, admin);
-    expect(changed.membership.organ).toBe("pembina");
+    const changed = await service.change(id, { ...terms, positionLabel: "Ketua Pengurus", reason: "Perubahan SK" }, actor, admin);
+    expect(changed.membership.positionLabel).toBe("Ketua Pengurus");
+    expect(changed.membership.id).toBe(id);
     expect((await service.endPreview(id)).path).toBe("existing_staff");
     const ended = await service.end(id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
     expect(ended.outcome).toBe("succeeded");
@@ -490,5 +493,175 @@ describe("HUB-IMPL-013 offboarding amendment", () => {
     expect(result.outcome).toBe("succeeded");
     expect(result.steps.find((step) => step.step === "organ_membership")?.status).toBe("succeeded");
     expect(await store.getActive({ issuer, subject: "staff-6" })).toBeNull();
+  });
+});
+
+describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
+  it("moving to another organ ends the old membership and creates the new one, keeping both", async () => {
+    realm.add({ subject: "staff-20", username: "19870120", totp: true });
+    const added = await addStaff("staff-20");
+    const id = added.membership!.id;
+    const moved = await service.change(id, { ...terms, organ: "pembina", positionLabel: "", reason: "SK Pembina baru" }, actor, admin);
+    expect(moved.membership.organ).toBe("pembina");
+    expect(moved.membership.id).not.toBe(id);
+    const rows = await pool.query<{ organ: string; status: string }>(
+      "SELECT organ, status FROM organ_memberships WHERE identity_subject = 'staff-20' ORDER BY created_at",
+    );
+    expect(rows.rows).toEqual([{ organ: "pengurus", status: "ended" }, { organ: "pembina", status: "active" }]);
+    expect((await access.getAccess({ issuer, subject: "staff-20" }, "organ"))?.status).toBe("active");
+  });
+
+  it("changes a Path B member's e-mail and number, and never a staff member's", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    const changed = await service.change(added.membership!.id, {
+      ...terms, organ: "pembina", reason: "Salah ketik", email: "Pembina.Baru@example.test", whatsapp: "0813-1111-2222",
+    }, actor, admin);
+    expect(changed.outcome).toBe("succeeded");
+    expect(realm.users.get(subject)).toMatchObject({ username: "pembina.baru@example.test", email: "pembina.baru@example.test", emailVerified: false });
+    const contacts = await links.contactsFor({ issuer, subject });
+    expect(contacts.find((contact) => contact.channel === "whatsapp")?.value).toBe("81311112222");
+    // The link sent to the old number dies with it.
+    const live = await pool.query("SELECT 1 FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL");
+    expect(live.rowCount).toBe(0);
+
+    realm.add({ subject: "staff-21", username: "19870121", totp: true });
+    const staff = await addStaff("staff-21");
+    await expect(service.change(staff.membership!.id, { ...terms, reason: "x", whatsapp: "081300000000" }, actor, admin))
+      .rejects.toMatchObject({ code: "ORGAN_PATH_B_ONLY" });
+  });
+
+  it("refuses an e-mail another account holds, before changing anything", async () => {
+    realm.add({ subject: "staff-22", username: "19870122", email: "terpakai@example.test" });
+    const added = await addConfirmed(form());
+    await expect(service.change(added.membership!.id, {
+      ...terms, organ: "pengawas", reason: "Ganti", email: "terpakai@example.test",
+    }, actor, admin)).rejects.toMatchObject({ code: "ORGAN_EMAIL_TAKEN" });
+    expect((await store.getById(added.membership!.id))?.organ).toBe("pembina");
+  });
+
+  it("grants and revokes governance applications, never Portal Organ", async () => {
+    realm.add({ subject: "staff-23", username: "19870123", totp: true });
+    const added = await addStaff("staff-23");
+    const changed = await service.change(added.membership!.id, { ...terms, reason: "Akses baru", applicationKeys: ["aset"] }, actor, admin);
+    // An employee's HCIS access is their working access: unticking it here never revokes it.
+    expect(changed.steps.filter((step) => step.step === "application_access").map((step) => `${step.target}:${step.message}`))
+      .toEqual(["aset:Akses aplikasi diberikan."]);
+    const identity = { issuer, subject: "staff-23" };
+    expect((await access.getAccess(identity, "organ"))?.status).toBe("active");
+    expect((await access.getAccess(identity, "aset"))?.status).toBe("active");
+    expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
+
+    const organ = await addConfirmed(form());
+    const subject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
+    await service.change(organ.membership!.id, { ...terms, organ: "pembina", reason: "Akses baru", applicationKeys: ["aset"] }, actor, admin);
+    expect((await access.getAccess({ issuer, subject }, "hcis"))?.status).toBe("revoked");
+    expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
+  });
+
+  it("an e-mail change kills the activation link that went to the old address", async () => {
+    const added = await addConfirmed(form());
+    const before = await pool.query("SELECT 1 FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL");
+    expect(before.rowCount).toBe(1);
+    await service.change(added.membership!.id, { ...terms, organ: "pembina", reason: "Salah ketik", email: "betul@example.test" }, actor, admin);
+    const live = await pool.query("SELECT 1 FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL");
+    expect(live.rowCount).toBe(0);
+  });
+});
+
+describe("ORGAN-IMPL-002 §5 end, Path A (stage b)", () => {
+  it("revokes Portal Organ and leaves the employee's other applications", async () => {
+    realm.add({ subject: "staff-24", username: "19870124", totp: true });
+    const added = await addStaff("staff-24");
+    const ended = await service.end(added.membership!.id, { reason: "Selesai", confirm: true }, actor, admin);
+    expect(ended.steps.map((step) => `${step.step}:${step.target}:${step.status}`))
+      .toEqual(["organ_membership:organ-membership:succeeded", "application_access:organ:succeeded"]);
+    const identity = { issuer, subject: "staff-24" };
+    expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
+    expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
+    expect(realm.users.get("staff-24")?.enabled).toBe(true);
+  });
+});
+
+describe("ORGAN-IMPL-002 §6 delete (stage b)", () => {
+  it("deletes a Path B membership never activated, with its account, access and contacts", async () => {
+    const added = await addConfirmed(form());
+    const id = added.membership!.id;
+    const subject = [...realm.users.keys()][0]!;
+    expect((await service.detail(id)).deletion).toMatchObject({ allowed: true, reason: null });
+    await pool.query("TRUNCATE platform_audit_events");
+    const removed = await service.remove(id, { reason: "Salah undang", confirm: true }, actor, admin);
+    expect(removed.outcome).toBe("succeeded");
+    expect(realm.users.has(subject)).toBe(false);
+    expect(await store.getById(id)).toBeNull();
+    expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("revoked");
+    expect(await links.contactsFor({ issuer, subject })).toEqual([]);
+    const audit = await pool.query<{ payload: Record<string, unknown> }>(
+      "SELECT payload FROM platform_audit_events WHERE action = 'organ_membership.delete'",
+    );
+    expect(audit.rows).toHaveLength(1);
+    const text = JSON.stringify(audit.rows[0]!.payload);
+    expect(text).not.toMatch(/Pembina Sintetis|example\.test|81234567890/);
+    expect(audit.rows[0]!.payload).toMatchObject({ organ: "pembina", reason: "Salah undang", provisioningPath: "organ_identity" });
+  });
+
+  it("refuses to delete an activated account or anyone who opened Portal Organ, changing nothing", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    realm.users.set(subject, { ...realm.users.get(subject)!, requiredActions: ["CONFIGURE_TOTP"] });
+    expect((await service.detail(added.membership!.id)).deletion).toMatchObject({ allowed: false, reason: "ACTIVATED" });
+    await expect(service.remove(added.membership!.id, { reason: "x", confirm: true }, actor, admin))
+      .rejects.toMatchObject({ code: "ORGAN_DELETE_NOT_ALLOWED" });
+    expect(realm.users.has(subject)).toBe(true);
+
+    realm.add({ subject: "staff-25", username: "19870125", totp: true });
+    const staff = await addStaff("staff-25");
+    await pool.query(
+      `INSERT INTO hub_sessions (id, token_hash, identity_issuer, identity_subject, display_name, expires_at, client_id)
+       VALUES (gen_random_uuid(), 'synthetic-hash-25', $1, 'staff-25', 'Synthetic', now() - interval '1 day', 'sq-organ')`,
+      [issuer],
+    );
+    expect((await service.detail(staff.membership!.id)).deletion).toMatchObject({ allowed: false, reason: "USED" });
+    await expect(service.remove(staff.membership!.id, { reason: "x", confirm: true }, actor, admin))
+      .rejects.toMatchObject({ code: "ORGAN_DELETE_NOT_ALLOWED" });
+    expect(await store.getById(staff.membership!.id)).not.toBeNull();
+  });
+
+  it("refuses both rows of a person who moved organ, keeping the account the new one uses", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    const moved = await service.change(added.membership!.id, { ...terms, organ: "pengawas", reason: "Pindah" }, actor, admin);
+    for (const id of [added.membership!.id, moved.membership.id]) {
+      expect((await service.detail(id)).deletion).toMatchObject({ allowed: false, reason: "HISTORY" });
+      await expect(service.remove(id, { reason: "x", confirm: true }, actor, admin)).rejects.toMatchObject({ code: "ORGAN_DELETE_NOT_ALLOWED" });
+    }
+    expect(realm.users.has(subject)).toBe(true);
+  });
+
+  it("fails closed when Keycloak or the usage record cannot be read", async () => {
+    const added = await addConfirmed(form());
+    const subject = [...realm.users.keys()][0]!;
+    realm.failInspect = true;
+    expect(await service.deletePreview(added.membership!.id)).toMatchObject({ deletable: false, reason: "UNKNOWN", path: "organ_identity" });
+    await expect(service.remove(added.membership!.id, { reason: "x", confirm: true }, actor, admin)).rejects.toMatchObject({ code: "ORGAN_DELETE_NOT_ALLOWED" });
+    realm.failInspect = false;
+    expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
+
+    const blind = new OrganMembershipService(store, access, realm.directory(), realm.management(), lifecycle, undefined, {
+      links, usage: new PgOrganPortalUsage(pool, null), today: () => today,
+    });
+    expect(await blind.deletePreview(added.membership!.id)).toMatchObject({ deletable: false, reason: "UNKNOWN" });
+  });
+
+  it("deletes an unused Path A membership without touching the employee's account or other access", async () => {
+    realm.add({ subject: "staff-26", username: "19870126", totp: true });
+    const staff = await addStaff("staff-26");
+    const removed = await service.remove(staff.membership!.id, { reason: "Batal", confirm: true }, actor, admin);
+    expect(removed.path).toBe("existing_staff");
+    expect(realm.users.has("staff-26")).toBe(true);
+    const identity = { issuer, subject: "staff-26" };
+    expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
+    expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
+    expect(realm.calls.filter((call) => call.startsWith("delete"))).toEqual([]);
   });
 });

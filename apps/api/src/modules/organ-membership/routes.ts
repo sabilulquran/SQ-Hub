@@ -131,6 +131,30 @@ export function registerOrganMembershipRoutes(
     }
   });
 
+  app.get("/admin/organ-memberships/:id/delete-preview", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      await authorizeSession(request, input);
+      const params = idParams.parse(request.params);
+      return reply.send(await input.service.deletePreview(params.id));
+    } catch (error) {
+      return sendOrganError(reply, error);
+    }
+  });
+
+  // ORGAN-IMPL-002 §6: only for a membership never used; anything else is ended instead.
+  app.delete("/admin/organ-memberships/:id", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await authorizeSession(request, input);
+      requireSameOrigin(request.headers.origin, input.allowedOrigin);
+      const params = idParams.parse(request.params);
+      return reply.send(await input.service.remove(params.id, request.body, actorForSession(session), session));
+    } catch (error) {
+      return sendOrganError(reply, error);
+    }
+  });
+
   app.post("/admin/organ-memberships/:id/resend-activation", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {

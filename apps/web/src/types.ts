@@ -256,6 +256,10 @@ export interface OrganMembershipDetail {
   membership: OrganMemberView;
   security: { totpConfigured: boolean | null };
   organAccess: "active" | "revoked" | "none";
+  /** ORGAN-IMPL-002 §4: e-mail and WhatsApp may be changed (Path B, active). */
+  contactsEditable?: boolean;
+  /** ORGAN-IMPL-002 §6: deletion only for a membership never used. */
+  deletion?: { allowed: boolean; reason: "ACTIVATED" | "USED" | "HISTORY" | "UNKNOWN" | null; path?: "existing_staff" | "organ_identity" };
   governanceApplications: Array<{
     key: string;
     name: string;
