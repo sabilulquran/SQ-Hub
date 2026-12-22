@@ -10,6 +10,8 @@ export class FakeStaffRealm {
   failActivationEmail = false;
   failTotpRequirement = false;
   failInspect = false;
+  /** Subjects whose enable/disable fails, as a Keycloak write outage for one person. */
+  failSetEnabledFor = new Set<string>();
   private next = 1;
 
   add(user: Partial<ManagedStaffIdentity> & { subject: string; username: string }): ManagedStaffIdentity {
@@ -53,6 +55,7 @@ export class FakeStaffRealm {
       setEnabled: async (subject, enabled) => {
         const user = this.users.get(subject);
         if (!user) throw new Error("not found");
+        if (this.failSetEnabledFor.has(subject)) throw new Error("synthetic keycloak write outage");
         this.calls.push(`setEnabled:${subject}:${enabled}`);
         if (user.enabled === enabled) return { changed: false, identity: user };
         const updated = { ...user, enabled };

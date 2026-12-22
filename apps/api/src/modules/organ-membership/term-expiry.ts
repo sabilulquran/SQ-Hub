@@ -15,7 +15,7 @@ export function jakartaMinuteOfDay(now: Date): number {
 }
 
 export function startOrganTermExpiry(input: {
-  expire: () => Promise<{ ended: number; failed: number }>;
+  expire: () => Promise<{ ended: number; failed: number; retried?: number }>;
   log: (entry: Record<string, unknown>, message: string) => void;
   now?: () => Date;
   intervalMs?: number;
@@ -28,7 +28,7 @@ export function startOrganTermExpiry(input: {
     if (jakartaMinuteOfDay(input.now?.() ?? new Date()) < START_MINUTE_WIB) return;
     running = input.expire()
       .then((result) => {
-        if (result.ended > 0 || result.failed > 0) {
+        if (result.ended > 0 || result.failed > 0 || (result.retried ?? 0) > 0) {
           input.log({ event: "organ.term_expiry", ...result }, "organ memberships past their term were ended");
         }
       })

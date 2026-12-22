@@ -41,6 +41,7 @@ const errors: Record<string, string> = {
   NOT_GOVERNANCE_APPLICATION: "Aplikasi yang dipilih tidak bisa diberikan lewat halaman ini.",
   ORGAN_PATH_B_ONLY: "Kirim ulang aktivasi, surel, dan nomor WhatsApp hanya bisa diubah di sini untuk Akun SQ khusus organ. Data pegawai diubah di HCIS.",
   ORGAN_EMAIL_TAKEN: "Surel itu sudah dipakai Akun SQ lain. Tidak ada yang diubah.",
+  ORGAN_TERM_END_PAST: "Akhir masa jabatan tidak boleh sebelum hari ini. Untuk mengakhiri keanggotaan, pakai tombol Akhiri.",
   ORGAN_DELETE_NOT_ALLOWED: "Keanggotaan ini sudah pernah dipakai, jadi hanya bisa diakhiri. Riwayatnya tetap tersimpan.",
   IDENTITY_DIRECTORY_UNAVAILABLE: "Direktori Akun SQ sedang tidak tersedia. Coba lagi beberapa saat.",
   IDENTITY_MANAGEMENT_UNAVAILABLE: "Akun SQ sedang tidak dapat diubah. Tidak ada perubahan; coba lagi.",
@@ -845,7 +846,7 @@ export function TermReminder({ members }: { members: Array<{ status: string; day
   return (
     <p className="sq-admin-message mt-5" role="status">
       {within7 > 0 ? `${within7} anggota masa jabatannya habis dalam 7 hari. ` : ""}
-      {within30} anggota masa jabatannya habis dalam 30 hari. Perpanjang lewat Kelola bila SK baru sudah terbit; bila tidak, akses Portal Organ dicabut otomatis sesudah hari terakhirnya.
+      {within30} anggota masa jabatannya habis dalam 30 hari. Perpanjang lewat Kelola bila SK baru sudah terbit. Bila tidak, sesudah hari terakhirnya keanggotaan diakhiri otomatis seperti tombol Akhiri: akses Portal Organ dicabut, dan akun yang dibuat khusus untuk organ ikut dinonaktifkan.
     </p>
   );
 }
@@ -933,8 +934,8 @@ function TermFields({ terms, onChange, requireEnd = false }: { terms: TermForm; 
       <Field
         label={requireEnd ? "Akhir masa jabatan" : "Akhir masa jabatan (kosongkan bila tidak ditentukan)"}
         helper={requireEnd
-          ? "Hari terakhir menjabat. Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain. Akses Portal Organ dicabut otomatis sesudah hari itu."
-          : "Hari terakhir menjabat. Akses Portal Organ dicabut otomatis sesudah hari itu."}
+          ? "Hari terakhir menjabat. Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain. Sesudah hari itu keanggotaan diakhiri otomatis, sama seperti tombol Akhiri."
+          : "Hari terakhir menjabat. Sesudah hari itu keanggotaan diakhiri otomatis, sama seperti tombol Akhiri."}
       >
         <input className="sq-admin-input" type="date" value={terms.termEnd} onChange={(event) => onChange({ ...terms, termEnd: event.target.value, termEndTouched: true })} />
       </Field>
