@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import type { Pool } from "pg";
 
+import { organMembershipTargetRef } from "../organ-membership/repository.js";
 import { lifecycleTargetRef } from "../staff-lifecycle/audit.js";
 
 /** HUB-IMPL-027: the identity an activation link belongs to. */
@@ -85,10 +86,31 @@ export interface StaffActivationStore {
   }): Promise<void>;
   contactsFor(identity: ActivationIdentity): Promise<StaffContact[]>;
   contactsForMany(identities: ActivationIdentity[]): Promise<Map<string, StaffContact[]>>;
+  /** ORGAN-IMPL-002 §3.2: every identity that holds this exact contact value (already normalised). */
+  identitiesWithContact(channel: ContactChannel, value: string): Promise<ActivationIdentity[]>;
+  /** ORGAN-IMPL-002 §2: the newest link of each identity, whatever its state, for the status list. */
+  latestLinks(identities: ActivationIdentity[]): Promise<Map<string, LatestActivationLink>>;
+}
+
+export interface LatestActivationLink {
+  channel: ActivationChannel;
+  createdAt: Date;
+  expiresAt: Date;
+  consumedAt: Date | null;
+  revokedAt: Date | null;
+  revokedReason: string | null;
 }
 
 export function contactKey(identity: ActivationIdentity): string {
   return `${identity.issuer}\n${identity.subject}`;
+}
+
+/**
+ * HUB-IMPL-027: a WhatsApp number as it is stored and compared, without the country or trunk
+ * prefix, so `+62 812…`, `62812…` and `0812…` are the same number.
+ */
+export function normalizeWhatsapp(value: string): string {
+  return value.replace(/[^0-9]/g, "").replace(/^(62|0)/, "");
 }
 
 export class PgStaffActivationStore implements StaffActivationStore {
@@ -224,16 +246,21 @@ export class PgStaffActivationStore implements StaffActivationStore {
    * is recorded. The activation module owns no copy of it, and a second copy could disagree.
    */
   async lastPasswordEmailAt(identity: ActivationIdentity): Promise<Date | null> {
+    // ORGAN-IMPL-002 §3.4: an Organ Yayasan identity is e-mailed its password link by the organ
+    // flow, which records it under its own target type and action. Both count.
     const result = await this.pool.query<{ occurred_at: Date }>(
       `SELECT occurred_at
          FROM platform_audit_events
-        WHERE target_type = 'staff_identity'
-          AND target_ref = $1
-          AND action = 'staff_identity.password_initialization'
-          AND outcome = 'succeeded'
+        WHERE outcome = 'succeeded'
+          AND (
+            (target_type = 'staff_identity' AND target_ref = $1
+              AND action = 'staff_identity.password_initialization')
+            OR (target_type = 'organ_membership' AND target_ref = $2
+              AND action = 'organ_identity.activation_email')
+          )
         ORDER BY occurred_at DESC
         LIMIT 1`,
-      [lifecycleTargetRef(identity)],
+      [lifecycleTargetRef(identity), organMembershipTargetRef(identity)],
     );
     return result.rows[0]?.occurred_at ?? null;
   }
@@ -303,6 +330,53 @@ export class PgStaffActivationStore implements StaffActivationStore {
       const list = out.get(key) ?? [];
       list.push({ channel: row.channel, value: row.value, verifiedAt: row.verified_at });
       out.set(key, list);
+    }
+    return out;
+  }
+
+  async identitiesWithContact(channel: ContactChannel, value: string): Promise<ActivationIdentity[]> {
+    if (!value) return [];
+    const result = await this.pool.query<{ identity_issuer: string; identity_subject: string }>(
+      `SELECT identity_issuer, identity_subject FROM staff_contacts
+        WHERE channel = $1 AND value = $2
+        ORDER BY identity_subject LIMIT 5`,
+      [channel, value],
+    );
+    return result.rows.map((row) => ({ issuer: row.identity_issuer, subject: row.identity_subject }));
+  }
+
+  async latestLinks(identities: ActivationIdentity[]): Promise<Map<string, LatestActivationLink>> {
+    const out = new Map<string, LatestActivationLink>();
+    if (identities.length === 0) return out;
+    const result = await this.pool.query<{
+      identity_issuer: string;
+      identity_subject: string;
+      channel: ActivationChannel;
+      created_at: Date;
+      expires_at: Date;
+      consumed_at: Date | null;
+      revoked_at: Date | null;
+      revoked_reason: string | null;
+    }>(
+      `SELECT DISTINCT ON (identity_issuer, identity_subject)
+              identity_issuer, identity_subject, channel, created_at, expires_at,
+              consumed_at, revoked_at, revoked_reason
+         FROM staff_activation_links
+        WHERE (identity_issuer, identity_subject) IN (
+                SELECT * FROM unnest($1::text[], $2::text[])
+              )
+        ORDER BY identity_issuer, identity_subject, created_at DESC, id`,
+      [identities.map((item) => item.issuer), identities.map((item) => item.subject)],
+    );
+    for (const row of result.rows) {
+      out.set(contactKey({ issuer: row.identity_issuer, subject: row.identity_subject }), {
+        channel: row.channel,
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        consumedAt: row.consumed_at,
+        revokedAt: row.revoked_at,
+        revokedReason: row.revoked_reason,
+      });
     }
     return out;
   }

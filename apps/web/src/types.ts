@@ -213,13 +213,30 @@ export interface OrganMembershipView {
   endedAt: string | null;
 }
 
+/** ORGAN-IMPL-002 §2: the state an administrator reads. */
+export type OrganMemberState = "menunggu_aktivasi" | "tautan_kedaluwarsa" | "segera_habis" | "aktif" | "berakhir";
+
+export interface OrganMemberView extends OrganMembershipView {
+  state: OrganMemberState;
+  daysLeft: number | null;
+  activation: { pending: boolean; live: boolean; channel: "whatsapp" | "email" | null; expiresAt: string | null } | null;
+  /** The last four digits only; the number itself never reaches the page. */
+  whatsapp: { hint: string; verified: boolean } | null;
+}
+
 export interface OrganMembershipOverview {
-  active: OrganMembershipView[];
-  endingSoon: OrganMembershipView[];
-  recentlyEnded: OrganMembershipView[];
-  governanceApplications: Array<{ key: string; name: string }>;
+  members: OrganMemberView[];
+  /** Portal Organ first and required, then the applications that publish a governance summary. */
+  applications: Array<{ key: string; name: string; required: boolean }>;
   capabilities: { addNewIdentity: boolean; endNewIdentity: boolean };
 }
+
+/** ORGAN-IMPL-002 §3.2: who the e-mail and WhatsApp number belong to. */
+export type OrganLookupResult =
+  | { kind: "staff"; subject: string; person: { displayName: string; username: string; email: string | null; totpConfigured: boolean | null } }
+  | { kind: "organ_account"; subject: string; person: { displayName: string; username: string; enabled: boolean; activated: boolean } }
+  | { kind: "new" }
+  | { kind: "blocked"; reason: "ALREADY_MEMBER" | "SELF" | "STAFF_DISABLED" | "AMBIGUOUS"; message: string; membershipId?: string };
 
 export interface OrganOperationStep {
   step: string;
@@ -236,8 +253,9 @@ export interface OrganOperationResult {
 }
 
 export interface OrganMembershipDetail {
-  membership: OrganMembershipView;
+  membership: OrganMemberView;
   security: { totpConfigured: boolean | null };
+  organAccess: "active" | "revoked" | "none";
   governanceApplications: Array<{
     key: string;
     name: string;

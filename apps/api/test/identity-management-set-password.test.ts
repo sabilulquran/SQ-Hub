@@ -150,6 +150,24 @@ describe("HUB-IMPL-027 setActivationPassword", () => {
     }
   });
 
+  it("ORGAN-IMPL-002: sets the password of a non-employee identity only when the caller vouches it is Hub's organ account", async () => {
+    const { state, calls } = keycloak({
+      email: "pembina@example.test",
+      emailVerified: false,
+      requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      employeeId: undefined,
+    });
+    const client = new KeycloakIdentityManagement(config);
+    await expect(client.setActivationPassword(SUBJECT, PASSWORD, { revokeEmailLink: false }))
+      .rejects.toMatchObject({ code: "IDENTITY_ACTION_NOT_PENDING" });
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+
+    await client.setActivationPassword(SUBJECT, PASSWORD, { revokeEmailLink: false, organIdentity: true });
+    expect(calls.some((call) => call.url.endsWith("/reset-password"))).toBe(true);
+    // The authenticator stays owed: two-step verification is mandatory for organ members.
+    expect(state.requiredActions).toEqual(["CONFIGURE_TOTP"]);
+  });
+
   it("keeps reading an identity whose e-mail an activation cleared", async () => {
     // The revocation would be unusable if it made the identity unreadable: every later inspect,
     // and so all of Admin SQ, runs through toIdentity.

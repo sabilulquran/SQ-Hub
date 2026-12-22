@@ -1,54 +1,75 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { navigationItems } from "@/components/shellNavigation";
 import { readWizardStep } from "@/components/useWizardStep";
 import { organOverviewFixture } from "@/dev/organFixture";
 import { workspaceFixture } from "@/dev/workspaceFixture";
-import { OrganMembershipPage } from "@/OrganMembershipPage";
+import { defaultTermEnd, OrganMembershipPage } from "@/OrganMembershipPage";
 
-describe("Organ Yayasan admin section (HUB-IMPL-021 §1)", () => {
+function render(overview = organOverviewFixture) {
+  return renderToStaticMarkup(<OrganMembershipPage workspace={workspaceFixture} previewOverview={overview} />);
+}
+
+describe("Organ Yayasan admin section (ORGAN-IMPL-002)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("is reachable from the admin sidebar", () => {
     expect(navigationItems("admin").map((item) => item.href)).toContain("/admin/organ");
   });
 
-  it("lists active members, the 30-day ending list, and asks whether the person already has an Akun SQ", () => {
-    const html = renderToStaticMarkup(<OrganMembershipPage workspace={workspaceFixture} previewOverview={organOverviewFixture} />);
-    expect(html).toContain("Organ Yayasan");
-    expect(html).toContain("Anggota aktif");
+  it("shows every member with a plain-language state and filters per organ and per status (§2)", () => {
+    const html = render();
+    expect(html).toContain("Daftar anggota");
     expect(html).toContain("Pembina Sintetis");
-    expect(html).toContain("Masa jabatan berakhir dalam 30 hari");
-    expect(html).toContain("Apakah orang ini sudah memiliki Akun SQ sebagai staf?");
-    expect(html).toContain("Sudah punya Akun SQ");
-    expect(html).toContain("Belum punya Akun SQ");
-    expect(html).toContain("Akun SQ khusus organ");
+    expect(html).toContain("Menunggu aktivasi");
+    expect(html).toContain("Masa jabatan segera habis · 12 hari lagi");
+    expect(html).toContain("Tautan kedaluwarsa");
+    expect(html).toContain("Kirim ulang");
+    expect(html).toContain("Semua organ");
+    expect(html).toContain("Semua status");
     // Raw OIDC subjects are mutation handles only and never rendered.
     expect(html).not.toContain("preview-subject-1");
   });
 
-  it("opens Tambah anggota on its own choice step, with no form stacked under it (UX-FLOW-001)", () => {
-    const html = renderToStaticMarkup(<OrganMembershipPage workspace={workspaceFixture} previewOverview={organOverviewFixture} />);
+  it("asks for the person, never whether they already have an Akun SQ (§3.1)", () => {
+    const html = render();
     expect(html).toContain("Langkah tambah anggota");
-    expect(html).toContain("Lanjutkan");
+    expect(html).toContain("Nama lengkap");
+    expect(html).toContain("Nomor WhatsApp");
+    expect(html).toContain("Cari lalu lanjutkan");
+    expect(html).not.toContain("Sudah punya Akun SQ");
+    expect(html).not.toContain("Belum punya Akun SQ");
+    expect(html).not.toContain("Apakah orang ini sudah memiliki Akun SQ");
+    // UX-FLOW-001: the term and the review are later steps, not stacked under the person.
     expect(html).not.toContain("Mulai menjabat");
-    expect(html).not.toContain("Cari NIP, e-mail, atau nama");
     expect(html).not.toContain("Simpan keanggotaan");
   });
 
-  it("reads the step from ?langkah= and falls back to the first step (UX-FLOW-001)", () => {
-    const steps = ["pilih", "isi", "periksa"] as const;
-    expect(readWizardStep("?langkah=periksa&anggota=x", steps)).toBe("periksa");
-    expect(readWizardStep("?langkah=lain", steps)).toBe("pilih");
-    expect(readWizardStep("", steps)).toBe("pilih");
+  it("does not open a later step without its data (UX-FLOW-001 rule 7)", () => {
+    vi.stubGlobal("window", {
+      location: { href: "https://hub.example/admin/organ?langkah=periksa", pathname: "/admin/organ", search: "?langkah=periksa" },
+      history: { state: null, pushState: vi.fn(), replaceState: vi.fn(), back: vi.fn() },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    });
+    const html = render();
+    expect(html).not.toContain("Simpan keanggotaan");
+    expect(readWizardStep("?langkah=jabatan&anggota=x", ["orang", "jabatan", "periksa"] as const)).toBe("jabatan");
+    expect(readWizardStep("?langkah=lain", ["orang", "jabatan", "periksa"] as const)).toBe("orang");
   });
 
-  it("disables the new-identity path when provisioning is unavailable", () => {
-    const html = renderToStaticMarkup(
-      <OrganMembershipPage
-        workspace={workspaceFixture}
-        previewOverview={{ ...organOverviewFixture, capabilities: { addNewIdentity: false, endNewIdentity: false } }}
-      />,
-    );
-    expect(html).toContain("Pembuatan Akun SQ baru belum diaktifkan di lingkungan ini.");
+  it("defaults the end of the term to five years less a day (§3.1, DRAFT)", () => {
+    expect(defaultTermEnd("2026-01-01")).toBe("2030-12-31");
+    expect(defaultTermEnd("2028-02-29")).toBe("2033-02-28");
+    expect(defaultTermEnd("")).toBe("");
+  });
+
+  it("says when adding is not switched on in this server", () => {
+    const html = render({ ...organOverviewFixture, capabilities: { addNewIdentity: false, endNewIdentity: false } });
+    expect(html).toContain("Pembuatan Akun SQ baru belum dinyalakan di server ini.");
   });
 });
