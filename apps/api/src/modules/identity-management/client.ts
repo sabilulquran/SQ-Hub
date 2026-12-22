@@ -49,6 +49,13 @@ export interface IdentityManagement {
   restoreEmail(subject: string, email: string): Promise<ManagedStaffIdentity>;
   /** HUB-IMPL-027: VERIFY_EMAIL alone, for an account that already has its password. */
   sendEmailVerification(subject: string): Promise<void>;
+  /**
+   * ORGAN-IMPL-002 §4: a Path B account's username is its e-mail, so both change together,
+   * unverified, with VERIFY_EMAIL owed. The caller first confirms from Hub's record that Hub created it.
+   */
+  changeOrganEmail(subject: string, email: string): Promise<ManagedStaffIdentity>;
+  /** ORGAN-IMPL-002 §6: only for a Path B account that never set its password. Absent counts as done. */
+  deleteOrganMember(subject: string): Promise<"deleted" | "absent">;
 }
 
 export interface SetActivationPasswordResult {
@@ -423,6 +430,52 @@ export class KeycloakIdentityManagement implements IdentityManagement {
     const verified = await this.inspect(subject);
     if (!verified || verified.email.toLowerCase() !== normalized) this.unavailable("restore-email-verify", 502);
     return verified;
+  }
+
+  async changeOrganEmail(subject: string, email: string): Promise<ManagedStaffIdentity> {
+    const normalized = email.trim().toLowerCase();
+    const user = await this.rawUser(subject);
+    if (user.attributes?.hcisEmployeeId?.[0]) {
+      throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "An employee's e-mail belongs to HCIS");
+    }
+    await this.assertUnique(normalized, normalized);
+    const actions = [...new Set([...(user.requiredActions ?? []), "VERIFY_EMAIL"])];
+    const response = await this.adminFetch(`users/${encodeURIComponent(subject)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: normalized, email: normalized, emailVerified: false, requiredActions: actions }),
+    });
+    if (response.status === 404) throw new IdentityManagementError("STAFF_NOT_FOUND", "Staff identity was not found");
+    if (response.status === 409) throw new IdentityManagementError("DUPLICATE_EMAIL", "Email already exists");
+    if (!response.ok) this.unavailable("change-organ-email", response.status);
+    const verified = await this.inspect(subject);
+    if (verified && verified.username.toLowerCase() === normalized && verified.email.toLowerCase() === normalized) return verified;
+    // A realm that refuses username edits may keep the old username yet take the new e-mail: put
+    // the account back as it was rather than leave its sign-in name and address apart.
+    await this.adminFetch(`users/${encodeURIComponent(subject)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: user.username, email: user.email ?? "", emailVerified: user.emailVerified ?? false,
+        requiredActions: user.requiredActions ?? [],
+      }),
+    }).catch(() => undefined);
+    this.unavailable("change-organ-email-verify", 502);
+  }
+
+  async deleteOrganMember(subject: string): Promise<"deleted" | "absent"> {
+    // Read again right before deleting: never an employee, never an account whose password is set.
+    const check = await this.adminFetch(`users/${encodeURIComponent(subject)}`);
+    if (check.status === 404) return "absent";
+    if (!check.ok) this.unavailable("delete-organ-member-inspect", check.status);
+    const user = (await check.json()) as KeycloakUserRepresentation;
+    if (user.attributes?.hcisEmployeeId?.[0] || !user.requiredActions?.includes("UPDATE_PASSWORD")) {
+      throw new IdentityManagementError("IDENTITY_ACTION_NOT_PENDING", "Only an organ account never activated can be deleted");
+    }
+    const response = await this.adminFetch(`users/${encodeURIComponent(subject)}`, { method: "DELETE" });
+    if (response.status === 404) return "absent";
+    if (!response.ok) this.unavailable("delete-organ-member", response.status);
+    return "deleted";
   }
 
   async linkEmployee(subject: string, employeeId: string): Promise<ManagedStaffIdentity> {

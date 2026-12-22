@@ -91,6 +91,8 @@ export interface StaffActivationStore {
   }): Promise<void>;
   contactsFor(identity: ActivationIdentity): Promise<StaffContact[]>;
   contactsForMany(identities: ActivationIdentity[]): Promise<Map<string, StaffContact[]>>;
+  /** ORGAN-IMPL-002 §4: an organ member with no WhatsApp number any more. */
+  forgetContact(identity: ActivationIdentity, channel: ContactChannel): Promise<void>;
   /** ORGAN-IMPL-002 §3.2: every identity that holds this exact contact value (already normalised). */
   identitiesWithContact(channel: ContactChannel, value: string): Promise<ActivationIdentity[]>;
   /** ORGAN-IMPL-002 §2: the newest link of each identity, whatever its state, for the status list. */
@@ -305,6 +307,13 @@ export class PgStaffActivationStore implements StaffActivationStore {
         input.verifiedAt,
         input.method,
       ],
+    );
+  }
+
+  async forgetContact(identity: ActivationIdentity, channel: ContactChannel): Promise<void> {
+    await this.pool.query(
+      "DELETE FROM staff_contacts WHERE identity_issuer = $1 AND identity_subject = $2 AND channel = $3",
+      [identity.issuer, identity.subject, channel],
     );
   }
 

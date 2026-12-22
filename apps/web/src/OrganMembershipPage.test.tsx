@@ -5,7 +5,8 @@ import { navigationItems } from "@/components/shellNavigation";
 import { readWizardStep } from "@/components/useWizardStep";
 import { organOverviewFixture } from "@/dev/organFixture";
 import { workspaceFixture } from "@/dev/workspaceFixture";
-import { defaultTermEnd, OrganMembershipPage } from "@/OrganMembershipPage";
+import { defaultTermEnd, MembershipDetail, OrganMembershipPage } from "@/OrganMembershipPage";
+import type { OrganMembershipDetail } from "@/types";
 
 function render(overview = organOverviewFixture) {
   return renderToStaticMarkup(<OrganMembershipPage workspace={workspaceFixture} previewOverview={overview} />);
@@ -71,5 +72,41 @@ describe("Organ Yayasan admin section (ORGAN-IMPL-002)", () => {
   it("says when adding is not switched on in this server", () => {
     const html = render({ ...organOverviewFixture, capabilities: { addNewIdentity: false, endNewIdentity: false } });
     expect(html).toContain("Pembuatan Akun SQ baru belum dinyalakan di server ini.");
+  });
+});
+
+describe("Organ Yayasan member detail, stage b (ORGAN-IMPL-002 §4–§6)", () => {
+  const detailOf = (index: number, extra: Partial<OrganMembershipDetail>): OrganMembershipDetail => ({
+    membership: organOverviewFixture.members[index]!,
+    security: { totpConfigured: false },
+    organAccess: "active",
+    governanceApplications: [{ key: "hcis", name: "HCIS", access: "active", summary: null }],
+    ...extra,
+  });
+  const render = (detail: OrganMembershipDetail) => renderToStaticMarkup(
+    <MembershipDetail
+      detail={detail}
+      busy={false}
+      run={async () => undefined}
+      adminFetch={async () => { throw new Error("not in this test"); }}
+      onChanged={async () => undefined}
+      onMoved={() => undefined}
+      onDeleted={() => undefined}
+      canEndNewIdentity
+    />,
+  );
+
+  it("offers e-mail, number and applications to change for an organ account", () => {
+    const html = render(detailOf(0, { contactsEditable: true, deletion: { allowed: true, reason: null } }));
+    expect(html).toContain("Nomor WhatsApp baru");
+    expect(html).toContain("Akses aplikasi tata kelola");
+    expect(html).toContain("Hapus karena salah ketik atau batal");
+  });
+
+  it("keeps an employee's contacts out of the form and explains why a used membership cannot be deleted", () => {
+    const html = render(detailOf(1, { contactsEditable: false, deletion: { allowed: false, reason: "USED" } }));
+    expect(html).not.toContain("Nomor WhatsApp baru");
+    expect(html).not.toContain("Hapus karena salah ketik atau batal");
+    expect(html).toContain("sudah pernah membuka Portal Organ");
   });
 });

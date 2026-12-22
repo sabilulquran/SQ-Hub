@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Landmark, RefreshCw, Send, UserMinus, UserPlus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Landmark, RefreshCw, Send, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { answerStillWanted } from "@/admin-staff-dialog";
@@ -39,7 +39,9 @@ const errors: Record<string, string> = {
   STAFF_NOT_FOUND: "Akun SQ tidak ditemukan.",
   ORGAN_PROVISIONING_UNAVAILABLE: "Pembuatan Akun SQ baru belum dinyalakan di server ini. Tidak ada perubahan.",
   NOT_GOVERNANCE_APPLICATION: "Aplikasi yang dipilih tidak bisa diberikan lewat halaman ini.",
-  ORGAN_PATH_B_ONLY: "Kirim ulang aktivasi hanya untuk Akun SQ yang dibuat khusus untuk organ.",
+  ORGAN_PATH_B_ONLY: "Kirim ulang aktivasi, surel, dan nomor WhatsApp hanya bisa diubah di sini untuk Akun SQ khusus organ. Data pegawai diubah di HCIS.",
+  ORGAN_EMAIL_TAKEN: "Surel itu sudah dipakai Akun SQ lain. Tidak ada yang diubah.",
+  ORGAN_DELETE_NOT_ALLOWED: "Keanggotaan ini sudah pernah dipakai, jadi hanya bisa diakhiri. Riwayatnya tetap tersimpan.",
   IDENTITY_DIRECTORY_UNAVAILABLE: "Direktori Akun SQ sedang tidak tersedia. Coba lagi beberapa saat.",
   IDENTITY_MANAGEMENT_UNAVAILABLE: "Akun SQ sedang tidak dapat diubah. Tidak ada perubahan; coba lagi.",
   LIFECYCLE_OPERATION_BUSY: "Operasi untuk orang ini sedang berjalan. Coba lagi setelah selesai.",
@@ -472,6 +474,18 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
                     if (answerStillWanted(next.membership.id, openMemberRef.current)) setDetail(next);
                     await load();
                   }}
+                  onMoved={(id, steps) => {
+                    // Moving to another organ is a new membership (ORGAN-IMPL-002 §4): show that one.
+                    openMember(id);
+                    void load();
+                    const failed = steps.filter((step) => step.status === "failed");
+                    if (failed.length > 0) setMessage(`Pindah organ tersimpan, tetapi ada yang gagal: ${failed.map((step) => step.message).join(" ")}`);
+                  }}
+                  onDeleted={() => {
+                    closeMember();
+                    void load();
+                    setMessage("Keanggotaan dihapus. Satu catatan audit tetap tersimpan.");
+                  }}
                   canEndNewIdentity={overview.capabilities.endNewIdentity}
                 />
               ) : !message ? (
@@ -525,12 +539,14 @@ function accountPlan(found: Exclude<OrganLookupResult, { kind: "blocked" }>): st
   return "Akun SQ baru, aktivasi lewat WhatsApp atau surel";
 }
 
-function MembershipDetail({
+export function MembershipDetail({
   detail,
   busy,
   run,
   adminFetch,
   onChanged,
+  onMoved,
+  onDeleted,
   canEndNewIdentity,
 }: {
   detail: OrganMembershipDetail;
@@ -538,6 +554,8 @@ function MembershipDetail({
   run: (task: () => Promise<void>) => Promise<void>;
   adminFetch: <T>(url: string, init?: RequestInit) => Promise<T>;
   onChanged: (next: OrganMembershipDetail) => Promise<void>;
+  onMoved: (membershipId: string, steps: OrganOperationStep[]) => void;
+  onDeleted: () => void;
   canEndNewIdentity: boolean;
 }) {
   const membership = detail.membership;
@@ -557,11 +575,18 @@ function MembershipDetail({
   const [resendChannel, setResendChannel] = useState<"whatsapp" | "email">(membership.whatsapp ? "whatsapp" : "email");
   const [resendReason, setResendReason] = useState("");
   const [steps, setSteps] = useState<OrganOperationStep[]>([]);
-  // UX-FLOW-001 inside a dialog: ending the membership is its own step that replaces the detail
-  // and the edit form, kept in the dialog's state and reset when the dialog closes.
-  const [view, setView] = useState<"detail" | "akhiri">("detail");
+  const [email, setEmail] = useState(membership.email ?? "");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [removeWhatsapp, setRemoveWhatsapp] = useState(false);
+  const initialApps = detail.governanceApplications.filter((app) => app.access === "active").map((app) => app.key);
+  const [apps, setApps] = useState<string[]>(initialApps);
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
+  // UX-FLOW-001 inside a dialog: ending or deleting the membership is its own step that replaces
+  // the detail and the edit form, kept in the dialog's state and reset when the dialog closes.
+  const [view, setView] = useState<"detail" | "akhiri" | "hapus">("detail");
   const topRef = useRef<HTMLDivElement>(null);
-  const showView = (next: "detail" | "akhiri") => {
+  const showView = (next: "detail" | "akhiri" | "hapus") => {
     setView(next);
     topRef.current?.scrollIntoView({ block: "start" });
   };
@@ -569,9 +594,11 @@ function MembershipDetail({
   const refresh = async () => onChanged(await adminFetch<OrganMembershipDetail>(`/api/admin/organ-memberships/${membership.id}`));
   const positionLabel = terms.position === OTHER_POSITION ? terms.positionOther.trim() : terms.position;
 
+  const appsChanged = apps.length !== initialApps.length || apps.some((key) => !initialApps.includes(key));
   const change = () => run(async () => {
     if (!terms.reason.trim()) throw new Error("INVALID_REQUEST");
-    await adminFetch(`/api/admin/organ-memberships/${membership.id}/change`, {
+    const emailChanged = detail.contactsEditable && email.trim().toLowerCase() !== (membership.email ?? "").toLowerCase();
+    const outcome = await adminFetch<{ membership: { id: string }; steps: OrganOperationStep[] }>(`/api/admin/organ-memberships/${membership.id}/change`, {
       method: "POST",
       body: JSON.stringify({
         organ: terms.organ,
@@ -579,9 +606,28 @@ function MembershipDetail({
         termStart: terms.termStart,
         termEnd: terms.termEnd || null,
         reason: terms.reason.trim(),
+        ...(emailChanged ? { email: email.trim() } : {}),
+        ...(detail.contactsEditable && (whatsapp.trim() || removeWhatsapp) ? { whatsapp: removeWhatsapp ? "" : whatsapp.trim() } : {}),
+        ...(appsChanged ? { applicationKeys: apps } : {}),
       }),
     });
+    if (outcome.membership.id !== membership.id) {
+      onMoved(outcome.membership.id, outcome.steps);
+      return;
+    }
+    setSteps(outcome.steps);
+    setWhatsapp("");
+    setRemoveWhatsapp(false);
     await refresh();
+  });
+
+  const remove = () => run(async () => {
+    if (!deleteReason.trim() || !deleteConfirmed) throw new Error("INVALID_REQUEST");
+    await adminFetch(`/api/admin/organ-memberships/${membership.id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason: deleteReason.trim(), confirm: true }),
+    });
+    onDeleted();
   });
 
   const loadPreview = () => run(async () => {
@@ -624,6 +670,31 @@ function MembershipDetail({
         <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> Saya sudah memeriksa langkah di atas.</label>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           <button type="button" className={`${danger} mt-0 justify-center`} disabled={busy || !confirmed || !endReason.trim() || blocked} onClick={() => void end()}>Akhiri keanggotaan</button>
+          <button type="button" className={`${secondary} justify-center`} disabled={busy} onClick={() => showView("detail")}><ArrowLeft className="h-4 w-4" /> Kembali</button>
+        </div>
+      </div>
+    );
+  }
+
+  // The path the server decided, never the stored one: a Path B member may have become an employee.
+  const deletePath = detail.deletion?.path ?? "existing_staff";
+  if (view === "hapus" && detail.deletion?.allowed) {
+    return (
+      <div ref={topRef} className="scroll-mt-4">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-brand-heading"><Trash2 className="h-4 w-4" /> Hapus keanggotaan</h3>
+        <p className="mt-1 text-sm">{organLabel(membership.organ)}{membership.positionLabel ? ` · ${membership.positionLabel}` : ""} · {formatTerm(membership)}</p>
+        <div className="mt-3 rounded-xl border border-border bg-muted/40 p-3 text-sm leading-6">
+          <p>Keanggotaan ini belum pernah dipakai, jadi boleh dihapus, misalnya karena salah ketik atau batal diundang.</p>
+          <ol className="mt-1 list-decimal pl-5">
+            <li>{deletePath === "organ_identity" ? "Cabut semua akses aplikasinya." : "Cabut akses Portal Organ. Akun SQ pegawai dan akses aplikasi lainnya tetap."}</li>
+            {deletePath === "organ_identity" ? <li>Hapus Akun SQ yang dibuat untuknya, beserta tautan aktivasi dan nomornya.</li> : null}
+            <li>Hapus keanggotaan. Hanya satu catatan audit yang tersisa, tanpa nama, surel, atau nomor.</li>
+          </ol>
+        </div>
+        <Field label="Alasan"><textarea className="sq-admin-input mt-3" value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} placeholder="Contoh: salah ketik surel" /></Field>
+        <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={deleteConfirmed} onChange={(event) => setDeleteConfirmed(event.target.checked)} /> Saya paham penghapusan tidak bisa dibatalkan.</label>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <button type="button" className={`${danger} mt-0 justify-center`} disabled={busy || !deleteConfirmed || !deleteReason.trim()} onClick={() => void remove()}>Hapus keanggotaan</button>
           <button type="button" className={`${secondary} justify-center`} disabled={busy} onClick={() => showView("detail")}><ArrowLeft className="h-4 w-4" /> Kembali</button>
         </div>
       </div>
@@ -690,13 +761,49 @@ function MembershipDetail({
       {active ? (
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
           <div>
-            <h3 className="text-sm font-bold text-brand-heading">Ubah organ atau masa jabatan</h3>
+            <h3 className="text-sm font-bold text-brand-heading">Ubah keanggotaan</h3>
+            <p className="sq-admin-helper">Pindah organ mengakhiri keanggotaan lama dan membuat yang baru, supaya riwayatnya tetap utuh.</p>
+            {detail.contactsEditable ? (
+              <>
+                <Field label="Surel" helper="Juga nama pengguna Akun SQ-nya. Surel baru perlu diverifikasi saat masuk berikutnya.">
+                  <input className="sq-admin-input" type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+                </Field>
+                <Field label="Nomor WhatsApp baru" helper={membership.whatsapp ? `Sekarang berakhiran ${membership.whatsapp.hint}. Kosongkan bila tidak berubah.` : "Kosongkan bila tidak ada."}>
+                  <input className="sq-admin-input" type="tel" value={whatsapp} placeholder="0812…" disabled={removeWhatsapp} onChange={(event) => setWhatsapp(event.target.value)} />
+                </Field>
+                {membership.whatsapp ? (
+                  <label className="mt-1.5 flex items-center gap-2 text-sm"><input type="checkbox" checked={removeWhatsapp} onChange={(event) => setRemoveWhatsapp(event.target.checked)} /> Hapus nomor WhatsApp</label>
+                ) : null}
+              </>
+            ) : null}
             <TermFields terms={terms} onChange={setTerms} />
+            {detail.governanceApplications.length > 0 ? (
+              <fieldset className="mt-3">
+                <legend className="text-xs font-bold text-brand-heading">Akses aplikasi tata kelola</legend>
+                <div className="mt-1.5 space-y-1.5 text-sm">
+                  {detail.governanceApplications.map((app) => (
+                    <label key={app.key} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={apps.includes(app.key)}
+                        onChange={(event) => setApps(event.target.checked ? [...apps, app.key] : apps.filter((key) => key !== app.key))}
+                      /> {app.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
             <button type="button" className={primary} disabled={busy} onClick={() => void change()}>Simpan perubahan</button>
           </div>
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold text-brand-heading"><UserMinus className="h-4 w-4" /> Akhiri keanggotaan</h3>
             <button type="button" className={`${secondary} mt-3`} disabled={busy} onClick={() => void loadPreview()}>Lihat langkah yang akan dijalankan</button>
+            <h3 className="mt-5 flex items-center gap-2 text-sm font-bold text-brand-heading"><Trash2 className="h-4 w-4" /> Hapus keanggotaan</h3>
+            {detail.deletion?.allowed ? (
+              <button type="button" className={`${secondary} mt-3`} disabled={busy} onClick={() => { setDeleteReason(""); setDeleteConfirmed(false); showView("hapus"); }}>Hapus karena salah ketik atau batal</button>
+            ) : (
+              <p className="sq-admin-helper">{deleteBlockedText(detail.deletion?.reason ?? "UNKNOWN")}</p>
+            )}
           </div>
         </div>
       ) : (
@@ -711,7 +818,7 @@ function EndPreview({ preview, disabled }: { preview: OrganMembershipEndPreview;
   return (
     <div className="mt-3 rounded-xl border border-border bg-muted/40 p-3 text-sm leading-6">
       {preview.path === "existing_staff" ? (
-        <p>Keanggotaan organ diakhiri. Akun SQ dan akses aplikasinya tetap, karena orang ini masih staf.</p>
+        <p>Keanggotaan organ diakhiri dan akses Portal Organ dicabut. Akun SQ dan akses aplikasi lainnya tetap, karena orang ini masih pegawai.</p>
       ) : (
         <ol className="list-decimal pl-5">
           <li>Akhiri keanggotaan organ.</li>
@@ -726,6 +833,13 @@ function EndPreview({ preview, disabled }: { preview: OrganMembershipEndPreview;
       {disabled ? <p className="mt-2 text-warning-ink">Penonaktifan Akun SQ belum diaktifkan di lingkungan ini.</p> : null}
     </div>
   );
+}
+
+function deleteBlockedText(reason: "ACTIVATED" | "USED" | "HISTORY" | "UNKNOWN" | null): string {
+  if (reason === "HISTORY") return "Tidak bisa dihapus: keanggotaan ini punya riwayat (sudah berakhir atau pindah organ). Akhiri saja; riwayatnya tetap tersimpan.";
+  if (reason === "ACTIVATED") return "Tidak bisa dihapus: Akun SQ-nya sudah diaktifkan. Akhiri saja; riwayatnya tetap tersimpan.";
+  if (reason === "USED") return "Tidak bisa dihapus: orang ini sudah pernah membuka Portal Organ. Akhiri saja; riwayatnya tetap tersimpan.";
+  return "Tidak bisa dihapus karena pemakaiannya belum bisa dipastikan. Akhiri saja.";
 }
 
 function resultTitle(result: OrganOperationResult): string {

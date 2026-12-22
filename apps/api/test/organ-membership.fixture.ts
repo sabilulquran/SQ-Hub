@@ -9,6 +9,7 @@ export class FakeStaffRealm {
   readonly calls: string[] = [];
   failActivationEmail = false;
   failTotpRequirement = false;
+  failInspect = false;
   private next = 1;
 
   add(user: Partial<ManagedStaffIdentity> & { subject: string; username: string }): ManagedStaffIdentity {
@@ -45,7 +46,10 @@ export class FakeStaffRealm {
       createStaff: async () => {
         throw new Error("not used");
       },
-      inspect: async (subject) => this.users.get(subject) ?? null,
+      inspect: async (subject) => {
+        if (this.failInspect) throw new Error("synthetic keycloak outage");
+        return this.users.get(subject) ?? null;
+      },
       setEnabled: async (subject, enabled) => {
         const user = this.users.get(subject);
         if (!user) throw new Error("not found");
@@ -87,6 +91,24 @@ export class FakeStaffRealm {
         if (user.requiredActions?.includes("CONFIGURE_TOTP")) return "already_required";
         this.users.set(subject, { ...user, requiredActions: [...(user.requiredActions ?? []), "CONFIGURE_TOTP"] });
         return "set";
+      },
+      changeOrganEmail: async (subject, email) => {
+        this.calls.push(`changeEmail:${subject}`);
+        const taken = [...this.users.values()].some((user) => user.subject !== subject && (user.username === email || user.email === email));
+        if (taken) throw Object.assign(new Error("DUPLICATE_EMAIL"), { code: "DUPLICATE_EMAIL" });
+        const current = this.users.get(subject)!;
+        const user = {
+          ...current, username: email, email, emailVerified: false,
+          requiredActions: [...new Set([...(current.requiredActions ?? []), "VERIFY_EMAIL"])],
+        };
+        this.users.set(subject, user);
+        return user;
+      },
+      deleteOrganMember: async (subject) => {
+        this.calls.push(`delete:${subject}`);
+        const user = this.users.get(subject);
+        if (user && (user.employeeId || !user.requiredActions?.includes("UPDATE_PASSWORD"))) throw new Error("IDENTITY_ACTION_NOT_PENDING");
+        return this.users.delete(subject) ? "deleted" : "absent";
       },
       linkEmployee: async (subject, employeeId) => {
         this.calls.push(`linkEmployee:${subject}`);

@@ -65,6 +65,15 @@ export interface OrganMembershipStore {
     outcome: "succeeded" | "noop";
     membership: OrganMembershipRecord;
   }>;
+  /**
+   * ORGAN-IMPL-002 §4: moving to another organ ends the old membership and creates the new one in
+   * one transaction, so the history keeps both.
+   */
+  switchOrgan(input: { id: string; terms: OrganMembershipTerms; reason: string; actor: ActorRef }): Promise<OrganMembershipRecord>;
+  /** Every membership row of the person, active or ended. */
+  countForIdentity(identity: IdentityRef): Promise<number>;
+  /** ORGAN-IMPL-002 §6: removes the row and leaves one audit event without name or contact. */
+  remove(input: { id: string; reason: string; actor: ActorRef }): Promise<OrganMembershipRecord>;
   /** A Path B identity that later became an Employee counts as Path A from then on. */
   markExistingStaff(input: { identity: IdentityRef; reason: string; actor: ActorRef }): Promise<"succeeded" | "noop">;
   /**
@@ -148,6 +157,14 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
       [identity.issuer, identity.subject, today ?? null],
     );
     return result.rows[0] ? toRecord(result.rows[0]) : null;
+  }
+
+  async countForIdentity(identity: IdentityRef): Promise<number> {
+    const result = await this.pool.query<{ count: string }>(
+      "SELECT count(*) FROM organ_memberships WHERE identity_issuer = $1 AND identity_subject = $2",
+      [identity.issuer, identity.subject],
+    );
+    return Number(result.rows[0]?.count ?? 0);
   }
 
   async listActive(): Promise<OrganMembershipRecord[]> {
@@ -283,6 +300,67 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
         payload: { ...membershipPayload(record, input.reason), ...(input.source ? { source: input.source } : {}) },
       });
       return { outcome: "succeeded" as const, membership: record };
+    });
+  }
+
+  async switchOrgan(input: { id: string; terms: OrganMembershipTerms; reason: string; actor: ActorRef }): Promise<OrganMembershipRecord> {
+    return this.transaction(async (client) => {
+      const current = await client.query<Row>(`SELECT ${COLUMNS} FROM organ_memberships WHERE id = $1 FOR UPDATE`, [input.id]);
+      const old = current.rows[0];
+      if (!old || old.status !== "active") throw new OrganMembershipNotFoundError();
+      const ended = await client.query<Row>(
+        `UPDATE organ_memberships SET
+           status = 'ended', ended_at = now(), reason = $2, actor_kind = $3, actor_ref = $4, updated_at = now()
+         WHERE id = $1
+         RETURNING ${COLUMNS}`,
+        [input.id, input.reason, input.actor.kind, input.actor.ref],
+      );
+      const endedRecord = toRecord(ended.rows[0]!);
+      await insertAudit(client, {
+        actor: input.actor,
+        action: "organ_membership.end",
+        targetRef: organMembershipTargetRef(endedRecord.identity),
+        outcome: "succeeded",
+        payload: { ...membershipPayload(endedRecord, input.reason), source: "organ_switch" },
+      });
+      const created = await client.query<Row>(
+        `INSERT INTO organ_memberships (
+           id, identity_issuer, identity_subject, organ, position_label, term_start, term_end,
+           status, reason, provisioning_path, actor_kind, actor_ref
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, $9, $10, $11)
+         RETURNING ${COLUMNS}`,
+        [
+          randomUUID(), endedRecord.identity.issuer, endedRecord.identity.subject, input.terms.organ,
+          input.terms.positionLabel, input.terms.termStart, input.terms.termEnd, input.reason,
+          endedRecord.provisioningPath, input.actor.kind, input.actor.ref,
+        ],
+      );
+      const record = toRecord(created.rows[0]!);
+      await insertAudit(client, {
+        actor: input.actor,
+        action: "organ_membership.grant",
+        targetRef: organMembershipTargetRef(record.identity),
+        outcome: "succeeded",
+        payload: { ...membershipPayload(record, input.reason), source: "organ_switch", previousMembershipId: endedRecord.id },
+      });
+      return record;
+    });
+  }
+
+  async remove(input: { id: string; reason: string; actor: ActorRef }): Promise<OrganMembershipRecord> {
+    return this.transaction(async (client) => {
+      const result = await client.query<Row>(`DELETE FROM organ_memberships WHERE id = $1 RETURNING ${COLUMNS}`, [input.id]);
+      const row = result.rows[0];
+      if (!row) throw new OrganMembershipNotFoundError();
+      const record = toRecord(row);
+      await insertAudit(client, {
+        actor: input.actor,
+        action: "organ_membership.delete",
+        targetRef: organMembershipTargetRef(record.identity),
+        outcome: "succeeded",
+        payload: membershipPayload(record, input.reason),
+      });
+      return record;
     });
   }
 

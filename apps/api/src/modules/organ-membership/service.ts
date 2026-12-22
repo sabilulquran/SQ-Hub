@@ -73,11 +73,21 @@ export const addMemberSchema = z
   .superRefine(refineTerm);
 
 export const changeMembershipSchema = z
-  .object({ ...termsShape, reason: reasonSchema })
+  .object({
+    ...termsShape,
+    reason: reasonSchema,
+    /** ORGAN-IMPL-002 §4: only for a Path B account; left out = unchanged. */
+    email: emailSchema.optional(),
+    /** Left out = unchanged; empty = the member has no WhatsApp number any more. */
+    whatsapp: z.string().trim().max(32).optional(),
+    /** The governance applications wanted; left out = unchanged. Portal Organ is never touched here. */
+    applicationKeys: z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)).max(50).optional(),
+  })
   .strict()
   .superRefine(refineTerm);
 
 export const endMembershipSchema = z.object({ reason: reasonSchema, confirm: z.literal(true) }).strict();
+export const deleteMembershipSchema = z.object({ reason: reasonSchema, confirm: z.literal(true) }).strict();
 export const resendActivationSchema = z
   .object({ reason: reasonSchema, confirm: z.literal(true), channel: z.enum(["whatsapp", "email"]).default("whatsapp") })
   .strict();
@@ -100,7 +110,9 @@ export type OrganMembershipErrorCode =
   | "ORGAN_LOOKUP_CHANGED"
   | "ORGAN_PROVISIONING_UNAVAILABLE"
   | "NOT_GOVERNANCE_APPLICATION"
-  | "ORGAN_PATH_B_ONLY";
+  | "ORGAN_PATH_B_ONLY"
+  | "ORGAN_EMAIL_TAKEN"
+  | "ORGAN_DELETE_NOT_ALLOWED";
 
 export class OrganMembershipError extends Error {
   constructor(public readonly code: OrganMembershipErrorCode, public readonly statusCode: number) {
@@ -110,6 +122,9 @@ export class OrganMembershipError extends Error {
 }
 
 /** ORGAN-IMPL-002 §3.3. */
+/** ORGAN-IMPL-002 §6: why a membership can only be ended. */
+export type OrganDeleteBlock = "ACTIVATED" | "USED" | "HISTORY" | "UNKNOWN";
+
 export type OrganLookupBlock = "ALREADY_MEMBER" | "SELF" | "STAFF_DISABLED" | "AMBIGUOUS";
 
 export type OrganLookupResult =
@@ -135,9 +150,15 @@ export interface OrganMembershipOptions {
   /** HUB-IMPL-027's link and contact store: the WhatsApp number, the lookup, and link status. */
   links?: Pick<
     StaffActivationStore,
-    "contactsFor" | "contactsForMany" | "recordContact" | "identitiesWithContact" | "latestLinks" | "lastPasswordEmailAt"
+    | "contactsFor" | "contactsForMany" | "recordContact" | "identitiesWithContact" | "latestLinks" | "lastPasswordEmailAt"
+    | "forgetContact" | "revokeLive"
   >;
   activation?: OrganActivation;
+  /**
+   * ORGAN-IMPL-002 §6: whether the person ever used Portal Organ (a portal session, or a decision
+   * event). Without it nothing can be deleted: a membership that may have been used is only ended.
+   */
+  usage?: { everUsedPortal(identity: IdentityRef): Promise<boolean> };
   /** ORGAN-IMPL-001 §1.2: the registry key of Portal Organ, always granted with a membership. */
   organApplicationKey?: string;
   /** Today in the Yayasan's calendar (WIB); injectable for tests. */
@@ -150,7 +171,7 @@ export interface GovernanceApplicationView {
   name: string;
 }
 
-type AccessPort = Pick<ApplicationAccessService, "listApplications" | "getAccess" | "grant">;
+type AccessPort = Pick<ApplicationAccessService, "listApplications" | "getAccess" | "grant" | "revoke">;
 
 export class OrganMembershipService {
   constructor(
@@ -227,8 +248,12 @@ export class OrganMembershipService {
       }),
     );
     const organAccess = (await this.applicationAccess.getAccess(membership.identity, this.organKey))?.status ?? "none";
+    const deletion = await this.deletability(membership);
     return {
       membership: member,
+      // ORGAN-IMPL-002 §4/§6: whether the page may offer contact changes and deletion.
+      contactsEditable: membership.status === "active" && deletion.path === "organ_identity",
+      deletion: { allowed: deletion.deletable, reason: deletion.reason, path: deletion.path },
       security: { totpConfigured: context.people.get(membership.identity.subject)?.security.totpConfigured ?? null },
       organAccess,
       governanceApplications: access,
@@ -589,16 +614,251 @@ export class OrganMembershipService {
 
   async change(id: string, input: unknown, actor: ActorRef, session: IdentityRef) {
     const parsed = changeMembershipSchema.parse(input);
+    const whatsapp = parsed.whatsapp === undefined ? undefined : whatsappSchema.parse(parsed.whatsapp);
     const membership = await this.requireMembership(id);
     assertNotSelf(membership.identity, session);
     if (membership.status !== "active") throw new OrganMembershipError("ORGAN_MEMBERSHIP_ENDED", 409);
+
+    // Everything that can refuse is checked before anything changes.
+    const contacts = parsed.email !== undefined || whatsapp !== undefined;
+    const organAccount = contacts ? await this.requireOrganAccount(membership) : null;
+    const links = this.options.links;
+    if (contacts && !links) throw new OrganMembershipError("ORGAN_PROVISIONING_UNAVAILABLE", 503);
+    const newEmail = organAccount && parsed.email !== undefined && parsed.email !== organAccount.email.toLowerCase()
+      ? parsed.email
+      : null;
+    if (newEmail) await this.assertEmailFree(newEmail, membership.identity);
+    const currentWhatsapp = organAccount && whatsapp !== undefined
+      ? (await links!.contactsFor(membership.identity)).find((contact) => contact.channel === "whatsapp")?.value ?? null
+      : null;
+    const applications = parsed.applicationKeys === undefined ? null : await this.selectedApplications(parsed.applicationKeys);
+    // An employee's application access is their working access, granted for their job: this form
+    // only adds to it. Only a Path B account, whose every access came with the membership, loses
+    // what is unticked (ORGAN-IMPL-002 §4, DRAFT).
+    const mayRevoke = applications !== null && await this.isPathB(membership);
+
+    const steps: OrganOperationStep[] = [];
+    const terms = termsOf(parsed);
+    let updated: OrganMembershipRecord;
     try {
-      const updated = await this.store.change({ id, terms: termsOf(parsed), reason: parsed.reason, actor });
-      return { membership: toMembershipView(updated, await this.safeInspect(updated.identity)) };
+      updated = terms.organ !== membership.organ
+        ? await this.store.switchOrgan({ id, terms, reason: parsed.reason, actor })
+        : await this.store.change({ id, terms, reason: parsed.reason, actor });
     } catch (error) {
       if (error instanceof OrganMembershipNotFoundError) throw new OrganMembershipError("ORGAN_MEMBERSHIP_ENDED", 409);
       throw error;
     }
+    steps.push({
+      step: "organ_membership", target: "organ-membership", status: "succeeded",
+      message: terms.organ !== membership.organ
+        ? "Keanggotaan lama diakhiri dan keanggotaan di organ baru dibuat."
+        : "Jabatan dan masa jabatan disimpan.",
+    });
+
+    if (newEmail && organAccount) {
+      let changed = false;
+      try {
+        await this.identityManagement!.changeOrganEmail(organAccount.subject, newEmail);
+        changed = true;
+        // A link that went to the old (often mistyped) address must not stay usable.
+        await links!.revokeLive(membership.identity, "superseded");
+        await links!.recordContact({
+          identity: membership.identity, channel: "email", value: newEmail, verifiedAt: null, method: "organ_membership_change",
+        });
+        await this.store.audit({
+          actor, action: "organ_identity.email_change", identity: membership.identity, outcome: "succeeded",
+          payload: { reason: parsed.reason },
+        });
+        steps.push({
+          step: "identity", target: "akun-sq", status: "succeeded",
+          message: "Surel dan nama pengguna Akun SQ diganti; surel baru perlu diverifikasi saat masuk berikutnya.",
+        });
+      } catch {
+        steps.push({
+          step: "identity", target: "akun-sq", status: "failed",
+          message: changed
+            ? "Surel Akun SQ sudah diganti, tetapi pencatatannya belum lengkap. Kirim ulang aktivasi bila perlu."
+            : "Surel Akun SQ gagal diganti; surel lama tetap berlaku.",
+        });
+      }
+    }
+
+    if (whatsapp !== undefined && organAccount && whatsapp !== currentWhatsapp) {
+      try {
+        if (whatsapp === null) await links!.forgetContact(membership.identity, "whatsapp");
+        else {
+          await links!.recordContact({
+            identity: membership.identity, channel: "whatsapp", value: whatsapp, verifiedAt: null, method: "organ_membership_change",
+          });
+        }
+        // A link still on its way to the old number must not stay usable.
+        await links!.revokeLive(membership.identity, "superseded");
+        await this.store.audit({
+          actor, action: "organ_identity.whatsapp_change", identity: membership.identity, outcome: "succeeded",
+          payload: { reason: parsed.reason, removed: whatsapp === null },
+        });
+        steps.push({
+          step: "identity", target: "whatsapp", status: "succeeded",
+          message: whatsapp === null ? "Nomor WhatsApp dihapus." : "Nomor WhatsApp diganti.",
+        });
+      } catch {
+        steps.push({ step: "identity", target: "whatsapp", status: "failed", message: "Nomor WhatsApp gagal diganti." });
+      }
+    }
+
+    if (applications) {
+      const wanted = new Set(applications.map((application) => application.applicationKey));
+      for (const application of await this.governanceApplicationRecords()) {
+        if (application.applicationKey === this.organKey) continue;
+        try {
+          const current = await this.applicationAccess.getAccess(membership.identity, application.applicationKey);
+          const active = current?.status === "active";
+          if (wanted.has(application.applicationKey) && !active) {
+            await this.applicationAccess.grant({
+              identity: membership.identity, applicationKey: application.applicationKey, reason: parsed.reason, actor,
+            });
+            steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi diberikan." });
+          } else if (mayRevoke && !wanted.has(application.applicationKey) && active) {
+            await this.applicationAccess.revoke({
+              identity: membership.identity, applicationKey: application.applicationKey, reason: parsed.reason, actor,
+            });
+            steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi dicabut." });
+          }
+        } catch {
+          steps.push({
+            step: "application_access", target: application.applicationKey, status: "failed",
+            message: "Akses aplikasi gagal diubah; aman untuk dicoba ulang.",
+          });
+        }
+      }
+    }
+
+    const failed = steps.some((step) => step.status === "failed");
+    return {
+      outcome: failed ? "partial_failure" as const : "succeeded" as const,
+      membership: toMembershipView(updated, await this.safeInspect(updated.identity)),
+      steps,
+    };
+  }
+
+  /** The Path B account Hub created for this membership; contacts of a staff account belong to HCIS. */
+  private async requireOrganAccount(membership: OrganMembershipRecord): Promise<ManagedStaffIdentity> {
+    const management = this.identityManagement;
+    if (!management) throw new OrganMembershipError("ORGAN_PROVISIONING_UNAVAILABLE", 503);
+    if (membership.provisioningPath !== "organ_identity" || normalize(membership.identity.issuer) !== normalize(management.issuer)) {
+      throw new OrganMembershipError("ORGAN_PATH_B_ONLY", 409);
+    }
+    const identity = await management.inspect(membership.identity.subject);
+    if (!identity) throw new OrganMembershipError("STAFF_NOT_FOUND", 404);
+    if (identity.employeeId || !(await this.isOrganProvisionedIdentity(identity))) {
+      throw new OrganMembershipError("ORGAN_PATH_B_ONLY", 409);
+    }
+    return identity;
+  }
+
+  private async assertEmailFree(email: string, self: IdentityRef): Promise<void> {
+    const management = this.identityManagement!;
+    const others = [
+      ...(await management.findByUsernameOrEmail(email)).map((identity) => identity.subject),
+      ...((await this.options.links?.identitiesWithContact("email", email)) ?? [])
+        .filter((identity) => normalize(identity.issuer) === normalize(management.issuer))
+        .map((identity) => identity.subject),
+    ].filter((subject) => subject !== self.subject);
+    if (others.length > 0) throw new OrganMembershipError("ORGAN_EMAIL_TAKEN", 409);
+  }
+
+  /**
+   * ORGAN-IMPL-002 §6: a membership may be deleted only while it was never used. Path B: the
+   * account never set its password. Both paths: the person never opened Portal Organ.
+   */
+  async deletePreview(id: string): Promise<{ deletable: boolean; reason: OrganDeleteBlock | null; path: "existing_staff" | "organ_identity" }> {
+    const membership = await this.requireMembership(id);
+    return this.deletability(membership);
+  }
+
+  /**
+   * Fails closed: anything that cannot be read is UNKNOWN, never "not used". The path is decided
+   * here and the page shows this one, never the stored one.
+   */
+  private async deletability(membership: OrganMembershipRecord): Promise<{
+    deletable: boolean; reason: OrganDeleteBlock | null; path: "existing_staff" | "organ_identity";
+  }> {
+    let path: "existing_staff" | "organ_identity" = "existing_staff";
+    let activated = false;
+    if (membership.provisioningPath === "organ_identity") {
+      const management = this.identityManagement;
+      if (!management) return { deletable: false, reason: "UNKNOWN", path: "organ_identity" };
+      if (normalize(membership.identity.issuer) === normalize(management.issuer)) {
+        let identity: ManagedStaffIdentity | null;
+        try {
+          identity = await management.inspect(membership.identity.subject);
+        } catch {
+          return { deletable: false, reason: "UNKNOWN", path: "organ_identity" };
+        }
+        if (!identity?.employeeId) {
+          path = "organ_identity";
+          if (!(await this.isOrganProvisionedIdentity(membership.identity))) return { deletable: false, reason: "UNKNOWN", path };
+          activated = Boolean(identity && !identity.requiredActions?.includes("UPDATE_PASSWORD"));
+        }
+      }
+    }
+    // Only a lone, still active membership: an ended one or one with history (e.g. a move to
+    // another organ) shares the person and the account with other rows.
+    if (membership.status !== "active" || (await this.store.countForIdentity(membership.identity)) > 1) {
+      return { deletable: false, reason: "HISTORY", path };
+    }
+    if (activated) return { deletable: false, reason: "ACTIVATED", path };
+    const usage = this.options.usage;
+    if (!usage) return { deletable: false, reason: "UNKNOWN", path };
+    try {
+      if (await usage.everUsedPortal(membership.identity)) return { deletable: false, reason: "USED", path };
+    } catch {
+      return { deletable: false, reason: "UNKNOWN", path };
+    }
+    return { deletable: true, reason: null, path };
+  }
+
+  async remove(id: string, input: unknown, actor: ActorRef, session: IdentityRef) {
+    const parsed = deleteMembershipSchema.parse(input);
+    const membership = await this.requireMembership(id);
+    assertNotSelf(membership.identity, session);
+    const check = await this.deletability(membership);
+    if (!check.deletable) throw new OrganMembershipError("ORGAN_DELETE_NOT_ALLOWED", 409);
+    const links = this.options.links;
+    const management = this.identityManagement;
+    if (check.path === "organ_identity" && (!links || !management)) {
+      throw new OrganMembershipError("ORGAN_PROVISIONING_UNAVAILABLE", 503);
+    }
+
+    // Order: kill the activation link first so nobody can activate mid-way; then the account,
+    // which Keycloak checks once more (a person who activated in between is refused there with
+    // nothing else touched); then access and contacts; the row last. Any failure leaves the row
+    // to delete again, and an account already gone counts as done.
+    const steps: OrganOperationStep[] = [];
+    if (check.path === "organ_identity") {
+      await links!.revokeLive(membership.identity, "membership_deleted");
+      const outcome = await management!.deleteOrganMember(membership.identity.subject);
+      steps.push({
+        step: "identity", target: "akun-sq", status: outcome === "deleted" ? "succeeded" : "noop",
+        message: outcome === "deleted" ? "Akun SQ yang belum pernah dipakai dihapus." : "Akun SQ sudah tidak ada.",
+      });
+    }
+    const keys = check.path === "organ_identity"
+      ? (await this.applicationAccess.listApplications()).map((application) => application.applicationKey)
+      : [this.organKey];
+    for (const key of keys) {
+      const current = await this.applicationAccess.getAccess(membership.identity, key);
+      if (current?.status !== "active") continue;
+      await this.applicationAccess.revoke({ identity: membership.identity, applicationKey: key, reason: parsed.reason, actor });
+      steps.push({ step: "application_access", target: key, status: "succeeded", message: "Akses aplikasi dicabut." });
+    }
+    if (check.path === "organ_identity") {
+      await links!.forgetContact(membership.identity, "whatsapp");
+      await links!.forgetContact(membership.identity, "email");
+    }
+    await this.store.remove({ id, reason: parsed.reason, actor });
+    steps.push({ step: "organ_membership", target: "organ-membership", status: "succeeded", message: "Keanggotaan dihapus." });
+    return { outcome: "succeeded" as const, path: check.path, steps };
   }
 
   async endPreview(id: string) {
@@ -631,14 +891,19 @@ export class OrganMembershipService {
     if (!(await this.isPathB(membership))) {
       // Path A: the person stays staff; identity and Application Access are untouched.
       const result = await this.store.end({ id, reason: parsed.reason, actor });
+      const steps: OrganOperationStep[] = [{
+        step: "organ_membership", target: "organ-membership", status: result.outcome,
+        message: result.outcome === "succeeded" ? "Keanggotaan organ diakhiri." : "Keanggotaan organ sudah berakhir.",
+      }];
+      // ORGAN-IMPL-002 §5 (closes ORGAN-IMPL-001 §1.2 TBD): only Portal Organ goes; the employee
+      // keeps every other application. The portal already refuses every request once the
+      // membership has ended, so no session needs cutting.
+      steps.push(await this.revokeOrganAccess(membership.identity, parsed.reason, actor));
       return {
         path: "existing_staff" as const,
-        outcome: result.outcome,
-        steps: [{
-          step: "organ_membership" as const, target: "organ-membership", status: result.outcome,
-          message: result.outcome === "succeeded" ? "Keanggotaan organ diakhiri." : "Keanggotaan organ sudah berakhir.",
-        }],
-        domainRoleReminders: reminders,
+        outcome: steps.some((step) => step.status === "failed") ? "partial_failure" as const : result.outcome,
+        steps,
+        domainRoleReminders: reminders.filter((application) => application.key !== this.organKey),
       };
     }
 
@@ -681,6 +946,22 @@ export class OrganMembershipService {
       reason: parsed.reason,
     });
     return { steps };
+  }
+
+  private async revokeOrganAccess(identity: IdentityRef, reason: string, actor: ActorRef): Promise<OrganOperationStep> {
+    try {
+      const current = await this.applicationAccess.getAccess(identity, this.organKey);
+      if (current?.status !== "active") {
+        return { step: "application_access", target: this.organKey, status: "noop", message: "Akses Portal Organ sudah tidak aktif." };
+      }
+      await this.applicationAccess.revoke({ identity, applicationKey: this.organKey, reason, actor });
+      return { step: "application_access", target: this.organKey, status: "succeeded", message: "Akses Portal Organ dicabut." };
+    } catch {
+      return {
+        step: "application_access", target: this.organKey, status: "failed",
+        message: "Akses Portal Organ gagal dicabut; Portal Organ tetap menolak karena keanggotaannya sudah berakhir. Cabut lewat Akses aplikasi.",
+      };
+    }
   }
 
   /** HUB-IMPL-013 offboarding amendment: end any active membership of the identity. */

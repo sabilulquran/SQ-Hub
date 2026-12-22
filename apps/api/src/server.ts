@@ -19,6 +19,7 @@ import { createKirimModule } from "./modules/kirim/module.js";
 import { kirimOrganSender, OrganActivation, type OrganWhatsAppSender } from "./modules/organ-membership/activation.js";
 import { assertOrganPortalDistinct, loadOrganPortalConfig } from "./modules/organ-portal/config.js";
 import { createOrganPortalModule } from "./modules/organ-portal/module.js";
+import { PgOrganPortalUsage } from "./modules/organ-membership/usage.js";
 import { loadKerjaConfig } from "./modules/kerja/config.js";
 import { createKerjaModule } from "./modules/kerja/module.js";
 import { loadQuranConfig } from "./modules/quran/config.js";
@@ -127,6 +128,10 @@ const organMemberships = new OrganMembershipService(
   governanceObservations,
   {
     links: activationLinkStore,
+    usage: new PgOrganPortalUsage(
+      pool,
+      organPortalConfig ? { clientId: organPortalConfig.oidc.clientId, digestKey: organPortalConfig.oidc.clientSecret } : null,
+    ),
     organApplicationKey,
     ...(identityManagement
       ? {

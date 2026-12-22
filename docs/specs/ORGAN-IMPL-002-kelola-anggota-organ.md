@@ -121,7 +121,10 @@ Tautan ini khusus untuk Anda. Jangan diteruskan kepada siapa pun.
 - Bisa diubah: jabatan, masa jabatan, surel, nomor WhatsApp, akses aplikasi. **Setiap perubahan wajib alasan** dan menulis audit platform.
 - **Pindah organ** (misalnya Pengurus → Pembina) **mengakhiri keanggotaan lama dan membuat yang baru** dalam satu transaksi, supaya riwayat tetap utuh. Akun SQ dan akses aplikasinya tidak disentuh.
 - **Ganti surel** hanya untuk Akun SQ jalur organ (jalur A: surel milik HCIS). Nama pengguna dan surel di Keycloak diganti bersama, `emailVerified = false`, lalu dikirim verifikasi ulang (`VERIFY_EMAIL`). Ditolak dengan kalimat jelas bila surel baru sudah dipakai akun lain.
-- **Ganti nomor WhatsApp** menulis nilai baru di `staff_contacts`; tanda terverifikasi hilang sendiri karena nilainya berbeda (HUB-IMPL-027 §3).
+- **Ganti nomor WhatsApp** menulis nilai baru di `staff_contacts`; tanda terverifikasi hilang sendiri karena nilainya berbeda (HUB-IMPL-027 §3). Tautan aktivasi yang masih hidup dimatikan (`superseded`), karena bisa jadi terkirim ke nomor lama. Mengosongkan nomor menghapus kontak WhatsApp-nya.
+- **Akses aplikasi**: aplikasi tata kelola yang dicentang diberikan. Untuk akun jalur B, yang tidak dicentang dicabut. Untuk pegawai (jalur A) halaman ini **hanya menambah**: akses HCIS dan aplikasi lain adalah akses kerjanya, dicabut lewat Akses aplikasi atau offboarding (`DRAFT`). Portal Organ tidak pernah diubah dari sini; ia mengikuti keanggotaan.
+- Ganti surel juga mematikan tautan aktivasi yang masih hidup, karena alasan umumnya salah ketik. Ganti surel dan nomor masing-masing menulis audit `organ_identity.email_change` / `organ_identity.whatsapp_change`.
+- Surel dan nomor hanya bisa diubah untuk Akun SQ jalur B (`ORGAN_PATH_B_ONLY`); semua penolakan diperiksa **sebelum** ada yang berubah. Bila realm menolak mengganti nama pengguna, akunnya dikembalikan seperti semula dan langkahnya tampil *Gagal*.
 
 ## 5. Akhiri (tahap b)
 
@@ -132,6 +135,8 @@ Tautan ini khusus untuk Anda. Jangan diteruskan kepada siapa pun.
 ## 6. Hapus (tahap b)
 
 Hanya untuk keanggotaan yang **belum pernah aktif**: Akun SQ belum pernah dipakai masuk (kata sandi belum dibuat) dan tidak ada `organ_decision_events` untuk orang itu. Contohnya salah ketik atau batal diundang.
+
+"Pernah dipakai" dibaca dari dua jejak: sesi Portal Organ (`hub_sessions` dengan `client_id` portal, yang tidak pernah dihapus) dan `organ_decision_events` (pseudonim HMAC yang sama dengan portal). Jalur B juga harus masih berutang kata sandi; klien Keycloak membacanya sekali lagi tepat sebelum menghapus dan menolak akun pegawai atau akun yang kata sandinya sudah dibuat. Hanya keanggotaan yang masih aktif dan satu-satunya baris orang itu yang boleh dihapus (`HISTORY` bila sudah berakhir atau pernah pindah organ), supaya tidak ada baris lain yang tertinggal menunjuk akun terhapus. Bila jejak apa pun tidak bisa dibaca — Keycloak, catatan pemakaian, atau konfigurasi Portal Organ — penghapusan ditolak (`UNKNOWN`, gagal tertutup) dan keanggotaan hanya bisa diakhiri. Detail anggota membawa `deletion: { allowed, reason: ACTIVATED | USED | HISTORY | UNKNOWN, path }` agar halaman hanya menawarkan tombol yang mungkin.
 
 - Akun SQ buatan jalur ini dihapus dari Keycloak; akses aplikasi dicabut; baris keanggotaan dihapus.
 - Tersisa **satu baris audit** `organ_membership.delete` berisi organ, jabatan, masa jabatan, jalur, dan alasan — tanpa nama, surel, atau nomor.
@@ -157,7 +162,8 @@ Rinciannya ditulis di repo HCIS dengan ID spesifikasinya sendiri. Ringkasnya: `/
 | `POST /admin/organ-memberships/:id/resend-activation` | a | `{ reason, confirm, channel: "whatsapp" \| "email" }` |
 | `POST /admin/organ-memberships/:id/change` | b | §4 |
 | `POST /admin/organ-memberships/:id/end` | — | §5 |
-| `DELETE /admin/organ-memberships/:id` | b | §6 |
+| `GET /admin/organ-memberships/:id/delete-preview` | b | `{ deletable, reason, path }` |
+| `DELETE /admin/organ-memberships/:id` | b | `{ reason, confirm: true }`, §6; `ORGAN_DELETE_NOT_ALLOWED` 409 bila pernah dipakai |
 
 Rute lama `POST …/existing-staff` dan `POST …/new-identity` dicabut di tahap a; satu-satunya jalan menambah adalah `POST /admin/organ-memberships`.
 
@@ -182,3 +188,5 @@ Setiap tahap satu PR dan satu rilis, tanpa flag baru: pengelolaan organ sudah hi
 4. Akun organ lama yang nonaktif diaktifkan lagi saat orang yang sama diangkat kembali, memakai kata sandi lamanya (§3.2 `organ_account`).
 5. `term_end` inklusif (§7).
 6. Jam pekerja pencabutan otomatis 03:15 WIB (§7).
+7. Surel baru diverifikasi lewat `VERIFY_EMAIL` saat orangnya masuk berikutnya; Hub tidak mengirim surel verifikasi terpisah (§4).
+8. Keanggotaan jalur A yang belum pernah membuka Portal Organ juga boleh dihapus; yang dihapus hanya keanggotaan dan akses `organ`, tidak pernah Akun SQ pegawai (§6).
