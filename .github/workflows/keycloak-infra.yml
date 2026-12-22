@@ -220,13 +220,21 @@ jobs:
           attempt() {
             local username=$2 password=$3 out=$1 jar action
             jar="$(mktemp)"
-            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --location --output /tmp/lockout-form.html \
+            # hcis-staging requires PKCE (pkce.code.challenge.method=S256). Without a code_challenge Keycloak
+            # answers with a redirect back to the client instead of the sign-in page, and the host in that
+            # redirect does not resolve on a runner.
+            curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output /tmp/lockout-form.html \
               --get \
               --data-urlencode 'client_id=hcis-staging' \
               --data-urlencode 'response_type=code' \
               --data-urlencode 'scope=openid' \
               --data-urlencode 'redirect_uri=https://hcis-staging.sabilulquran.or.id/auth/callback' \
+              --data-urlencode 'code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
+              --data-urlencode 'code_challenge_method=S256' \
               "$base/realms/$realm/protocol/openid-connect/auth"
+            # Fail here, on the page we actually got, rather than further down on a confusing curl error.
+            grep -Fq 'id="kc-form-login"' /tmp/lockout-form.html \
+              || { echo "no sign-in form at the auth endpoint:" >&2; head -c 2000 /tmp/lockout-form.html >&2; return 1; }
             action="$(grep -o 'action="[^"]*"' /tmp/lockout-form.html | head -n 1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')"
             test -n "$action"
             curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output "$out" \
