@@ -5,7 +5,8 @@ import { navigationItems } from "@/components/shellNavigation";
 import { readWizardStep } from "@/components/useWizardStep";
 import { organOverviewFixture } from "@/dev/organFixture";
 import { workspaceFixture } from "@/dev/workspaceFixture";
-import { defaultTermEnd, MembershipDetail, OrganMembershipPage } from "@/OrganMembershipPage";
+import { OrganTermReminderView } from "@/AdminCenterPageView";
+import { defaultTermEnd, MembershipDetail, OrganMembershipPage, TermReminder } from "@/OrganMembershipPage";
 import type { OrganMembershipDetail } from "@/types";
 
 function render(overview = organOverviewFixture) {
@@ -108,5 +109,22 @@ describe("Organ Yayasan member detail, stage b (ORGAN-IMPL-002 §4–§6)", () =
     expect(html).not.toContain("Nomor WhatsApp baru");
     expect(html).not.toContain("Hapus karena salah ketik atau batal");
     expect(html).toContain("sudah pernah membuka Portal Organ");
+  });
+});
+
+describe("Organ Yayasan term reminders (ORGAN-IMPL-002 §7)", () => {
+  it("warns about terms ending within 7 and 30 days, and says nothing otherwise", () => {
+    const html = renderToStaticMarkup(<TermReminder members={[
+      { status: "active", daysLeft: 3 }, { status: "active", daysLeft: 20 }, { status: "active", daysLeft: 400 }, { status: "ended", daysLeft: 1 },
+    ]} />);
+    expect(html).toContain("1 anggota masa jabatannya habis dalam 7 hari");
+    expect(html).toContain("2 anggota masa jabatannya habis dalam 30 hari");
+    expect(renderToStaticMarkup(<TermReminder members={[{ status: "active", daysLeft: 400 }]} />)).toBe("");
+  });
+
+  it("shows the admin dashboard card only when something is due", () => {
+    expect(renderToStaticMarkup(<OrganTermReminderView counts={{ within30: 2, within7: 1 }} />)).toContain("1 habis dalam 7 hari");
+    expect(renderToStaticMarkup(<OrganTermReminderView counts={{ within30: 0, within7: 0 }} />)).toBe("");
+    expect(renderToStaticMarkup(<OrganTermReminderView counts={null} />)).toBe("");
   });
 });

@@ -146,7 +146,13 @@ Hanya untuk keanggotaan yang **belum pernah aktif**: Akun SQ belum pernah dipaka
 
 - `term_end` adalah **hari terakhir** menjabat (inklusif). Keanggotaan efektif selama `term_start ≤ hari ini ≤ term_end`, menurut kalender WIB. (Sebelumnya `term_end` tidak inklusif; perubahan ini membuat tanggal di formulir berarti apa yang dibaca orang.)
 - Pengingat 30 dan 7 hari: tampil di halaman Organ Yayasan dan kartu dasbor admin.
-- Pekerja harian di proses Hub (03:15 WIB, di luar jam 19 UTC) mengakhiri setiap keanggotaan aktif yang `term_end`-nya sudah lewat, lewat jalur §5 yang sama, dengan pelaku `system:organ-term-expiry`. Pekerja ini idempoten; gagal untuk satu orang tidak menghentikan yang lain, dan dicoba lagi keesokan harinya.
+- Pekerja harian di proses Hub (03:15 WIB, di luar jam 19 UTC) mengakhiri setiap keanggotaan aktif yang `term_end`-nya sudah lewat, lewat jalur §5 yang sama, dengan pelaku `system:organ-term-expiry`. Pekerja ini idempoten; gagal untuk satu orang tidak menghentikan yang lain, dan dicoba lagi pada putaran berikutnya.
+- Pelaksanaan (tahap c): putaran berdetak tiap 10 menit dan baru bertindak mulai 03:15 WIB; karena idempoten, setelah itu putaran hanya menemukan baris kosong. Pekerja hanya hidup bila `ORGAN_TERM_EXPIRY_ENABLED=true` (production). Detak pertama menunggu 15 menit, sehingga kandidat gerbang rilis — yang memakai salinan database tetapi realm Keycloak yang sungguhan — tidak pernah sempat menonaktifkan siapa pun.
+- Sebelum bertindak, putaran membaca ulang baris itu; keanggotaan yang sementara itu diperpanjang, dipindah, atau diakhiri dilewati.
+- Kegagalan sebagian (mis. akun gagal dinonaktifkan sesudah keanggotaan berakhir, atau akses Portal Organ Jalur A gagal dicabut) dihitung gagal dan diselesaikan pada putaran berikutnya: keanggotaan yang diakhiri putaran ini dalam 14 hari terakhir, tanpa keanggotaan aktif baru bagi orang itu, yang masih memegang akses `organ` (Jalur A) atau operasi offboarding-nya oleh putaran ini belum `COMPLETED` dan sudah diam 5 menit (Jalur B). Pengulangan berhenti begitu administrator bertindak atas identitas atau akses orang itu sesudah tanggal berakhir (orang yang mengambil alih), dan dicek ulang tepat sebelum bertindak bahwa orang itu belum diberi keanggotaan aktif lagi. Bila orang itu masih punya operasi offboarding lama yang belum tuntas milik administrator, putaran tidak mengulanginya; operasi itu tetap terlihat di halaman Siklus akun untuk diulang administrator.
+- `term_end` yang sudah lewat ditolak saat tambah dan ubah (`ORGAN_TERM_END_PAST`), agar salah ketik tahun tidak menonaktifkan akun dalam hitungan menit; mengakhiri memakai tombol Akhiri. Tanggal lama yang tidak diubah tetap diterima.
+- `term_end` tetap harus **setelah** `term_start` (batasan database 0008); masa jabatan satu hari tidak didukung.
+- Pengingat 30/7 hari dihitung dari daftar di halaman Organ Yayasan, dan kartu di Administrasi platform membaca `GET /admin/organ-memberships/reminders` (`{ within30, within7 }`, hitungan saja).
 
 ## 8. HCIS (tahap d, K-3)
 
@@ -163,6 +169,7 @@ Rinciannya ditulis di repo HCIS dengan ID spesifikasinya sendiri. Ringkasnya: `/
 | `POST /admin/organ-memberships/:id/change` | b | §4 |
 | `POST /admin/organ-memberships/:id/end` | — | §5 |
 | `GET /admin/organ-memberships/:id/delete-preview` | b | `{ deletable, reason, path }` |
+| `GET /admin/organ-memberships/reminders` | c | `{ within30, within7 }` §7 |
 | `DELETE /admin/organ-memberships/:id` | b | `{ reason, confirm: true }`, §6; `ORGAN_DELETE_NOT_ALLOWED` 409 bila pernah dipakai |
 
 Rute lama `POST …/existing-staff` dan `POST …/new-identity` dicabut di tahap a; satu-satunya jalan menambah adalah `POST /admin/organ-memberships`.

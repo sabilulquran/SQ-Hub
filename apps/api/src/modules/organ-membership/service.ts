@@ -8,6 +8,7 @@ import { normalizeWhatsapp, type LatestActivationLink, type StaffActivationStore
 import { splitDisplayName, type StaffLifecycleService } from "../staff-lifecycle/service.js";
 import type { OrganActivation, OrganActivationChannel } from "./activation.js";
 import { whatsappHint } from "./activation.js";
+import { TERM_EXPIRY_ACTOR } from "./term-expiry.js";
 import {
   OrganMembershipConflictError,
   OrganMembershipNotFoundError,
@@ -112,7 +113,8 @@ export type OrganMembershipErrorCode =
   | "NOT_GOVERNANCE_APPLICATION"
   | "ORGAN_PATH_B_ONLY"
   | "ORGAN_EMAIL_TAKEN"
-  | "ORGAN_DELETE_NOT_ALLOWED";
+  | "ORGAN_DELETE_NOT_ALLOWED"
+  | "ORGAN_TERM_END_PAST";
 
 export class OrganMembershipError extends Error {
   constructor(public readonly code: OrganMembershipErrorCode, public readonly statusCode: number) {
@@ -340,6 +342,14 @@ export class OrganMembershipService {
     }
   }
 
+  /**
+   * ORGAN-IMPL-002 §7: a last day already behind us would make the expiry round end the membership
+   * (and, for Path B, disable the account) within minutes. A typo must not do that; ending is Akhiri.
+   */
+  private assertTermEndNotPast(termEnd: string | null) {
+    if (termEnd !== null && termEnd < this.today()) throw new OrganMembershipError("ORGAN_TERM_END_PAST", 400);
+  }
+
   private today(): string {
     return this.options.today?.() ?? todayInJakarta(this.now());
   }
@@ -368,6 +378,7 @@ export class OrganMembershipService {
     }
     const applications = await this.selectedApplications(parsed.applicationKeys);
     const terms = termsOf(parsed);
+    this.assertTermEndNotPast(terms.termEnd);
 
     if (found.kind === "staff") {
       return this.addExistingStaff(resolved.identity!, terms, parsed.reason, applications, actor);
@@ -618,6 +629,7 @@ export class OrganMembershipService {
     const membership = await this.requireMembership(id);
     assertNotSelf(membership.identity, session);
     if (membership.status !== "active") throw new OrganMembershipError("ORGAN_MEMBERSHIP_ENDED", 409);
+    if (parsed.termEnd !== membership.termEnd) this.assertTermEndNotPast(parsed.termEnd);
 
     // Everything that can refuse is checked before anything changes.
     const contacts = parsed.email !== undefined || whatsapp !== undefined;
@@ -886,11 +898,16 @@ export class OrganMembershipService {
     const parsed = endMembershipSchema.parse(input);
     const membership = await this.requireMembership(id);
     assertNotSelf(membership.identity, session);
+    return this.endMembership(membership, parsed.reason, actor);
+  }
+
+  /** ORGAN-IMPL-002 §5: the one way a membership ends, by an administrator or by its term (§7). */
+  private async endMembership(membership: OrganMembershipRecord, reason: string, actor: ActorRef) {
     const reminders = await this.domainRoleReminders(membership.identity);
 
     if (!(await this.isPathB(membership))) {
       // Path A: the person stays staff; identity and Application Access are untouched.
-      const result = await this.store.end({ id, reason: parsed.reason, actor });
+      const result = await this.store.end({ id: membership.id, reason, actor });
       const steps: OrganOperationStep[] = [{
         step: "organ_membership", target: "organ-membership", status: result.outcome,
         message: result.outcome === "succeeded" ? "Keanggotaan organ diakhiri." : "Keanggotaan organ sudah berakhir.",
@@ -898,7 +915,7 @@ export class OrganMembershipService {
       // ORGAN-IMPL-002 §5 (closes ORGAN-IMPL-001 §1.2 TBD): only Portal Organ goes; the employee
       // keeps every other application. The portal already refuses every request once the
       // membership has ended, so no session needs cutting.
-      steps.push(await this.revokeOrganAccess(membership.identity, parsed.reason, actor));
+      steps.push(await this.revokeOrganAccess(membership.identity, reason, actor));
       return {
         path: "existing_staff" as const,
         outcome: steps.some((step) => step.status === "failed") ? "partial_failure" as const : result.outcome,
@@ -911,7 +928,7 @@ export class OrganMembershipService {
     // durable HUB-IMPL-013 offboarding operation (which also ends the membership).
     if (!this.staffLifecycle) throw new OrganMembershipError("ORGAN_PROVISIONING_UNAVAILABLE", 503);
     const result = await this.staffLifecycle.offboard(
-      { subject: membership.identity.subject, reason: parsed.reason, confirm: true },
+      { subject: membership.identity.subject, reason, confirm: true },
       actor,
     );
     return {
@@ -920,6 +937,70 @@ export class OrganMembershipService {
       operationId: result.operationId,
       steps: result.steps,
       domainRoleReminders: reminders,
+    };
+  }
+
+  /**
+   * ORGAN-IMPL-002 §7 (K-1): end every active membership whose last day has passed, through §5,
+   * as `system:organ-term-expiry`. Idempotent: an ended membership is no longer listed. One
+   * failure never stops the others; it is listed again on the next round.
+   */
+  async expireTerms(): Promise<{ ended: number; failed: number; retried: number }> {
+    const actor: ActorRef = { kind: "system", ref: TERM_EXPIRY_ACTOR };
+    const today = this.today();
+    let ended = 0;
+    let failed = 0;
+    let retried = 0;
+    const settle = async (membership: OrganMembershipRecord, reason: string) => {
+      try {
+        // Re-checked just before acting: a person given a membership again since is never touched.
+        if (await this.store.getActive(membership.identity)) return "skipped" as const;
+        const result = await this.endMembership(membership, reason, actor);
+        // A partial failure is not done: it is picked up again by listExpiryRetries.
+        return result.outcome !== "failed" && result.outcome !== "partial_failure" ? "done" as const : "failed" as const;
+      } catch {
+        return "failed" as const;
+      }
+    };
+    const tried = new Set<string>();
+    for (const listed of await this.store.listExpired(today)) {
+      // Re-read just before acting: an administrator may have extended, switched or ended it since.
+      const membership = await this.store.getById(listed.id).catch(() => undefined);
+      if (membership === undefined) {
+        failed += 1;
+        continue;
+      }
+      if (!membership || membership.status !== "active" || membership.termEnd === null || membership.termEnd >= today) continue;
+      tried.add(membership.id);
+      // The membership itself is active, so getActive finds it; only the retries below use that guard.
+      const outcome = await (async () => {
+        try {
+          const result = await this.endMembership(membership, `Masa jabatan berakhir ${membership.termEnd} (dicabut otomatis)`, actor);
+          return result.outcome !== "failed" && result.outcome !== "partial_failure";
+        } catch {
+          return false;
+        }
+      })();
+      if (outcome) ended += 1;
+      else failed += 1;
+    }
+    for (const membership of await this.store.listExpiryRetries(TERM_EXPIRY_ACTOR, this.organKey)) {
+      if (tried.has(membership.id)) continue; // a failure from this round waits for the next one
+      const outcome = await settle(membership, `Masa jabatan berakhir ${membership.termEnd ?? ""} (dicabut otomatis, diulang)`.trim());
+      if (outcome === "done") retried += 1;
+      else if (outcome === "failed") failed += 1;
+    }
+    return { ended, failed, retried };
+  }
+
+  /** ORGAN-IMPL-002 §7: how many terms end within 30 and within 7 days (inclusive of today). */
+  async termReminders(): Promise<{ within30: number; within7: number }> {
+    const today = this.today();
+    const ending = (await this.store.listEndingWithin(ENDING_SOON_DAYS, today))
+      .filter((record) => record.termEnd !== null && record.termEnd >= today);
+    return {
+      within30: ending.length,
+      within7: ending.filter((record) => daysBetween(today, record.termEnd!) <= 7).length,
     };
   }
 

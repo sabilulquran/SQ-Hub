@@ -1,9 +1,10 @@
 import pg from "pg";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PgApplicationAccessRepository } from "../src/modules/application-access/repository.js";
 import { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { PgOrganMembershipRepository } from "../src/modules/organ-membership/repository.js";
+import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
 import { OrganMembershipService } from "../src/modules/organ-membership/service.js";
 import { PgPlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
 import { PlatformAdminService } from "../src/modules/platform-admin/service.js";
@@ -119,8 +120,9 @@ describe("Organ Yayasan membership store", () => {
     expect(await store.getEffective(identity, "2026-01-31")).toBeNull();
     expect((await store.getEffective(identity, "2026-02-01"))?.id).toBe(created.id);
     expect((await store.getEffective(identity, "2026-10-31"))?.id).toBe(created.id);
-    // termEnd must be after today: on the end date it is no longer effective.
-    expect(await store.getEffective(identity, "2026-11-01")).toBeNull();
+    // ORGAN-IMPL-002 §7: termEnd is the last day in office, inclusive.
+    expect((await store.getEffective(identity, "2026-11-01"))?.id).toBe(created.id);
+    expect(await store.getEffective(identity, "2026-11-02")).toBeNull();
     await store.end({ id: created.id, reason: "Masa jabatan selesai", actor });
     expect(await store.getEffective(identity, "2026-06-01")).toBeNull();
   });
@@ -681,5 +683,137 @@ describe("ORGAN-IMPL-002 §6 delete (stage b)", () => {
     expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
     expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
     expect(realm.calls.filter((call) => call.startsWith("delete"))).toEqual([]);
+  });
+});
+
+describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
+  it("ends every membership past its last day through §5, as the system, once", async () => {
+    realm.add({ subject: "staff-31", username: "19870131", totp: true });
+    const staff = await addStaff("staff-31");
+    const organ = await addConfirmed(form());
+    const organSubject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
+    realm.add({ subject: "staff-32", username: "19870132", totp: true });
+    const lastDayToday = await addStaff("staff-32");
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = ANY($1::uuid[])", [[staff.membership!.id, organ.membership!.id]]);
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-17' WHERE id = $1", [lastDayToday.membership!.id]);
+
+    expect(await service.expireTerms()).toEqual({ ended: 2, failed: 0, retried: 0 });
+    expect((await store.getById(staff.membership!.id))?.status).toBe("ended");
+    expect((await access.getAccess({ issuer, subject: "staff-31" }, "organ"))?.status).toBe("revoked");
+    expect((await access.getAccess({ issuer, subject: "staff-31" }, "hcis"))?.status).toBe("active");
+    expect((await store.getById(organ.membership!.id))?.status).toBe("ended");
+    expect(realm.users.get(organSubject)?.enabled).toBe(false);
+    // Today is the last day of the third: still in office.
+    expect((await store.getById(lastDayToday.membership!.id))?.status).toBe("active");
+    const actors = await pool.query<{ actor_ref: string }>(
+      "SELECT DISTINCT actor_ref FROM platform_audit_events WHERE action = 'organ_membership.end'",
+    );
+    expect(actors.rows.map((row) => row.actor_ref)).toEqual(["system:organ-term-expiry"]);
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+  });
+
+  it("counts terms ending within 30 and 7 days for the reminders", async () => {
+    for (const [subject, end] of [["staff-33", "2026-10-17"], ["staff-34", "2026-10-24"], ["staff-35", "2026-11-10"], ["staff-36", "2027-01-01"]] as const) {
+      realm.add({ subject, username: `nip-${subject}`, totp: true });
+      const added = await addStaff(subject);
+      await pool.query("UPDATE organ_memberships SET term_end = $2 WHERE id = $1", [added.membership!.id, end]);
+    }
+    expect(await service.termReminders()).toEqual({ within30: 3, within7: 2 });
+  });
+
+  it("goes on past one person's failure and finishes that person on a later round", async () => {
+    const organ = await addConfirmed(form());
+    const organSubject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
+    realm.add({ subject: "staff-37", username: "19870137", totp: true });
+    const staff = await addStaff("staff-37");
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = ANY($1::uuid[])", [[organ.membership!.id, staff.membership!.id]]);
+    realm.failSetEnabledFor.add(organSubject);
+
+    expect(await service.expireTerms()).toEqual({ ended: 1, failed: 1, retried: 0 });
+    expect((await store.getById(staff.membership!.id))?.status).toBe("ended");
+    expect(realm.users.get(organSubject)?.enabled).toBe(true);
+
+    // Not while the operation may still be running; once it has settled, the round finishes it.
+    realm.failSetEnabledFor.clear();
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+    await pool.query("UPDATE staff_lifecycle_operations SET updated_at = now() - interval '10 minutes'");
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 1 });
+    expect(realm.users.get(organSubject)?.enabled).toBe(false);
+    await pool.query("UPDATE staff_lifecycle_operations SET updated_at = now() - interval '10 minutes'");
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+  });
+
+  it("revokes Portal Organ again for an employee when the first revoke failed", async () => {
+    realm.add({ subject: "staff-38", username: "19870138", totp: true });
+    const staff = await addStaff("staff-38");
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [staff.membership!.id]);
+    const revoke = vi.spyOn(access, "revoke").mockRejectedValueOnce(new Error("synthetic outage"));
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 1, retried: 0 });
+    expect((await store.getById(staff.membership!.id))?.status).toBe("ended");
+    expect((await access.getAccess({ issuer, subject: "staff-38" }, "organ"))?.status).toBe("active");
+    revoke.mockRestore();
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 1 });
+    expect((await access.getAccess({ issuer, subject: "staff-38" }, "organ"))?.status).toBe("revoked");
+    expect((await access.getAccess({ issuer, subject: "staff-38" }, "hcis"))?.status).toBe("active");
+  });
+
+  it("leaves a membership alone when it was extended after the round listed it", async () => {
+    realm.add({ subject: "staff-39", username: "19870139", totp: true });
+    const staff = await addStaff("staff-39");
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [staff.membership!.id]);
+    const listed = await store.listExpired("2026-10-17");
+    await pool.query("UPDATE organ_memberships SET term_end = '2031-10-16' WHERE id = $1", [staff.membership!.id]);
+    vi.spyOn(store, "listExpired").mockResolvedValueOnce(listed);
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+    expect((await store.getById(staff.membership!.id))?.status).toBe("active");
+    expect((await access.getAccess({ issuer, subject: "staff-39" }, "organ"))?.status).toBe("active");
+  });
+
+  it("refuses a last day already past on add and change, but keeps an unchanged one", async () => {
+    realm.add({ subject: "staff-40", username: "19870140", totp: true });
+    const user = realm.users.get("staff-40")!;
+    await expect(addConfirmed(form({ email: user.email, whatsapp: null, termStart: "2026-01-01", termEnd: "2026-10-16" })))
+      .rejects.toMatchObject({ code: "ORGAN_TERM_END_PAST" });
+    const added = await addStaff("staff-40");
+    const id = added.membership!.id;
+    await expect(service.change(id, { ...terms, termEnd: "2026-10-16", reason: "Salah ketik" }, actor, admin))
+      .rejects.toMatchObject({ code: "ORGAN_TERM_END_PAST" });
+    await pool.query("UPDATE organ_memberships SET term_start = '2021-10-17', term_end = '2026-10-16' WHERE id = $1", [id]);
+    const changed = await service.change(id, { ...terms, termStart: "2021-10-17", termEnd: "2026-10-16", positionLabel: "Bendahara", reason: "Perubahan SK" }, actor, admin);
+    expect(changed.membership?.positionLabel).toBe("Bendahara");
+  });
+
+  it("stops retrying once an administrator has acted on the person since the end", async () => {
+    const organ = await addConfirmed(form());
+    const organSubject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [organ.membership!.id]);
+    realm.failSetEnabledFor.add(organSubject);
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 1, retried: 0 });
+    realm.failSetEnabledFor.clear();
+    await pool.query("UPDATE staff_lifecycle_operations SET updated_at = now() - interval '10 minutes'");
+    // An administrator deliberately kept the account (e.g. enabled it again) after the end.
+    await pool.query(
+      `INSERT INTO platform_audit_events (id, actor_kind, actor_ref, action, target_type, target_ref, outcome)
+       VALUES (gen_random_uuid(), 'human', 'staff:synthetic-admin', 'staff_identity.enable', 'staff_identity',
+               $1, 'succeeded')`,
+      [lifecycleTargetRef({ issuer, subject: organSubject })],
+    );
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+    expect(realm.users.get(organSubject)?.enabled).toBe(true);
+  });
+
+  it("never retries for a person given a membership again after the list was read", async () => {
+    realm.add({ subject: "staff-41", username: "19870141", totp: true });
+    const staff = await addStaff("staff-41");
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [staff.membership!.id]);
+    const revoke = vi.spyOn(access, "revoke").mockRejectedValueOnce(new Error("synthetic outage"));
+    expect(await service.expireTerms()).toMatchObject({ failed: 1 });
+    revoke.mockRestore();
+    const listed = await store.listExpiryRetries("system:organ-term-expiry", "organ");
+    expect(listed).toHaveLength(1);
+    await addStaff("staff-41");
+    vi.spyOn(store, "listExpiryRetries").mockResolvedValueOnce(listed);
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+    expect((await access.getAccess({ issuer, subject: "staff-41" }, "organ"))?.status).toBe("active");
   });
 });

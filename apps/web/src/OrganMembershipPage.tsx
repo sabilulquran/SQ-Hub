@@ -41,6 +41,7 @@ const errors: Record<string, string> = {
   NOT_GOVERNANCE_APPLICATION: "Aplikasi yang dipilih tidak bisa diberikan lewat halaman ini.",
   ORGAN_PATH_B_ONLY: "Kirim ulang aktivasi, surel, dan nomor WhatsApp hanya bisa diubah di sini untuk Akun SQ khusus organ. Data pegawai diubah di HCIS.",
   ORGAN_EMAIL_TAKEN: "Surel itu sudah dipakai Akun SQ lain. Tidak ada yang diubah.",
+  ORGAN_TERM_END_PAST: "Akhir masa jabatan tidak boleh sebelum hari ini. Untuk mengakhiri keanggotaan, pakai tombol Akhiri.",
   ORGAN_DELETE_NOT_ALLOWED: "Keanggotaan ini sudah pernah dipakai, jadi hanya bisa diakhiri. Riwayatnya tetap tersimpan.",
   IDENTITY_DIRECTORY_UNAVAILABLE: "Direktori Akun SQ sedang tidak tersedia. Coba lagi beberapa saat.",
   IDENTITY_MANAGEMENT_UNAVAILABLE: "Akun SQ sedang tidak dapat diubah. Tidak ada perubahan; coba lagi.",
@@ -302,6 +303,7 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
 
       {overview ? (
         <>
+          <TermReminder members={overview.members} />
           <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             <Panel>
               <h2 className="flex items-center gap-2 font-display text-lg font-bold text-brand-heading"><Landmark className="h-5 w-5" /> Daftar anggota</h2>
@@ -835,6 +837,20 @@ function EndPreview({ preview, disabled }: { preview: OrganMembershipEndPreview;
   );
 }
 
+/** ORGAN-IMPL-002 §7: the 30- and 7-day reminders, from the list already on the page. */
+export function TermReminder({ members }: { members: Array<{ status: string; daysLeft: number | null }> }) {
+  const active = members.filter((member) => member.status === "active" && member.daysLeft !== null && member.daysLeft >= 0);
+  const within30 = active.filter((member) => member.daysLeft! <= 30).length;
+  const within7 = active.filter((member) => member.daysLeft! <= 7).length;
+  if (within30 === 0) return null;
+  return (
+    <p className="sq-admin-message mt-5" role="status">
+      {within7 > 0 ? `${within7} anggota masa jabatannya habis dalam 7 hari. ` : ""}
+      {within30} anggota masa jabatannya habis dalam 30 hari. Perpanjang lewat Kelola bila SK baru sudah terbit. Bila tidak, sesudah hari terakhirnya keanggotaan diakhiri otomatis seperti tombol Akhiri: akses Portal Organ dicabut, dan akun yang dibuat khusus untuk organ ikut dinonaktifkan.
+    </p>
+  );
+}
+
 function deleteBlockedText(reason: "ACTIVATED" | "USED" | "HISTORY" | "UNKNOWN" | null): string {
   if (reason === "HISTORY") return "Tidak bisa dihapus: keanggotaan ini punya riwayat (sudah berakhir atau pindah organ). Akhiri saja; riwayatnya tetap tersimpan.";
   if (reason === "ACTIVATED") return "Tidak bisa dihapus: Akun SQ-nya sudah diaktifkan. Akhiri saja; riwayatnya tetap tersimpan.";
@@ -917,7 +933,9 @@ function TermFields({ terms, onChange, requireEnd = false }: { terms: TermForm; 
       </Field>
       <Field
         label={requireEnd ? "Akhir masa jabatan" : "Akhir masa jabatan (kosongkan bila tidak ditentukan)"}
-        helper={requireEnd ? "Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain." : undefined}
+        helper={requireEnd
+          ? "Hari terakhir menjabat. Terisi 5 tahun dari tanggal mulai; ubah bila SK menyebut lain. Sesudah hari itu keanggotaan diakhiri otomatis, sama seperti tombol Akhiri."
+          : "Hari terakhir menjabat. Sesudah hari itu keanggotaan diakhiri otomatis, sama seperti tombol Akhiri."}
       >
         <input className="sq-admin-input" type="date" value={terms.termEnd} onChange={(event) => onChange({ ...terms, termEnd: event.target.value, termEndTouched: true })} />
       </Field>

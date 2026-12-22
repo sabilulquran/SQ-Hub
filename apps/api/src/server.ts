@@ -20,6 +20,7 @@ import { kirimOrganSender, OrganActivation, type OrganWhatsAppSender } from "./m
 import { assertOrganPortalDistinct, loadOrganPortalConfig } from "./modules/organ-portal/config.js";
 import { createOrganPortalModule } from "./modules/organ-portal/module.js";
 import { PgOrganPortalUsage } from "./modules/organ-membership/usage.js";
+import { startOrganTermExpiry } from "./modules/organ-membership/term-expiry.js";
 import { loadKerjaConfig } from "./modules/kerja/config.js";
 import { createKerjaModule } from "./modules/kerja/module.js";
 import { loadQuranConfig } from "./modules/quran/config.js";
@@ -457,6 +458,7 @@ let stopDirectory: (() => Promise<void>) | undefined;
 let stopKirim: (() => Promise<void>) | undefined;
 let stopKerja: (() => Promise<void>) | undefined;
 let stopSekretariat: (() => Promise<void>) | undefined;
+let stopTermExpiry: (() => Promise<void>) | undefined;
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, "shutting down");
@@ -464,6 +466,7 @@ const shutdown = async (signal: string) => {
   await stopKirim?.();
   await stopKerja?.();
   await stopSekretariat?.();
+  await stopTermExpiry?.();
   await app.close();
   // Salinan Sent yang sedang disimpan diberi waktu singkat untuk mencatat hasilnya; yang tidak
   // sempat tetap tercatat `pending`, tidak pernah hilang diam-diam (HUB-IMPL-028 §5b).
@@ -481,6 +484,13 @@ try {
   if (kerja) stopKerja = await kerja.start((entry, message) => app.log.info(entry, message));
   if (sekretariat) stopSekretariat = await sekretariat.start((entry, message) => app.log.info(entry, message));
   await app.listen({ port: config.port, host: config.host });
+  // ORGAN-IMPL-002 §7: off unless switched on, so no other process (a test, a candidate) ends terms.
+  if (process.env.ORGAN_TERM_EXPIRY_ENABLED === "true") {
+    stopTermExpiry = startOrganTermExpiry({
+      expire: () => organMemberships.expireTerms(),
+      log: (entry, message) => app.log.info(entry, message),
+    });
+  }
   if (pullDirectory) stopDirectory = startDirectoryScheduler({
     reconcile: (asOf) => directory.synchronize(asOf, pullDirectory),
     report: (attempt) => app.log.info(attempt, "organization directory synchronization"),

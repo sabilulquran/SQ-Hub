@@ -51,6 +51,15 @@ export interface OrganMembershipStore {
   getEffective(identity: IdentityRef, today?: string): Promise<OrganMembershipRecord | null>;
   listActive(): Promise<OrganMembershipRecord[]>;
   listRecentlyEnded(limit: number): Promise<OrganMembershipRecord[]>;
+  /** ORGAN-IMPL-002 §7: active memberships whose last day (inclusive) is before `today`. */
+  listExpired(today: string): Promise<OrganMembershipRecord[]>;
+  /**
+   * ORGAN-IMPL-002 §7: memberships the expiry round ended in the last 14 days whose §5 steps did
+   * not all finish: Path A still holding Portal Organ access, or a Path B offboarding by the round
+   * that is not COMPLETED. Never one whose person has an active membership again, and never once an
+   * administrator has acted on that person's identity or access since the end: a person took over.
+   */
+  listExpiryRetries(actorRef: string, organKey: string): Promise<OrganMembershipRecord[]>;
   /** Active memberships whose term ends within `days` days, or has already passed. */
   listEndingWithin(days: number, today?: string): Promise<OrganMembershipRecord[]>;
   create(input: {
@@ -153,7 +162,7 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
       `SELECT ${COLUMNS} FROM organ_memberships
        WHERE identity_issuer = $1 AND identity_subject = $2 AND status = 'active'
          AND term_start <= COALESCE($3::date, ${TODAY_SQL})
-         AND (term_end IS NULL OR term_end > COALESCE($3::date, ${TODAY_SQL}))`,
+         AND (term_end IS NULL OR term_end >= COALESCE($3::date, ${TODAY_SQL}))`,
       [identity.issuer, identity.subject, today ?? null],
     );
     return result.rows[0] ? toRecord(result.rows[0]) : null;
@@ -180,6 +189,52 @@ export class PgOrganMembershipRepository implements OrganMembershipStore {
       `SELECT ${COLUMNS} FROM organ_memberships WHERE status = 'ended'
        ORDER BY ended_at DESC LIMIT $1`,
       [Math.max(1, Math.min(limit, 200))],
+    );
+    return result.rows.map(toRecord);
+  }
+
+  async listExpired(today: string): Promise<OrganMembershipRecord[]> {
+    const result = await this.pool.query<Row>(
+      `SELECT ${COLUMNS} FROM organ_memberships
+        WHERE status = 'active' AND term_end IS NOT NULL AND term_end < $1::date
+        ORDER BY term_end, created_at LIMIT 500`,
+      [today],
+    );
+    return result.rows.map(toRecord);
+  }
+
+  async listExpiryRetries(actorRef: string, organKey: string): Promise<OrganMembershipRecord[]> {
+    const result = await this.pool.query<Row>(
+      `SELECT DISTINCT ON (m.identity_issuer, m.identity_subject) ${COLUMNS}
+         FROM organ_memberships m
+        WHERE m.status = 'ended' AND m.actor_ref = $1 AND m.ended_at > now() - interval '14 days'
+          AND NOT EXISTS (
+            SELECT 1 FROM organ_memberships a
+             WHERE a.identity_issuer = m.identity_issuer AND a.identity_subject = m.identity_subject
+               AND a.status = 'active')
+          AND (
+            (m.provisioning_path = 'existing_staff' AND EXISTS (
+              SELECT 1 FROM application_access x JOIN applications ap ON ap.id = x.application_id
+               WHERE x.identity_issuer = m.identity_issuer AND x.identity_subject = m.identity_subject
+                 AND ap.application_key = $2 AND x.status = 'active'))
+            OR (m.provisioning_path = 'organ_identity' AND EXISTS (
+              SELECT 1 FROM staff_lifecycle_operations o
+               WHERE o.identity_issuer = m.identity_issuer AND o.identity_subject = m.identity_subject
+                 AND o.actor_ref = $1 AND o.status <> 'COMPLETED'
+                 AND o.updated_at < now() - interval '5 minutes'))
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM platform_audit_events e
+             WHERE e.actor_kind = 'human' AND e.actor_ref LIKE 'staff:%' AND e.occurred_at > m.ended_at
+               AND ((e.target_type = 'staff_identity'
+                     AND e.target_ref = 'staff-identity:' || encode(sha256(convert_to(
+                       m.identity_issuer || E'\n' || m.identity_subject, 'UTF8')), 'hex'))
+                 OR (e.target_type = 'application_access'
+                     AND left(e.target_ref, length(m.identity_issuer || '|' || m.identity_subject || '|'))
+                       = m.identity_issuer || '|' || m.identity_subject || '|')))
+        ORDER BY m.identity_issuer, m.identity_subject, m.ended_at DESC
+        LIMIT 200`,
+      [actorRef, organKey],
     );
     return result.rows.map(toRecord);
   }
