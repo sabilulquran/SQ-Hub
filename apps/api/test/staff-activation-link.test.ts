@@ -712,7 +712,7 @@ describe("ORGAN-IMPL-002 an Organ Yayasan account on the same activation page", 
     requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"],
   });
 
-  async function organLink(store: MemoryStore, issuedByClient = "sq-hub") {
+  async function organLink(store: MemoryStore, issuedByClient = "sq-hub-organ") {
     const link = await store.issueLink({
       identity: { issuer: ISSUER, subject: SUBJECT },
       employeeNumber: "pembina@example.test",
@@ -760,12 +760,12 @@ describe("ORGAN-IMPL-002 an Organ Yayasan account on the same activation page", 
     expect((await store.contactsFor({ issuer: ISSUER, subject: SUBJECT })).find((c) => c.channel === "email")?.value).toBe("pembina@example.test");
   });
 
-  it("never lets a link from a machine client set an organ account's password", async () => {
+  it.each(["hcis-api", "sq-hub"])("never lets a link issued by %s set an organ account's password", async (client) => {
     const { service, store, passwords } = fixture({
       identity: organIdentity(),
       organ: { provisioned: true, signInUrl: "https://organ.example.test/api/auth/oidc/start" },
     });
-    const link = await organLink(store, "hcis-api");
+    const link = await organLink(store, client);
     expect((await service.preview({ token: link.token })).account).toBe("staff");
     await expect(service.complete({ token: link.token, password: "kataSandiPanjang1" })).rejects.toBeTruthy();
     expect(passwords).toEqual([]);

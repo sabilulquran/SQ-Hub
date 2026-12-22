@@ -21,7 +21,7 @@ export interface IssuedActivationLink {
 }
 
 /** The `issued_by_client` of links SQ Hub issues itself (organ-membership/activation.ts). */
-export const ORGAN_LINK_CLIENT = "sq-hub";
+export const ORGAN_LINK_CLIENT = "sq-hub-organ";
 
 export interface ActivationLinkRow {
   id: string;
