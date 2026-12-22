@@ -12,7 +12,7 @@
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <keycloak.version>26.7.2</keycloak.version>
+    <keycloak.version>26.8.4</keycloak.version>
     <junit.version>5.14.1</junit.version>
     <testcontainers.version>1.21.4</testcontainers.version>
     <!-- Integration tests need Docker. CI runs them with -Pintegration; the image build only runs unit tests. -->
