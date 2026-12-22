@@ -7,7 +7,8 @@ import {
   type MailStatus,
   type MailTransport,
 } from "./deliveries.js";
-import type { StaffMailSender } from "./sender.js";
+import { newEnvelope, type StaffMailEnvelope, type StaffMailMessage, type StaffMailSender } from "./sender.js";
+import { REDACTED_LINK_TEXT, type SentCopier, type SentCopyResult } from "./sent-copy.js";
 
 /**
  * HUB-IMPL-028 — surel Akun SQ dan catatan kirimannya.
@@ -39,11 +40,55 @@ export interface MailHandoffRecord {
 }
 
 export class StaffMailService {
+  /** Salinan Sent yang sedang disimpan; ditunggu oleh uji, tidak oleh kirimannya. */
+  private readonly copying = new Set<Promise<SentCopyResult>>();
+
   constructor(
     private readonly config: StaffMailConfig,
     private readonly sender: StaffMailSender | null,
     private readonly store: MailDeliveryStore,
+    /** HUB-IMPL-028 §5b. Null: tidak ada salinan di folder Sent (Keycloak, log, atau dimatikan). */
+    private readonly copier: SentCopier | null = null,
   ) {}
+
+  /** Menunggu setiap salinan Sent yang masih berjalan. Untuk uji dan penutupan proses. */
+  async settled(): Promise<void> {
+    await Promise.all([...this.copying]);
+  }
+
+  /**
+   * Menyimpan salinan surel yang sudah diterima server surat ke folder Sent, lalu mencatat
+   * hasilnya di baris kirimannya. Tidak pernah melempar: salinan yang gagal tidak boleh
+   * menggagalkan, apalagi mengulang, kiriman yang sudah berangkat.
+   */
+  private keepCopy(
+    deliveryId: string,
+    copy: StaffMailMessage,
+    envelope: StaffMailEnvelope,
+    secrets: string[],
+  ): Promise<SentCopyResult> {
+    const copier = this.copier;
+    const from = this.sender?.from ?? "";
+    const job = (async (): Promise<SentCopyResult> => {
+      let outcome: SentCopyResult;
+      try {
+        outcome = copier
+          ? await copier.save({ from, ...copy, ...envelope, secrets })
+          : { status: "failed", detail: "Tidak ada penyimpan salinan." };
+      } catch {
+        outcome = { status: "failed", detail: "Salinan tidak tersimpan karena galat tak terduga." };
+      }
+      try {
+        await this.store.recordSentCopy(deliveryId, outcome);
+      } catch {
+        // Barisnya tetap `pending`, dan itu jujur: hasilnya memang tidak tercatat.
+      }
+      return outcome;
+    })();
+    this.copying.add(job);
+    void job.finally(() => this.copying.delete(job));
+    return job;
+  }
 
   /** Benar bila SQ Hub yang mengirim surel aktivasi, jadi tautannya adalah tautan SQ Hub. */
   get ownsActivationMail(): boolean {
@@ -60,12 +105,14 @@ export class StaffMailService {
    */
   async sendActivationLink(request: ActivationMailRequest): Promise<boolean> {
     if (!this.sender) return false;
-    const result = await this.sender.send({
-      to: request.email,
-      subject: "Buat kata sandi Akun SQ Anda",
-      text: activationMailText(request),
-    });
-    await this.store.record({
+    const envelope = newEnvelope(this.sender.from);
+    const subject = "Buat kata sandi Akun SQ Anda";
+    const result = await this.sender.send(
+      { to: request.email, subject, text: activationMailText(request) },
+      envelope,
+    );
+    const copying = result.status === "sent" && this.copier !== null;
+    const deliveryId = await this.store.record({
       identityIssuer: request.identity.issuer,
       identitySubject: request.identity.subject,
       employeeRef: request.employeeRef,
@@ -76,12 +123,25 @@ export class StaffMailService {
       serverReply: result.serverReply,
       errorCode: result.errorCode,
       requestedByRef: request.requestedByRef,
+      sentCopy: copying ? "pending" : null,
     });
     if (result.status !== "sent") {
       // Barisnya sudah ditulis, jadi buktinya tersimpan; yang tidak boleh adalah pemanggilnya
       // mengira surelnya berangkat. Itu persis kebutaan yang membuat kasus 17-18 Desember tidak
       // terlihat: layar mengatakan "terkirim" sementara tidak ada yang sampai.
       throw new StaffMailSendError(result.errorCode);
+    }
+    if (copying) {
+      // Salinan disusun dari teks yang tautannya sudah diganti, bukan dari surel aslinya; penyimpan
+      // salinan menyaringnya lagi dan memeriksa pesan jadinya. Tidak ditunggu: HCIS menunggu
+      // jawaban permintaan ini, dan IMAP yang lambat tidak boleh membuatnya mengira kirimannya
+      // gagal lalu mengirim ulang.
+      void this.keepCopy(
+        deliveryId,
+        { to: request.email, subject, text: activationMailText({ ...request, linkUrl: REDACTED_LINK_TEXT }) },
+        envelope,
+        secretsOfLink(request.linkUrl),
+      );
     }
     return true;
   }
@@ -112,24 +172,32 @@ export class StaffMailService {
    * Surel uji, hanya ke alamat pengirimnya sendiri. Alamat bebas akan menjadikan Admin SQ pengirim
    * surel ke mana saja, dan alamat pegawai tidak boleh dipakai menguji apa pun (HUB-IMPL-028 §7).
    */
-  async sendTest(
-    requestedByRef: string,
-  ): Promise<{ to: string; status: MailStatus; serverReply: string | null; at: string }> {
+  async sendTest(requestedByRef: string): Promise<{
+    to: string;
+    status: MailStatus;
+    serverReply: string | null;
+    at: string;
+    sentCopy: SentCopyResult | null;
+  }> {
     if (this.config.mode === "keycloak" || !this.sender) {
       throw new StaffMailUnavailableError("AKUN_MAIL_MODE masih keycloak; tidak ada pengirim sendiri untuk diuji.");
     }
     const to = this.config.from;
-    const result = await this.sender.send({
+    const envelope = newEnvelope(this.sender.from);
+    const message: StaffMailMessage = {
       to,
       subject: "Uji kirim Akun SQ",
       text: [
         "Ini surel uji dari SQ Hub.",
         "",
         "Bila Anda menerimanya, jalur SMTP Akun SQ bekerja dan balasan server suratnya tersimpan di",
-        "Admin SQ. Tidak ada tindakan yang perlu dilakukan.",
+        "Admin SQ. Salinannya juga disimpan di folder Sent kotak surat ini.",
+        "Tidak ada tindakan yang perlu dilakukan.",
       ].join("\n"),
-    });
-    await this.store.record({
+    };
+    const result = await this.sender.send(message, envelope);
+    const copying = result.status === "sent" && this.copier !== null;
+    const deliveryId = await this.store.record({
       identityIssuer: "sq-hub:test",
       identitySubject: "sq-hub:test",
       employeeRef: null,
@@ -140,13 +208,18 @@ export class StaffMailService {
       serverReply: result.serverReply,
       errorCode: result.errorCode,
       requestedByRef,
+      sentCopy: copying ? "pending" : null,
     });
+    // Surel uji ditunggu sampai salinannya selesai: tombol ini justru dipakai untuk memeriksa
+    // jalurnya, termasuk apakah salinan di folder Sent ikut tersimpan.
+    const sentCopy = copying ? await this.keepCopy(deliveryId, message, envelope, []) : null;
     // Jam server, bukan jam peramban: yang dicari HC adalah kapan surelnya benar-benar diserahkan.
     return {
       to: maskEmail(to),
       status: result.status,
       serverReply: result.serverReply,
       at: new Date().toISOString(),
+      sentCopy,
     };
   }
 
@@ -177,6 +250,27 @@ export class StaffMailUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "StaffMailUnavailableError";
+  }
+}
+
+/**
+ * Semua bentuk tautan aktivasi yang tidak boleh sampai ke salinan: tautannya utuh, fragmennya,
+ * dan tokennya sendiri. Penyimpan salinan juga mencari bentuk terkode dan potongannya.
+ */
+export function secretsOfLink(linkUrl: string): string[] {
+  const secrets = [linkUrl];
+  const hash = linkUrl.indexOf("#");
+  if (hash >= 0) secrets.push(linkUrl.slice(hash + 1));
+  const token = /[#?&]t=([^&#\s]+)/.exec(linkUrl)?.[1];
+  if (token) secrets.push(token, decodeURIComponentSafe(token));
+  return secrets;
+}
+
+function decodeURIComponentSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
 }
 

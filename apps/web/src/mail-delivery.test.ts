@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { deliverySentence, deliveryTone, type MailDelivery } from "@/mail-delivery";
+import { deliverySentence, deliveryTone, sentCopySentence, sentCopyTone, type MailDelivery } from "@/mail-delivery";
 
 /** HUB-IMPL-028 §5: kalimatnya harus jujur tentang apa yang benar-benar diketahui. */
 
@@ -38,5 +38,28 @@ describe("deliverySentence", () => {
     expect(deliveryTone({ ...base, status: "failed" })).toBe("bad");
     expect(deliveryTone({ ...base, transport: "keycloak", status: "handed_to_keycloak" })).toBe("warn");
     expect(deliveryTone(base)).toBe("ok");
+  });
+});
+
+/** HUB-IMPL-028 §5b — salinan di folder Sent, terpisah dari kirimannya. */
+describe("sentCopySentence", () => {
+  it("says nothing when no copy was tried", () => {
+    expect(sentCopySentence(null)).toBeNull();
+    expect(sentCopySentence(undefined)).toBeNull();
+  });
+
+  it("says the link was hidden in a saved copy", () => {
+    expect(sentCopySentence({ status: "saved", detail: "Tersimpan di INBOX.Sent." })).toContain("disembunyikan");
+  });
+
+  it("never lets a failed copy read as a failed send", () => {
+    const sentence = sentCopySentence({ status: "failed", detail: "Server surat tidak menjawab tepat waktu." }) ?? "";
+    expect(sentence).toContain("tetap terkirim");
+    expect(sentence).toContain("tidak menjawab tepat waktu");
+    expect(sentCopyTone({ status: "failed", detail: null })).toBe("warn");
+  });
+
+  it("is honest about a copy whose outcome never arrived", () => {
+    expect(sentCopySentence({ status: "pending", detail: null })).toContain("tidak sempat tercatat");
   });
 });

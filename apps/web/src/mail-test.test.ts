@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hasilKalimat, hasilNada, jamHasil, type MailTestResult } from "@/mail-test";
+import { hasilKalimat, hasilNada, jamHasil, salinanKalimat, type MailTestResult } from "@/mail-test";
 
 /** HUB-IMPL-028 §7 — surel uji: kalimatnya, nadanya, dan balasan server yang tidak dipotong. */
 
@@ -64,5 +64,21 @@ describe("balasan server", () => {
     const jawaban = hasil({ status: "rejected", serverReply: panjang });
     expect(jawaban.serverReply).toBe(panjang);
     expect(jawaban.serverReply).toHaveLength(panjang.length);
+  });
+});
+
+describe("salinanKalimat", () => {
+  it("diam bila tidak ada salinan yang dicoba", () => {
+    expect(salinanKalimat(hasil())).toBeNull();
+    expect(salinanKalimat(hasil({ sentCopy: null }))).toBeNull();
+  });
+
+  it("menyebut folder tempat salinannya tersimpan", () => {
+    expect(salinanKalimat(hasil({ sentCopy: { status: "saved", detail: "Tersimpan di INBOX.Sent." } })))
+      .toContain("INBOX.Sent");
+  });
+
+  it("tidak menyamakan salinan gagal dengan surel gagal", () => {
+    expect(salinanKalimat(hasil({ sentCopy: { status: "failed", detail: "x" } }))).toContain("walaupun surelnya terkirim");
   });
 });

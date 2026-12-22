@@ -1,4 +1,4 @@
-import { deliverySentence, deliveryTone, KIND, type MailDelivery } from "@/mail-delivery";
+import { deliverySentence, deliveryTone, KIND, sentCopySentence, sentCopyTone, type MailDelivery } from "@/mail-delivery";
 
 /** HUB-IMPL-028 §5 — tampilan catatan kiriman; kalimatnya ada di `mail-delivery.ts`. */
 
@@ -34,6 +34,15 @@ export function MailDeliveryList({ deliveries, mode }: { deliveries: MailDeliver
                 {KIND[delivery.kind]} ke {delivery.toMasked} · {when(delivery.occurredAt)}
               </p>
               <p className="mt-1 text-xs leading-5">{deliverySentence(delivery)}</p>
+              {sentCopySentence(delivery.sentCopy) ? (
+                <p
+                  className={`mt-1 text-xs leading-5 ${
+                    sentCopyTone(delivery.sentCopy) === "warn" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
+                  }`}
+                >
+                  {sentCopySentence(delivery.sentCopy)}
+                </p>
+              ) : null}
               {delivery.serverReply ? (
                 <p className="mt-1 break-words font-mono text-[11px] leading-4 text-muted-foreground">
                   Balasan server: {delivery.serverReply}
