@@ -186,7 +186,7 @@
       "redirectUris": [],
       "webOrigins": [],
       "attributes": {},
-      "defaultClientScopes": ["basic"],
+      "defaultClientScopes": ["basic", "kc-admin-api"],
       "optionalClientScopes": []
     }
   },
