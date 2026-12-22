@@ -238,4 +238,3 @@ export function sectionPanels(section: SuiteSection, summaries: ReadySummary[]):
   }
   return panels;
 }
-
