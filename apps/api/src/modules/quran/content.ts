@@ -22,7 +22,9 @@ export interface QuranManifest {
   mushaf: { nama: string; keterangan: string; halaman: number; baris_per_halaman: number; qirat: string };
   jumlah: { halaman: number; surah: number; ayat: number; font: number };
   /** §8.4: the page each juz (30) and each hizb (60) begins on, read off the built pages. */
-  navigasi?: { juz: number[]; hizb: number[] };
+  navigasi?: { juz: number[]; hizb: number[]; ayat_halaman?: string[]; ayat_juz?: string[] };
+  /** The reciters this edition carries timings for; the recordings themselves are never here. */
+  audio?: { id: string; nama: string }[] | null;
   dibangun_pada: string;
   sumber: { qf_sync_pada: string; qf_schema: number; quranenc?: Record<string, string> };
   atribusi: string;
@@ -155,6 +157,10 @@ export function namaBerkasHalaman(nomor: number): string {
 export function namaBerkasFont(halaman: number): string {
   // Unpadded, as the Quran Foundation CDN names them (§5.7): p1.woff2, not p001.woff2.
   return `fonts/v2/p${halaman}.woff2`;
+}
+
+export function namaBerkasAudio(qari: string): string {
+  return `audio/${qari}.json`;
 }
 
 /** R1 ships one translation; the id is in the path so a second one need not move the first. */

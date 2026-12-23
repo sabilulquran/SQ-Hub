@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { Terjemahan } from "@/quran/AyatSheet";
 import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import { BingkaiHias, ubin } from "@/quran/Ornamen";
@@ -238,6 +239,38 @@ describe("§8.4 Tentang mushaf ini memuat seluruh atribusi", () => {
 
   it("tidak pernah menampilkan jam membaca (QURAN-001 §9.2)", () => {
     expect(markup).not.toMatch(/jam membaca|lama membaca|menit membaca/i);
+  });
+});
+
+describe("terjemah pada lembar ayat (§2.4)", () => {
+  const terjemah = {
+    surah: 4, id: "id-kemenag", versi: "1.0.1", penerbit: "Kementerian Agama RI", sumber: "QuranEnc.com",
+    items: [{ ayat: "4:1", teks: "Teks terjemah.[1]", catatan: "isi catatan" }],
+  };
+  const layar = renderToStaticMarkup(<Terjemahan ayat="4:1" isi={{ status: "ada", terjemah, teks: "Teks terjemah.[1]" }} />);
+
+  it("teksnya utuh, dan catatan kakinya tidak ditampilkan (owner, 23 Des 2026)", () => {
+    expect(layar).toContain("Teks terjemah.[1]");
+    expect(layar).not.toContain("isi catatan");
+  });
+
+  it("menyebut penerbit, sumber, dan versi, dengan tautan ke ayat itu di sumbernya", () => {
+    expect(layar).toContain("Kementerian Agama RI");
+    expect(layar).toContain("versi 1.0.1");
+    expect(layar).toContain('href="https://quranenc.com/id/browse/indonesian_affairs/4/1"');
+  });
+});
+
+describe("murattal: kredit dan privasi (§2.7)", () => {
+  it("menyebut Quran Foundation dan nama qarinya", () => {
+    const layar = renderToStaticMarkup(<TentangMushaf edisi={{ ...EDISI, audio: [{ id: "a", nama: "Qari Contoh" }] }} />);
+    expect(layar).toContain("Quran Foundation");
+    expect(layar).toContain("Qari Contoh");
+    expect(renderToStaticMarkup(<TentangMushaf edisi={EDISI} />)).not.toContain("Murattal");
+  });
+
+  it("kebijakan privasi mengatakan rekamannya diambil peramban langsung dari luar yayasan", () => {
+    expect(renderToStaticMarkup(<Privasi />)).toMatch(/langsung dari server Quran Foundation/);
   });
 });
 

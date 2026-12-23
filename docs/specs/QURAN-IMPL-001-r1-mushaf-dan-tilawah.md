@@ -93,7 +93,9 @@ Syarat 3 dan 6 juga bukan sekadar atribusi: nomor versi QuranEnc (`version`, mis
 
 **Diperiksa ulang 17 Des 2026 saat `fetch-enc.mjs` ditulis:** kunci `indonesian_affairs` masih terbit, versi **1.0.1**, judul "Indonesian Translation - Ministry of Religious Affairs". Dua terjemah Indonesia lain ada di QuranEnc (`indonesian_sabiq` 1.1.3, `indonesian_complex` 1.0.1); yang dipakai tetap `indonesian_affairs`, sesuai QURAN-001.
 
-Ketujuh syarat dibawa oleh kode, bukan ditinggal di dokumen ini: syarat 1 dengan menyalin teks dan `footnotes` apa adanya (ada tes yang menjaga spasi di ujung tidak dirapikan), syarat 2 dan 3 dengan menulis penerbit, sumber, dan nomor versi ke **setiap berkas terjemah** dan menampilkannya di layar tempat terjemahnya dibaca, syarat 4 dengan menyimpan `catatan` walau kosong, syarat 6 dengan menempatkan `fetch-enc.mjs` di dalam `jalankan.sh` dan timer §5.4. Syarat 5 (memberi tahu QuranEnc bila ada catatan atas terjemahnya) adalah pekerjaan orang, bukan kode. Syarat 7 terpenuhi karena tidak ada iklan di mana pun di aplikasi ini.
+Ketujuh syarat dibawa oleh kode, bukan ditinggal di dokumen ini: syarat 1 dengan menyalin teks dan `footnotes` apa adanya (ada tes yang menjaga spasi di ujung tidak dirapikan), syarat 2 dan 3 dengan menulis penerbit, sumber, dan nomor versi ke **setiap berkas terjemah** dan menampilkannya di layar tempat terjemahnya dibaca, syarat 4 dengan menyimpan `catatan` walau kosong di berkas edisi, syarat 6 dengan menempatkan `fetch-enc.mjs` di dalam `jalankan.sh` dan timer §5.4. Syarat 5 (memberi tahu QuranEnc bila ada catatan atas terjemahnya) adalah pekerjaan orang, bukan kode. Syarat 7 terpenuhi karena tidak ada iklan di mana pun di aplikasi ini.
+
+**Catatan kaki tidak ditampilkan (keputusan owner, 23 Des 2026).** Lembar ayat menampilkan terjemahnya saja. Angka seperti "[1]" di dalam teks dibiarkan, karena menghapusnya mengubah teks (syarat 1), dan nama sumber menaut ke ayat itu di QuranEnc.com, tempat catatan aslinya terbit. Catatannya tetap tersimpan di berkas edisi.
 
 ### 2.5 Pengganti untuk L-8: nama surah Indonesia
 
@@ -130,6 +132,24 @@ Yang **tidak** dibiarkan diam adalah tempat turun surah 113 dan 114. Tanzil meny
 | **TIDAK JELAS, tidak dipakai** | Font KFGQPC langsung dari penerbitnya |
 
 **Gate lisensi dinyatakan lulus hanya bila owner menerima QF-1** (§17 O-1). Sampai itu, potongan Q2 ke atas tidak boleh menyentuh production.
+
+### 2.7 Audio murattal (R2, gate dijalankan 23 Des 2026)
+
+Sumbernya Quran Foundation, di bawah Developer Terms yang sama dengan §2.3. Yang ditentukan untuk audio, dan cara memenuhinya:
+
+| Syarat | Dipenuhi dengan |
+| --- | --- |
+| Rekaman boleh diputar dari host mereka, tidak boleh di-host ulang | Peramban memutar langsung dari `download.quranicaudio.com`; server yayasan tidak pernah menyimpan atau meneruskan rekamannya |
+| Data waktu yang disimpan lebih dari sepekan harus lewat Content Sync | `audio.mjs` memakai Content Sync `chapter_recitations:{id}` di dalam `jalankan.sh`, dengan token sinkron sendiri |
+| Kredit untuk Quran Foundation dan qarinya | Nama qari di bilah pemutar; keduanya di "Tentang mushaf ini" |
+
+Karena peramban menghubungi server mereka, Kebijakan Privasi menyebutkannya.
+
+**Qari: tiga saja (owner, 23 Des 2026: "ga perlu semua qari ditampilkan").** Mishary Rashid Alafasy (bawaan), Abdurrahman As-Sudais, Mahmoud Khalil Al-Husary. Al-Husary menggantikan Ad-Dossary dari usulan D-08 karena bacaannya pelan dan jelas untuk hafalan; pilihan nama dicatat sebagai asumsi **QURAN-A-09** (`DRAFT`). Mengubahnya cukup di daftar `QARI` pada `audio.mjs`.
+
+**Batas ayat.** Sebuah ayat berlangsung sampai ayat berikutnya mulai, dan ayat tidak pernah mulai sebelum yang sebelumnya berakhir. Aturan ini membetulkan dua baris janggal pada rekaman Alafasy (14:17 berpanjang nol, 60:12 bertumpang); untuk 60:12 dan 60:13 hasilnya dicocokkan dengan jeda senyap di rekamannya sendiri (370,4 dan 420,8 detik).
+
+**Mushaf tidak bergantung pada audio.** Sinkron audio yang gagal, qari yang datanya berlubang, atau data yang lebih dari 336 jam tanpa sinkron membuat edisi dibangun tanpa audio itu, tidak pernah menggagalkan mushafnya.
 
 ---
 
@@ -290,6 +310,7 @@ Sinkron yang gagal **tidak** menukar `current`; versi lama tetap dilayani dan ke
 | C-11 | 114 berkas terjemah, tiap ayat punya terjemah, nomor versi QuranEnc tercatat | QuranEnc |
 | C-12 | Teks Arab QF **identik** dengan Tanzil pada 6.236 dari 6.236 ayat, setelah empat normalisasi yang namanya disebut satu per satu di `verify.mjs` (§5.7) | Tanzil |
 | C-13 | Tiap surah yang dibuka di sebuah halaman punya baris kepala surah, dan baris basmalah bila surah itu memilikinya; tidak ada baris bukan-ayat yang berisi kata | Tata letak (§5.7) |
+| C-14 | Tiap qari yang ditawarkan punya rekaman 114 surah di host Quran Foundation dan batas waktu untuk setiap ayat, selalu maju | Tanzil (jumlah ayat), §2.7 |
 
 C-6 berubah bentuk setelah §5.7: tata letak QF, bukan Tanzil, yang menjadi sumber kebenaran halaman, karena itulah tata letak yang benar-benar dirender. Seluruh C-1…C-13 berjalan di CI lewat sumber **`fixture`**: satu mushaf kecil (halaman 1, 2, 45, 604) yang dibangun dari salinan Tanzil di repositori, dengan bentuk data yang sama persis seperti Quran Foundation — termasuk baris kepala surah dan basmalah yang tidak memuat kata, bagian yang paling mudah salah. Fixture itu menandai dirinya `lengkap: false`, sehingga C-1, C-2, dan sisi 604/604 dari C-4, C-6, dan C-10 **dilaporkan dilewati, bukan lulus**; tidak ada gate yang lulus palsu karena datanya kecil. Yang lengkap berjalan **saat rilis di Mi8** dan laporannya disimpan di `sq-core-ops`.
 
@@ -425,6 +446,7 @@ Akibat yang harus dipegang oleh §9: papan bulanan **final pada tanggal 3 bulan 
 | `GET /api/quran/v1/surahs` | 114 surah: nama Arab, Latin, arti Indonesia, jumlah ayat, tempat turun, halaman awal |
 | `GET /api/quran/v1/pages/{1..604}` | Tata letak 15 baris: baris, kata, kode glyph, kunci ayat, penanda juz dan hizb |
 | `GET /api/quran/v1/surahs/{n}/translation` | Terjemah dan catatan kaki per ayat |
+| `GET /api/quran/v1/audio/{qari}` | Alamat rekaman tiap surah dan saat tiap ayat mulai, bukan rekamannya (§2.7) |
 | `GET /api/quran/v1/package` | Paket lengkap untuk offline, ETag sesuai versi |
 | `GET /api/quran/v1/content/{versi}/fonts/v2/p{nnn}.woff2` | Font per halaman, `immutable`, di balik sesi (QF-5) |
 
@@ -460,7 +482,8 @@ Shell `quran.sabilulquran.or.id`: **Mushaf** (bawaan), **Terjemah**, **Bookmark*
 - **Satu layar, di mana pun dibuka.** Kerangka layar mushaf setinggi viewport, tidak menggulir. Halaman mengambil tinggi yang tersisa dan menentukan lebarnya dari situ (rasio 100 : 158,6, dihitung dari jumlah seluruh bagian tingginya), dibatasi `min(34rem, 100%)`. Navigasi halaman ada di satu baris **di atas** mushaf, bukan di bawahnya — apa pun yang berada di bawah halaman berarti di luar layar. Layar lain (Tentang mushaf ini, Privasi, Ketentuan) tetap menggulir seperti dokumen biasa.
 - Lompat ke halaman, surah, juz, hizb; pencarian nama surah dalam huruf Latin dan Arab.
 - Halaman dibuka di posisi terakhir baca. Font diunduh per halaman dan di-cache peramban; halaman sebelum dan sesudahnya dimuat lebih dulu.
-- Ketuk ayat → lembar bawah: **Tandai terakhir baca**, terjemah dan catatan kaki, bookmark/mulai deretan, salin teks ayat beserta rujukannya. (Butir "putar audio" baru ada di R2.)
+- Ketuk ayat → lembar bawah: **Tandai terakhir baca**, terjemah (tanpa catatan kaki, §2.4), bookmark/mulai deretan, salin rujukan ayat, **Putar ayat ini**, **Putar dari sini**.
+- **Murattal** (R2, 23 Des 2026): tombol di baris navigasi membuka panel untuk memutar halaman ini, satu surah, satu juz, atau rentang ayat, dengan pilihan qari, ulangi tiap ayat, ulangi seluruhnya, jeda sepanjang ayat untuk menirukan, kecepatan, dan berhenti otomatis di akhir ayat. Ayat yang dibaca disorot. Halaman berganti mengikuti bacaan, kecuali pembaca sudah membuka halaman lain. Bilah pemutar ada di atas garis kaki; di layar penuh ia mengikuti aturan kendali yang lain (hilang sendiri, kembali dengan ketuk dua kali), kecuali saat gagal. Mendengar tidak dihitung tilawah. Setelan berlaku selama halaman terbuka, karena tidak ada yang disimpan di peramban
 - **Tentang mushaf ini** memuat seluruh atribusi: Tanzil Project dengan tautan ke tanzil.net; penerbit terjemah dan QuranEnc.com beserta **nomor versinya** (syarat 2 dan 3); "Quran fonts provided by Quran Foundation" (QF-6); versi edisi dan waktu sinkron terakhir.
 - Dua halaman statis **Kebijakan Privasi** dan **Ketentuan Penggunaan** yang bisa dibuka tanpa masuk (QF-7).
 - Jam membaca **tidak pernah ditampilkan** (QURAN-001 §9.2).
@@ -829,6 +852,7 @@ Lingkungan prelive tetap berguna: adapter `fixture` §3 bisa diganti sementara d
 | QURAN-A-05 | Unit papan skor (D-03) | Sepuluh: empat unit sekolah, lima unit operasional, dan Biro Qur'an; lapisan pimpinan tidak punya papan sendiri (§9.1) |
 | QURAN-A-06 | Lingkungan Quran Foundation | Pengembangan di `prelive` (surah 1–2 saja), rilis di `production`; `verify.mjs` menolak berjalan penuh di prelive (§17.2) |
 | QURAN-A-07 | Sumber kebenaran halaman saat QF dan Tanzil berbeda | Tata letak QF, karena itulah yang dirender; 25 selisih dibekukan dalam daftar, bukan dianggap gagal (§5.7) |
+| QURAN-A-09 | Tiga qari yang ditampilkan | Alafasy (bawaan), As-Sudais, Al-Husary (§2.7) |
 | D-01 | Hitung otomatis masuk skor hanya setelah disetujui pengguna | Ya |
 | D-02 | Catatan mandiri paling lambat | 2 hari |
 | D-04 | Pegawai skor 0 hanya ditampilkan sebagai jumlah | Ya |
@@ -840,7 +864,7 @@ Lingkungan prelive tetap berguna: adapter `fixture` §3 bisa diganti sementara d
 | D-11 | Ambang "melewati akhir mushaf" | 20 halaman |
 | D-12 | Directory tertinggal saat snapshot | Tunda sampai 24 jam, lalu tandai `directory_stale` |
 
-D-03 diambil sendiri sebagai QURAN-A-05, karena QURAN-001 §9.1 sudah memberi defaultnya dan daftarnya bisa diubah `quran_admin` tanpa rilis. D-08 (qari) milik R2 dan tidak disentuh.
+D-03 diambil sendiri sebagai QURAN-A-05, karena QURAN-001 §9.1 sudah memberi defaultnya dan daftarnya bisa diubah `quran_admin` tanpa rilis. D-08 (qari) diputuskan di R2 sebagai QURAN-A-09 (§2.7).
 
 ---
 

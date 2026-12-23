@@ -86,8 +86,12 @@ function pasangEdisi() {
     items: [{ ayat: "18:1", teks: "Segala puji bagi Allah…", catatan: "" }],
   });
   writeFileSync(join(dir, "translations", "id-kemenag", "018.json"), terjemah);
+  mkdirSync(join(dir, "audio"), { recursive: true });
+  const audio = JSON.stringify({ id: "alafasy", nama: "Mishary Rashid Alafasy", surah: [] });
+  writeFileSync(join(dir, "audio", "alafasy.json"), audio);
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({
     edisi: EDISI,
+    audio: [{ id: "alafasy", nama: "Mishary Rashid Alafasy" }],
     lengkap: true,
     mushaf: { nama: "QCF V2", keterangan: "uji", halaman: 604, baris_per_halaman: 15, qirat: "Hafs" },
     jumlah: { halaman: 604, surah: 114, ayat: 6236, font: 604 },
@@ -97,6 +101,7 @@ function pasangEdisi() {
     berkas: {
       "surahs.json": { sha256: "c".repeat(64), ukuran: Buffer.byteLength(JSON.stringify({ edisi: EDISI, items: [] })) },
       "translations/id-kemenag/018.json": { sha256: "d".repeat(64), ukuran: Buffer.byteLength(terjemah) },
+      "audio/alafasy.json": { sha256: "e".repeat(64), ukuran: Buffer.byteLength(audio) },
       "pages/045.json": { sha256: SHA_HALAMAN, ukuran: Buffer.byteLength(halaman) },
       "fonts/v2/p45.woff2": { sha256: SHA_FONT, ukuran: Buffer.byteLength(font) },
     },
@@ -268,6 +273,7 @@ describe("QURAN-IMPL-001 §8.1 rute konten (potongan Q3)", () => {
     "/quran/v1/edition",
     "/quran/v1/surahs",
     "/quran/v1/pages/45",
+    "/quran/v1/audio/alafasy",
     "/quran/v1/package",
     `/quran/v1/content/${EDISI}/fonts/v2/p45.woff2`,
   ];
@@ -345,6 +351,15 @@ describe("QURAN-IMPL-001 §8.1 rute konten (potongan Q3)", () => {
     expect(response.body.items[0]).toMatchObject({ ayat: "18:1", catatan: "" });
   });
 
+  it("waktu ayat seorang qari dilayani, dan hanya qari yang ada di edisi ini", async () => {
+    expect((await call(PEMBACA, "GET", "/quran/v1/edition")).body.audio).toEqual([{ id: "alafasy", nama: "Mishary Rashid Alafasy" }]);
+    const response = await call(PEMBACA, "GET", "/quran/v1/audio/alafasy");
+    expect(response.status).toBe(200);
+    expect(response.body.id).toBe("alafasy");
+    expect((await call(PEMBACA, "GET", "/quran/v1/audio/lain")).status).toBe(404);
+    expect((await call(PEMBACA, "GET", "/quran/v1/audio/..%2Fmanifest")).status).toBe(400);
+  });
+
   it("surah yang terjemahnya belum dipasang menjawab jujur, bukan kosong", async () => {
     const response = await call(PEMBACA, "GET", "/quran/v1/surahs/19/translation");
     expect(response.status).toBe(404);
@@ -355,7 +370,7 @@ describe("QURAN-IMPL-001 §8.1 rute konten (potongan Q3)", () => {
     const response = await call(PEMBACA, "GET", "/quran/v1/package");
     expect(response.status).toBe(200);
     expect(response.body.edisi).toBe(EDISI);
-    expect(response.body.jumlah_berkas).toBe(4);
+    expect(response.body.jumlah_berkas).toBe(5);
     const font = response.body.berkas.find((b: { nama: string }) => b.nama === "fonts/v2/p45.woff2");
     expect(font.url).toBe(`/api/quran/v1/content/${EDISI}/fonts/v2/p45.woff2`);
     expect(font.sha256).toBe(SHA_FONT);

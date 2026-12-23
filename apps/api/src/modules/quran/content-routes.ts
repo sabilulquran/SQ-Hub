@@ -6,6 +6,7 @@ import {
   JUMLAH_HALAMAN,
   QuranContent,
   bacaStatusSinkron,
+  namaBerkasAudio,
   namaBerkasFont,
   namaBerkasHalaman,
   namaBerkasTerjemah,
@@ -32,6 +33,7 @@ export interface QuranContentRouteDeps {
 
 const nomorHalaman = z.coerce.number().int().min(1).max(JUMLAH_HALAMAN);
 const nomorSurah = z.coerce.number().int().min(1).max(114);
+const namaQari = z.string().regex(/^[a-z]{1,30}$/);
 const namaFont = z.string().regex(/^p([1-9]\d{0,2})\.woff2$/);
 
 export function registerQuranContentRoutes(app: FastifyInstance, deps: QuranContentRouteDeps) {
@@ -84,6 +86,7 @@ export function registerQuranContentRoutes(app: FastifyInstance, deps: QuranCont
         disinkron_pada: m.sumber.qf_sync_pada,
         navigasi: m.navigasi ?? null,
         quranenc: m.sumber.quranenc ?? null,
+        audio: m.audio ?? null,
         atribusi: m.atribusi,
         berkas: Object.keys(m.berkas).length,
       });
@@ -122,6 +125,20 @@ export function registerQuranContentRoutes(app: FastifyInstance, deps: QuranCont
         throw new QuranError(404, "terjemah_belum_dipasang", "Terjemah belum dipasang pada edisi ini.");
       }
       return kirim(reply, request, index, relatif, "application/json; charset=utf-8", false);
+    } catch (error) {
+      return deps.fail(reply, error);
+    }
+  });
+
+  /**
+   * Where each ayah begins in one reciter's recordings. The recordings are not served here: the
+   * browser plays them straight from Quran Foundation, whose terms forbid re-hosting them (§2.7).
+   */
+  app.get(`${QURAN_PREFIX}/audio/:qari`, async (request, reply) => {
+    try {
+      const index = await siap(request);
+      const qari = namaQari.parse((request.params as { qari: string }).qari);
+      return kirim(reply, request, index, namaBerkasAudio(qari), "application/json; charset=utf-8", false);
     } catch (error) {
       return deps.fail(reply, error);
     }

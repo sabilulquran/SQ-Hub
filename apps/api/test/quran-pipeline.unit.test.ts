@@ -1,9 +1,10 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { QARI, periksaQari, salinAudio, susunQari, ambilAudio } from "../../../scripts/quran/audio.mjs";
 import { bangunEdisi, bangunanTerbaru, daftarBangunan, EDISI } from "../../../scripts/quran/build.mjs";
 import { HALAMAN_FIXTURE, bangunFixture } from "../../../scripts/quran/sumber/fixture.mjs";
 import { lepasBasmalah, potongAwalanBasmalah, samakan } from "../../../scripts/quran/normalisasi.mjs";
@@ -120,6 +121,81 @@ describe("manifest yang dibangun pipeline bisa dipakai penyaji konten", () => {
       manifest: { ...index.manifest, berkas: { "surahs.json": { sha256: "a".repeat(64) } as never } },
     };
     expect(() => content.berkas(rusak, "surahs.json")).toThrow(/edisi_rusak|tidak lengkap/i);
+  });
+});
+
+describe("audio murattal (§2.7)", () => {
+  const q = QARI[0]!;
+  const baris = (surah: number, waktu: [number, number][]) => [
+    { record_type: "chapter_audio_file", chapter_id: surah, audio_url: `https://download.quranicaudio.com/x/${surah}.mp3` },
+    ...waktu.map(([dari, sampai], i) => ({ record_type: "audio_segment", verse_key: `${surah}:${i + 1}`, timestamp_from: dari, timestamp_to: sampai })),
+  ];
+
+  it("edisi memuat qari yang datanya ada, dan awal tiap halaman serta juz", async () => {
+    tukarCurrent(root);
+    const index = await new QuranContent({ root, staleHours: 336 }).muat();
+    expect(index.manifest.audio).toEqual([{ id: q.id, nama: q.nama }]);
+    expect(index.manifest.berkas[`audio/${q.id}.json`]?.ukuran).toBeGreaterThan(0);
+    expect(index.manifest.navigasi?.ayat_halaman?.[0]).toBe("1:1");
+    expect(index.manifest.navigasi?.ayat_juz).toHaveLength(30);
+    expect(index.manifest.navigasi?.ayat_juz?.[1]).toBe("2:142");
+  });
+
+  it("sebuah ayat berlangsung sampai ayat berikutnya mulai", () => {
+    expect(susunQari(q, baris(1, [[0, 4000], [4200, 9000]]), [2]).surah[0]!.batas).toEqual([0, 4200, 9000]);
+  });
+
+  it("membetulkan ayat berpanjang nol dan ayat yang bertumpang di sumbernya", () => {
+    // 14:17 dan 60:12 pada rekaman Alafasy.
+    expect(susunQari(q, baris(1, [[391122, 404942], [405131, 405262], [431215, 457249]]), [3]).surah[0]!.batas).toEqual([391122, 405131, 431215, 457249]);
+    expect(susunQari(q, baris(1, [[343480, 370440], [364870, 414730], [420800, 446500]]), [3]).surah[0]!.batas).toEqual([343480, 370440, 420800, 446500]);
+  });
+
+  it("menolak qari yang berlubang atau rekamannya di luar Quran Foundation", () => {
+    expect(() => susunQari(q, baris(1, [[0, 4000]]), [2])).toThrow(/1:2 tanpa waktu/);
+    expect(() => susunQari(q, [], [2])).toThrow(/tanpa rekaman/);
+    expect(periksaQari({ surah: [{ url: "https://contoh.test/1.mp3", batas: [0, 4000] }] }, [1])).toEqual(["surah 1: alamat rekaman tidak dikenal"]);
+  });
+
+  it("qari yang rusak atau terlalu lama tanpa sinkron ditinggalkan, mushafnya tetap jadi", () => {
+    const lain = mkdtempSync(join(tmpdir(), "quran-audio-"));
+    try {
+      bangunFixture({ root: lain });
+      const token = join(lain, "raw", "qf", ".sync-token-audio");
+      const lama = new Date(Date.now() - 400 * 3_600_000);
+      utimesSync(token, lama, lama);
+      const { manifest } = bangunEdisi({ root: lain, lapor: () => {} });
+      expect(manifest.audio).toBeNull();
+      expect(verifikasi({ root: lain }).lulus).toBe(true);
+      unlinkSync(token);
+      expect(salinAudio({ root: lain, tujuan: lain, jumlahAyat: [7], lapor: () => {} })).toBeNull();
+    } finally {
+      rmSync(lain, { recursive: true, force: true });
+    }
+  });
+
+  it("menyegarkan hanya qari yang berubah, dan membuang rincian per kata", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "quran-audio-"));
+    const diminta: unknown[] = [];
+    const sumber = {
+      sinkron: async (sumberDaya: string[], token: string | null) => {
+        diminta.push([sumberDaya, token]);
+        return { mutasi: token ? [{ resource_id: 3, snapshot_url: "x" }] : [], tokenBerikut: "t1" };
+      },
+      snapshot: async (_grup: string, id: number) => {
+        diminta.push(id);
+        return { records: [{ record_type: "audio_segment", verse_key: "1:1", timestamp_from: 0, timestamp_to: 5, segments: [[1, 0, 5]] }] };
+      },
+    };
+    try {
+      await ambilAudio({ sumber, rawQf: dir, lapor: () => {} });
+      await ambilAudio({ sumber, rawQf: dir, lapor: () => {} });
+      expect(diminta).toEqual([[["chapter_recitations:3,6,7"], null], 7, 3, 6, [["chapter_recitations:3,6,7"], "t1"], 3]);
+      expect(existsSync(join(dir, ".sync-token-audio"))).toBe(true);
+      expect(readFileSync(join(dir, "chapter_recitations-7.json"), "utf-8")).not.toContain("segments");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
