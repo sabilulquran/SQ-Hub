@@ -672,6 +672,16 @@ export class HubAuthService implements HubAuthRuntime {
   }
 }
 
+/** Space and tab only, the way a browser separates cookies, so that both agree on the name. */
+function trimCookieText(text: string): string {
+  // A loop: the regular expression for this takes quadratic time on a long run of spaces.
+  let start = 0;
+  let end = text.length;
+  while (start < end && (text[start] === " " || text[start] === "\t")) start += 1;
+  while (end > start && (text[end - 1] === " " || text[end - 1] === "\t")) end -= 1;
+  return text.slice(start, end);
+}
+
 export function readCookie(header: string | undefined, name: string): string | null {
   return readCookieAll(header, name)[0] ?? null;
 }
@@ -681,7 +691,7 @@ export function readCookieAll(header: string | undefined, name: string): string[
   if (!header) return [];
   const values: string[] = [];
   for (const part of header.split(";")) {
-    const [rawName, ...rawValue] = part.trim().split("=");
+    const [rawName, ...rawValue] = trimCookieText(part).split("=");
     if (rawName !== name) continue;
     const value = rawValue.join("=");
     if (value) values.push(value);
