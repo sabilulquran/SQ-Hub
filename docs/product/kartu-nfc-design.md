@@ -51,12 +51,26 @@ Sumber: [NXP NTAG 424 DNA](https://www.nxp.com/products/NTAG424DNA), [NXP AN1219
 
 ## 6. Urutan
 
-1. **Sebelum cetak massal:** beli contoh sekitar 10 kartu kosong CR80 ber-NTAG 424 DNA. Uji hasil cetak pada printer yang dipakai, pembacaan di beberapa HP, dan daya tahan. Minta harga nyata; belum ada harga yang diperiksa.
+1. **Sebelum cetak massal:** beli contoh sekitar 10 kartu kosong CR80 ber-NTAG 424 DNA. Uji hasil cetak pada printer yang dipakai, pembacaan di beberapa HP, dan daya tahan. Harga ada di §6.1.
 2. **Pengenal kartu:** specification di HCIS dan Keluarga SQ untuk mencatat chip pada kartu, dan satu jawaban internal "kartu ini milik siapa dan masih berlaku" bagi aplikasi yang diberi izin.
 3. **Pemakaian pertama: kehadiran siswa atau acara**, karena risikonya paling kecil. Menunggu Kesiswaan SQ M2.
 4. **Kantin**, setelah Keuangan memiliki saldo dan aturan uang saku.
 
 Kartu yang terbit sebelum langkah 1 selesai tetap sah. Kartu itu diganti lewat terbit ulang biasa hanya bila pemiliknya memerlukan NFC.
+
+### 6.1 Harga dan cara cetak (diperiksa 2026-12-23)
+
+Spesifikasi contoh: PVC putih CR80 (85,5 × 54 mm, tebal sampai 0,9 mm), chip NXP NTAG 424 DNA asli, belum dikunci, dapat dicetak printer kartu *direct-to-card*.
+
+| Sumber | Harga per kartu, belum termasuk pajak dan ongkir | Catatan |
+| --- | --- | --- |
+| [NFC.CARDS](https://nfc.cards/en/white-cards/46-nfc-card-ntag424-dna.html) (Prancis) | €1,59 (10), €1,45 (20), €1,35 (100) | Minimum 10; mengirim ke seluruh dunia; ongkir ke Indonesia tidak tertulis |
+| [GoToTags](https://store.gototags.com/nfc-pvc-card-ntag-424-dna/) (AS/Kanada) | $0,80 (10), $0,77 (100) | Minimum 10; pengiriman ke Indonesia tidak tertulis; mendukung *direct-to-card*, *retransfer*, dan UV |
+| [Shop NFC](https://shopnfc.com/en/nfc-cards/596-nfc-cards-in-pvc-ntag424-dna.html) (Italia) | €1,59 (10), €0,95 (200) | Stok kosong saat diperiksa |
+
+Penjual di Indonesia untuk chip ini belum ditemukan. Kartu RFID yang ditawarkan percetakan lokal umumnya MIFARE Classic atau EM4100, yang ditolak pada §5.
+
+Kartu ber-chip dapat dicetak sendiri dengan printer kartu. Printer inkjet membutuhkan kartu berlapis khusus inkjet, dan versi NTAG 424 DNA-nya belum ditemukan. Pembelian printer menunggu hasil uji contoh dan jumlah kartu per tahun.
 
 ## 7. Belum diputuskan
 
