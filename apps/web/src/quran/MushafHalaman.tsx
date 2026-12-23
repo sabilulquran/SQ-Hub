@@ -20,6 +20,8 @@ export interface MushafHalamanProps {
   surah: Surah[];
   onPilihAyat: (ayat: string) => void;
   ayatTerpilih: string | null;
+  /** Full screen: the page may grow past the width of a book, because the reader asked for size. */
+  penuh?: boolean;
 }
 
 type State =
@@ -184,7 +186,7 @@ export function fitSama(a: Fit, b: Fit): boolean {
   return true;
 }
 
-export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }: MushafHalamanProps) {
+export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih, penuh = false }: MushafHalamanProps) {
   const [state, setState] = useState<State>({ status: "memuat" });
 
   useEffect(() => {
@@ -329,7 +331,7 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   // make the layout jump, and on a slow link it was jumping on every turn.
   if (state.status !== "siap") {
     return (
-      <Bingkai nomor={nomor}>
+      <Bingkai nomor={nomor} penuh={penuh}>
         {() => (
           <div className="flex h-full items-center justify-center px-6 text-center">
             <span className="text-sm text-muted-foreground">
@@ -352,6 +354,7 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   return (
     <Bingkai
       nomor={nomor}
+      penuh={penuh}
       juz={halaman.juz}
       hizb={halaman.hizb}
       surah={surah.find((s) => s.nomor === nomorSurah)?.nama_arab}
@@ -393,9 +396,11 @@ function Bingkai({
   hizb,
   surah,
   barisPembuka = null,
+  penuh,
   children,
 }: {
   nomor: number;
+  penuh: boolean;
   juz?: number[];
   hizb?: number[];
   surah?: string;
@@ -438,7 +443,7 @@ function Bingkai({
       // step. The margins live inside instead.
       style={{
         aspectRatio: `100 / ${TINGGI_HALAMAN_CQI}`,
-        maxWidth: LEBAR_HALAMAN,
+        maxWidth: penuh ? "100%" : LEBAR_HALAMAN,
         containerType: "inline-size",
       }}
       aria-label={`Halaman ${nomor}`}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { BookOpen, ChevronLeft, ChevronRight, Info, Search } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Info, Maximize, Minimize, Search } from "lucide-react";
 
 import { AccountChangedNotice } from "@/components/AccountChangedNotice";
 import { AccountMenu } from "@/components/AccountMenu";
@@ -9,6 +9,7 @@ import { BrandLockup } from "@/components/BrandLockup";
 import { AyatSheet } from "@/quran/AyatSheet";
 import { Ketentuan, Privasi } from "@/quran/Legal";
 import { Lompat } from "@/quran/Lompat";
+import { useLayarPenuh } from "@/quran/layar-penuh";
 import { MushafHalaman } from "@/quran/MushafHalaman";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import {
@@ -27,6 +28,8 @@ import {
 import {
   HALAMAN_PERTAMA,
   HALAMAN_TERAKHIR,
+  arahGeser,
+  arahTombol,
   geser,
   hrefHalaman,
   resolveQuranRoute,
@@ -154,7 +157,12 @@ export function QuranApp() {
     const media = window.matchMedia("(min-width: 1024px)");
     const ikuti = () => setDua(media.matches);
     media.addEventListener("change", ikuti);
-    const popstate = () => setRoute(resolveQuranRoute(window.location.pathname));
+    const popstate = () => {
+      const tujuan = resolveQuranRoute(window.location.pathname);
+      setRoute(tujuan);
+      // Back and forward turn the page too: every turn is an entry in the browser's history.
+      if (tujuan.name === "mushaf") setHalaman(tujuan.halaman ?? HALAMAN_PERTAMA);
+    };
     window.addEventListener("popstate", popstate);
     return () => {
       media.removeEventListener("change", ikuti);
@@ -162,12 +170,13 @@ export function QuranApp() {
     };
   }, []);
 
+  const tanpaMasuk = routeTanpaMasuk(route);
   useEffect(() => {
-    if (routeTanpaMasuk(route)) return;
+    if (tanpaMasuk) return;
     void muat();
     void muatSesi().then(setSesi);
     void muatPeluncur().then(setPeluncur);
-  }, [muat, route]);
+  }, [muat, tanpaMasuk]);
 
   const keluar = useCallback(async () => {
     try {
@@ -195,7 +204,32 @@ export function QuranApp() {
     }
   }, [edisiAktif, halaman]);
 
-  const sentuh = useRef<number | null>(null);
+  /** Turn one spread. At either end of the mushaf nothing happens, and nothing enters the history. */
+  const balik = useCallback((arah: 1 | -1) => {
+    const tujuan = geser(halaman, arah, dua);
+    if (spread(tujuan, dua)[0] !== spread(halaman, dua)[0]) pindah(tujuan);
+  }, [halaman, dua, pindah]);
+
+  const { penuh, tampak, tunjuk, masuk: masukPenuh, keluar: keluarPenuh } = useLayarPenuh();
+  const mushaf = route.name === "mushaf" && !!edisiAktif;
+
+  useEffect(() => {
+    if (!mushaf || lompat) return;
+    const tekan = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [role=menu], [role=dialog]")) return;
+      // Where the browser itself is full screen it handles Esc; this is for the one that is not.
+      if (event.key === "Escape" && penuh) return keluarPenuh();
+      const arah = arahTombol(event.key);
+      if (!arah) return;
+      event.preventDefault();
+      balik(arah);
+    };
+    window.addEventListener("keydown", tekan);
+    return () => window.removeEventListener("keydown", tekan);
+  }, [mushaf, lompat, penuh, keluarPenuh, balik]);
+
+  const sentuh = useRef<{ x: number; y: number } | null>(null);
 
   if (route.name === "privasi") return <Privasi />;
   if (route.name === "ketentuan") return <Ketentuan />;
@@ -235,7 +269,10 @@ export function QuranApp() {
 
   const { context, edisi, surah } = state;
 
-  const mushaf = route.name === "mushaf" && !!edisi;
+  const bentangan = spread(halaman, dua);
+  const diAwal = bentangan.includes(HALAMAN_PERTAMA);
+  const diAkhir = bentangan.includes(HALAMAN_TERAKHIR);
+  const layarPenuh = mushaf && penuh;
 
   // One screen, wherever it is opened.
   //
@@ -246,24 +283,41 @@ export function QuranApp() {
   // sizes itself to the space that is free instead of overflowing it. Every other screen (Tentang
   // mushaf ini) still scrolls, because those are documents, not pages.
   return (
-    <div className={`flex bg-background ${mushaf ? "h-dvh flex-col overflow-hidden" : "min-h-dvh flex-col"}`}>
-      <Kepala
-        sesi={sesi}
-        peluncur={peluncur}
-        onKeluar={keluar}
-        nama={context.displayName}
-        peran={context.pengelola ? "Pengelola Al-Qur'an" : "Pegawai"}
-        tab={
-          <>
-            <Tab aktif={route.name === "mushaf"} href="/" ikon={BookOpen} label="Mushaf" />
-            <Tab aktif={route.name === "tentang"} href="/tentang" ikon={Info} label="Tentang mushaf ini" />
-          </>
-        }
-      />
+    <div
+      className={`flex bg-background ${mushaf ? "h-dvh flex-col overflow-hidden" : "min-h-dvh flex-col"}`}
+      onPointerMove={layarPenuh ? tunjuk : undefined}
+      onPointerDown={layarPenuh ? tunjuk : undefined}
+    >
+      {layarPenuh ? (
+        <KendaliPenuh
+          tampak={tampak}
+          nomor={bentangan.join("–")}
+          onBalik={balik}
+          diAwal={diAwal}
+          diAkhir={diAkhir}
+          onKeluar={keluarPenuh}
+        />
+      ) : (
+        <Kepala
+          sesi={sesi}
+          peluncur={peluncur}
+          onKeluar={keluar}
+          nama={context.displayName}
+          peran={context.pengelola ? "Pengelola Al-Qur'an" : "Pegawai"}
+          tab={
+            <>
+              <Tab aktif={route.name === "mushaf"} href="/" ikon={BookOpen} label="Mushaf" />
+              <Tab aktif={route.name === "tentang"} href="/tentang" ikon={Info} label="Tentang mushaf ini" />
+            </>
+          }
+        />
+      )}
 
       <main
         className={
-          mushaf
+          layarPenuh
+            ? "flex w-full min-h-0 flex-1 flex-col p-1 sm:p-2"
+            : mushaf
             ? "mx-auto flex w-full min-h-0 max-w-6xl flex-1 flex-col px-3 pb-3 pt-3 sm:px-6"
             : "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6"
         }
@@ -281,49 +335,54 @@ export function QuranApp() {
           <>
             {/* Navigation lives in one row above the spread, not below it: anything under the
                 pages is off the screen on a laptop, and the reader asked to see it. */}
-            <div className="mb-2 flex shrink-0 items-center gap-2">
-              <Geser
-                arah={-1}
-                label="Sebelumnya"
-                ikon={ChevronRight}
-                onKlik={() => pindah(geser(halaman, -1, dua))}
-                mati={spread(halaman, dua).includes(HALAMAN_PERTAMA)}
-              />
-              <button
-                type="button"
-                onClick={() => setLompat(true)}
-                className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-surface-raised px-3 text-sm text-muted-foreground hover:bg-brand-primary-pale/40 sm:px-4"
-              >
-                <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Lompat ke surah, juz, hizb, atau halaman</span>
-                <span className="ml-auto hidden shrink-0 tabular-nums text-xs sm:inline">
-                  {spread(halaman, dua).join("–")} / {HALAMAN_TERAKHIR}
-                </span>
-              </button>
-              <Geser
-                arah={1}
-                label="Berikutnya"
-                ikon={ChevronLeft}
-                onKlik={() => pindah(geser(halaman, 1, dua))}
-                mati={spread(halaman, dua).includes(HALAMAN_TERAKHIR)}
-              />
-            </div>
+            {layarPenuh ? null : (
+              <div className="mb-2 flex shrink-0 items-center gap-2">
+                <Geser arah={1} onKlik={() => balik(1)} mati={diAkhir} />
+                <button
+                  type="button"
+                  onClick={() => setLompat(true)}
+                  className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-surface-raised px-3 text-sm text-muted-foreground hover:bg-brand-primary-pale/40 sm:px-4"
+                >
+                  <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Lompat ke surah, juz, hizb, atau halaman</span>
+                  <span className="ml-auto hidden shrink-0 tabular-nums text-xs sm:inline">
+                    {bentangan.join("–")} / {HALAMAN_TERAKHIR}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={masukPenuh}
+                  aria-label="Layar penuh"
+                  title="Layar penuh"
+                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-border text-brand-primary-deep transition hover:bg-brand-primary-pale"
+                >
+                  <Maximize className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <Geser arah={-1} onKlik={() => balik(-1)} mati={diAwal} />
+              </div>
+            )}
 
-            {/* Arabic reads right to left, so the newer page sits to the left and "next" moves left. */}
+            {/* Arabic reads right to left, so the next page sits to the left: its button is on the
+                left and a swipe to the right pulls it in. */}
             <div
-              className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row-reverse lg:gap-5"
+              // `pan-y` keeps the sideways swipe ours: without it the browser takes a swipe to the
+              // right as "back" and leaves the page instead of turning it.
+              className="flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom flex-col gap-3 lg:flex-row-reverse lg:gap-5"
               onTouchStart={(event) => {
-                sentuh.current = event.changedTouches[0]?.clientX ?? null;
+                // Two fingers are a zoom, never a page turn.
+                const jari = event.touches.length === 1 ? event.touches[0] : undefined;
+                sentuh.current = jari ? { x: jari.clientX, y: jari.clientY } : null;
               }}
               onTouchEnd={(event) => {
                 const mulai = sentuh.current;
-                const akhir = event.changedTouches[0]?.clientX;
+                const akhir = event.changedTouches[0];
                 sentuh.current = null;
-                if (mulai == null || akhir == null || Math.abs(akhir - mulai) < 60) return;
-                pindah(geser(halaman, akhir < mulai ? 1 : -1, dua));
+                if (!mulai || !akhir) return;
+                const arah = arahGeser(akhir.clientX - mulai.x, akhir.clientY - mulai.y);
+                if (arah) balik(arah);
               }}
             >
-              {spread(halaman, dua).map((nomor) => (
+              {bentangan.map((nomor) => (
                 // `min-h-0` is what lets the page shrink to the row instead of pushing it taller:
                 // without it a flex child keeps its content height and the shell overflows again.
                 <div key={nomor} className="flex min-h-0 flex-1 justify-center">
@@ -332,6 +391,7 @@ export function QuranApp() {
                     nomor={nomor}
                     surah={surah}
                     ayatTerpilih={ayat}
+                    penuh={layarPenuh}
                     onPilihAyat={(kunci) => setAyat((kini) => (kini === kunci ? null : kunci))}
                   />
                 </div>
@@ -355,9 +415,10 @@ export function QuranApp() {
       {ayat ? <AyatSheet ayat={ayat} surah={surah} onTutup={() => setAyat(null)} /> : null}
 
       {/* QF-6 and the Tanzil terms want the attribution on the page the text is read on, so it
-          stays — but on one compact line, because every pixel here is a pixel off the mushaf. */}
-      <footer className="shrink-0 border-t border-border/70">
-        <div className="mx-auto max-w-6xl truncate px-4 py-2 text-[0.7rem] text-muted-foreground sm:px-6">
+          stays, full screen included — but on one compact line, because every pixel here is a
+          pixel off the mushaf. */}
+      <footer className={`shrink-0 ${layarPenuh ? "" : "border-t border-border/70"}`}>
+        <div className={`mx-auto max-w-6xl truncate px-4 text-muted-foreground sm:px-6 ${layarPenuh ? "pb-1 text-center text-[0.65rem] leading-none" : "py-2 text-[0.7rem]"}`}>
           Quran fonts provided by Quran Foundation · Teks diperiksa silang dengan Tanzil Project ·{" "}
           <a className="underline" href="/privasi">Kebijakan Privasi</a> ·{" "}
           <a className="underline" href="/ketentuan">Ketentuan Penggunaan</a>
@@ -454,29 +515,64 @@ function Tab({ aktif, href, ikon: Ikon, label }: { aktif: boolean; href: string;
   );
 }
 
-function Geser({
-  label,
-  ikon: Ikon,
-  onKlik,
-  mati,
-}: {
-  arah: 1 | -1;
-  label: string;
-  ikon: typeof ChevronLeft;
-  onKlik: () => void;
-  mati: boolean;
-}) {
+/** Each button stands on the side its page lies on, with the arrow on the outside. */
+export function Geser({ arah, onKlik, mati }: { arah: 1 | -1; onKlik: () => void; mati: boolean }) {
+  const label = arah === 1 ? "Berikutnya" : "Sebelumnya";
   return (
     <button
       type="button"
       onClick={onKlik}
       disabled={mati}
       aria-label={label}
-      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-bold text-brand-primary-deep transition hover:bg-brand-primary-pale disabled:opacity-40 sm:px-4"
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-bold text-brand-primary-deep transition hover:bg-brand-primary-pale disabled:opacity-40 sm:px-4"
     >
-      <Ikon className="h-4 w-4" aria-hidden="true" />
+      {arah === 1 ? <ChevronLeft className="h-4 w-4" aria-hidden="true" /> : null}
       <span className="hidden sm:inline">{label}</span>
+      {arah === -1 ? <ChevronRight className="h-4 w-4" aria-hidden="true" /> : null}
     </button>
+  );
+}
+
+/**
+ * The only controls in full screen. They lie over the page and leave after a moment, so the mushaf
+ * has the whole screen; any touch, mouse movement or keyboard focus brings them back. While hidden
+ * they let taps through to the ayah underneath.
+ */
+export function KendaliPenuh({
+  tampak,
+  nomor,
+  onBalik,
+  diAwal,
+  diAkhir,
+  onKeluar,
+}: {
+  tampak: boolean;
+  nomor: string;
+  onBalik: (arah: 1 | -1) => void;
+  diAwal: boolean;
+  diAkhir: boolean;
+  onKeluar: () => void;
+}) {
+  return (
+    <div
+      role="toolbar"
+      aria-label="Kendali layar penuh"
+      className={`fixed left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-border/70 bg-surface-raised p-1.5 shadow-[var(--shadow-overlay)] transition-opacity duration-300 has-[:focus-visible]:opacity-100 motion-reduce:transition-none ${
+        tampak ? "" : "pointer-events-none opacity-0"
+      }`}
+    >
+      <Geser arah={1} onKlik={() => onBalik(1)} mati={diAkhir} />
+      <span className="whitespace-nowrap px-1 text-sm tabular-nums text-muted-foreground">{nomor}</span>
+      <Geser arah={-1} onKlik={() => onBalik(-1)} mati={diAwal} />
+      <button
+        type="button"
+        onClick={onKeluar}
+        className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-primary-pale px-3 text-sm font-bold text-brand-primary-deep sm:px-4"
+      >
+        <Minimize className="h-4 w-4" aria-hidden="true" />
+        Keluar
+      </button>
+    </div>
   );
 }
 
