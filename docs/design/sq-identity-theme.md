@@ -37,6 +37,15 @@ Required-action and status pages (authenticator setup, new password, profile, em
 - **Sign-out confirmation** (`logout-confirm`): the confirmation code lives only a few minutes. Keycloak 26.7.2 answers a stale code with "failedLogout" and, if the same form is sent again (for example after Back), with an internal server error (NPE in `LogoutEndpoint.logoutConfirmAction`). The page reloads itself when it is reached through Back/Forward or has been open for more than four minutes, so the user always submits a fresh code. Applications should still send `id_token_hint` on RP-initiated logout so this page is not needed at all.
 - **Info** (`info`): hides the body sentence when it only repeats the title.
 
+### Six-digit code as six slots
+
+Every page that asks for a six-digit code shows six slots instead of one long field (owner, 2026-12-23: the single field read as a password field): the authenticator step (`#otp`), authenticator setup (`#totp`), and the WhatsApp/email code of Karir and Keluarga (`#code`). `resources/js/akun-sq-kode-<hash>.js` draws them; `theme.properties` loads it through `scripts=`, which `sq-karir` and `sq-keluarga` inherit.
+
+- The form still has **one** real input with its native name, `autocomplete="one-time-code"` and numeric keyboard. The slots are a picture of its value (`aria-hidden`), so the posted form, paste, code suggestions from the phone, password managers and screen readers behave as before.
+- Only digits are kept, at most six; `123 456` pastes as `123456`.
+- Nothing is submitted by itself after the sixth digit: "Ingat perangkat ini" sits below the code and must stay reachable.
+- Without the script the page falls back to the plain field.
+
 ## Native Akun SQ account
 
 HUB-IMPL-019 supersedes the Keycloak Account Console as the normal user-facing account destination. `hub.sabilulquran.or.id/account` is a native surface of the SQ Hub platform with Profil Saya, Keamanan, Login & perangkat, and Aplikasi Saya.
@@ -51,7 +60,7 @@ If compatibility access is used during rollback or diagnosis, the existing Akun 
 
 ## Asset and cache rules
 
-Custom login and account stylesheets use content-derived filenames. `theme.properties` declares matching `contentHashPattern` values. Any CSS content change must change the filename and references in the same PR.
+Custom login and account stylesheets, and the login code-slot script, use content-derived filenames. `theme.properties` declares matching `contentHashPattern` values. Any content change must change the filename and references in the same PR.
 
 Historical stylesheets may remain for audit history, but `theme.properties` must load only the accepted Akun SQ assets. The active HTML must not load legacy `sq-identity`, HCIS composition, or placeholder overlays.
 

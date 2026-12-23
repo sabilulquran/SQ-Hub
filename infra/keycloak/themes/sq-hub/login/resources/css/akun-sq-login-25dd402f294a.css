@@ -748,6 +748,97 @@ input[type="checkbox"]:focus-visible {
   line-height: 1.45 !important;
 }
 
+/* Six-digit code as six slots (js/akun-sq-kode-*.js adds .sq-code). The input lies over the slots with its own
+   text hidden: it still takes the keyboard, paste and autofill, and the slots show what it holds. */
+.pf-v5-c-form-control.sq-code,
+.pf-v5-c-form-control.sq-code:focus-within {
+  min-height: 3.5rem !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+#kc-otp-login-form .sq-code #otp,
+#kc-totp-settings-form .sq-code #totp,
+#kc-otp-code-form .sq-code #code {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 1;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  caret-color: transparent !important;
+  font-size: 1rem !important;
+  letter-spacing: 0 !important;
+  box-shadow: none !important;
+  -webkit-box-shadow: none !important;
+  cursor: text;
+  forced-color-adjust: none;
+}
+
+.sq-code input::selection { background: transparent; color: transparent; }
+
+.sq-code__slots {
+  display: grid;
+  width: 100%;
+  /* Apps show the code as "123 456": an empty track gives the same pause after the third slot. */
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 0 repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.sq-code__slot:nth-child(4) { grid-column-start: 5; }
+
+.sq-code__slot {
+  display: flex;
+  min-width: 0;
+  height: 3.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--sq-line-strong);
+  border-radius: .75rem;
+  background: var(--sq-field);
+  color: var(--sq-ink);
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.sq-code__slot.is-active {
+  border-color: var(--sq-primary);
+  box-shadow: 0 0 0 3px var(--sq-ring);
+}
+
+.sq-code__slot.is-active:not(.is-filled)::before {
+  width: 2px;
+  height: 1.5rem;
+  border-radius: 1px;
+  background: var(--sq-primary);
+  content: "";
+  animation: sq-code-caret 1.1s step-end infinite;
+}
+
+.sq-code__slot.is-selected { border-color: var(--sq-primary); background: var(--sq-primary-soft); }
+
+.sq-code.pf-m-error .sq-code__slot { border-color: var(--sq-danger); }
+.sq-code .pf-v5-c-form-control__utilities { display: none !important; }
+
+@keyframes sq-code-caret { 50% { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sq-code__slot.is-active::before { animation: none !important; }
+}
+
+@media (forced-colors: active) {
+  .sq-code__slot.is-active { outline: 3px solid Highlight; }
+}
+
 /* Messages: one inline callout per status (design system C status colours),
    icon in the status colour, text in a readable ink on the tinted surface. */
 .pf-v5-c-alert,
