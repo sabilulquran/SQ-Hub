@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { QARI } from "../audio.mjs";
 import { bacaMetadata, bacaTeksUthmani, ordinal } from "../tanzil.mjs";
 import { punyaBarisBasmalah } from "../edisi.mjs";
 import { potongAwalanBasmalah } from "../normalisasi.mjs";
@@ -170,6 +171,17 @@ export function bangunFixture({ root, halamanDipilih = HALAMAN_FIXTURE }) {
     }),
   );
   const terjemah = tulisTerjemahFixture({ root, kunciAyat: kunciDipakai });
+
+  // One reciter, three seconds an ayah, so C-14 has real work to do in CI. No recording is involved.
+  const qari = QARI[0];
+  writeFileSync(join(rawQf, `chapter_recitations-${qari.qf}.json`), JSON.stringify({
+    resource_id: qari.qf,
+    records: [
+      ...meta.surah.map((s) => ({ record_type: "chapter_audio_file", chapter_id: s.nomor, audio_url: `https://download.quranicaudio.com/fixture/${s.nomor}.mp3` })),
+      ...ayat.map((a) => ({ record_type: "audio_segment", verse_key: `${a.surah}:${a.ayat}`, timestamp_from: (a.ayat - 1) * 3000, timestamp_to: a.ayat * 3000 })),
+    ],
+  }));
+  writeFileSync(join(rawQf, ".sync-token-audio"), "fixture\n");
 
   return { halaman: halamanDipilih, kata: kataRec.length, ayat: verses.length, terjemah };
 }

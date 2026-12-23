@@ -24,10 +24,18 @@ export interface Edisi {
   mushaf: { nama: string; keterangan: string; halaman: number; baris_per_halaman: number; qirat: string };
   jumlah: { halaman: number; surah: number; ayat: number; font: number };
   /** The page each juz and each hizb begins on, built from the pages themselves (§8.4). */
-  navigasi: { juz: number[]; hizb: number[] } | null;
+  navigasi: {
+    juz: number[];
+    hizb: number[];
+    /** The first ayah of each page and of each juz; absent on editions built before the player. */
+    ayat_halaman?: string[];
+    ayat_juz?: string[];
+  } | null;
   dibangun_pada: string;
   disinkron_pada: string;
   quranenc: Record<string, string> | null;
+  /** The reciters that can be played; null while the edition carries no timings. */
+  audio?: { id: string; nama: string }[] | null;
   atribusi: string;
 }
 
@@ -149,6 +157,27 @@ export function muatTerjemah(surah: number): Promise<Terjemah> {
     throw kegagalan;
   });
   terjemahTersimpan.set(surah, janji);
+  return janji;
+}
+
+/** One reciter: per surah the recording's address, and when each ayah begins, closed by the end. */
+export interface DataQari {
+  id: string;
+  nama: string;
+  surah: { url: string; batas: number[] }[];
+}
+
+const qariTersimpan = new Map<string, Promise<DataQari>>();
+
+/** Kept once fetched, like the translation above; a failure is forgotten so the next tap asks again. */
+export function muatQari(id: string): Promise<DataQari> {
+  const ada = qariTersimpan.get(id);
+  if (ada) return ada;
+  const janji = quranFetch<DataQari>(`/audio/${encodeURIComponent(id)}`).catch((kegagalan: unknown) => {
+    qariTersimpan.delete(id);
+    throw kegagalan;
+  });
+  qariTersimpan.set(id, janji);
   return janji;
 }
 

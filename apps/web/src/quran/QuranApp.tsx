@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { BookOpen, ChevronLeft, ChevronRight, Info, Maximize, Minimize, Search } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Info, Maximize, Minimize, Search, Volume2 } from "lucide-react";
 
 import { AccountChangedNotice } from "@/components/AccountChangedNotice";
 import { AccountMenu } from "@/components/AccountMenu";
@@ -11,6 +11,14 @@ import { Ketentuan, Privasi } from "@/quran/Legal";
 import { Lompat } from "@/quran/Lompat";
 import { JEDA_KETUK_MS, ketukGanda, useLayarPenuh, type Ketukan } from "@/quran/layar-penuh";
 import { MushafHalaman } from "@/quran/MushafHalaman";
+import {
+  BilahPemutar,
+  PanelMurattal,
+  halamanAyat,
+  useKendaliPerangkat,
+  useMurattal,
+  useTampilanPemutar,
+} from "@/quran/PemutarAyat";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import {
   QuranRequestError,
@@ -40,9 +48,12 @@ import {
 
 import type { WorkspaceApplication } from "@/types";
 import { goToSignIn } from "@/gate";
+import type { Rentang } from "@/quran/pemutar";
 
 /** Al-Qur'an's own launcher tile when SQ Hub's list is unavailable or leaves it out (HUB-IMPL-022). */
 const QURAN_LAUNCHER_APPLICATION: WorkspaceApplication = { key: "al-quran", name: "Al-Qur'an", canonicalUrl: "/" };
+/** One empty list, so that "no surahs yet" is the same value on every render. */
+const TANPA_SURAH: Surah[] = [];
 /** Al-Qur'an lives on its own host, so Akun SQ is SQ Hub's page (sq-core-app-shell.md item 5). */
 const HUB_ACCOUNT_URL = "https://hub.sabilulquran.or.id/account";
 
@@ -116,6 +127,7 @@ export function QuranApp() {
   const [peluncur, setPeluncur] = useState<WorkspaceApplication[] | null>(null);
   const [lompat, setLompat] = useState(false);
   const [ayat, setAyat] = useState<string | null>(null);
+  const [panel, setPanel] = useState(false);
 
   const muat = useCallback(async () => {
     setState({ status: "memuat" });
@@ -188,10 +200,13 @@ export function QuranApp() {
     }
   }, []);
 
-  const pindah = useCallback((tujuan: number) => {
-    setAyat(null);
+  /** `ikut`: the recitation turned the page, not the reader. It leaves no trail of pages to go back
+   *  through, and does not close the ayah being read. */
+  const pindah = useCallback((tujuan: number, ikut = false) => {
+    if (!ikut) setAyat(null);
     setHalaman(tujuan);
-    window.history.pushState(null, "", hrefHalaman(tujuan));
+    if (ikut) window.history.replaceState(null, "", hrefHalaman(tujuan));
+    else window.history.pushState(null, "", hrefHalaman(tujuan));
     window.scrollTo({ top: 0 });
   }, []);
 
@@ -212,6 +227,37 @@ export function QuranApp() {
 
   const { penuh, tampak, petunjuk, tunjuk, sembunyi, alih, masuk: masukPenuh, keluar: keluarPenuh } = useLayarPenuh();
   const mushaf = route.name === "mushaf" && !!edisiAktif;
+
+  const daftarSurah = state.status === "siap" ? state.surah : TANPA_SURAH;
+  const murattal = useMurattal(edisiAktif, daftarSurah);
+  const putaran = useTampilanPemutar(murattal);
+  useKendaliPerangkat(murattal, putaran, daftarSurah);
+  const ayatDibaca = putaran?.ayat ?? null;
+
+  // The page follows the recitation, but only for a reader who is still on the page it left: one
+  // who has turned to another page meanwhile is reading there, and is not pulled back.
+  const halamanDibaca = useRef<number | null>(null);
+  useEffect(() => {
+    const kini = murattal && ayatDibaca !== null ? halamanAyat(murattal, ayatDibaca) : null;
+    const lama = halamanDibaca.current;
+    halamanDibaca.current = kini;
+    if (!mushaf || kini === null || kini === lama) return;
+    const tampil = spread(halaman, dua);
+    if (!tampil.includes(kini) && (lama === null || tampil.includes(lama))) pindah(kini, true);
+  }, [murattal, ayatDibaca, mushaf, halaman, dua, pindah]);
+
+  useEffect(() => {
+    if (ayat) murattal?.pemutar.siapkan();
+  }, [ayat, murattal]);
+
+  const putar = useCallback((rentang: Rentang) => {
+    setAyat(null);
+    setPanel(false);
+    // Starting somewhere else is a new listen: go there, wherever the last one was.
+    halamanDibaca.current = null;
+    murattal?.pemutar.mulai(rentang);
+    if (penuh) tunjuk();
+  }, [murattal, penuh, tunjuk]);
 
   // In full screen a double tap belongs to the controls, and nearly every tap lands on an ayah. So
   // the ayah waits out the pause a second tap would need; outside full screen it opens at once.
@@ -250,7 +296,7 @@ export function QuranApp() {
   }, [penuh, sembunyi, balik]);
 
   useEffect(() => {
-    if (!mushaf || lompat) return;
+    if (!mushaf || lompat || panel) return;
     const tekan = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [role=menu], [role=dialog]")) return;
@@ -263,7 +309,7 @@ export function QuranApp() {
     };
     window.addEventListener("keydown", tekan);
     return () => window.removeEventListener("keydown", tekan);
-  }, [mushaf, lompat, penuh, keluarPenuh, balikTanpaKendali]);
+  }, [mushaf, lompat, panel, penuh, keluarPenuh, balikTanpaKendali]);
 
   const sentuh = useRef<{ x: number; y: number } | null>(null);
 
@@ -384,6 +430,17 @@ export function QuranApp() {
                     {bentangan.join("–")} / {HALAMAN_TERAKHIR}
                   </span>
                 </button>
+                {murattal ? (
+                  <button
+                    type="button"
+                    onClick={() => setPanel(true)}
+                    aria-label="Putar murattal"
+                    title="Putar murattal"
+                    className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-border text-brand-primary-deep transition hover:bg-brand-primary-pale"
+                  >
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={masukPenuh}
@@ -426,6 +483,7 @@ export function QuranApp() {
                     nomor={nomor}
                     surah={surah}
                     ayatTerpilih={ayat}
+                    ayatDibaca={murattal && ayatDibaca !== null ? murattal.urutan.kunci(ayatDibaca) : null}
                     penuh={layarPenuh}
                     onPilihAyat={pilihAyat}
                   />
@@ -447,7 +505,54 @@ export function QuranApp() {
           }}
         />
       ) : null}
-      {ayat ? <AyatSheet ayat={ayat} surah={surah} onTutup={() => setAyat(null)} /> : null}
+      {ayat ? (
+        <AyatSheet
+          ayat={ayat}
+          surah={surah}
+          onTutup={() => setAyat(null)}
+          onPutar={
+            murattal
+              ? (terus) => {
+                  const nomor = murattal.urutan.nomor(ayat);
+                  putar({ dari: nomor, sampai: terus ? murattal.urutan.jumlah : nomor });
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {murattal && putaran && panel ? (
+        <PanelMurattal
+          murattal={murattal}
+          setelan={putaran.setelan}
+          surah={surah}
+          halaman={bentangan}
+          onTutup={() => setPanel(false)}
+          onPutar={putar}
+        />
+      ) : null}
+      {/* In full screen the bar keeps the same rule as the other controls: it lies over the page and
+          leaves, and a double tap brings it back. A recitation that failed has to be seen. */}
+      {murattal && putaran && ayatDibaca !== null && mushaf ? (
+        <div
+          onPointerMove={layarPenuh ? () => tunjuk() : undefined}
+          onPointerDown={layarPenuh ? () => tunjuk() : undefined}
+          className={
+            layarPenuh
+              ? `fixed inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-2xl border border-border/70 bg-surface-raised shadow-[var(--shadow-overlay)] transition-opacity duration-300 has-[:focus-visible]:opacity-100 motion-reduce:transition-none ${
+                  tampak || putaran.keadaan === "gagal" ? "" : "pointer-events-none opacity-0"
+                }`
+              : "shrink-0 border-t border-border/70 bg-surface-raised"
+          }
+        >
+          <BilahPemutar
+            murattal={murattal}
+            tampilan={putaran}
+            surah={surah}
+            onKeAyat={() => pindah(halamanAyat(murattal, ayatDibaca))}
+            onSetelan={() => setPanel(true)}
+          />
+        </div>
+      ) : null}
 
       {/* QF-6 and the Tanzil terms want the attribution on the page the text is read on, so it
           stays — but on one compact line, because every pixel here is a pixel off the mushaf. Full

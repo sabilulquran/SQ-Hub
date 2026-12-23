@@ -20,6 +20,8 @@ export interface MushafHalamanProps {
   surah: Surah[];
   onPilihAyat: (ayat: string) => void;
   ayatTerpilih: string | null;
+  /** The ayah being recited, marked like a chosen one. */
+  ayatDibaca?: string | null;
   /** Full screen: the page may grow past the width of a book, because the reader asked for size. */
   penuh?: boolean;
 }
@@ -186,7 +188,7 @@ export function fitSama(a: Fit, b: Fit): boolean {
   return true;
 }
 
-export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih, penuh = false }: MushafHalamanProps) {
+export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih, ayatDibaca = null, penuh = false }: MushafHalamanProps) {
   const [state, setState] = useState<State>({ status: "memuat" });
 
   useEffect(() => {
@@ -379,6 +381,7 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih, 
               surah={surah}
               onPilihAyat={onPilihAyat}
               ayatTerpilih={ayatTerpilih}
+              ayatDibaca={ayatDibaca}
             />
           ))}
         </div>
@@ -516,6 +519,7 @@ function BarisMushaf({
   surah,
   onPilihAyat,
   ayatTerpilih,
+  ayatDibaca,
 }: {
   baris: Baris;
   /** Height of one line in cqi, the same for all fifteen. */
@@ -528,6 +532,7 @@ function BarisMushaf({
   surah: Surah[];
   onPilihAyat: (ayat: string) => void;
   ayatTerpilih: string | null;
+  ayatDibaca: string | null;
 }) {
   // Every line is one line tall, whatever is in it. The surah band and the basmalah used to set
   // their own heights, so the fifteen lines of a page with a surah opening in it did not line up
@@ -595,7 +600,7 @@ function BarisMushaf({
       className="whitespace-nowrap"
     >
       {potongPerAyat(baris.kata).map((potong, i) => {
-        const terpilih = ayatTerpilih === potong.ayat;
+        const terpilih = ayatTerpilih === potong.ayat || ayatDibaca === potong.ayat;
         return (
           <Fragment key={`${potong.ayat}-${i}`}>
             {/* A real space between ayahs, not a gap property: justification can only stretch

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
+import { ambilAudio } from "./audio.mjs";
 import { bukaSumberQf } from "./sumber/qf.mjs";
 
 /**
@@ -65,6 +66,13 @@ export async function ambilDariQf({ root, env = process.env, lewatiFont = false,
   }
 
   if (tokenBerikut) writeFileSync(tokenPath, `${tokenBerikut}\n`);
+
+  try {
+    await ambilAudio({ sumber, rawQf, lapor });
+  } catch (e) {
+    // The recitations are an extra. The mushaf goes on without them, on the last copy it has.
+    lapor(`PERINGATAN: audio belum bisa disinkron (${e.message})`);
+  }
 
   let font = 0;
   if (!lewatiFont) {

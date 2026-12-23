@@ -77,7 +77,7 @@ Gate yang dipasang, sebagai pengukur:
 | Font kepala surah dan basmalah | KFGQPC | sama |
 | Terjemah Indonesia | QuranEnc.com, `indonesian_affairs` (Kementerian Agama RI), dengan catatan kaki | Tidak boleh diubah, sumber dicantumkan |
 | Nama surah Indonesia | Quran.com API v4 `chapters?language=id` | Hanya nama dan arti surah |
-| Audio murattal | quranicaudio.com, distreaming (tidak disalin) | 3 qari awal (DRAFT): Mishary Alafasy, Abdurrahman As-Sudais, Yasser Ad-Dossary |
+| Audio murattal | quranicaudio.com, distreaming (tidak disalin) | 3 qari awal (DRAFT): Mishary Alafasy, Abdurrahman As-Sudais, Mahmoud Khalil Al-Husary |
 | Penyorotan ayat saat audio | Data waktu per ayat untuk qari yang sama | Sumber dipastikan di QURAN-IMPL-001; bila tidak ada, audio diputar per ayat |
 
 Data terjemah Kemenag dan teks Tanzil sudah diunduh dan dicek pada 2026-11-13: 114 surah, 6.236 ayat.
@@ -120,7 +120,7 @@ Atribusi tampil di halaman "Tentang mushaf ini".
 Mengetuk satu ayat menyorotnya dan membuka lembar bawah berisi:
 
 1. **Tandai terakhir baca** (tombol utama)
-2. Terjemah Kemenag dan catatan kakinya
+2. Terjemah Kemenag, tanpa catatan kakinya (owner, 23 Des 2026)
 3. Putar audio dari ayat ini
 4. Bookmark ayat ini, atau mulai bookmark deretan ayat (§8)
 5. Salin teks ayat beserta rujukannya
@@ -311,7 +311,7 @@ Waktu disimpan dalam UTC; tanggal skor dihitung dalam Asia/Jakarta.
 
 ### R2 — Audio
 
-Murattal tiga qari dengan penyorotan ayat bila data waktunya tersedia.
+Murattal tiga qari dengan penyorotan ayat. **Selesai 23 Des 2026** (QURAN-IMPL-001 §2.7 dan §8.4).
 
 ### R3 — Pengingat
 
@@ -347,7 +347,7 @@ Penghargaan berjalan paralel di HCIS (REWARD-001) dan bisa dimulai sesudah R1 me
 | D-12 | Directory tertinggal saat snapshot | Tunda sampai 24 jam, lalu tandai `directory_stale` |
 | D-06 | `quran_admin` | Kepala HCM, dapat didelegasikan |
 | D-07 | Pemberian akses `al-quran` | Bulk sekali oleh admin, lalu lewat onboarding |
-| D-08 | Qari awal | Alafasy, As-Sudais, Ad-Dossary |
+| D-08 | Qari awal | Alafasy, As-Sudais, Al-Husary (QURAN-IMPL-001 §2.7) |
 | D-09 | Pegawai keluar | Hilang dari papan berjalan, tetap di snapshot final |
 | D-10 | Dua identitas untuk satu orang | Tidak digabung |
 

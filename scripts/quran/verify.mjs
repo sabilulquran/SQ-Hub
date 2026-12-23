@@ -5,10 +5,11 @@ import { join, resolve } from "node:path";
 import { BARIS_PER_HALAMAN, BEDA_HALAMAN_TANZIL, JUMLAH_HALAMAN, petaAyat } from "./edisi.mjs";
 import { bangunanTerbaru, daftarBangunan, daftarBerkas, EDISI } from "./build.mjs";
 import { lepasBasmalah, samakan } from "./normalisasi.mjs";
+import { periksaQari } from "./audio.mjs";
 import { bacaMetadata, bacaTeksUthmani } from "./tanzil.mjs";
 
 /**
- * Step 6 of QURAN-IMPL-001 §5.2 and the content gate of §5.6: C-1 to C-13 against a built
+ * Step 6 of QURAN-IMPL-001 §5.2 and the content gate of §5.6: C-1 to C-14 against a built
  * edition. Step 7 — pointing `current` at it — happens only when every check passes, so content
  * that fails verification is never served.
  *
@@ -178,6 +179,18 @@ export function verifikasi({ root, edisi = bangunanTerbaru(root) ?? EDISI, teksT
   // C-13: the derived surah-header and basmalah lines (§5.7), re-checked on the built pages.
   const barisSalahJenis = halaman.filter((h) => h.baris.some((b) => b.jenis !== "ayat" && b.kata.length));
   catat("C-13", barisSalahJenis.length === 0, `${barisSalahJenis.length} halaman punya baris bukan-ayat yang berisi kata`);
+
+  // C-14: every reciter the manifest offers has a recording and a moment for each of the 6,236
+  // ayahs, counted against Tanzil. A gap here would highlight one ayah while another is recited.
+  if (!manifest.audio) {
+    lewati("C-14", "audio belum dipasang pada edisi ini");
+  } else {
+    const perSurah = [...jumlahTanzil.entries()].sort(([a], [b]) => a - b).map(([, n]) => n);
+    const masalah = manifest.audio.flatMap((q) =>
+      periksaQari(JSON.parse(readFileSync(join(dir, "audio", `${q.id}.json`), "utf-8")), perSurah).map((m) => `${q.id} ${m}`),
+    );
+    catat("C-14", masalah.length === 0, `${manifest.audio.map((q) => q.id).join(", ")}: ${masalah.length} masalah${masalah.length ? ` (${masalah.slice(0, 3).join("; ")})` : ""}`);
+  }
 
   return { lulus: hasil.every((h) => h.lulus), hasil, lengkap, edisi };
 }

@@ -57,13 +57,20 @@ export function TentangMushaf({ edisi }: { edisi: Edisi | null }) {
           ) : (
             <p>Terjemah belum dipasang pada edisi ini.</p>
           )}
+          {edisi.audio?.length ? (
+            <p>
+              <span className="font-semibold text-brand-heading">Murattal</span> dari{" "}
+              <a className="underline" href="https://quran.foundation" rel="noreferrer noopener" target="_blank">Quran Foundation</a>
+              , dibacakan oleh {edisi.audio.map((q) => q.nama).join(", ")}. Rekamannya diputar langsung dari server mereka
+              dan tidak disalin ke server yayasan.
+            </p>
+          ) : null}
         </div>
       </section>
 
       <section className="rounded-2xl border border-border/70 bg-surface-raised p-5 sm:p-6">
         <h2 className="font-display text-lg font-semibold text-brand-heading">Yang belum ada di sini</h2>
         <ul className="mt-3 flex list-disc flex-col gap-1.5 pl-5 text-sm leading-6 text-muted-foreground">
-          <li>Terjemah per ayat dan catatan kakinya.</li>
           <li>Menandai bacaan terakhir, dan papan tilawah yang dihitung darinya.</li>
           <li>Bookmark satu ayat atau deretan ayat.</li>
           <li>

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, exis
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { salinAudio } from "./audio.mjs";
 import { BENTUK_PEMBUKA, JUMLAH_HALAMAN, periksaBarisKosong, petaAyat, susunHalaman } from "./edisi.mjs";
 import { tolakJikaDalamGit } from "./fetch-qf.mjs";
 import { TERJEMAH } from "./fetch-enc.mjs";
@@ -87,6 +88,8 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   const kunciEdisi = new Set(halaman.flatMap((h) => h.ayat));
   const terjemah = salinTerjemah({ root, tujuan, kunciEdisi, lapor });
 
+  const audio = salinAudio({ root, tujuan, jumlahAyat: surahs.map((s) => s.jumlah_ayat), lapor });
+
   const asalFont = join(root, "raw", "fonts", "v2");
   let font = 0;
   if (existsSync(asalFont)) {
@@ -110,12 +113,21 @@ export function bangunEdisi({ root, surahId = JSON.parse(readFileSync(surahIdPat
   // §8.4 needs the page each juz and each hizb begins on. Those numbers are read off the pages
   // that were just built — never typed from memory — so a repagination moves them with the data
   // instead of leaving the jump menu pointing at the wrong page.
-  const navigasi = { juz: mulaiPenanda(halaman, "juz", 30), hizb: mulaiPenanda(halaman, "hizb", 60) };
+  //
+  // The player also needs the first ayah of each page and each juz: to play "this page" or "this
+  // juz", and to turn the page when the recitation reaches the next one.
+  const navigasi = {
+    juz: mulaiPenanda(halaman, "juz", 30),
+    hizb: mulaiPenanda(halaman, "hizb", 60),
+    ayat_halaman: halaman.map((h) => h.ayat[0]),
+    ayat_juz: ayatAwalJuz(ayatMeta),
+  };
 
   const manifest = {
     edisi: EDISI,
     navigasi,
     mushaf: { nama: info.name, keterangan: info.description, halaman: info.pages_count, baris_per_halaman: info.lines_per_page, qirat: info.qirat?.name ?? null },
+    audio,
     lengkap: halaman.length === JUMLAH_HALAMAN && font === JUMLAH_HALAMAN,
     jumlah: { halaman: halaman.length, surah: surahs.length, ayat: ayatMeta.size, font },
     dibangun_pada: new Date().toISOString(),
@@ -235,6 +247,13 @@ function mulaiPenanda(halaman, kunci, jumlah) {
     if (mulai[i] < mulai[i - 1]) throw new Error(`${kunci} ${i + 1} mulai sebelum ${kunci} ${i}`);
   }
   return mulai;
+}
+
+/** The ayah each juz begins with, in mushaf order. */
+function ayatAwalJuz(ayatMeta) {
+  const awal = [];
+  for (const [, m] of [...ayatMeta].sort(([a], [b]) => a - b)) if (m.juz && !awal[m.juz - 1]) awal[m.juz - 1] = m.kunci;
+  return awal;
 }
 
 function waktuSinkron(rawQf) {

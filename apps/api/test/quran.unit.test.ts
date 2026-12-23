@@ -33,6 +33,7 @@ describe("QURAN-IMPL-001 §10 log", () => {
     // segment, so the path is cut back to the route too.
     expect(safeLogUrl("/quran/v1/pages/245?terjemah=1")).toBe("/quran/v1/pages");
     expect(safeLogUrl("/quran/v1/surahs/18/translation")).toBe("/quran/v1/surahs");
+    expect(safeLogUrl("/quran/v1/audio/alafasy")).toBe("/quran/v1/audio");
     expect(safeLogUrl("/quran/v1/content/qcf-v2-1441.v1/fonts/v2/p245.woff2")).toBe("/quran/v1/content");
     expect(safeLogUrl("/quran/v1/scoreboards?scope=unit:biro-quran&at=2026-12-15")).toBe("/quran/v1/scoreboards");
     expect(safeLogUrl("/admin/quran/pengelola?page=2")).toBe("/admin/quran/pengelola");

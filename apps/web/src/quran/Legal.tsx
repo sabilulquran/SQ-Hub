@@ -47,7 +47,14 @@ export function Privasi() {
       <h2 className="font-display text-base font-semibold text-brand-heading">Isi mushaf</h2>
       <p>
         Tata letak dan font mushaf disalin dari Quran Foundation dan dilayani dari server yayasan sendiri. Teks ayat
-        diperiksa silang dengan Tanzil Project. Tidak ada data Anda yang dikirim ke pihak mana pun di luar yayasan.
+        diperiksa silang dengan Tanzil Project. Membaca mushaf tidak mengirim data Anda ke pihak mana pun di luar
+        yayasan.
+      </p>
+      <h2 className="font-display text-base font-semibold text-brand-heading">Murattal</h2>
+      <p>
+        Saat Anda memutar murattal, peramban Anda mengambil rekamannya langsung dari server Quran Foundation. Server itu
+        menerima alamat internet perangkat Anda dan surah yang diputar, tetapi tidak menerima nama atau Akun SQ Anda.
+        Yayasan tidak mencatat apa yang Anda dengarkan.
       </p>
       <h2 className="font-display text-base font-semibold text-brand-heading">Pertanyaan</h2>
       <p>Hubungi Sekretariat Yayasan Sabilul Qur&rsquo;an.</p>
@@ -65,7 +72,8 @@ export function Ketentuan() {
       <h2 className="font-display text-base font-semibold text-brand-heading">Isi mushaf</h2>
       <p>
         Tata letak halaman dan font berasal dari Quran Foundation dan dipakai menurut Developer Terms mereka. Teks ayat
-        diperiksa silang dengan Tanzil Project (CC BY 3.0). Isi mushaf tidak boleh disalin keluar dari aplikasi ini atau
+        diperiksa silang dengan Tanzil Project (CC BY 3.0). Rekaman murattal juga dari Quran Foundation. Isi mushaf dan
+        rekamannya tidak boleh disalin keluar dari aplikasi ini atau
         disebarkan ulang.
       </p>
       <h2 className="font-display text-base font-semibold text-brand-heading">Pemakaian yang wajar</h2>
