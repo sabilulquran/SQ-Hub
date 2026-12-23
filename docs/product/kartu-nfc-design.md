@@ -29,54 +29,54 @@ Keadaan per 2026-12-23: 3 kartu pegawai aktif dan belum ada kartu siswa terbit, 
 | --- | --- | --- |
 | Kehadiran siswa dan acara | Kesiswaan SQ (M2) untuk siswa; acara `TBD` | Dipindai petugas yang sudah masuk; foto pemilik tampil |
 | Presensi harian pegawai | HCIS (ATT) | Mesin presensi tetap yang utama; kartu hanya cadangan karena dapat dititipkan |
-| Pembayaran kantin | Saldo dan transaksi: Keuangan (KEU-001) | Chip yang terverifikasi, foto di layar kasir, batas belanja harian, PIN di atas nominal tertentu |
+| Pembayaran kantin | Saldo dan transaksi: Keuangan (KEU-001) | Foto di layar kasir, batas belanja harian, PIN di atas nominal tertentu |
 
 Letak kantin (modul Keuangan atau aplikasi sendiri) `TBD` menurut STRUKTUR-001 §9. Untuk siswa, foto dan data hanya tampil kepada petugas berwenang.
 
 ## 5. Pilihan chip
 
+Keputusan Product Owner 2026-12-23: utamakan barang yang dijual di Indonesia, dan **chip statis dapat diterima**.
+
 | Chip | Penilaian |
 | --- | --- |
-| **NTAG 424 DNA** | **Usulan (`DRAFT`).** Setiap ditempel, chip menghasilkan alamat dengan kode AES yang berubah, dan server memeriksa kode serta penghitungnya. Terbaca HP tanpa aplikasi khusus, jadi cocok dengan pola `/cek/<kode>` |
-| MIFARE DESFire EV2/EV3 | Pilihan bila kelak dipakai juga untuk pintu atau mesin kasir khusus. Butuh pembaca dan integrasi tersendiri |
-| MIFARE Classic, atau kartu apa pun yang hanya dibaca UID-nya | **Ditolak** untuk identitas: kuncinya dapat dibongkar atau UID-nya ditiru |
+| **NTAG215** | **Dipilih.** Mudah didapat di Indonesia, terbaca HP, dan memorinya (504 byte) lebih dari cukup untuk alamat `/cek/<kode>` |
+| NTAG213 atau NTAG216 | Pengganti yang setara; bedanya hanya ukuran memori |
+| NTAG 424 DNA | Ditunda. Kodenya berubah setiap ditempel sehingga sulit disalin, tetapi di Indonesia baru ditemukan dalam paket 1.000 kartu (±Rp16.900 per kartu) |
+| MIFARE Classic 1K | Tidak dipakai: tidak semua HP dapat membacanya dan kuncinya dapat dibongkar |
+| Proximity 125 kHz (EM4100) | Tidak dipakai: tidak terbaca HP |
 
-Akibat pada alat:
+Chip berisi alamat yang sama dengan QR kartu itu, lalu dikunci supaya isinya tidak dapat ditulis ulang. Jadi chip statis **setara QR**: cepat ditempel, tetapi isinya tetap dapat disalin. Akibatnya, pembayaran wajib memakai faktor kedua menurut §3 butir 4 (foto di layar kasir, batas harian, PIN).
 
-- Pembacaan NFC dari dalam halaman web (Web NFC) praktis hanya ada di Chrome Android. Petugas perlu HP Android ber-NFC; perangkat lain memakai QR.
-- Pembaca USB murah umumnya hanya mengirim UID, sehingga tidak memenuhi §3 butir 4. Pembaca kasir harus dapat membaca isi NDEF.
-- Chip perlu ditulisi kunci sebelum dibagikan. Kunci dibedakan per kartu, dan penyimpanannya dirancang di specification; kunci tidak pernah masuk repository.
+Pembacaan NFC dari dalam halaman web (Web NFC) praktis hanya ada di Chrome Android. Petugas perlu HP Android ber-NFC; perangkat lain memakai QR.
 
-Sumber: [NXP NTAG 424 DNA](https://www.nxp.com/products/NTAG424DNA), [NXP AN12196](https://www.nxp.jp/docs/en/application-note/AN12196.pdf), [Chrome: Web NFC](https://developer.chrome.com/docs/capabilities/nfc), [caniuse: Web NFC](https://caniuse.com/webnfc), [kelemahan MIFARE Classic (ePrint 2009/137)](https://eprint.iacr.org/2009/137). Rincian format chip diperiksa ulang pada datasheet saat menulis specification.
+Sumber: [NXP NTAG213/215/216](https://www.nxp.com/products/NTAG213_215_216), [NXP NTAG 424 DNA](https://www.nxp.com/products/NTAG424DNA), [Chrome: Web NFC](https://developer.chrome.com/docs/capabilities/nfc), [caniuse: Web NFC](https://caniuse.com/webnfc), [kelemahan MIFARE Classic (ePrint 2009/137)](https://eprint.iacr.org/2009/137).
 
 ## 6. Urutan
 
-1. **Sebelum cetak massal:** beli contoh sekitar 10 kartu kosong CR80 ber-NTAG 424 DNA. Uji hasil cetak pada printer yang dipakai, pembacaan di beberapa HP, dan daya tahan. Harga ada di §6.1.
-2. **Pengenal kartu:** specification di HCIS dan Keluarga SQ untuk mencatat chip pada kartu, dan satu jawaban internal "kartu ini milik siapa dan masih berlaku" bagi aplikasi yang diberi izin.
+1. **Sebelum cetak massal:** uji sekitar 10 kartu NTAG215 **dengan data contoh**: hasil cetak, pembacaan di beberapa HP Android dan iPhone, dan daya tahan.
+2. **Pengenal kartu:** specification di HCIS dan Keluarga SQ untuk satu jawaban internal "kartu ini milik siapa dan masih berlaku" bagi aplikasi yang diberi izin.
 3. **Pemakaian pertama: kehadiran siswa atau acara**, karena risikonya paling kecil. Menunggu Kesiswaan SQ M2.
 4. **Kantin**, setelah Keuangan memiliki saldo dan aturan uang saku.
 
-Kartu yang terbit sebelum langkah 1 selesai tetap sah. Kartu itu diganti lewat terbit ulang biasa hanya bila pemiliknya memerlukan NFC.
+Kartu yang terbit sebelum langkah 1 selesai tetap sah dan diganti lewat terbit ulang biasa hanya bila pemiliknya memerlukan NFC.
 
-### 6.1 Harga dan cara cetak (diperiksa 2026-12-23)
+### 6.1 Harga dan cara cetak (Tokopedia, 2026-12-23)
 
-Spesifikasi contoh: PVC putih CR80 (85,5 × 54 mm, tebal sampai 0,9 mm), chip NXP NTAG 424 DNA asli, belum dikunci, dapat dicetak printer kartu *direct-to-card*.
-
-| Sumber | Harga per kartu, belum termasuk pajak dan ongkir | Catatan |
+| Pilihan | Harga iklan | Catatan |
 | --- | --- | --- |
-| [NFC.CARDS](https://nfc.cards/en/white-cards/46-nfc-card-ntag424-dna.html) (Prancis) | €1,59 (10), €1,45 (20), €1,35 (100) | Minimum 10; mengirim ke seluruh dunia; ongkir ke Indonesia tidak tertulis |
-| [GoToTags](https://store.gototags.com/nfc-pvc-card-ntag-424-dna/) (AS/Kanada) | $0,80 (10), $0,77 (100) | Minimum 10; pengiriman ke Indonesia tidak tertulis; mendukung *direct-to-card*, *retransfer*, dan UV |
-| [Shop NFC](https://shopnfc.com/en/nfc-cards/596-nfc-cards-in-pvc-ntag424-dna.html) (Italia) | €1,59 (10), €0,95 (200) | Stok kosong saat diperiksa |
+| Kartu NTAG215 polos | Rp4.300–6.000 per kartu | Minimum 1 atau 10, tergantung toko |
+| Jasa cetak kartu NFC (memori 504 byte), penuh warna | Rp20.000 per kartu | Minimum 1; pengerjaan 1–2 hari; penulisan alamat ke chip varian terpisah. Konfirmasi bahwa harga sudah termasuk kartu dan dua sisi |
+| Jasa cetak MIFARE atau Proximity | mulai Rp5.500–7.500 per kartu, untuk jumlah besar | Chip tidak sesuai §5 |
+| Printer kartu sendiri | sekitar Rp13,5–17 juta, belum termasuk pita | Baru sepadan pada kisaran seribu kartu atau lebih |
 
-Penjual di Indonesia untuk chip ini belum ditemukan. Kartu RFID yang ditawarkan percetakan lokal umumnya MIFARE Classic atau EM4100, yang ditolak pada §5.
-
-Kartu ber-chip dapat dicetak sendiri dengan printer kartu. Printer inkjet membutuhkan kartu berlapis khusus inkjet, dan versi NTAG 424 DNA-nya belum ditemukan. Pembelian printer menunggu hasil uji contoh dan jumlah kartu per tahun.
+Yayasan belum punya printer kartu, jadi tahap awal memakai jasa cetak (`DRAFT`). Percetakan luar akan menerima nama dan foto pemilik kartu; sebelum mencetak kartu asli, terutama kartu siswa, tetapkan dulu data apa yang boleh dikirim dan kewajiban percetakan menghapusnya.
 
 ## 7. Belum diputuskan
 
 | Nomor | Pertanyaan | Kapan |
 | --- | --- | --- |
-| 1 | Kartu ber-chip untuk semua orang, atau siswa dulu | Setelah harga contoh ada |
+| 1 | Kartu ber-chip untuk semua orang, atau siswa dulu | Setelah uji contoh |
 | 2 | Siapa menanggung biaya kartu dan penggantian kartu hilang | Sebelum cetak massal |
 | 3 | Batas belanja harian dan nominal wajib PIN | Specification kantin |
-| 4 | Kantin sebagai modul Keuangan atau aplikasi sendiri | Specification kantin |
+| 4 | Data yang boleh dikirim ke percetakan luar, atau membeli printer sendiri | Sebelum cetak massal |
+| 5 | Kantin sebagai modul Keuangan atau aplikasi sendiri | Specification kantin |
