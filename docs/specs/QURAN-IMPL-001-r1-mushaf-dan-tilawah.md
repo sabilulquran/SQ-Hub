@@ -149,6 +149,8 @@ Karena peramban menghubungi server mereka, Kebijakan Privasi menyebutkannya.
 
 **Batas ayat.** Sebuah ayat berlangsung sampai ayat berikutnya mulai, dan ayat tidak pernah mulai sebelum yang sebelumnya berakhir. Aturan ini membetulkan dua baris janggal pada rekaman Alafasy (14:17 berpanjang nol, 60:12 bertumpang); untuk 60:12 dan 60:13 hasilnya dicocokkan dengan jeda senyap di rekamannya sendiri (370,4 dan 420,8 detik).
 
+**Basmalah.** Rekaman tiap surah mulai langsung di ayat 1. Karena itu pemutar membunyikan 1:1 dari qari yang sama di awal setiap surah yang diputar, kecuali Al-Fatihah (ayatnya sendiri), At-Taubah (tidak ada), dan saat hanya satu ayat yang diminta.
+
 **Mushaf tidak bergantung pada audio.** Sinkron audio yang gagal, qari yang datanya berlubang, atau data yang lebih dari 336 jam tanpa sinkron membuat edisi dibangun tanpa audio itu, tidak pernah menggagalkan mushafnya.
 
 ---

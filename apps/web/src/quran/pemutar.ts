@@ -107,6 +107,8 @@ export class Pemutar {
   private audio: HTMLAudioElement | null = null;
   private data: DataQari | null = null;
   private kini = { ayat: 0, ayatKe: 1, rentangKe: 1 };
+  /** The basmalah that opens the surah of `kini` is being recited, before its first ayah. */
+  private basmalah = false;
   /** Where to go once the recording says how long it is; until then its clock means nothing. */
   private tuju: number | null = null;
   /** The recording the element holds; empty while it holds none. */
@@ -150,6 +152,7 @@ export class Pemutar {
     this.ubah({ rentang });
     this.pasangTidur();
     this.kini = { ayat: rentang.dari, ayatKe: 1, rentangKe: 1 };
+    this.basmalah = this.dibukaBasmalah();
     this.putar();
   }
 
@@ -172,6 +175,7 @@ export class Pemutar {
     const { rentang, ayat } = this.tampilan;
     if (!rentang || ayat === null) return;
     this.kini = { ...this.kini, ayat: Math.min(rentang.sampai, Math.max(rentang.dari, ayat + arah)), ayatKe: 1 };
+    this.basmalah = false;
     this.putar();
   }
 
@@ -252,6 +256,18 @@ export class Pemutar {
     this.ubah({ keadaan: "gagal" });
   }
 
+  /** The recordings begin at the first ayah, so the basmalah comes from the same reciter's 1:1. Not
+   *  for a single ayah that was asked for, nor before Al-Fatihah (its own) and At-Taubah (none). */
+  private dibukaBasmalah(): boolean {
+    const { rentang } = this.tampilan;
+    const { surah, ayat } = this.urutan.bagian(this.kini.ayat);
+    return ayat === 1 && this.kini.ayatKe === 1 && surah !== 1 && surah !== 9 && !!rentang && rentang.sampai > rentang.dari;
+  }
+
+  private potonganKini(data: DataQari) {
+    return potongan(data, this.urutan, this.basmalah ? 1 : this.kini.ayat);
+  }
+
   /** Start the current ayah from its first moment. */
   private putar() {
     this.hentikanJam();
@@ -278,7 +294,7 @@ export class Pemutar {
   }
 
   private arahkan(a: HTMLAudioElement, data: DataQari) {
-    const { url, dari } = potongan(data, this.urutan, this.kini.ayat);
+    const { url, dari } = this.potonganKini(data);
     if (this.sumber !== url || a.error) {
       this.tuju = dari;
       this.sumber = url;
@@ -326,13 +342,17 @@ export class Pemutar {
   private periksa() {
     const a = this.audio;
     if (!a || !this.data || this.tampilan.keadaan !== "main" || this.tuju !== null || a.seeking || this.hening !== undefined) return;
-    if (a.currentTime * 1000 >= potongan(this.data, this.urutan, this.kini.ayat).sampai) this.selesaiAyat();
+    if (a.currentTime * 1000 >= this.potonganKini(this.data).sampai) this.selesaiAyat();
   }
 
   private selesaiAyat() {
     const { rentang, setelan } = this.tampilan;
     const a = this.audio;
     if (!rentang || !a || !this.data) return;
+    if (this.basmalah) {
+      this.basmalah = false;
+      return this.putar();
+    }
     const lewatWaktu = this.tidurPada !== null && Date.now() >= this.tidurPada;
     const lanjut = lewatWaktu ? null : berikutnya(this.kini, rentang, setelan);
     if (!lanjut) return this.berhenti();
@@ -340,6 +360,7 @@ export class Pemutar {
     const lama = potongan(this.data, this.urutan, this.kini.ayat);
     const sambung = lanjut.ayat === this.kini.ayat + 1 && !a.ended && potongan(this.data, this.urutan, lanjut.ayat).url === lama.url;
     this.kini = lanjut;
+    this.basmalah = this.dibukaBasmalah();
     if (setelan.jeda > 0) {
       a.pause();
       window.clearInterval(this.detak);

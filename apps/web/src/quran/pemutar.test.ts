@@ -157,12 +157,43 @@ describe("pemutar", () => {
     await mulai(3, 6);
     audio.ended = true;
     audio.dispatchEvent(new Event("ended"));
+    // Basmalah surah berikutnya diambil dari 1:1, dan bilah sudah menyebut surah itu.
+    expect(kini()).toEqual(["memuat", 4]);
+    audio.siap();
+    audio.sampai(2);
     expect(kini()).toEqual(["memuat", 4]);
     audio.siap();
     audio.sampai(2.1);
     audio.sampai(4.1);
     expect(kini()).toEqual(["memuat", 6]);
-    expect(audio.riwayat).toEqual(["1.mp3", "2.mp3", "3.mp3"]);
+    expect(audio.riwayat).toEqual(["1.mp3", "2.mp3", "1.mp3"]);
+  });
+
+  it("basmalah dibaca di awal surah, sekali, dan tidak untuk satu ayat yang diminta", async () => {
+    pemutar.atur({ ulangAyat: 2, jeda: 1 });
+    await mulai(4, 5);
+    expect(audio.riwayat).toEqual(["1.mp3"]);
+    audio.sampai(2);
+    audio.siap();
+    expect(audio.riwayat).toEqual(["1.mp3", "2.mp3"]);
+    expect([audio.currentTime, audio.paused, ...kini()]).toEqual([0, false, "main", 4]);
+    audio.sampai(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(audio.riwayat).toEqual(["1.mp3", "2.mp3"]);
+    pemutar.berhenti();
+    audio.riwayat = [];
+    await mulai(6, 6);
+    expect(audio.riwayat).toEqual(["3.mp3"]);
+  });
+
+  it("At-Taubah tidak dibuka dengan basmalah", async () => {
+    const sepuluh = Array.from({ length: 10 }, () => ({ jumlah_ayat: 2 }));
+    const data: DataQari = { ...DATA, surah: sepuluh.map((_, i) => ({ url: `https://contoh.test/s${i + 1}.mp3`, batas: [0, 2000, 4000] })) };
+    pemutar = new Pemutar(new UrutanAyat(sepuluh), "a", () => Promise.resolve(data), () => audio as unknown as HTMLAudioElement);
+    await mulai(17, 18);
+    expect(audio.src).toBe("https://contoh.test/s9.mp3");
+    await mulai(19, 20);
+    expect(audio.src).toBe("https://contoh.test/s1.mp3");
   });
 
   it("jeda antarayat diam sepanjang ayatnya, lalu mulai ayat berikutnya", async () => {
