@@ -275,5 +275,7 @@ provided and left empty so `training.md` D-16 is not violated).
   (DRAFT/DISCOVERY; owner decisions in §2, open questions in §11).
 - `docs/product/foundation-prd.md` — Directory operational TBDs and Foundation
   boundaries.
+- `docs/product/kartu-nfc-design.md` — KARTU-001 plan for NFC employee and
+  student cards (direction ACCEPTED by the owner 2026-12-23; details DRAFT).
 - `docs/product/benchmark-microsoft-2026-12.md` — Microsoft Dynamics 365 and
   Microsoft Cloud for Nonprofit benchmark, with what has landed and what is parked.
