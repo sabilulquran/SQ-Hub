@@ -9,7 +9,7 @@ import { BrandLockup } from "@/components/BrandLockup";
 import { AyatSheet } from "@/quran/AyatSheet";
 import { Ketentuan, Privasi } from "@/quran/Legal";
 import { Lompat } from "@/quran/Lompat";
-import { useLayarPenuh } from "@/quran/layar-penuh";
+import { JEDA_KETUK_MS, ketukGanda, useLayarPenuh, type Ketukan } from "@/quran/layar-penuh";
 import { MushafHalaman } from "@/quran/MushafHalaman";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import {
@@ -210,8 +210,44 @@ export function QuranApp() {
     if (spread(tujuan, dua)[0] !== spread(halaman, dua)[0]) pindah(tujuan);
   }, [halaman, dua, pindah]);
 
-  const { penuh, tampak, tunjuk, masuk: masukPenuh, keluar: keluarPenuh } = useLayarPenuh();
+  const { penuh, tampak, petunjuk, tunjuk, sembunyi, alih, masuk: masukPenuh, keluar: keluarPenuh } = useLayarPenuh();
   const mushaf = route.name === "mushaf" && !!edisiAktif;
+
+  // In full screen a double tap belongs to the controls, and nearly every tap lands on an ayah. So
+  // the ayah waits out the pause a second tap would need; outside full screen it opens at once.
+  const ketukan = useRef<Ketukan | null>(null);
+  const tunda = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(tunda.current), []);
+
+  const pilihAyat = useCallback((kunci: string) => {
+    const pilih = () => setAyat((kini) => (kini === kunci ? null : kunci));
+    window.clearTimeout(tunda.current);
+    if (penuh) tunda.current = window.setTimeout(pilih, JEDA_KETUK_MS);
+    else pilih();
+  }, [penuh]);
+
+  const ketuk = useCallback((event: { clientX: number; clientY: number; timeStamp: number }) => {
+    const kini = { x: event.clientX, y: event.clientY, saat: event.timeStamp };
+    if (!ketukGanda(ketukan.current, kini)) {
+      ketukan.current = kini;
+      return;
+    }
+    ketukan.current = null;
+    window.clearTimeout(tunda.current);
+    alih();
+  }, [alih]);
+
+  /** A swipe or an arrow key turns the page and takes the controls away if they are still up. */
+  const balikTanpaKendali = useCallback((arah: 1 | -1) => {
+    window.clearTimeout(tunda.current);
+    if (penuh) {
+      sembunyi();
+      // A button clicked earlier still has the focus, and an arrow key would make that focus visible.
+      const fokus = document.activeElement;
+      if (fokus instanceof HTMLElement && fokus.closest("[role=toolbar]")) fokus.blur();
+    }
+    balik(arah);
+  }, [penuh, sembunyi, balik]);
 
   useEffect(() => {
     if (!mushaf || lompat) return;
@@ -223,11 +259,11 @@ export function QuranApp() {
       const arah = arahTombol(event.key);
       if (!arah) return;
       event.preventDefault();
-      balik(arah);
+      balikTanpaKendali(arah);
     };
     window.addEventListener("keydown", tekan);
     return () => window.removeEventListener("keydown", tekan);
-  }, [mushaf, lompat, penuh, keluarPenuh, balik]);
+  }, [mushaf, lompat, penuh, keluarPenuh, balikTanpaKendali]);
 
   const sentuh = useRef<{ x: number; y: number } | null>(null);
 
@@ -283,14 +319,12 @@ export function QuranApp() {
   // sizes itself to the space that is free instead of overflowing it. Every other screen (Tentang
   // mushaf ini) still scrolls, because those are documents, not pages.
   return (
-    <div
-      className={`flex bg-background ${mushaf ? "h-dvh flex-col overflow-hidden" : "min-h-dvh flex-col"}`}
-      onPointerMove={layarPenuh ? tunjuk : undefined}
-      onPointerDown={layarPenuh ? tunjuk : undefined}
-    >
+    <div className={`flex bg-background ${mushaf ? "h-dvh flex-col overflow-hidden" : "min-h-dvh flex-col"}`}>
       {layarPenuh ? (
         <KendaliPenuh
           tampak={tampak}
+          petunjuk={petunjuk}
+          onSentuh={() => tunjuk()}
           nomor={bentangan.join("–")}
           onBalik={balik}
           diAwal={diAwal}
@@ -314,9 +348,10 @@ export function QuranApp() {
       )}
 
       <main
+        onClick={layarPenuh ? ketuk : undefined}
         className={
           layarPenuh
-            ? "flex w-full min-h-0 flex-1 flex-col p-1 sm:p-2"
+            ? "flex w-full min-h-0 flex-1 select-none flex-col p-1 sm:p-2"
             : mushaf
             ? "mx-auto flex w-full min-h-0 max-w-6xl flex-1 flex-col px-3 pb-3 pt-3 sm:px-6"
             : "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6"
@@ -379,7 +414,7 @@ export function QuranApp() {
                 sentuh.current = null;
                 if (!mulai || !akhir) return;
                 const arah = arahGeser(akhir.clientX - mulai.x, akhir.clientY - mulai.y);
-                if (arah) balik(arah);
+                if (arah) balikTanpaKendali(arah);
               }}
             >
               {bentangan.map((nomor) => (
@@ -392,7 +427,7 @@ export function QuranApp() {
                     surah={surah}
                     ayatTerpilih={ayat}
                     penuh={layarPenuh}
-                    onPilihAyat={(kunci) => setAyat((kini) => (kini === kunci ? null : kunci))}
+                    onPilihAyat={pilihAyat}
                   />
                 </div>
               ))}
@@ -415,15 +450,17 @@ export function QuranApp() {
       {ayat ? <AyatSheet ayat={ayat} surah={surah} onTutup={() => setAyat(null)} /> : null}
 
       {/* QF-6 and the Tanzil terms want the attribution on the page the text is read on, so it
-          stays, full screen included — but on one compact line, because every pixel here is a
-          pixel off the mushaf. */}
-      <footer className={`shrink-0 ${layarPenuh ? "" : "border-t border-border/70"}`}>
-        <div className={`mx-auto max-w-6xl truncate px-4 text-muted-foreground sm:px-6 ${layarPenuh ? "pb-1 text-center text-[0.65rem] leading-none" : "py-2 text-[0.7rem]"}`}>
-          Quran fonts provided by Quran Foundation · Teks diperiksa silang dengan Tanzil Project ·{" "}
-          <a className="underline" href="/privasi">Kebijakan Privasi</a> ·{" "}
-          <a className="underline" href="/ketentuan">Ketentuan Penggunaan</a>
-        </div>
-      </footer>
+          stays — but on one compact line, because every pixel here is a pixel off the mushaf. Full
+          screen drops it (owner, 23 Dec 2026): it is back on leaving, and always in "Tentang". */}
+      {layarPenuh ? null : (
+        <footer className="shrink-0 border-t border-border/70">
+          <div className="mx-auto max-w-6xl truncate px-4 py-2 text-[0.7rem] text-muted-foreground sm:px-6">
+            Quran fonts provided by Quran Foundation · Teks diperiksa silang dengan Tanzil Project ·{" "}
+            <a className="underline" href="/privasi">Kebijakan Privasi</a> ·{" "}
+            <a className="underline" href="/ketentuan">Ketentuan Penggunaan</a>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }
@@ -535,11 +572,13 @@ export function Geser({ arah, onKlik, mati }: { arah: 1 | -1; onKlik: () => void
 
 /**
  * The only controls in full screen. They lie over the page and leave after a moment, so the mushaf
- * has the whole screen; any touch, mouse movement or keyboard focus brings them back. While hidden
- * they let taps through to the ayah underneath.
+ * has the whole screen; a double tap or keyboard focus brings them back, turning a page does not.
+ * While hidden they let taps through to the ayah underneath.
  */
 export function KendaliPenuh({
   tampak,
+  petunjuk = false,
+  onSentuh,
   nomor,
   onBalik,
   diAwal,
@@ -547,6 +586,9 @@ export function KendaliPenuh({
   onKeluar,
 }: {
   tampak: boolean;
+  /** On the way in, say how to get the controls back: nothing on the bare page would. */
+  petunjuk?: boolean;
+  onSentuh?: () => void;
   nomor: string;
   onBalik: (arah: 1 | -1) => void;
   diAwal: boolean;
@@ -557,6 +599,8 @@ export function KendaliPenuh({
     <div
       role="toolbar"
       aria-label="Kendali layar penuh"
+      onPointerMove={onSentuh}
+      onPointerDown={onSentuh}
       className={`fixed left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-border/70 bg-surface-raised p-1.5 shadow-[var(--shadow-overlay)] transition-opacity duration-300 has-[:focus-visible]:opacity-100 motion-reduce:transition-none ${
         tampak ? "" : "pointer-events-none opacity-0"
       }`}
@@ -572,6 +616,11 @@ export function KendaliPenuh({
         <Minimize className="h-4 w-4" aria-hidden="true" />
         Keluar
       </button>
+      {petunjuk ? (
+        <p className="absolute left-1/2 top-full mt-2 -translate-x-1/2 whitespace-nowrap rounded-full bg-brand-primary-deep px-3 py-1.5 text-xs font-medium text-white">
+          Ketuk layar dua kali untuk memunculkan tombol ini
+        </p>
+      ) : null}
     </div>
   );
 }

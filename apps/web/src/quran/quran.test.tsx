@@ -18,6 +18,7 @@ import {
   surahHalaman,
   tinggiBaris,
 } from "@/quran/MushafHalaman";
+import { ketukGanda } from "@/quran/layar-penuh";
 import {
   HALAMAN_TERAKHIR,
   arahGeser,
@@ -125,7 +126,29 @@ describe("§8.4 arah mushaf: halaman berikutnya ada di kiri", () => {
   });
 });
 
+describe("§8.4 ketuk dua kali", () => {
+  const awal = { x: 200, y: 400, saat: 1000 };
+
+  it("dua ketukan cepat di tempat yang sama", () => {
+    expect(ketukGanda(awal, { x: 210, y: 395, saat: 1220 })).toBe(true);
+  });
+
+  it("ketukan pertama, yang terlalu lama, atau yang berjauhan bukan ketukan ganda", () => {
+    expect(ketukGanda(null, awal)).toBe(false);
+    expect(ketukGanda(awal, { x: 200, y: 400, saat: 1400 })).toBe(false);
+    expect(ketukGanda(awal, { x: 300, y: 400, saat: 1100 })).toBe(false);
+  });
+});
+
 describe("§8.4 layar penuh", () => {
+  it("saat baru masuk memberi tahu cara memunculkan tombolnya lagi", () => {
+    const html = (petunjuk: boolean) => renderToStaticMarkup(
+      <KendaliPenuh tampak petunjuk={petunjuk} nomor="3" onBalik={() => undefined} diAwal={false} diAkhir={false} onKeluar={() => undefined} />,
+    );
+    expect(html(true)).toContain("Ketuk layar dua kali");
+    expect(html(false)).not.toContain("Ketuk layar dua kali");
+  });
+
   const kendali = (tampak: boolean) => renderToStaticMarkup(
     <KendaliPenuh tampak={tampak} nomor="3–4" onBalik={() => undefined} diAwal={false} diAkhir={false} onKeluar={() => undefined} />,
   );
