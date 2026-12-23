@@ -67,8 +67,8 @@ export function TentangMushaf({ edisi }: { edisi: Edisi | null }) {
           <li>Menandai bacaan terakhir, dan papan tilawah yang dihitung darinya.</li>
           <li>Bookmark satu ayat atau deretan ayat.</li>
           <li>
-            Kepala surah dan basmalah digambar dengan huruf Arab perangkat Anda, bukan ukiran mushaf cetaknya: Quran
-            Foundation tidak menerbitkan font untuk kedua baris itu secara terpisah.
+            Ukiran asli mushaf cetaknya. Bingkai dan hiasan di sini gambar kami sendiri bergaya mushaf Madinah, dan
+            nama surah ditulis dengan huruf Arab perangkat Anda: Quran Foundation tidak menerbitkannya secara terpisah.
           </li>
         </ul>
       </section>

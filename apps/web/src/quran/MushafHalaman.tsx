@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { BingkaiHias, LEBAR_PITA, MedaliNomor, PitaSurah, SELA_DALAM, TEPI_TEKS } from "@/quran/Ornamen";
 import { muatFont, muatHalaman, namaFont, type Baris, type Halaman, type Kata, type Surah } from "@/quran/api";
 
 /**
@@ -23,10 +24,32 @@ export interface MushafHalamanProps {
 
 type State =
   | { status: "memuat" }
-  | { status: "siap"; halaman: Halaman }
+  | { status: "siap"; halaman: Halaman; basmalah: string | null }
   | { status: "gagal"; pesan: string };
 
 const BASMALAH = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ";
+
+/**
+ * The basmalah as the mushaf writes it: the first ayah of page 1, drawn with page 1's own font,
+ * without its number. Every other surah opens with the same line, so the glyphs are the right
+ * ones, and they are already on the server. Null when that page cannot be read — the line then
+ * falls back to the device's Arabic face, never to an empty space.
+ */
+export function glyphBasmalah(halaman: Halaman): string | null {
+  const kata = halaman.baris.flatMap((b) => b.kata).filter((k) => k.ayat === "1:1" && k.jenis === "kata");
+  return kata.length === 4 ? kata.map((k) => k.glyph).join(" ") : null;
+}
+
+const angkaArab = (nomor: number) => nomor.toLocaleString("ar-EG", { useGrouping: false });
+
+/** The surah a page opens in, for the line above the frame. */
+export function surahHalaman(halaman: Halaman): number | null {
+  for (const b of halaman.baris) {
+    if (b.surah) return b.surah;
+    if (b.kata[0]) return Number(b.kata[0].ayat.split(":")[0]);
+  }
+  return null;
+}
 
 /**
  * A mushaf page is a page, not a banner. Left to fill a desktop column it becomes a metre of
@@ -39,7 +62,8 @@ const LEBAR_HALAMAN = "min(34rem, 100%)";
 /** Line height as a share of the column, so fifteen lines keep an even rhythm at any width. */
 const BARIS_PER_HALAMAN = 15;
 const TINGGI_BARIS_CQI = 9.2;
-const TINGGI_BARIS = `${TINGGI_BARIS_CQI}cqi`;
+/** On a page taller than its proportions — a phone — the lines share the rest, up to here. */
+const TINGGI_BARIS_MAKS_CQI = 11.5;
 
 /**
  * The page's proportions, in the same unit as everything inside it.
@@ -52,11 +76,21 @@ const TINGGI_BARIS = `${TINGGI_BARIS_CQI}cqi`;
  * Every piece of that height is written in `cqi` — a share of the page's own width — so this
  * ratio is exact rather than a guess that drifts as the page resizes.
  */
-const PADDING_ATAS_CQI = 2.5;
-const PADDING_BAWAH_CQI = 1.5;
+const KEPALA_CQI = 5.2;
 const KAKI_CQI = 7;
-export const TINGGI_HALAMAN_CQI =
-  PADDING_ATAS_CQI + BARIS_PER_HALAMAN * TINGGI_BARIS_CQI + KAKI_CQI + PADDING_BAWAH_CQI;
+/** What the frame takes above and below the lines. */
+const BINGKAI_CQI = 2 * (LEBAR_PITA + SELA_DALAM);
+export const TINGGI_HALAMAN_CQI = KEPALA_CQI + BINGKAI_CQI + BARIS_PER_HALAMAN * TINGGI_BARIS_CQI + KAKI_CQI;
+
+/**
+ * The height of one line, for a page whose height is `tinggi` cqi. Fifteen equal lines always;
+ * only the air between them follows the screen, and never below the page's own rhythm.
+ */
+export function tinggiBaris(tinggi: number): number {
+  const sisa = (tinggi - KEPALA_CQI - KAKI_CQI - BINGKAI_CQI) / BARIS_PER_HALAMAN;
+  if (!Number.isFinite(sisa)) return TINGGI_BARIS_CQI;
+  return Math.min(TINGGI_BARIS_MAKS_CQI, Math.max(TINGGI_BARIS_CQI, sisa));
+}
 
 /** Starting size for a line of ayah text, before it is fitted to the measure below. */
 const UKURAN_DASAR = 5.6;
@@ -116,6 +150,20 @@ export function skalaBaris(lebarAlami: number[], lebarUkur: number, isiPenuh = f
   return Math.min(isiPenuh ? SKALA_MAKS : 1, Math.max(SKALA_MIN, pas));
 }
 
+/**
+ * A line's width at the starting size, from its width at whatever size it is really drawn in.
+ *
+ * The size is read back from the browser, never assumed to be the one last asked for. Chrome can
+ * lay a line out at the previous size while the new one is already in the style (a `cqi` size,
+ * inside a layout effect), and dividing by the size asked for then multiplied the error on every
+ * pass: the type shrank to its floor on some pages and on others ran past the margin, cutting
+ * words off. A measurement taken at any size now gives the same answer.
+ */
+export function lebarDasar(lebar: number, ukuranNyata: number, ukuranDasar: number): number {
+  if (!ukuranNyata || !Number.isFinite(ukuranNyata)) return Number.NaN;
+  return (lebar * ukuranDasar) / ukuranNyata;
+}
+
 type Fit = { skala: number; lebar: Map<number, number>; ukur: number };
 
 const FIT_AWAL: Fit = { skala: 1, lebar: new Map(), ukur: 0 };
@@ -146,7 +194,10 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
       try {
         // Page and font together: either both are ready or the page is not shown.
         const [halaman] = await Promise.all([muatHalaman(nomor), muatFont(edisi, nomor)]);
-        if (!batal) setState({ status: "siap", halaman });
+        const basmalah = halaman.baris.some((b) => b.jenis === "basmalah" || b.basmalah_sebaris)
+          ? await Promise.all([muatHalaman(1), muatFont(edisi, 1)]).then(([awal]) => glyphBasmalah(awal), () => null)
+          : null;
+        if (!batal) setState({ status: "siap", halaman, basmalah });
       } catch {
         if (!batal) setState({ status: "gagal", pesan: `Halaman ${nomor} belum dapat dimuat.` });
       }
@@ -161,8 +212,6 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   const [fit, setFit] = useState<Fit>(FIT_AWAL);
   const skala = fit.skala;
   const wadah = useRef<HTMLDivElement | null>(null);
-  const fitKini = useRef(fit);
-  fitKini.current = fit;
   const putaran = useRef(0);
   const rata = barisDirata(nomor);
 
@@ -176,14 +225,16 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   // scrollWidth is never smaller than the block, so a line that falls short of the measure reads
   // as exactly full. That silently hid every page that needed growing.
   //
-  // What is on screen is already scaled, so each width is divided back out before it is compared.
-  // Measuring the scaled page against the same measure would move it again, and again.
+  // What is on screen is already scaled, so each width is brought back to the starting size, by the
+  // size it is really drawn in (`lebarDasar`). Measuring the scaled page against the same measure
+  // would move it again, and again.
   const pas = useCallback(() => {
     const el = wadah.current;
     if (!el) return;
-    const dipakai = fitKini.current.skala || 1;
     const baris = Array.from(el.querySelectorAll<HTMLElement>("[data-baris-ayat]"));
-    if (baris.length === 0) return;
+    const halamanEl = el.closest("article");
+    if (baris.length === 0 || !halamanEl) return;
+    const dasar = (halamanEl.clientWidth * UKURAN_DASAR) / 100;
 
     const semula = baris.map((b) => b.style.textAlignLast);
     for (const b of baris) b.style.textAlignLast = "start";
@@ -192,9 +243,13 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
       rentang.selectNodeContents(b);
       return {
         nomor: Number(b.dataset.barisAyat),
-        lebar: rentang.getBoundingClientRect().width / dipakai,
+        lebar: rentang.getBoundingClientRect().width,
       };
     });
+    // Read after the widths: measuring them is what settles the layout, and the size has to be the
+    // one those widths were drawn at.
+    const nyata = Number.parseFloat(getComputedStyle(baris[0]!).fontSize);
+    for (const d of diukur) d.lebar = lebarDasar(d.lebar, nyata, dasar);
     baris.forEach((b, i) => {
       b.style.textAlignLast = semula[i] ?? "";
     });
@@ -228,7 +283,7 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   // One pass was not enough, and the page the reader saw was cut off at the margin. A first
   // measurement can land before the page font is the one actually being laid out, and a scale
   // chosen from fallback metrics is wrong in whichever direction the fallback is narrower or
-  // wider. Because the measurement divides out the scale already applied, feeding the result back
+  // wider. A measurement does not depend on the scale already applied, so feeding the result back
   // converges in a pass or two and then returns the same object, which is what ends this effect:
   // `fit` stops changing, so the effect stops running. `putaran` is the belt for the case where
   // it would not settle at all.
@@ -239,16 +294,31 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
     pas();
   }, [state, pas, fit]);
 
+  // And once more after the browser has painted. Inside a layout effect the page can still be at
+  // its previous width (a first load, a phone being turned); by the next frame it is not. A
+  // measurement that agrees returns the same object, so a page that is already right stops here.
+  const susulan = useRef(0);
+  useEffect(() => {
+    if (state.status !== "siap" || susulan.current > 4) return;
+    const bingkai = requestAnimationFrame(() => {
+      susulan.current += 1;
+      pas();
+    });
+    return () => cancelAnimationFrame(bingkai);
+  }, [state, pas, fit]);
+
   // A page whose box changes — the window resized, the spread went from two pages to one — has to
   // be fitted again. Without this the type kept the size it was given for a box that is gone.
   useLayoutEffect(() => {
     putaran.current = 0;
+    susulan.current = 0;
   }, [nomor]);
   useEffect(() => {
     const el = wadah.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const pengamat = new ResizeObserver(() => {
       putaran.current = 0;
+      susulan.current = 0;
       pas();
     });
     pengamat.observe(el);
@@ -260,51 +330,103 @@ export function MushafHalaman({ edisi, nomor, surah, onPilihAyat, ayatTerpilih }
   if (state.status !== "siap") {
     return (
       <Bingkai nomor={nomor}>
-        <div className="flex h-full items-center justify-center px-6 text-center">
-          <span className="text-sm text-muted-foreground">
-            {state.status === "memuat" ? `Memuat halaman ${nomor}…` : state.pesan}
-          </span>
-        </div>
+        {() => (
+          <div className="flex h-full items-center justify-center px-6 text-center">
+            <span className="text-sm text-muted-foreground">
+              {state.status === "memuat" ? `Memuat halaman ${nomor}…` : state.pesan}
+            </span>
+          </div>
+        )}
       </Bingkai>
     );
   }
 
-  const halaman = state.halaman;
+  const { halaman, basmalah } = state;
   const font = namaFont(edisi, nomor);
+  const pembuka = !rata;
+  // The opening pages have eight lines of text and seven of nothing. The empty ones are the room
+  // the illumination takes, so they are not drawn as lines and the text sits in the middle.
+  const baris = pembuka ? halaman.baris.filter((b) => b.jenis !== "kosong") : halaman.baris;
+  const nomorSurah = surahHalaman(halaman);
 
   return (
-    <Bingkai nomor={nomor} juz={halaman.juz} hizb={halaman.hizb}>
-      <div dir="rtl" className="flex flex-col" ref={ukur} style={{ fontSize: `${UKURAN_DASAR * skala}cqi` }}>
-        {halaman.baris.map((baris) => (
-          <BarisMushaf
-            key={baris.nomor}
-            baris={baris}
-            font={font}
-            rata={rata && barisPenuh(fit.lebar.get(baris.nomor), fit.skala, fit.ukur)}
-            surah={surah}
-            onPilihAyat={onPilihAyat}
-            ayatTerpilih={ayatTerpilih}
-          />
-        ))}
-      </div>
+    <Bingkai
+      nomor={nomor}
+      juz={halaman.juz}
+      hizb={halaman.hizb}
+      surah={surah.find((s) => s.nomor === nomorSurah)?.nama_arab}
+      barisPembuka={pembuka ? baris.length : null}
+    >
+      {(tinggi) => (
+        <div
+          dir="rtl"
+          className="flex h-full flex-col justify-center"
+          ref={ukur}
+          style={{ fontSize: `${UKURAN_DASAR * skala}cqi` }}
+        >
+          {baris.map((b) => (
+            <BarisMushaf
+              key={b.nomor}
+              baris={b}
+              tinggi={tinggi}
+              font={font}
+              basmalah={basmalah}
+              fontBasmalah={namaFont(edisi, 1)}
+              rata={rata && barisPenuh(fit.lebar.get(b.nomor), fit.skala, fit.ukur)}
+              surah={surah}
+              onPilihAyat={onPilihAyat}
+              ayatTerpilih={ayatTerpilih}
+            />
+          ))}
+        </div>
+      )}
     </Bingkai>
   );
 }
+
+/** The opening pages keep their text off the panel's curved edge. */
+const TEPI_TEKS_PEMBUKA = 10.5;
 
 function Bingkai({
   nomor,
   juz,
   hizb,
+  surah,
+  barisPembuka = null,
   children,
 }: {
   nomor: number;
   juz?: number[];
   hizb?: number[];
-  children: React.ReactNode;
+  surah?: string;
+  /** How many lines the opening page has, or null for the pages that fill their frame. */
+  barisPembuka?: number | null;
+  children: (tinggiBaris: number) => React.ReactNode;
 }) {
+  // The page's own height in cqi. On a wide screen it is the proportion below; on a phone the page
+  // is given the whole height and is taller than that, and frame and lines follow it.
+  const [tinggi, setTinggi] = useState(TINGGI_HALAMAN_CQI);
+  const kotak = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = kotak.current;
+    if (!el) return;
+    const baca = () => {
+      if (el.clientWidth > 0) setTinggi(Math.round((el.clientHeight / el.clientWidth) * 1000) / 10);
+    };
+    baca();
+    if (typeof ResizeObserver === "undefined") return;
+    const pengamat = new ResizeObserver(baca);
+    pengamat.observe(el);
+    return () => pengamat.disconnect();
+  }, []);
+
+  const baris = tinggiBaris(tinggi);
+  const tinggiBingkai = BARIS_PER_HALAMAN * baris + BINGKAI_CQI;
+
   return (
     <article
-      className="mx-auto flex h-full flex-col justify-center overflow-hidden rounded-2xl border border-border/70 bg-surface-raised shadow-[var(--shadow-raised)]"
+      ref={kotak}
+      className="mx-auto flex h-full flex-col justify-center overflow-hidden rounded-lg border border-border/70 bg-[var(--mushaf-kertas)] shadow-[var(--shadow-raised)]"
       // `inline-size` makes every cqi below a share of this page, not of the window. Without it
       // the type was sized from the viewport and a wide screen gave a narrow block of text adrift
       // in a wide column.
@@ -321,22 +443,41 @@ function Bingkai({
       }}
       aria-label={`Halaman ${nomor}`}
     >
-      <div
-        style={{
-          height: `${BARIS_PER_HALAMAN * TINGGI_BARIS_CQI}cqi`,
-          marginTop: `${PADDING_ATAS_CQI}cqi`,
-          paddingInline: "2.5cqi",
-        }}
+      {/* As in the printed mushaf: the surah on the right, the juz on the left, above the frame. */}
+      <header
+        dir="rtl"
+        lang="ar"
+        className="flex shrink-0 items-center justify-between font-arabic text-[3.5cqi] leading-none text-[var(--mushaf-hijau-tinta)]"
+        style={{ height: `${KEPALA_CQI}cqi`, paddingInline: `${TEPI_TEKS}cqi` }}
       >
-        {children}
+        <span>{surah ? `سورة ${surah}` : ""}</span>
+        <span>{juz?.length ? `الجزء ${juz.map(angkaArab).join("، ")}` : ""}</span>
+      </header>
+      <div className="relative shrink-0" style={{ height: `${tinggiBingkai}cqi` }}>
+        <BingkaiHias tinggi={tinggiBingkai} pembuka={barisPembuka == null ? null : barisPembuka * baris} />
+        <div
+          className="relative h-full"
+          style={{
+            paddingBlock: `${LEBAR_PITA + SELA_DALAM}cqi`,
+            paddingInline: `${barisPembuka == null ? TEPI_TEKS : TEPI_TEKS_PEMBUKA}cqi`,
+          }}
+        >
+          {children(baris)}
+        </div>
       </div>
       <footer
-        className="flex items-center justify-between border-t border-border/60 text-[2.4cqi] text-muted-foreground"
-        style={{ height: `${KAKI_CQI}cqi`, marginBottom: `${PADDING_BAWAH_CQI}cqi`, paddingInline: "2.5cqi" }}
+        className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center text-[2.5cqi] text-muted-foreground"
+        style={{ height: `${KAKI_CQI}cqi`, paddingInline: `${TEPI_TEKS}cqi` }}
       >
-        <span>{juz ? `Juz ${juz.join(", ")}` : ""}</span>
-        <span className="font-semibold text-brand-heading">{nomor}</span>
-        <span>{hizb ? `Hizb ${hizb.join(", ")}` : ""}</span>
+        <span>{juz?.length ? `Juz ${juz.join(", ")}` : ""}</span>
+        <MedaliNomor>
+          <span aria-hidden="true" className="font-arabic text-[3.4cqi] leading-none text-[var(--mushaf-hijau-tinta)]">
+            {angkaArab(nomor)}
+          </span>
+        </MedaliNomor>
+        <span className="text-right">
+          {[hizb?.length ? `Hizb ${hizb.join(", ")}` : "", `Hal. ${nomor}`].filter(Boolean).join(" · ")}
+        </span>
       </footer>
     </article>
   );
@@ -362,14 +503,22 @@ export function potongPerAyat(kata: Kata[]): { ayat: string; glyph: string }[] {
 
 function BarisMushaf({
   baris,
+  tinggi: tinggiCqi,
   font,
+  basmalah,
+  fontBasmalah,
   rata,
   surah,
   onPilihAyat,
   ayatTerpilih,
 }: {
   baris: Baris;
+  /** Height of one line in cqi, the same for all fifteen. */
+  tinggi: number;
   font: string;
+  /** Page 1's glyphs for the basmalah, and the font that draws them; null falls back to text. */
+  basmalah: string | null;
+  fontBasmalah: string;
   rata: boolean;
   surah: Surah[];
   onPilihAyat: (ayat: string) => void;
@@ -378,24 +527,32 @@ function BarisMushaf({
   // Every line is one line tall, whatever is in it. The surah band and the basmalah used to set
   // their own heights, so the fifteen lines of a page with a surah opening in it did not line up
   // with the fifteen of the page beside it.
-  const tinggi = { height: TINGGI_BARIS };
+  const tinggi = { height: `${tinggiCqi}cqi` };
+  const lafalBasmalah = (ukuran: string) =>
+    basmalah ? (
+      <span role="img" aria-label={BASMALAH} className="leading-none text-foreground" style={{ fontFamily: `"${fontBasmalah}", serif`, fontSize: ukuran }}>
+        {basmalah}
+      </span>
+    ) : (
+      <span className="font-arabic text-[4.6cqi] leading-none text-foreground">{BASMALAH}</span>
+    );
 
   if (baris.jenis === "kosong") return <div style={tinggi} aria-hidden="true" />;
 
   if (baris.jenis === "kepala_surah") {
     const nama = surah.find((s) => s.nomor === baris.surah);
     return (
-      <div style={tinggi} className="flex items-center justify-center gap-[2cqi] px-[2cqi]">
-        <span className="flex min-w-0 flex-1 items-center justify-center rounded-lg border-2 border-brand-primary-deep/35 bg-brand-primary-pale/60 px-[2cqi] py-[0.8cqi]">
-          {/* The printed band is engraved in a font Quran Foundation does not publish separately,
-              so the name is set in the reader's own Arabic face. Honest, and legible. */}
-          <span className="truncate font-arabic text-[4.2cqi] leading-none text-brand-primary-deep">
-            {nama ? `سورة ${nama.nama_arab}` : `سورة ${baris.surah}`}
-          </span>
+      <div style={tinggi} className="flex items-center justify-center gap-[2cqi]">
+        <span className="min-w-0 flex-1">
+          <PitaSurah>
+            {/* The printed band is engraved in a font Quran Foundation does not publish separately,
+                so the name is set in the reader's own Arabic face. Honest, and legible. */}
+            <span className="whitespace-nowrap font-arabic text-[4.2cqi] leading-none text-[var(--mushaf-hijau-tinta)]">
+              {nama ? `سورة ${nama.nama_arab}` : `سورة ${baris.surah}`}
+            </span>
+          </PitaSurah>
         </span>
-        {baris.basmalah_sebaris ? (
-          <span className="shrink-0 font-arabic text-[3.8cqi] leading-none text-brand-heading">{BASMALAH}</span>
-        ) : null}
+        {baris.basmalah_sebaris ? <span className="shrink-0">{lafalBasmalah("3.8cqi")}</span> : null}
       </div>
     );
   }
@@ -403,7 +560,7 @@ function BarisMushaf({
   if (baris.jenis === "basmalah") {
     return (
       <div style={tinggi} className="flex items-center justify-center">
-        <span className="font-arabic text-[4.6cqi] leading-none text-brand-heading">{BASMALAH}</span>
+        {lafalBasmalah("5.4cqi")}
       </div>
     );
   }
@@ -421,14 +578,16 @@ function BarisMushaf({
     <div
       data-baris-ayat={baris.nomor}
       style={{
-        height: TINGGI_BARIS,
+        ...tinggi,
         // The line box is the whole line, so the glyphs sit centred in it without a flex wrapper.
-        lineHeight: TINGGI_BARIS,
+        lineHeight: tinggi.height,
         fontFamily: `"${font}", serif`,
         textAlign: "justify",
         textAlignLast: rata ? "justify" : "center",
       }}
-      className="overflow-hidden whitespace-nowrap"
+      // Never clipped. If a line were ever too long the reader must see that it is, not a line of
+      // the Qur'an that ends quietly a word early.
+      className="whitespace-nowrap"
     >
       {potongPerAyat(baris.kata).map((potong, i) => {
         const terpilih = ayatTerpilih === potong.ayat;

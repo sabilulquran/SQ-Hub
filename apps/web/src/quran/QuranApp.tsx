@@ -287,7 +287,7 @@ export function QuranApp() {
                 label="Sebelumnya"
                 ikon={ChevronRight}
                 onKlik={() => pindah(geser(halaman, -1, dua))}
-                mati={halaman <= HALAMAN_PERTAMA}
+                mati={spread(halaman, dua).includes(HALAMAN_PERTAMA)}
               />
               <button
                 type="button"
@@ -305,7 +305,7 @@ export function QuranApp() {
                 label="Berikutnya"
                 ikon={ChevronLeft}
                 onKlik={() => pindah(geser(halaman, 1, dua))}
-                mati={halaman >= HALAMAN_TERAKHIR}
+                mati={spread(halaman, dua).includes(HALAMAN_TERAKHIR)}
               />
             </div>
 
