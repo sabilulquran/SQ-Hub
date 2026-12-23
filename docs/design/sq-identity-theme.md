@@ -42,7 +42,8 @@ Required-action and status pages (authenticator setup, new password, profile, em
 Every page that asks for a six-digit code shows six slots instead of one long field (owner, 2026-12-23: the single field read as a password field): the authenticator step (`#otp`), authenticator setup (`#totp`), and the WhatsApp/email code of Karir and Keluarga (`#code`). `resources/js/akun-sq-kode-<hash>.js` draws them; `theme.properties` loads it through `scripts=`, which `sq-karir` and `sq-keluarga` inherit.
 
 - The form still has **one** real input with its native name, `autocomplete="one-time-code"` and numeric keyboard. The slots are a picture of its value (`aria-hidden`), so the posted form, paste, code suggestions from the phone, password managers and screen readers behave as before.
-- Only digits are kept, at most six; `123 456` pastes as `123456`.
+- Only digits are kept, at most six; `123 456` pastes as `123456`. A whole code pasted over a half-typed one replaces it.
+- Six is the `otpPolicyDigits` of every realm. Raising it means changing the script first, or codes would be cut.
 - Nothing is submitted by itself after the sixth digit: "Ingat perangkat ini" sits below the code and must stay reachable.
 - Without the script the page falls back to the plain field.
 

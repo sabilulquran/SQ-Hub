@@ -784,6 +784,12 @@ input[type="checkbox"]:focus-visible {
 
 .sq-code input::selection { background: transparent; color: transparent; }
 
+/* The browser paints an autofilled field with a background no stylesheet can override, right over the slots.
+   The slots already show the value, so the field itself steps out of sight. Two rules on purpose: a browser that
+   does not know one of the selectors drops only that rule. */
+.sq-code input:-webkit-autofill { opacity: 0 !important; }
+.sq-code input:autofill { opacity: 0 !important; }
+
 .sq-code__slots {
   display: grid;
   width: 100%;
@@ -836,7 +842,8 @@ input[type="checkbox"]:focus-visible {
 }
 
 @media (forced-colors: active) {
-  .sq-code__slot.is-active { outline: 3px solid Highlight; }
+  .sq-code__slot.is-active,
+  .sq-code__slot.is-selected { outline: 3px solid Highlight; }
 }
 
 /* Messages: one inline callout per status (design system C status colours),

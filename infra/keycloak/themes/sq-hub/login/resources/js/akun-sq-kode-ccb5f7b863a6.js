@@ -57,6 +57,16 @@
       if (!event.isComposing) clean();
     });
     input.addEventListener("compositionend", clean);
+    // A whole code pasted over a half-typed one replaces it. Appended and cut at six it would be a wrong code
+    // that looks finished.
+    input.addEventListener("paste", function (event) {
+      var digits = ((event.clipboardData && event.clipboardData.getData("text")) || "").replace(/\D/g, "");
+      if (digits.length !== LENGTH) return;
+      event.preventDefault();
+      input.value = digits;
+      settle();
+      draw();
+    });
     input.addEventListener("change", clean);
     input.addEventListener("focus", draw);
     input.addEventListener("blur", draw);
