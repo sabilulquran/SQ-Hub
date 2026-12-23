@@ -57,3 +57,23 @@ export function geser(halaman: number, arah: 1 | -1, dua: boolean): number {
   const tujuan = halaman + arah * langkah;
   return Math.min(HALAMAN_TERAKHIR, Math.max(HALAMAN_PERTAMA, tujuan));
 }
+
+/** Shorter than this is a tap or a tremble, not a page being turned. */
+const GESER_MIN_PX = 60;
+
+/**
+ * The page turn a swipe asks for. The next page of a mushaf lies to the **left**, so the reader
+ * pulls it in by swiping to the **right**, the opposite of a Latin book. 0 means no turn: too
+ * short, or mostly vertical.
+ */
+export function arahGeser(dx: number, dy: number): 1 | -1 | 0 {
+  if (Math.abs(dx) < GESER_MIN_PX || Math.abs(dx) < Math.abs(dy)) return 0;
+  return dx > 0 ? 1 : -1;
+}
+
+/** The same direction on a keyboard: the left arrow goes to the page on the left, the next one. */
+export function arahTombol(tombol: string): 1 | -1 | 0 {
+  if (tombol === "ArrowLeft" || tombol === "PageDown") return 1;
+  if (tombol === "ArrowRight" || tombol === "PageUp") return -1;
+  return 0;
+}

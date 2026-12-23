@@ -5,7 +5,7 @@ import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
 import { BingkaiHias, ubin } from "@/quran/Ornamen";
 import { QuranRequestError, cariSurah, namaFont, type Edisi, type Halaman, type Surah } from "@/quran/api";
-import { Kepala, PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
+import { Geser, Kepala, KendaliPenuh, PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
 import {
   TINGGI_HALAMAN_CQI,
   barisDirata,
@@ -20,6 +20,8 @@ import {
 } from "@/quran/MushafHalaman";
 import {
   HALAMAN_TERAKHIR,
+  arahGeser,
+  arahTombol,
   geser,
   isQuranHost,
   resolveQuranRoute,
@@ -91,6 +93,52 @@ describe("§8.4 geser halaman", () => {
   it("berhenti di ujung, tidak melewati 1 atau 604", () => {
     expect(geser(1, -1, true)).toBe(1);
     expect(geser(HALAMAN_TERAKHIR, 1, true)).toBe(HALAMAN_TERAKHIR);
+  });
+});
+
+describe("§8.4 arah mushaf: halaman berikutnya ada di kiri", () => {
+  it("geser ke kanan membuka halaman berikutnya, ke kiri kembali", () => {
+    expect(arahGeser(120, 5)).toBe(1);
+    expect(arahGeser(-120, 5)).toBe(-1);
+  });
+
+  it("ketukan dan gerakan tegak tidak membalik halaman", () => {
+    expect(arahGeser(30, 0)).toBe(0);
+    expect(arahGeser(80, 200)).toBe(0);
+  });
+
+  it("panah kiri di papan ketik menuju halaman di kiri", () => {
+    expect(arahTombol("ArrowLeft")).toBe(1);
+    expect(arahTombol("ArrowRight")).toBe(-1);
+    expect(arahTombol("PageDown")).toBe(1);
+    expect(arahTombol("PageUp")).toBe(-1);
+    expect(arahTombol("a")).toBe(0);
+  });
+
+  it("panah tombol menunjuk ke luar, ke sisi halamannya", () => {
+    const berikutnya = renderToStaticMarkup(<Geser arah={1} onKlik={() => undefined} mati={false} />);
+    expect(berikutnya).toContain("lucide-chevron-left");
+    expect(berikutnya.indexOf("<svg")).toBeLessThan(berikutnya.indexOf("<span"));
+    const sebelumnya = renderToStaticMarkup(<Geser arah={-1} onKlik={() => undefined} mati={false} />);
+    expect(sebelumnya).toContain("lucide-chevron-right");
+    expect(sebelumnya.indexOf("<svg")).toBeGreaterThan(sebelumnya.indexOf("<span"));
+  });
+});
+
+describe("§8.4 layar penuh", () => {
+  const kendali = (tampak: boolean) => renderToStaticMarkup(
+    <KendaliPenuh tampak={tampak} nomor="3–4" onBalik={() => undefined} diAwal={false} diAkhir={false} onKeluar={() => undefined} />,
+  );
+
+  it("punya jalan keluar dan tombol berikutnya di sebelah kiri", () => {
+    const html = kendali(true);
+    expect(html).toContain("Keluar");
+    expect(html.indexOf("Berikutnya")).toBeLessThan(html.indexOf("Sebelumnya"));
+  });
+
+  it("saat tersembunyi tidak menghalangi ketukan pada ayat", () => {
+    expect(kendali(false)).toContain("pointer-events-none");
+    expect(kendali(true)).not.toContain("pointer-events-none");
   });
 });
 
