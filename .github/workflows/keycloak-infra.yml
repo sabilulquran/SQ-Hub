@@ -134,7 +134,12 @@ jobs:
           test "$status" = "200"
           grep -Fq 'Akun SQ' /tmp/akun-sq-login.html
           grep -Fq 'Masuk ke Akun SQ' /tmp/akun-sq-login.html
-          grep -Fq 'css/akun-sq-login-d8bad8ac17ab.css' /tmp/akun-sq-login.html
+          grep -Fq 'css/akun-sq-login-f8f1f67703c8.css' /tmp/akun-sq-login.html
+          # The six code slots: the page names the script and Keycloak serves exactly the committed file.
+          kode_src="$(grep -oE 'src="[^"]*js/akun-sq-kode-ccb5f7b863a6[.]js"' /tmp/akun-sq-login.html | head -n 1 | cut -d'"' -f2)"
+          test -n "$kode_src"
+          curl --fail --silent "http://127.0.0.1:8080${kode_src#http://127.0.0.1:8080}" --output /tmp/akun-sq-kode.js
+          cmp -s /tmp/akun-sq-kode.js infra/keycloak/themes/sq-hub/login/resources/js/akun-sq-kode-ccb5f7b863a6.js
           ! grep -Fq 'css/sq-account-hcis-d8e0fab49a38.css' /tmp/akun-sq-login.html
           ! grep -Fq 'css/sq-identity-066c6982e041.css' /tmp/akun-sq-login.html
           ! grep -Fq 'css/sq-account-41ad9ff20ec3.css' /tmp/akun-sq-login.html
@@ -438,6 +443,9 @@ jobs:
               "$base/realms/$guard/protocol/openid-connect/auth"
             grep -Fq 'id="kc-form-login"' /tmp/guard-form.html \
               || { echo "no sign-in form on the $guard realm:" >&2; head -c 2000 /tmp/guard-form.html >&2; return 1; }
+            # The code slots reach the far end of the theme chain too (WhatsApp codes of Karir and Keluarga).
+            grep -Fq 'js/akun-sq-kode-ccb5f7b863a6.js' /tmp/guard-form.html \
+              || { echo "the code-slot script is missing on the $guard realm" >&2; return 1; }
             action="$(grep -o 'action="[^"]*"' /tmp/guard-form.html | head -n 1 | cut -d'"' -f2 | sed 's/&amp;/\&/g')"
             test -n "$action"
             curl --fail --silent --cookie-jar "$jar" --cookie "$jar" --output "$out" \
