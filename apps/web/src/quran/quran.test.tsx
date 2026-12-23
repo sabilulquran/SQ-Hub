@@ -3,15 +3,20 @@ import { describe, expect, it } from "vitest";
 
 import { Ketentuan, Privasi } from "@/quran/Legal";
 import { TentangMushaf } from "@/quran/TentangMushaf";
-import { QuranRequestError, cariSurah, namaFont, type Edisi, type Surah } from "@/quran/api";
+import { BingkaiHias, ubin } from "@/quran/Ornamen";
+import { QuranRequestError, cariSurah, namaFont, type Edisi, type Halaman, type Surah } from "@/quran/api";
 import { Kepala, PESAN_BELUM, klasifikasiKegagalan } from "@/quran/QuranApp";
 import {
   TINGGI_HALAMAN_CQI,
   barisDirata,
   barisPenuh,
   fitSama,
+  glyphBasmalah,
+  lebarDasar,
   potongPerAyat,
   skalaBaris,
+  surahHalaman,
+  tinggiBaris,
 } from "@/quran/MushafHalaman";
 import {
   HALAMAN_TERAKHIR,
@@ -56,25 +61,29 @@ describe("§8.4 dua halaman berdampingan, ganjil di kanan", () => {
     expect(spread(604, false)).toEqual([604]);
   });
 
-  it("di layar lebar satu bentangan selalu mulai dari halaman genap", () => {
-    // Mushaf cetak terbuka dengan halaman ganjil di kanan, jadi pasangannya genap–ganjil.
-    expect(spread(44, true)).toEqual([44, 45]);
-    expect(spread(45, true)).toEqual([44, 45]);
-    expect(spread(46, true)).toEqual([46, 47]);
+  it("di layar lebar satu bentangan selalu mulai dari halaman ganjil", () => {
+    // Barisnya mengalir dari kanan, jadi yang pertama di daftar adalah yang di kanan.
+    expect(spread(45, true)).toEqual([45, 46]);
+    expect(spread(46, true)).toEqual([45, 46]);
+    expect(spread(47, true)).toEqual([47, 48]);
   });
 
-  it("halaman 1 berdiri sendiri, seperti di mushaf cetak", () => {
-    expect(spread(1, true)).toEqual([1]);
+  it("Al-Fatihah berhadapan dengan awal Al-Baqarah, seperti di mushaf cetak", () => {
+    expect(spread(1, true)).toEqual([1, 2]);
+    expect(spread(2, true)).toEqual([1, 2]);
   });
 
-  it("halaman terakhir tidak memaksa pasangan yang tidak ada", () => {
-    expect(spread(604, true)).toEqual([604]);
+  it("dua halaman terakhir berpasangan", () => {
+    expect(spread(604, true)).toEqual([603, 604]);
   });
 });
 
 describe("§8.4 geser halaman", () => {
   it("melangkah dua halaman di layar lebar, satu di HP", () => {
     expect(geser(44, 1, true)).toBe(46);
+    expect(spread(geser(1, 1, true), true)).toEqual([3, 4]);
+    expect(spread(geser(2, 1, true), true)).toEqual([3, 4]);
+    expect(spread(geser(3, -1, true), true)).toEqual([1, 2]);
     expect(geser(44, 1, false)).toBe(45);
     expect(geser(46, -1, true)).toBe(44);
   });
@@ -150,7 +159,9 @@ describe("§8.4 Tentang mushaf ini memuat seluruh atribusi", () => {
     expect(markup).toContain("Terjemah belum dipasang");
   });
 
-  it("mengakui kepala surah dan basmalah bukan ukiran mushaf cetaknya", () => {
+  it("mengakui ornamennya gambar sendiri, bukan ukiran mushaf cetaknya", () => {
+    expect(markup).toContain("Ukiran asli mushaf cetaknya");
+    expect(markup).toContain("gambar kami sendiri");
     expect(markup).toContain("huruf Arab perangkat Anda");
   });
 
@@ -328,8 +339,16 @@ describe("baris yang terlalu pendek tidak direntangkan", () => {
 
 describe("halaman dipaskan ke tinggi layar", () => {
   it("proporsinya adalah jumlah seluruh bagian tingginya, bukan angka kira-kira", () => {
-    // 2,5 (margin atas) + 15 x 9,2 (baris) + 7 (kaki) + 1,5 (margin bawah).
-    expect(TINGGI_HALAMAN_CQI).toBeCloseTo(149, 5);
+    // 5,2 (kepala) + 2 x 4,2 (pita bingkai dan selanya) + 15 x 9,2 (baris) + 7 (kaki).
+    expect(TINGGI_HALAMAN_CQI).toBeCloseTo(158.6, 5);
+  });
+
+  it("jarak baris mengikuti layar yang lebih tinggi, tidak pernah di bawah irama halaman", () => {
+    expect(tinggiBaris(TINGGI_HALAMAN_CQI)).toBeCloseTo(9.2, 5);
+    expect(tinggiBaris(100)).toBe(9.2);
+    expect(tinggiBaris(Number.NaN)).toBe(9.2);
+    expect(tinggiBaris(183)).toBeGreaterThan(10);
+    expect(tinggiBaris(400)).toBe(11.5);
   });
 
   it("lebih tinggi daripada lebar, seperti halaman mushaf cetak", () => {
@@ -337,6 +356,61 @@ describe("halaman dipaskan ke tinggi layar", () => {
     // lebar saja, ia selalu lebih tinggi dari layar dan pembaca harus menggulir untuk menamatkan
     // satu halaman lalu menggulir balik untuk membaliknya.
     expect(TINGGI_HALAMAN_CQI).toBeGreaterThan(100);
+  });
+});
+
+describe("ukuran huruf dihitung dari yang benar-benar tergambar", () => {
+  it("lebar yang sama diperoleh dari ukuran tergambar mana pun", () => {
+    // Baris 503 px pada 27 px; saat tergambar di 13,5 px ia 251,5 px. Dulu kode menganggap ukuran
+    // yang diminta sudah dipakai, dan setiap putaran mengecilkan huruf sekali lagi.
+    expect(lebarDasar(503, 27, 27)).toBeCloseTo(503, 5);
+    expect(lebarDasar(251.5, 13.5, 27)).toBeCloseTo(503, 5);
+  });
+
+  it("tanpa ukuran yang terbaca hasilnya bukan angka, bukan tebakan", () => {
+    expect(lebarDasar(503, 0, 27)).toBeNaN();
+    expect(lebarDasar(503, Number.NaN, 27)).toBeNaN();
+  });
+});
+
+describe("ornamen halaman", () => {
+  const kata = (ayat: string, posisi: number, jenis = "kata") => ({ glyph: `g${posisi}`, ayat, jenis, posisi });
+  const halaman = (baris: unknown[]) => ({ nomor: 1, juz: [1], hizb: [1], baris }) as unknown as Halaman;
+
+  it("basmalah diambil dari empat kata QS. 1:1, tanpa nomor ayatnya", () => {
+    const awal = halaman([
+      { nomor: 1, jenis: "kepala_surah", surah: 1, kata: [] },
+      { nomor: 2, jenis: "ayat", kata: [1, 2, 3, 4].map((p) => kata("1:1", p)).concat(kata("1:1", 5, "akhir_ayat")) },
+      { nomor: 3, jenis: "ayat", kata: [kata("1:2", 1)] },
+    ]);
+    expect(glyphBasmalah(awal)).toBe("g1 g2 g3 g4");
+  });
+
+  it("basmalah yang tidak utuh tidak dipakai", () => {
+    expect(glyphBasmalah(halaman([{ nomor: 2, jenis: "ayat", kata: [kata("1:1", 1)] }]))).toBeNull();
+  });
+
+  it("nama surah di atas bingkai adalah surah baris pertama halaman", () => {
+    const h = halaman([
+      { nomor: 1, jenis: "ayat", kata: [kata("4:176", 1)] },
+      { nomor: 6, jenis: "kepala_surah", surah: 5, kata: [] },
+    ]);
+    expect(surahHalaman(h)).toBe(4);
+    expect(surahHalaman(halaman([]))).toBeNull();
+  });
+
+  it("motif pita selalu utuh, tidak terpotong di sudut", () => {
+    const { jumlah, lebar } = ubin(92.8, 4.2);
+    expect(Number.isInteger(jumlah)).toBe(true);
+    expect(jumlah * lebar).toBeCloseTo(92.8, 5);
+    expect(ubin(1, 4.2).jumlah).toBe(1);
+  });
+
+  it("bingkai tersembunyi dari pembaca layar dan tidak menahan ketukan", () => {
+    const markup = renderToStaticMarkup(<BingkaiHias tinggi={146.4} pembuka={73.6} />);
+    expect(markup).toContain('aria-hidden="true"');
+    expect(markup).toContain("pointer-events-none");
+    expect(markup).not.toMatch(/NaN|undefined/);
   });
 });
 

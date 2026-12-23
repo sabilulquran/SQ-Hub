@@ -42,18 +42,18 @@ export function hrefHalaman(nomor: number): string {
 
 /**
  * §8.4: a wide screen shows two pages side by side with the **odd page on the right**, as the
- * printed mushaf opens. So a spread always starts on an even page, and page 1 sits alone.
+ * printed mushaf opens: 1 faces 2, 3 faces 4. The list is in reading order, and the row it fills
+ * runs right to left, so the odd page comes first.
  */
 export function spread(halaman: number, dua: boolean): number[] {
   if (!dua) return [halaman];
-  if (halaman <= 1) return [1];
-  const kiri = halaman % 2 === 0 ? halaman : halaman - 1;
-  return kiri + 1 > HALAMAN_TERAKHIR ? [kiri] : [kiri, kiri + 1];
+  const kanan = halaman % 2 === 1 ? halaman : halaman - 1;
+  return kanan + 1 > HALAMAN_TERAKHIR ? [kanan] : [kanan, kanan + 1];
 }
 
 /** The next spread, in reading order: Arabic reads right to left, so "next" moves left. */
 export function geser(halaman: number, arah: 1 | -1, dua: boolean): number {
-  const langkah = dua && halaman > 1 ? 2 : 1;
+  const langkah = dua ? 2 : 1;
   const tujuan = halaman + arah * langkah;
   return Math.min(HALAMAN_TERAKHIR, Math.max(HALAMAN_PERTAMA, tujuan));
 }

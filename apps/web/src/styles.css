@@ -108,6 +108,14 @@
   --cat-task: #c2531f;
   --cat-task-soft: #fdeee6;
 
+  /* Al-Qur'an page (QURAN-IMPL-001 §8.4 Ornamen): ivory paper, teal and gold illumination. */
+  --mushaf-kertas: #fffdf5;
+  --mushaf-hijau: #14807c;
+  --mushaf-hijau-tua: #0a5a58;
+  --mushaf-hijau-tinta: #075e5d;
+  --mushaf-emas: #c39a3c;
+  --mushaf-mawar: #b8475c;
+
   --shadow-soft: 0 1px 2px rgba(22, 30, 37, .04), 0 10px 24px -18px rgba(22, 30, 37, .16);
   --shadow-raised: 0 1px 2px rgba(22, 30, 37, .04), 0 12px 32px rgba(22, 30, 37, .08);
   --shadow-button: 0 6px 14px -10px rgba(11, 122, 121, .55);
@@ -126,6 +134,13 @@
     --brand-secondary-yellow: #f2c230;
     --brand-accent-orange: #e5763f;
     --brand-heading: #e8edef;
+
+    --mushaf-kertas: #181c1b;
+    --mushaf-hijau: #155250;
+    --mushaf-hijau-tua: #0d3736;
+    --mushaf-hijau-tinta: #8fd6d1;
+    --mushaf-emas: #a5873f;
+    --mushaf-mawar: #a8586a;
 
     --background: #0f1418;
     --foreground: #e8edef;
@@ -176,6 +191,13 @@
   --brand-secondary-yellow: #f2c230;
   --brand-accent-orange: #e5763f;
   --brand-heading: #e8edef;
+
+  --mushaf-kertas: #181c1b;
+  --mushaf-hijau: #155250;
+  --mushaf-hijau-tua: #0d3736;
+  --mushaf-hijau-tinta: #8fd6d1;
+  --mushaf-emas: #a5873f;
+  --mushaf-mawar: #a8586a;
 
   --background: #0f1418;
   --foreground: #e8edef;

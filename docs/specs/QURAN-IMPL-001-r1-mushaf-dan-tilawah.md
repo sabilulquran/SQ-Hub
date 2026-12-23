@@ -455,8 +455,8 @@ Fail-closed: Application Access yang tidak bisa dibaca dijawab 403, bukan diizin
 
 Shell `quran.sabilulquran.or.id`: **Mushaf** (bawaan), **Terjemah**, **Bookmark**, **Papan skor**, **Tentang mushaf ini**, dan untuk `quran_admin` sebuah layar **Kelola**.
 
-- HP satu halaman; layar lebar dua halaman berdampingan, **ganjil di kanan**. Geser ke kanan untuk halaman berikutnya.
-- **Satu layar, di mana pun dibuka.** Kerangka layar mushaf setinggi viewport, tidak menggulir. Halaman mengambil tinggi yang tersisa dan menentukan lebarnya dari situ (rasio 100 : 149, dihitung dari jumlah seluruh bagian tingginya), dibatasi `min(34rem, 100%)`. Navigasi halaman ada di satu baris **di atas** mushaf, bukan di bawahnya — apa pun yang berada di bawah halaman berarti di luar layar. Layar lain (Tentang mushaf ini, Privasi, Ketentuan) tetap menggulir seperti dokumen biasa.
+- HP satu halaman; layar lebar dua halaman berdampingan, **ganjil di kanan** (1 berhadapan dengan 2, 3 dengan 4). Geser ke kanan untuk halaman berikutnya.
+- **Satu layar, di mana pun dibuka.** Kerangka layar mushaf setinggi viewport, tidak menggulir. Halaman mengambil tinggi yang tersisa dan menentukan lebarnya dari situ (rasio 100 : 158,6, dihitung dari jumlah seluruh bagian tingginya), dibatasi `min(34rem, 100%)`. Navigasi halaman ada di satu baris **di atas** mushaf, bukan di bawahnya — apa pun yang berada di bawah halaman berarti di luar layar. Layar lain (Tentang mushaf ini, Privasi, Ketentuan) tetap menggulir seperti dokumen biasa.
 - Lompat ke halaman, surah, juz, hizb; pencarian nama surah dalam huruf Latin dan Arab.
 - Halaman dibuka di posisi terakhir baca. Font diunduh per halaman dan di-cache peramban; halaman sebelum dan sesudahnya dimuat lebih dulu.
 - Ketuk ayat → lembar bawah: **Tandai terakhir baca**, terjemah dan catatan kaki, bookmark/mulai deretan, salin teks ayat beserta rujukannya. (Butir "putar audio" baru ada di R2.)
@@ -472,7 +472,14 @@ Tiga aturan yang menjaganya:
 2. **Perataan memakai `text-align-last`, bukan flex.** Flex menaruh seluruh renggang di celah antar potongan ayat: satu baris berisi dua ayat akan membuka satu jurang di tengah sementara kata lain tidak bergerak. Potongan ayat karenanya `<span>`, bukan `<button>` — teks di dalam `<button>` berada di konteks format sendiri, sehingga spasi di dalamnya tidak pernah ikut melar.
 3. **Baris yang jauh lebih pendek dari lebar halaman ditengahkan, tidak direntangkan.** Pada halaman mushaf yang benar ini tidak pernah terjadi; ia menjaga satu baris yang tidak seperti yang lain agar tidak membuka jurang antar katanya.
 
-Ornamen cetak — bingkai berukir, medali kepala surah, hiasan tepi — **tidak ditiru**. Yang diikuti adalah irama barisnya.
+4. **Ukuran huruf dihitung dari ukuran yang benar-benar tergambar**, dibaca dari peramban, bukan dari ukuran yang terakhir diminta. Chrome bisa menata satu putaran dengan ukuran lama; menganggapnya sudah berganti membuat galat berlipat, sehingga di sebagian halaman huruf mengecil sampai batas bawah dan di halaman lain baris melewati tepi. Baris juga tidak pernah dipotong diam-diam.
+
+**Ornamen (keputusan owner, 23 Des 2026).** Halaman memakai ornamen bergaya mushaf Madinah: kertas gading, bingkai berpita, kepala surah dalam panel lengkung, nama surah (kanan) dan juz (kiri) di atas bingkai, nomor halaman dalam medali, dan latar bintang penuh di halaman 1 dan 2. Aturannya:
+
+- **Gambar sendiri.** Seluruhnya vektor di `Ornamen.tsx`. Ukiran cetak milik King Fahd Complex tidak dijiplak, dan "Tentang mushaf ini" mengatakannya. Ini menggantikan kalimat lama yang melarang ornamen sama sekali.
+- **Irama baris tidak berubah.** Lima belas baris sama tinggi, rata kedua tepi. Di layar yang lebih tinggi dari proporsi halaman (HP), bingkai dan jarak baris ikut mengisi tingginya.
+- **Basmalah memakai huruf mushaf**: empat kata QS. 1:1 dari font halaman 1. Bila halaman 1 gagal dimuat, barulah huruf Arab perangkat dipakai.
+- **Hanya hiasan**: `aria-hidden`, tidak menghalangi ketukan, dan punya warna sendiri di mode gelap (`--mushaf-*`).
 
 Seluruh layar mengikuti [cek antarmuka Desain C](../design/sq-core-design-system-c.md#cek-antarmuka) sejak specification ini, sebagaimana diwajibkan AGENTS.md §8 dan STRUKTUR-001 §9 butir 6. Satu pengecualian yang disengaja: **halaman mushaf itu sendiri** mengikuti tata letak cetak edisi 1441 H, bukan grid design system — bingkai, kepala surah, baris basmalah, dan penanda juz dan hizb adalah bagian dari halaman, bukan komponen. Design system berlaku penuh untuk kerangka di sekelilingnya (header, navigasi, lembar bawah, papan skor, Kelola).
 
