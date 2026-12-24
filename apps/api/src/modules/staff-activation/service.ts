@@ -78,10 +78,17 @@ export type StaffActivationErrorCode =
   | "ACTIVATION_UNAVAILABLE";
 
 /** Alamat yang boleh muncul di jawaban API dan di layar: cukup untuk dikenali pemiliknya. */
-export function samarkanSurel(address: string): string {
-  const [nama = "", domain = ""] = address.split("@");
-  const kepala = nama.slice(0, 2);
-  return `${kepala}${"•".repeat(Math.max(1, nama.length - 2))}@${domain}`;
+export function samarkanSurel(address: string): string | null {
+  // Satu `@` saja. "a@b@c.id" dulu menjadi "a•@b" -- menyebut domain yang salah dengan yakin,
+  // yang lebih buruk daripada tidak menyebut apa pun.
+  const bagian = address.split("@");
+  if (bagian.length !== 2) return null;
+  const [nama = "", domain = ""] = bagian;
+  if (!nama || !domain) return null;
+  // Selalu sisakan sedikitnya satu huruf tertutup. "ab@x.id" dulu menjadi "ab•@x.id": seluruh
+  // nama terbaca, dan tanda samar itu justru mengarang huruf ketiga yang tidak ada.
+  const terbuka = Math.max(0, Math.min(2, nama.length - 1));
+  return `${nama.slice(0, terbuka)}${"•".repeat(nama.length - terbuka)}@${domain}`;
 }
 
 /** Bagian pencatat kiriman surel yang dipakai jalur verifikasi; sengaja sekecil yang dipakai. */
@@ -359,7 +366,10 @@ export class StaffActivationService {
         email: address,
         requestedByRef,
       });
-      return { status: sent ? "sent" : "not_applicable", maskedEmail: samarkanSurel(address) };
+      // `false` berarti SQ Hub tidak memegang surel aktivasi di lingkungan ini, jadi tidak ada
+      // tautan kedua yang berangkat barusan. Itu bukan "akun ini tidak punya alamat surel" --
+      // alamatnya ada, dan panel HC akan mengatakan kebalikan dari yang terjadi.
+      return { status: sent ? "sent" : "failed", maskedEmail: samarkanSurel(address) };
     } catch {
       return { status: "failed", maskedEmail: samarkanSurel(address) };
     }

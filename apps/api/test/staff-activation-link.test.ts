@@ -122,7 +122,20 @@ class MemoryStore implements StaffActivationStore {
 
   async reopen(id: string): Promise<void> {
     const link = this.links.find((item) => item.id === id);
-    if (link) link.consumedAt = null;
+    if (!link) return;
+    link.consumedAt = null;
+    // ACT-PAR-001: `reopen` adalah kebalikan `consume`, jadi ia memulihkan pasangan yang
+    // dicabut `consume` -- dan hanya pasangan itu. Store tiruan harus menuruti aturan yang
+    // sama, kalau tidak uji di sini akan lulus atas perilaku yang tidak ada di SQL.
+    for (const other of this.links) {
+      if (other.id === id) continue;
+      if (other.identity.issuer !== link.identity.issuer) continue;
+      if (other.identity.subject !== link.identity.subject) continue;
+      if (other.revokedReason !== "paired_link_used") continue;
+      if (other.consumedAt !== null) continue;
+      other.revokedAt = null;
+      other.revokedReason = null;
+    }
   }
 
   async revokeLive(

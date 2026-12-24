@@ -691,7 +691,11 @@ export class OrganMembershipService {
         await this.identityManagement!.changeOrganEmail(organAccount.subject, newEmail);
         changed = true;
         // A link that went to the old (often mistyped) address must not stay usable.
-        await links!.revokeLive(membership.identity, "superseded");
+        //
+        // ACT-PAR-001: surelnya saja. Tanpa saluran di sini, memperbaiki satu salah ketik alamat
+        // akan ikut membunuh tautan WhatsApp yang menit lalu sampai dengan benar -- dan anggota
+        // yang menekannya dijawab "sudah ada tautan yang lebih baru", padahal tidak ada.
+        await links!.revokeLive(membership.identity, "superseded", undefined, "email");
         await links!.recordContact({
           identity: membership.identity, channel: "email", value: newEmail, verifiedAt: null, method: "organ_membership_change",
         });
@@ -722,7 +726,10 @@ export class OrganMembershipService {
           });
         }
         // A link still on its way to the old number must not stay usable.
-        await links!.revokeLive(membership.identity, "superseded");
+        //
+        // ACT-PAR-001: WhatsApp-nya saja, dengan alasan yang sama terbalik -- memperbaiki nomor
+        // tidak boleh membunuh tautan surel yang masih hidup.
+        await links!.revokeLive(membership.identity, "superseded", undefined, "whatsapp");
         await this.store.audit({
           actor, action: "organ_identity.whatsapp_change", identity: membership.identity, outcome: "succeeded",
           payload: { reason: parsed.reason, removed: whatsapp === null },

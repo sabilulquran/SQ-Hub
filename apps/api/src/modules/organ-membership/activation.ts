@@ -284,7 +284,11 @@ export class OrganActivation {
   ): Promise<OrganActivationStep> {
     const ref: IdentityRef = { issuer: input.identity.issuer, subject: input.identity.subject };
     if (!input.identity.email) {
-      return { step: "activation_email", target: "akun-sq", status: "failed", message: "Akun SQ ini tidak punya alamat surel, jadi surel aktivasi tidak bisa dikirim." };
+      // `noop`, bukan `failed`: HUB-IMPL-027 §4.0 butir 1 -- "bila hanya punya satu kontak, kirim
+      // yang ada". Tidak punya alamat surel adalah keadaan yang sah, bukan kegagalan, dan
+      // melaporkannya sebagai gagal menandai seluruh penyimpanan sebagai `partial_failure`.
+      // Sisi WhatsApp sudah benar begini untuk nomor yang tidak ada.
+      return { step: "activation_email", target: "akun-sq", status: "noop", message: "Akun SQ ini tidak punya alamat surel, jadi hanya WhatsApp yang dikirim." };
     }
     if (this.deps.mail?.ownsActivationMail) return this.sendHubEmail(input, input.identity.email);
     try {

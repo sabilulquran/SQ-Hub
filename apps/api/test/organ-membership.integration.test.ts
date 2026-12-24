@@ -317,10 +317,15 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
       "application_access:organ:succeeded",
       "application_access:hcis:succeeded",
       "activation_whatsapp:akun-sq:succeeded",
+      // ACT-PAR-001: surelnya tidak lagi menunggu WhatsApp gagal.
+      "activation_email:akun-sq:succeeded",
     ]);
     const [created] = [...realm.users.values()];
     expect(created!.username).toBe("pembina.sintetis@example.test");
-    expect(created!.requiredActions).toEqual(["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"]);
+    // ACT-PAR-001: memaksa verifikasi surel pada login pertama akan mengurung orang yang
+    // mengaktifkan lewat WhatsApp justru karena surelnya tidak sampai.
+    expect(created!.requiredActions).toEqual(["UPDATE_PASSWORD", "CONFIGURE_TOTP"]);
+    expect(created!.requiredActions).not.toContain("VERIFY_EMAIL");
     // The link is a credential: in the message, never in the answer to the screen.
     expect(JSON.stringify(result)).not.toContain("/aktivasi");
     expect(whatsapp.sent).toHaveLength(1);
@@ -328,8 +333,9 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
     expect(whatsapp.sent[0]!.text).toContain("https://hub.example.test/aktivasi#t=");
     expect(whatsapp.sent[0]!.text).toContain("Pembina Yayasan Sabilul Qur'an");
     expect(whatsapp.sent[0]!.ref).not.toMatch(/pembina|8123/);
-    // No second message alongside a WhatsApp that was handed over.
-    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
+    // ACT-PAR-001: justru ada kiriman kedua. Di sini SQ Hub belum memegang surelnya sendiri,
+    // jadi yang berangkat adalah execute-actions Keycloak -- satu kali, untuk identitas ini.
+    expect(realm.calls.filter((call) => call.startsWith("activation:"))).toHaveLength(1);
     const contacts = await links.contactsFor({ issuer, subject: created!.subject });
     expect(contacts.map((contact) => [contact.channel, contact.value, contact.verifiedAt]).sort()).toEqual([
       ["email", "pembina.sintetis@example.test", null],
@@ -384,9 +390,13 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
     expect(rows.rows.map((row) => row.revoked_reason)).toEqual(["superseded", null]);
     const viaEmail = await service.resendActivation(id, { ...resend, channel: "email" }, actor, admin);
     expect(viaEmail.steps.map((step) => `${step.step}:${step.status}`)).toEqual(["activation_email:succeeded"]);
-    // An e-mail chosen on purpose kills the WhatsApp link still alive (e.g. sent to a mistyped number).
-    const after = await pool.query<{ revoked_reason: string | null }>("SELECT revoked_reason FROM staff_activation_links ORDER BY created_at");
-    expect(after.rows.map((row) => row.revoked_reason)).toEqual(["superseded", "superseded"]);
+    // ACT-PAR-001: kirim ulang di satu saluran tidak lagi membunuh saluran yang lain. Yang
+    // tercabut hanya tautan lama **di saluran yang sama**.
+    const after = await pool.query<{ channel: string; revoked_reason: string | null }>(
+      "SELECT channel, revoked_reason FROM staff_activation_links ORDER BY created_at",
+    );
+    const hidup = after.rows.filter((row) => row.revoked_reason === null);
+    expect(hidup.map((row) => row.channel).sort()).toEqual(["email", "whatsapp"]);
   });
 
   it("reports a failed activation step instead of failing a save that already created the membership", async () => {
@@ -878,11 +888,33 @@ describe("ORGAN-IMPL-002 §3.5 activation e-mail through SQ Hub (HUB-IMPL-028)",
     expect(await auditActions()).toContain("organ_identity.activation_email:failed");
   });
 
-  it("keeps WhatsApp first: no e-mail while WhatsApp was handed over", async () => {
+  it("ACT-PAR-001: mengirim keduanya, dan membiarkan kedua tautannya hidup", async () => {
+    // Dulu uji ini menjaga kebalikannya ("no e-mail while WhatsApp was handed over"). Itulah
+    // cacat yang dibatalkan keputusan owner 24 Des 2026: anggota yang nomornya salah ketik tidak
+    // punya jalan kedua sama sekali, padahal alamat surelnya ada dan benar.
     await addConfirmed(form());
     expect(whatsapp.sent).toHaveLength(1);
-    expect(mail.sent).toEqual([]);
-    expect(await liveLinks()).toEqual([{ channel: "whatsapp", client: "sq-hub-organ" }]);
+    expect(mail.sent).toHaveLength(1);
+    expect((await liveLinks()).map((link) => link.channel).sort()).toEqual(["email", "whatsapp"]);
+  });
+
+  it("ACT-PAR-001: tautan yang dipakai mematikan pasangannya, dan hanya pasangannya", async () => {
+    await addConfirmed(form());
+    const rows = await pool.query<{ id: string; channel: string; identity_subject: string }>(
+      "SELECT id, channel, identity_subject FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL",
+    );
+    const wa = rows.rows.find((row) => row.channel === "whatsapp")!;
+    expect(await links.consume(wa.id)).toBe(true);
+
+    const sesudah = await pool.query<{ channel: string; revoked_reason: string | null; consumed_at: Date | null }>(
+      "SELECT channel, revoked_reason, consumed_at FROM staff_activation_links ORDER BY channel",
+    );
+    const surel = sesudah.rows.find((row) => row.channel === "email")!;
+    const whatsappRow = sesudah.rows.find((row) => row.channel === "whatsapp")!;
+    expect(surel.revoked_reason).toBe("paired_link_used");
+    expect(whatsappRow.revoked_reason).toBeNull();
+    expect(whatsappRow.consumed_at).not.toBeNull();
+    expect(await links.usedChannel({ issuer, subject: wa.identity_subject })).toBe("whatsapp");
   });
 });
 

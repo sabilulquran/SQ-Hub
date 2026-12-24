@@ -124,7 +124,11 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
     });
 
     try {
-      return await this.mail.sendActivationLink({
+      // `sendActivationLink` menjawab `false` ketika tidak ada pengirim yang terpasang -- dan itu
+      // terjadi **sesudah** barisnya tertulis. Tanpa penanganan di bawah, tautan hidup yang tidak
+      // dipegang siapa pun tertinggal, dan panel HC membacanya sebagai "akun ini tidak punya
+      // alamat surel": kebalikan dari yang sebenarnya terjadi.
+      const terkirim = await this.mail.sendActivationLink({
         identity: input.identity,
         employeeRef: input.employeeRef,
         email: input.email,
@@ -132,6 +136,11 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
         expiresInHours: this.ttlHours,
         requestedByRef: input.requestedByRef,
       });
+      if (!terkirim) {
+        await this.links.revokeLive(input.identity, "send_failed", link.id);
+        throw new Error("activation mail was not sent: no sender configured");
+      }
+      return true;
     } catch (error) {
       // Tautan yang tidak jadi berangkat tidak boleh tetap hidup: tidak ada yang memegangnya, dan
       // selama ia hidup tautan berikutnya hanya menggantikan tautan hantu. Catatan kirimannya

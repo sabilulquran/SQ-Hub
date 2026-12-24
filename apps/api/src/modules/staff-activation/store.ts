@@ -105,13 +105,29 @@ export interface StaffActivationStore {
   latestLinks(identities: ActivationIdentity[]): Promise<Map<string, LatestActivationLink>>;
 }
 
-export interface LatestActivationLink {
+export interface ActivationLinkState {
   channel: ActivationChannel;
   createdAt: Date;
   expiresAt: Date;
   consumedAt: Date | null;
   revokedAt: Date | null;
   revokedReason: string | null;
+}
+
+/**
+ * Keadaan tautan seseorang sebagaimana dibaca panel.
+ *
+ * Bidang di tingkat atas adalah tautan yang **paling menentukan**, bukan yang terbaru: yang sudah
+ * dipakai mengalahkan yang lain (akunnya aktif, dan itu fakta terpenting), lalu yang masih hidup,
+ * baru yang terbaru. Sebelum ACT-PAR-001 "terbaru" sudah cukup karena hanya ada satu tautan;
+ * dengan pasangan, "terbaru" selalu tautan surel, sehingga surel yang gagal terkirim membuat panel
+ * berkata "tautan kedaluwarsa" padahal tautan WhatsApp-nya hidup dan masih 12 jam lagi -- dan HC
+ * didorong mengirim ulang, yang justru menggugurkan tautan yang sedang jalan.
+ *
+ * `semua` membawa kedua saluran apa adanya, supaya layar bisa menyebut kedua kiriman.
+ */
+export interface LatestActivationLink extends ActivationLinkState {
+  semua: ActivationLinkState[];
 }
 
 export function contactKey(identity: ActivationIdentity): string {
@@ -243,6 +259,24 @@ export class PgStaffActivationStore implements StaffActivationStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      // Kunci identitasnya dulu, bukan barisnya. Dua pasangan yang ditukarkan bersamaan -- satu
+      // tab membuka tautan WhatsApp, satu lagi tautan surel -- akan mengunci baris dalam urutan
+      // kedatangan masing-masing dan saling menunggu; PostgreSQL memutusnya sebagai deadlock dan
+      // salah satu penukar dijawab galat 500. Kunci yang sama dipakai `issueLink`, jadi penukaran
+      // dan penerbitan pun tidak lagi berjalan bersisian.
+      const pemilik = await client.query<{ identity_issuer: string; identity_subject: string }>(
+        "SELECT identity_issuer, identity_subject FROM staff_activation_links WHERE id = $1",
+        [id],
+      );
+      const kunci = pemilik.rows[0];
+      if (!kunci) {
+        await client.query("COMMIT");
+        return false;
+      }
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1 || E'\n' || $2))", [
+        kunci.identity_issuer,
+        kunci.identity_subject,
+      ]);
       const result = await client.query(
         `UPDATE staff_activation_links SET consumed_at = now()
           WHERE id = $1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()
@@ -282,19 +316,67 @@ export class PgStaffActivationStore implements StaffActivationStore {
    * putting it back would break the one-live-link rule and fail on the partial unique index.
    */
   async reopen(id: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE staff_activation_links AS target
-          SET consumed_at = NULL
-        WHERE target.id = $1
-          AND NOT EXISTS (
-            SELECT 1 FROM staff_activation_links AS other
-             WHERE other.identity_issuer = target.identity_issuer
-               AND other.identity_subject = target.identity_subject
-               AND other.consumed_at IS NULL
-               AND other.revoked_at IS NULL
-          )`,
-      [id],
-    );
+    // ACT-PAR-001: `consume` mengklaim tautan ini **dan** mencabut pasangannya. `reopen` adalah
+    // kebalikannya, jadi ia harus mengembalikan keduanya. Tanpa itu, kata sandi yang ditolak
+    // Keycloak meninggalkan akun yang belum aktif dengan satu tautan hidup dan satu tautan mati
+    // selamanya -- dan pemilik tautan mati itu dijawab "akun sudah diaktifkan lewat WhatsApp,
+    // silakan masuk", sebuah kalimat yang tidak benar dan menyuruhnya berhenti mencoba.
+    //
+    // Keduanya dalam satu transaksi: memulihkan separuh lebih buruk daripada tidak memulihkan.
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Kunci yang sama dengan `consume` dan `issueLink`, dengan alasan yang sama.
+      const pemilik = await client.query<{ identity_issuer: string; identity_subject: string }>(
+        "SELECT identity_issuer, identity_subject FROM staff_activation_links WHERE id = $1",
+        [id],
+      );
+      if (!pemilik.rows[0]) {
+        await client.query("COMMIT");
+        return;
+      }
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1 || E'\n' || $2))", [
+        pemilik.rows[0].identity_issuer,
+        pemilik.rows[0].identity_subject,
+      ]);
+      const dipulihkan = await client.query<{ identity_issuer: string; identity_subject: string }>(
+        `UPDATE staff_activation_links AS target
+            SET consumed_at = NULL
+          WHERE target.id = $1
+            AND NOT EXISTS (
+              SELECT 1 FROM staff_activation_links AS other
+               WHERE other.identity_issuer = target.identity_issuer
+                 AND other.identity_subject = target.identity_subject
+                 AND other.id <> target.id
+                 AND other.consumed_at IS NULL
+                 AND other.revoked_at IS NULL
+            )
+        RETURNING identity_issuer, identity_subject`,
+        [id],
+      );
+      const pulih = dipulihkan.rows[0];
+      if (pulih) {
+        // Hanya yang dicabut **karena** pasangannya dipakai. `superseded` dan `send_failed`
+        // dicabut karena alasannya sendiri dan harus tetap mati.
+        await client.query(
+          `UPDATE staff_activation_links
+              SET revoked_at = NULL, revoked_reason = NULL
+            WHERE identity_issuer = $1
+              AND identity_subject = $2
+              AND id <> $3
+              AND revoked_reason = 'paired_link_used'
+              AND consumed_at IS NULL
+              AND expires_at > now()`,
+          [pulih.identity_issuer, pulih.identity_subject, id],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   /**
@@ -439,25 +521,33 @@ export class PgStaffActivationStore implements StaffActivationStore {
       revoked_at: Date | null;
       revoked_reason: string | null;
     }>(
-      `SELECT DISTINCT ON (identity_issuer, identity_subject)
-              identity_issuer, identity_subject, channel, created_at, expires_at,
+      `SELECT identity_issuer, identity_subject, channel, created_at, expires_at,
               consumed_at, revoked_at, revoked_reason
          FROM staff_activation_links
         WHERE (identity_issuer, identity_subject) IN (
                 SELECT * FROM unnest($1::text[], $2::text[])
               )
-        ORDER BY identity_issuer, identity_subject, created_at DESC, id`,
+        ORDER BY identity_issuer, identity_subject,
+                 (consumed_at IS NOT NULL) DESC,
+                 (revoked_at IS NULL AND expires_at > now()) DESC,
+                 created_at DESC, id`,
       [identities.map((item) => item.issuer), identities.map((item) => item.subject)],
     );
     for (const row of result.rows) {
-      out.set(contactKey({ issuer: row.identity_issuer, subject: row.identity_subject }), {
+      const key = contactKey({ issuer: row.identity_issuer, subject: row.identity_subject });
+      const state: ActivationLinkState = {
         channel: row.channel,
         createdAt: row.created_at,
         expiresAt: row.expires_at,
         consumedAt: row.consumed_at,
         revokedAt: row.revoked_at,
         revokedReason: row.revoked_reason,
-      });
+      };
+      const sudah = out.get(key);
+      // Baris pertama per identitas sudah yang paling menentukan karena ORDER BY di atas; sisanya
+      // hanya menambah riwayat salurannya.
+      if (sudah) sudah.semua.push(state);
+      else out.set(key, { ...state, semua: [state] });
     }
     return out;
   }

@@ -90,6 +90,30 @@ kegagalan surel tidak boleh meniadakan WhatsApp yang sudah jalan.
 
 Jam kirim WhatsApp tetap 06.00–21.00 WIB; surel tidak menunggu.
 
+**Asumsi `DRAFT`** (diambil sendiri karena belum ada keputusan owner; dilaporkan untuk dikoreksi):
+
+1. `revoked_reason = 'paired_link_used'` sebagai nama keadaan "mati karena pasangannya dipakai",
+   dibedakan dari `superseded` (kirim ulang) dan `send_failed` (tidak jadi berangkat), karena
+   ketiganya harus dijawab dengan kalimat yang berbeda kepada orangnya.
+2. Kirim ulang membatalkan tautan lama **di saluran itu saja**, bukan kedua-duanya. Kirim ulang
+   lewat WhatsApp berarti nomornya yang dibetulkan; membunuh surel yang sudah sampai dengan benar
+   hanya mengurangi jalan.
+3. Umur tautan surel sama dengan tautan WhatsApp, 12 jam.
+4. Pesan penolakan **menyebut salurannya** ("sudah diaktifkan lewat WhatsApp Anda") alih-alih
+   kalimat umum. Yang memegang tautan itu memang pemilik kontaknya, jadi yang diberitahukan bukan
+   hal baru baginya, dan tanpa saluran kalimatnya tidak menolong siapa pun.
+5. `sendPasswordInitialization` **tetap** mengirim `VERIFY_EMAIL` ke Keycloak. Itu jalur surel
+   milik Keycloak, yang tautannya memang membuktikan alamat; melepasnya akan menghilangkan cap
+   `emailVerified` Keycloak tanpa menggantinya dengan apa pun.
+6. Pada `AKUN_MAIL_MODE=keycloak`, aktivasi lewat WhatsApp tetap **mengosongkan alamat surel** di
+   Keycloak, karena token surel Keycloak tidak bisa dicabut dengan cara lain (§4.1). Sejak
+   pengiriman paralel hal itu terjadi setiap kali, bukan hanya ketika WhatsApp gagal. Alamatnya
+   tidak hilang: tersimpan di `staff_contacts` dan dipasang kembali dari laman Akun. Di production
+   SQ Hub memegang surelnya sendiri, jadi cabang ini mati di sana.
+7. Akun tanpa alamat surel menghasilkan langkah `noop`, bukan `failed`: tidak punya alamat adalah
+   keadaan yang sah (butir 1), dan melaporkannya sebagai gagal menandai seluruh penyimpanan
+   sebagai `partial_failure`.
+
 ### 4.1 Ketika tautan surelnya milik Keycloak
 
 Bagian di bawah ini berlaku hanya selama `ownsActivationMail` mati, yaitu ketika tautan surelnya
