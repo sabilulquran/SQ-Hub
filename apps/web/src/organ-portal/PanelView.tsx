@@ -26,6 +26,21 @@ import {
 /** Where a figure came from. Required wherever one is drawn; absence is never the answer. */
 export type FigureSource = "nyata" | "contoh";
 
+/**
+ * ORGAN-IMPL-003: why an application that does report shows no figure for this member, in plain
+ * words. Its sample figures are never shown in its place.
+ */
+export function withheldText(name: string, reason: "no_access" | "refused"): string {
+  return reason === "no_access"
+    ? `Akun Anda belum diberi akses ke ${name}, jadi angkanya belum bisa ditampilkan. Minta admin SQ Hub memulihkan akses Anda di halaman Organ Yayasan.`
+    : `${name} belum mengizinkan akun Anda membaca ringkasannya, jadi angkanya belum bisa ditampilkan. Pengelola ${name} perlu memeriksanya.`;
+}
+
+export const WITHHELD_SHORT: Record<"no_access" | "refused", string> = {
+  no_access: "belum ada akses",
+  refused: "ditolak aplikasinya",
+};
+
 const SOURCE_MARK: Record<FigureSource, { label: string; className: string }> = {
   nyata: { label: "nyata", className: "bg-success-soft text-success-ink" },
   contoh: { label: "contoh", className: "bg-warning-soft text-warning-ink" },

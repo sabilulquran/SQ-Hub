@@ -40,7 +40,7 @@ Daftar bisa disaring per organ dan per status. Detail anggota tetap pop-up `?ang
 Isian: nama lengkap, surel, nomor WhatsApp, organ, jabatan (Ketua, Sekretaris, Bendahara, Anggota, atau isian bebas), mulai dan akhir masa jabatan, akses aplikasi, alasan.
 
 - **Akhir masa jabatan wajib** (K-1). Bawaan formulir: mulai + 5 tahun − 1 hari. `DRAFT`: tidak ada dokumen tata kelola yayasan (Anggaran Dasar) di repo mana pun yang menyebut lama masa jabatan; 5 tahun diambil sebagai bawaan yang lazim dan selalu bisa diubah admin.
-- **Akses aplikasi** terisi bawaan: Portal Organ Yayasan (`organ`, wajib — tanpa itu anggota tidak bisa masuk portal, ORGAN-IMPL-001 §1.2) ditambah setiap aplikasi yang menerbitkan ringkasan tata kelola. Keputusan owner 17 Okt 2026 tetap berlaku: ketiga organ melihat hal yang sama, jadi bawaannya sama untuk ketiganya.
+- **Akses aplikasi** terisi bawaan: Portal Organ Yayasan (`organ`, wajib — tanpa itu anggota tidak bisa masuk portal, ORGAN-IMPL-001 §1.2) ditambah setiap aplikasi yang menerbitkan ringkasan tata kelola. Keputusan owner 17 Okt 2026 tetap berlaku: ketiga organ melihat hal yang sama, jadi bawaannya sama untuk ketiganya. Sejak ORGAN-IMPL-003 (24 Des 2026, `DRAFT`) akses ini tidak lagi dipilih: semuanya ikut keanggotaan.
 - **Verifikasi dua langkah tetap wajib** (HUB-IMPL-021 §1).
 
 ### 3.2 Pencarian otomatis

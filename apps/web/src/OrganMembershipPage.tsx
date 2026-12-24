@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Landmark, RefreshCw, Send, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Landmark, RefreshCw, Send, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { answerStillWanted } from "@/admin-staff-dialog";
@@ -104,7 +104,6 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
   const [person, setPerson] = useState<PersonForm>(emptyPerson);
   const [found, setFound] = useState<OrganLookupResult | null>(null);
   const [terms, setTerms] = useState<TermForm>(emptyTerms);
-  const [selectedApps, setSelectedApps] = useState<string[] | null>(null);
   const [result, setResult] = useState<OrganOperationResult | null>(null);
   const [detail, setDetail] = useState<OrganMembershipDetail | null>(null);
   const [organFilter, setOrganFilter] = useState<Organ | "semua">("semua");
@@ -151,7 +150,7 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
 
   const applications = overview?.applications ?? [];
   const requiredApps = applications.filter((app) => app.required).map((app) => app.key);
-  const appsToGrant = [...new Set([...requiredApps, ...(selectedApps ?? applications.map((app) => app.key))])];
+  const appsToGrant = [...new Set([...requiredApps, ...applications.map((app) => app.key)])];
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -207,7 +206,6 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
     setPerson(emptyPerson);
     setFound(null);
     setTerms(emptyTerms);
-    setSelectedApps(null);
     setResult(null);
     setMessage(null);
     goToAdd("orang");
@@ -237,7 +235,6 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
         setPerson(emptyPerson);
         setFound(null);
         setTerms(emptyTerms);
-        setSelectedApps(null);
       }
       // UX-FLOW-001 rule 6: the result replaces the review step, so Back never reopens a summary
       // that could be saved twice. ORGAN-IMPL-002 §3.4: it shows as a centred dialog.
@@ -390,21 +387,16 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
                   <TermFields terms={terms} onChange={setTerms} requireEnd />
                   {applications.length > 0 ? (
                     <fieldset className="mt-4">
-                      <legend className="text-xs font-bold text-brand-heading">Akses aplikasi yang diberikan sekaligus</legend>
-                      <div className="mt-2 space-y-1.5">
+                      <legend className="text-xs font-bold text-brand-heading">Akses aplikasi yang diberikan otomatis</legend>
+                      <ul className="mt-2 space-y-1.5">
                         {applications.map((app) => (
-                          <label key={app.key} className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border px-3 text-sm">
-                            <input
-                              type="checkbox"
-                              checked={appsToGrant.includes(app.key)}
-                              disabled={app.required}
-                              onChange={(event) => setSelectedApps(event.target.checked ? [...appsToGrant, app.key] : appsToGrant.filter((key) => key !== app.key))}
-                            />
-                            {app.name}{app.required ? <span className="text-xs text-muted-foreground">(wajib, pintu masuk anggota organ)</span> : null}
-                          </label>
+                          <li key={app.key} className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border px-3 text-sm">
+                            <Check className="h-4 w-4 text-success-ink" aria-hidden="true" />
+                            {app.name}{app.required ? <span className="text-xs text-muted-foreground">(pintu masuk anggota organ)</span> : null}
+                          </li>
                         ))}
-                      </div>
-                      <p className="sq-admin-helper">Akses aplikasi hanya pintu masuk. Peran tata kelola tetap diberikan oleh aplikasi itu sendiri.</p>
+                      </ul>
+                      <p className="sq-admin-helper">Setiap anggota organ aktif bisa membaca ringkasan aplikasi-aplikasi ini di Portal Organ. Akses dicabut saat keanggotaannya berakhir.</p>
                     </fieldset>
                   ) : null}
                   <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -581,8 +573,9 @@ export function MembershipDetail({
   const [email, setEmail] = useState(membership.email ?? "");
   const [whatsapp, setWhatsapp] = useState("");
   const [removeWhatsapp, setRemoveWhatsapp] = useState(false);
-  const initialApps = detail.governanceApplications.filter((app) => app.access === "active").map((app) => app.key);
-  const [apps, setApps] = useState<string[]>(initialApps);
+  // ORGAN-IMPL-003: access comes with the membership; the form only restores what is missing.
+  const missingApps = detail.governanceApplications.filter((app) => app.access !== "active");
+  const [restoreApps, setRestoreApps] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   // UX-FLOW-001 inside a dialog: ending or deleting the membership is its own step that replaces
@@ -597,7 +590,7 @@ export function MembershipDetail({
   const refresh = async () => onChanged(await adminFetch<OrganMembershipDetail>(`/api/admin/organ-memberships/${membership.id}`));
   const positionLabel = terms.position === OTHER_POSITION ? terms.positionOther.trim() : terms.position;
 
-  const appsChanged = apps.length !== initialApps.length || apps.some((key) => !initialApps.includes(key));
+  const appsChanged = missingApps.length > 0 && restoreApps;
   const change = () => run(async () => {
     if (!terms.reason.trim()) throw new Error("INVALID_REQUEST");
     const emailChanged = detail.contactsEditable && email.trim().toLowerCase() !== (membership.email ?? "").toLowerCase();
@@ -611,7 +604,7 @@ export function MembershipDetail({
         reason: terms.reason.trim(),
         ...(emailChanged ? { email: email.trim() } : {}),
         ...(detail.contactsEditable && (whatsapp.trim() || removeWhatsapp) ? { whatsapp: removeWhatsapp ? "" : whatsapp.trim() } : {}),
-        ...(appsChanged ? { applicationKeys: apps } : {}),
+        ...(appsChanged ? { applicationKeys: [] } : {}),
       }),
     });
     if (outcome.membership.id !== membership.id) {
@@ -784,17 +777,14 @@ export function MembershipDetail({
             {detail.governanceApplications.length > 0 ? (
               <fieldset className="mt-3">
                 <legend className="text-xs font-bold text-brand-heading">Akses aplikasi tata kelola</legend>
-                <div className="mt-1.5 space-y-1.5 text-sm">
-                  {detail.governanceApplications.map((app) => (
-                    <label key={app.key} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={apps.includes(app.key)}
-                        onChange={(event) => setApps(event.target.checked ? [...apps, app.key] : apps.filter((key) => key !== app.key))}
-                      /> {app.name}
-                    </label>
-                  ))}
-                </div>
+                {missingApps.length > 0 ? (
+                  <label className="mt-1.5 flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={restoreApps} onChange={(event) => setRestoreApps(event.target.checked)} />
+                    Pulihkan akses yang belum ada: {missingApps.map((app) => app.name).join(", ")}
+                  </label>
+                ) : (
+                  <p className="mt-1.5 text-sm text-muted-foreground">Semua sudah diberikan: {detail.governanceApplications.map((app) => app.name).join(", ")}.</p>
+                )}
               </fieldset>
             ) : null}
             <button type="button" className={primary} disabled={busy} onClick={() => void change()}>Simpan perubahan</button>

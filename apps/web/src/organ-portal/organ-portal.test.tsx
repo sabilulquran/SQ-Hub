@@ -150,3 +150,27 @@ describe("ORGAN-IMPL-001 §4.2 R2: one requestId per action", () => {
     expect(requestIdFor(store, "reject", make)).toBe(rejected);
   });
 });
+
+describe("ORGAN-IMPL-003 an application that reports, but not to this member", () => {
+  const withheld: GovernanceSnapshot = {
+    ...governanceFixture,
+    cards: [
+      { applicationKey: "hcis", state: "withheld", name: "HCIS", reason: "no_access" },
+      { applicationKey: "karir-sq", state: "withheld", name: "Karir SQ", reason: "refused" },
+    ],
+  };
+
+  it("says why on the Ringkasan, in plain words", () => {
+    const visible = text(renderToStaticMarkup(<OrganAppView route={{ name: "ringkasan" }} state={{ status: "ready", session, snapshot: withheld }} />));
+    expect(visible).toContain("Akun Anda belum diberi akses ke HCIS");
+    expect(visible).toContain("Karir SQ belum mengizinkan akun Anda membaca ringkasannya");
+  });
+
+  it("puts the reason, not a sample figure, in the application's row and on its page", () => {
+    const section = text(renderToStaticMarkup(<OrganAppView route={{ name: "bagian", sectionKey: "pegawai" }} state={{ status: "ready", session, snapshot: withheld }} />));
+    expect(section).toContain("belum ada akses");
+    const page = text(renderToStaticMarkup(<OrganAppView route={{ name: "aplikasi", applicationKey: "hcis" }} state={{ status: "ready", session, snapshot: withheld }} />));
+    expect(page).toContain("Akun Anda belum diberi akses ke HCIS");
+    expect(page).toContain("bukan angka sungguhan");
+  });
+});
