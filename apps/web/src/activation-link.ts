@@ -18,6 +18,12 @@ export function refusalMessage(code: string): string {
       return "Sudah ada tautan yang lebih baru untuk akun ini, jadi tautan ini dimatikan. Buka pesan terakhir yang Anda terima, atau mintalah tautan baru kepada bagian SDM.";
     case "ACTIVATION_ALREADY_DONE":
       return "Kata sandi akun ini sudah pernah dibuat. Silakan langsung masuk; bila lupa kata sandi, hubungi bagian SDM.";
+    case "ACTIVATION_DONE_VIA_WHATSAPP":
+      // ACT-PAR-001: aktivasi dikirim lewat WhatsApp dan surel sekaligus. Orang ini memakai yang
+      // satu, lalu membuka yang lain -- tautannya benar, dan tidak ada yang perlu ia perbaiki.
+      return "Akun ini sudah diaktifkan lewat tautan yang dikirim ke WhatsApp Anda, jadi tautan ini tidak berlaku lagi. Silakan langsung masuk.";
+    case "ACTIVATION_DONE_VIA_EMAIL":
+      return "Akun ini sudah diaktifkan lewat tautan yang dikirim ke surel Anda, jadi tautan ini tidak berlaku lagi. Silakan langsung masuk.";
     case "PASSWORD_REJECTED":
       return "Kata sandi ini ditolak Akun SQ karena terlalu mudah ditebak. Pakai kata sandi yang lebih panjang, dengan campuran huruf dan angka.";
     case "PASSWORD_ALREADY_SET":

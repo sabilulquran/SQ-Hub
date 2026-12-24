@@ -80,7 +80,10 @@ export class FakeStaffRealm {
           firstName: input.firstName,
           lastName: input.lastName,
           // Like production (Keycloak 26, declarative user profile): no Hub marker attribute survives.
-          requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+          // ACT-PAR-001: cermin `IdentityManagementClient.createOrganMember`. VERIFY_EMAIL tidak
+          // dipasang saat pembuatan -- memaksa verifikasi surel pada login pertama akan mengurung
+          // orang yang mengaktifkan lewat WhatsApp justru karena surelnya tidak sampai.
+          requiredActions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
         });
       },
       sendOrganActivation: async (subject) => {

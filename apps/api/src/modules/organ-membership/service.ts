@@ -584,7 +584,7 @@ export class OrganMembershipService {
       }
       await this.store.audit({
         actor: input.actor, action: "organ_identity.provision", identity: toRef(identity), outcome: "succeeded",
-        payload: { organ: input.terms.organ, reason: input.reason, requiredActions: "VERIFY_EMAIL+UPDATE_PASSWORD+CONFIGURE_TOTP" },
+        payload: { organ: input.terms.organ, reason: input.reason, requiredActions: "UPDATE_PASSWORD+CONFIGURE_TOTP" },
       });
       steps.push({ step: "identity", target: "akun-sq", status: "succeeded", message: "Akun SQ baru dibuat dengan surel sebagai nama pengguna." });
     }
@@ -600,7 +600,8 @@ export class OrganMembershipService {
     if (activation) {
       steps.push(...(await activation.send({
         identity, fullName: input.fullName, organ: input.terms.organ, positionLabel: input.terms.positionLabel,
-        channel: "whatsapp", actor: input.actor, reason: input.reason,
+        // ACT-PAR-001: penambahan mengirim keduanya; yang dipakai lebih dulu mematikan pasangannya.
+        channel: "both", actor: input.actor, reason: input.reason,
       })));
     }
     return { ...completed, outcome: activationOutcome(steps), steps };
@@ -693,7 +694,11 @@ export class OrganMembershipService {
         await this.identityManagement!.changeOrganEmail(organAccount.subject, newEmail);
         changed = true;
         // A link that went to the old (often mistyped) address must not stay usable.
-        await links!.revokeLive(membership.identity, "superseded");
+        //
+        // ACT-PAR-001: surelnya saja. Tanpa saluran di sini, memperbaiki satu salah ketik alamat
+        // akan ikut membunuh tautan WhatsApp yang menit lalu sampai dengan benar -- dan anggota
+        // yang menekannya dijawab "sudah ada tautan yang lebih baru", padahal tidak ada.
+        await links!.revokeLive(membership.identity, "superseded", undefined, "email");
         await links!.recordContact({
           identity: membership.identity, channel: "email", value: newEmail, verifiedAt: null, method: "organ_membership_change",
         });
@@ -724,7 +729,10 @@ export class OrganMembershipService {
           });
         }
         // A link still on its way to the old number must not stay usable.
-        await links!.revokeLive(membership.identity, "superseded");
+        //
+        // ACT-PAR-001: WhatsApp-nya saja, dengan alasan yang sama terbalik -- memperbaiki nomor
+        // tidak boleh membunuh tautan surel yang masih hidup.
+        await links!.revokeLive(membership.identity, "superseded", undefined, "whatsapp");
         await this.store.audit({
           actor, action: "organ_identity.whatsapp_change", identity: membership.identity, outcome: "succeeded",
           payload: { reason: parsed.reason, removed: whatsapp === null },
@@ -1306,9 +1314,19 @@ const ACTIVATION_TTL_MS = 12 * 60 * 60 * 1000;
  * A WhatsApp that failed is not a failed operation when the e-mail fallback then went out: the
  * person did receive an activation. The failed step stays in the list, so the screen says why.
  */
+/**
+ * ACT-PAR-001: satu saluran aktivasi yang gagal bukan penyimpanan yang gagal **selama saluran
+ * yang lain berangkat** -- orangnya tetap punya jalan masuk, dan kegagalannya tetap terbaca
+ * sebagai langkah di layar. Aturannya kini simetris: dulu hanya WhatsApp yang dimaafkan oleh
+ * surel, karena surel adalah cadangannya. Sejak keduanya berjalan paralel, surel yang gagal di
+ * samping WhatsApp yang berhasil berada dalam keadaan yang persis sama.
+ *
+ * Langkah lain yang gagal (akses aplikasi, TOTP) tetap menjadikannya `partial_failure`.
+ */
 function activationOutcome(steps: OrganOperationStep[]): "succeeded" | "partial_failure" {
-  const emailSent = steps.some((step) => step.step === "activation_email" && step.status === "succeeded");
-  const failed = steps.some((step) => step.status === "failed" && !(step.step === "activation_whatsapp" && emailSent));
+  const aktivasi = new Set(["activation_whatsapp", "activation_email"]);
+  const adaYangBerangkat = steps.some((step) => aktivasi.has(step.step) && step.status === "succeeded");
+  const failed = steps.some((step) => step.status === "failed" && !(aktivasi.has(step.step) && adaYangBerangkat));
   return failed ? "partial_failure" : "succeeded";
 }
 
