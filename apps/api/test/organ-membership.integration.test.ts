@@ -620,9 +620,9 @@ describe("ORGAN-IMPL-002 §5 end, Path A (stage b)", () => {
     expect(ended.steps.map((step) => `${step.step}:${step.target}:${step.status}`))
       .toEqual([
         "organ_membership:organ-membership:succeeded",
-        "application_access:organ:succeeded",
-        // ORGAN-IMPL-003: what came with the membership goes with it.
+        // ORGAN-IMPL-003: what came with the membership goes with it, Portal Organ last.
         "application_access:aset:succeeded",
+        "application_access:organ:succeeded",
       ]);
     const identity = { issuer, subject: "staff-24" };
     expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
@@ -788,6 +788,23 @@ describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
     expect(realm.users.get(organSubject)?.enabled).toBe(false);
     await pool.query("UPDATE staff_lifecycle_operations SET updated_at = now() - interval '10 minutes'");
     expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 0 });
+  });
+
+  it("keeps retrying until what came with the membership is gone (ORGAN-IMPL-003)", async () => {
+    realm.add({ subject: "staff-39", username: "19870139", totp: true });
+    const staff = await addStaff("staff-39");
+    const identity = { issuer, subject: "staff-39" };
+    await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [staff.membership!.id]);
+    const revoke = vi.spyOn(access, "revoke").mockRejectedValueOnce(new Error("synthetic outage"));
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 1, retried: 0 });
+    expect((await access.getAccess(identity, "aset"))?.status).toBe("active");
+    // Portal Organ stays granted so the retry finds the membership; the portal refuses anyway.
+    expect((await access.getAccess(identity, "organ"))?.status).toBe("active");
+    revoke.mockRestore();
+    expect(await service.expireTerms()).toEqual({ ended: 0, failed: 0, retried: 1 });
+    expect((await access.getAccess(identity, "aset"))?.status).toBe("revoked");
+    expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
+    expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
   });
 
   it("revokes Portal Organ again for an employee when the first revoke failed", async () => {

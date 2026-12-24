@@ -928,9 +928,14 @@ export class OrganMembershipService {
       // ORGAN-IMPL-002 §5 (closes ORGAN-IMPL-001 §1.2 TBD): only Portal Organ goes; the employee
       // keeps every other application. The portal already refuses every request once the
       // membership has ended, so no session needs cutting.
-      steps.push(await this.revokeOrganAccess(membership.identity, reason, actor));
       // ORGAN-IMPL-003: what came with the membership goes with it; the employee's own access stays.
-      steps.push(...await this.revokeMembershipGrants(membership.identity, reason, actor));
+      // Those go first and Portal Organ last: while Portal Organ stays active, term expiry keeps
+      // retrying (listExpiryRetries), so a grant that failed to go is not forgotten.
+      const grants = await this.revokeMembershipGrants(membership.identity, reason, actor);
+      steps.push(...grants);
+      if (!grants.some((step) => step.status === "failed")) {
+        steps.push(await this.revokeOrganAccess(membership.identity, reason, actor));
+      }
       return {
         path: "existing_staff" as const,
         outcome: steps.some((step) => step.status === "failed") ? "partial_failure" as const : result.outcome,
