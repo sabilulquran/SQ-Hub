@@ -31,7 +31,11 @@ describe("KeycloakIdentityManagement", () => {
     const createCall = calls.find((call) => call.url.endsWith("/admin/realms/staff/users") && call.init?.method === "POST");
     const payload = JSON.parse(String(createCall?.init?.body)) as Record<string, unknown>;
     expect(calls.every((call) => call.init?.signal instanceof AbortSignal)).toBe(true);
-    expect(payload.requiredActions).toEqual(["VERIFY_EMAIL", "UPDATE_PASSWORD"]);
+    // ACT-PAR-001: VERIFY_EMAIL tidak lagi dipasang saat pembuatan. Pegawai yang mengaktifkan
+    // lewat WhatsApp -- justru karena surelnya tidak sampai -- tidak boleh dikurung oleh tuntutan
+    // memverifikasi surel itu pada login pertama.
+    expect(payload.requiredActions).toEqual(["UPDATE_PASSWORD"]);
+    expect(payload.requiredActions).not.toContain("VERIFY_EMAIL");
     expect(payload.emailVerified).toBe(false);
     expect(payload).not.toHaveProperty("credentials");
     expect(JSON.stringify(result)).not.toContain("opaque-admin-token");
@@ -123,7 +127,9 @@ describe("KeycloakIdentityManagement", () => {
     const client = new KeycloakIdentityManagement(config);
     await client.createOrganMember({ email: "Pembina@example.test", firstName: "P", lastName: "S" });
     expect(payload).not.toHaveProperty("attributes");
-    expect(payload.requiredActions).toEqual(["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"]);
+    // ACT-PAR-001: idem untuk anggota organ; verifikasi dua langkah tetap wajib.
+    expect(payload.requiredActions).toEqual(["UPDATE_PASSWORD", "CONFIGURE_TOTP"]);
+    expect(payload.requiredActions).not.toContain("VERIFY_EMAIL");
   });
 
   it("sends verification and password actions with an explicit 12-hour lifetime", async () => {

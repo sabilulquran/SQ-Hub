@@ -581,7 +581,7 @@ export class OrganMembershipService {
       }
       await this.store.audit({
         actor: input.actor, action: "organ_identity.provision", identity: toRef(identity), outcome: "succeeded",
-        payload: { organ: input.terms.organ, reason: input.reason, requiredActions: "VERIFY_EMAIL+UPDATE_PASSWORD+CONFIGURE_TOTP" },
+        payload: { organ: input.terms.organ, reason: input.reason, requiredActions: "UPDATE_PASSWORD+CONFIGURE_TOTP" },
       });
       steps.push({ step: "identity", target: "akun-sq", status: "succeeded", message: "Akun SQ baru dibuat dengan surel sebagai nama pengguna." });
     }

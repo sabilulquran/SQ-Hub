@@ -30,7 +30,10 @@ interface StoredLink extends ActivationLinkRow {
   tokenHash: string;
 }
 
-/** The same rules as the SQL: one live link per identity, and a hash in place of the token. */
+/**
+ * The same rules as the SQL: one live link **per channel** (ACT-PAR-001), a hash in place of the
+ * token, and using one link revoking its pair.
+ */
 class MemoryStore implements StaffActivationStore {
   readonly links: StoredLink[] = [];
   readonly contacts = new Map<string, StaffContact[]>();
@@ -54,6 +57,8 @@ class MemoryStore implements StaffActivationStore {
       if (
         link.identityIssuer === input.identity.issuer &&
         link.identitySubject === input.identity.subject &&
+        // ACT-PAR-001: hanya saluran yang sama. Pasangan di saluran lain harus tetap hidup.
+        link.channel === (input.channel ?? "whatsapp") &&
         !link.consumedAt &&
         !link.revokedAt
       ) {
@@ -89,7 +94,30 @@ class MemoryStore implements StaffActivationStore {
     const link = this.links.find((item) => item.id === id);
     if (!link || link.consumedAt || link.revokedAt || link.expiresAt.getTime() <= Date.now()) return false;
     link.consumedAt = new Date();
+    // ACT-PAR-001: yang dipakai lebih dulu mematikan pasangannya.
+    for (const other of this.links) {
+      if (
+        other.id !== link.id &&
+        other.identityIssuer === link.identityIssuer &&
+        other.identitySubject === link.identitySubject &&
+        !other.consumedAt &&
+        !other.revokedAt
+      ) {
+        other.revokedAt = new Date();
+        other.revokedReason = "paired_link_used";
+      }
+    }
     return true;
+  }
+
+  async usedChannel(identity: ActivationIdentity): Promise<"whatsapp" | "email" | null> {
+    const used = this.links
+      .filter((link) =>
+        link.identityIssuer === identity.issuer &&
+        link.identitySubject === identity.subject &&
+        link.consumedAt)
+      .sort((a, b) => (b.consumedAt!.getTime() - a.consumedAt!.getTime()));
+    return used[0]?.channel ?? null;
   }
 
   async reopen(id: string): Promise<void> {
@@ -97,12 +125,19 @@ class MemoryStore implements StaffActivationStore {
     if (link) link.consumedAt = null;
   }
 
-  async revokeLive(identity: ActivationIdentity, reason: string): Promise<number> {
+  async revokeLive(
+    identity: ActivationIdentity,
+    reason: string,
+    linkId?: string,
+    channel?: "whatsapp" | "email",
+  ): Promise<number> {
     let count = 0;
     for (const link of this.links) {
       if (
         link.identityIssuer === identity.issuer &&
         link.identitySubject === identity.subject &&
+        (linkId === undefined || link.id === linkId) &&
+        (channel === undefined || link.channel === channel) &&
         !link.consumedAt &&
         !link.revokedAt
       ) {

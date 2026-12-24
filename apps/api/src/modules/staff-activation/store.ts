@@ -82,7 +82,7 @@ export interface StaffActivationStore {
   consume(id: string): Promise<boolean>;
   reopen(id: string): Promise<void>;
   /** With `linkId`, only that link: a send that failed must not kill a newer link issued meanwhile. */
-  revokeLive(identity: ActivationIdentity, reason: string, linkId?: string): Promise<number>;
+  revokeLive(identity: ActivationIdentity, reason: string, linkId?: string, channel?: ActivationChannel): Promise<number>;
   recordContact(input: {
     identity: ActivationIdentity;
     channel: ContactChannel;
@@ -90,6 +90,11 @@ export interface StaffActivationStore {
     verifiedAt: Date | null;
     method: string;
   }): Promise<void>;
+  /**
+   * ACT-PAR-001: saluran tautan yang benar-benar dipakai orang ini, bila ada. Dipakai halaman
+   * aktivasi untuk mengatakan "sudah diaktifkan lewat WhatsApp" alih-alih menebak.
+   */
+  usedChannel(identity: ActivationIdentity): Promise<ActivationChannel | null>;
   contactsFor(identity: ActivationIdentity): Promise<StaffContact[]>;
   contactsForMany(identities: ActivationIdentity[]): Promise<Map<string, StaffContact[]>>;
   /** ORGAN-IMPL-002 §4: an organ member with no WhatsApp number any more. */
@@ -144,14 +149,16 @@ export class PgStaffActivationStore implements StaffActivationStore {
         input.identity.issuer,
         input.identity.subject,
       ]);
-      // One live link per identity: issuing a new one retires the old one in the same
-      // transaction, so a link that HC re-sends never leaves two doors open.
+      // ACT-PAR-001: satu tautan hidup **per saluran**. Kirim ulang di saluran yang sama mencabut
+      // yang lama, jadi tidak pernah ada dua pintu terbuka di satu saluran; tetapi pasangan di
+      // saluran lain dibiarkan hidup, karena keduanya memang dikirim bersamaan dan yang dipakai
+      // lebih dululah yang mematikan pasangannya (lihat `consume`).
       await client.query(
         `UPDATE staff_activation_links
             SET revoked_at = now(), revoked_reason = 'superseded'
-          WHERE identity_issuer = $1 AND identity_subject = $2
+          WHERE identity_issuer = $1 AND identity_subject = $2 AND channel = $3
             AND consumed_at IS NULL AND revoked_at IS NULL`,
-        [input.identity.issuer, input.identity.subject],
+        [input.identity.issuer, input.identity.subject, input.channel],
       );
       const id = randomUUID();
       const token = newActivationToken();
@@ -221,13 +228,52 @@ export class PgStaffActivationStore implements StaffActivationStore {
     };
   }
 
+  /**
+   * ACT-PAR-001: memakai satu tautan mematikan pasangannya. Keduanya dikirim bersamaan, dan
+   * keputusan owner 24 Des 2026 berbunyi "link mana yg dipakai duluan, link yg lainnya expired".
+   *
+   * Keduanya terjadi dalam satu transaksi: kalau pencabutan pasangan gagal sesudah `consume`
+   * berhasil, tautan kedua akan tetap hidup padahal akunnya sudah diaktifkan -- pintu kedua yang
+   * justru hendak ditutup aturan ini.
+   *
+   * Nilai baliknya tetap "apakah tautan ini berhasil diklaim", supaya pemanggil lama tidak
+   * berubah artinya; jumlah pasangan yang dicabut ikut dikembalikan untuk audit.
+   */
   async consume(id: string): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE staff_activation_links SET consumed_at = now()
-        WHERE id = $1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(
+        `UPDATE staff_activation_links SET consumed_at = now()
+          WHERE id = $1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+          RETURNING identity_issuer, identity_subject, channel`,
       [id],
-    );
-    return (result.rowCount ?? 0) > 0;
+      );
+      const row = result.rows[0] as
+        | { identity_issuer: string; identity_subject: string; channel: string }
+        | undefined;
+      if (!row) {
+        await client.query("COMMIT");
+        return false;
+      }
+      // Pasangannya saja: tautan hidup orang yang sama di saluran lain. Dibatasi `id <> $1` pula,
+      // supaya baris yang baru saja diklaim tidak mungkin tercabut oleh pernyataan ini sendiri.
+      await client.query(
+        `UPDATE staff_activation_links
+            SET revoked_at = now(), revoked_reason = 'paired_link_used'
+          WHERE identity_issuer = $1 AND identity_subject = $2
+            AND id <> $3
+            AND consumed_at IS NULL AND revoked_at IS NULL`,
+        [row.identity_issuer, row.identity_subject, id],
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   /**
@@ -275,15 +321,32 @@ export class PgStaffActivationStore implements StaffActivationStore {
     return result.rows[0]?.occurred_at ?? null;
   }
 
-  async revokeLive(identity: ActivationIdentity, reason: string, linkId?: string): Promise<number> {
+  async revokeLive(
+    identity: ActivationIdentity,
+    reason: string,
+    linkId?: string,
+    channel?: ActivationChannel,
+  ): Promise<number> {
     const result = await this.pool.query(
       `UPDATE staff_activation_links SET revoked_at = now(), revoked_reason = $3
         WHERE identity_issuer = $1 AND identity_subject = $2
           AND consumed_at IS NULL AND revoked_at IS NULL
-          AND ($4::uuid IS NULL OR id = $4::uuid)`,
-      [identity.issuer, identity.subject, reason, linkId ?? null],
+          AND ($4::uuid IS NULL OR id = $4::uuid)
+          AND ($5::text IS NULL OR channel = $5::text)`,
+      [identity.issuer, identity.subject, reason, linkId ?? null, channel ?? null],
     );
     return result.rowCount ?? 0;
+  }
+
+  async usedChannel(identity: ActivationIdentity): Promise<ActivationChannel | null> {
+    const result = await this.pool.query<{ channel: ActivationChannel }>(
+      `SELECT channel FROM staff_activation_links
+        WHERE identity_issuer = $1 AND identity_subject = $2 AND consumed_at IS NOT NULL
+        ORDER BY consumed_at DESC
+        LIMIT 1`,
+      [identity.issuer, identity.subject],
+    );
+    return result.rows[0]?.channel ?? null;
   }
 
   async recordContact(input: {

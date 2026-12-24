@@ -98,8 +98,10 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
       });
     }
 
-    // Menerbitkan tautan ini mencabut tautan hidup lain untuk identitas yang sama, apa pun
-    // salurannya: itulah "satu tautan terpakai, tautan lain kedaluwarsa", kini dalam satu tabel.
+    // ACT-PAR-001: menerbitkannya hanya mencabut tautan **surel** lama orang ini. Pasangan
+    // WhatsApp-nya dibiarkan hidup, karena keduanya memang dikirim bersamaan; "satu tautan
+    // terpakai, tautan lain kedaluwarsa" kini ditegakkan saat salah satunya dipakai (`consume`),
+    // bukan dengan melarang pasangannya ada.
     const link = await this.links.issueLink({
       identity: input.identity,
       employeeNumber: input.username,
@@ -134,7 +136,10 @@ export class SqHubActivationMail implements ActivationMailPort, MailDeliveryRead
       // Tautan yang tidak jadi berangkat tidak boleh tetap hidup: tidak ada yang memegangnya, dan
       // selama ia hidup tautan berikutnya hanya menggantikan tautan hantu. Catatan kirimannya
       // sudah ditulis sebelum ini, jadi buktinya tidak ikut hilang.
-      await this.links.revokeLive(input.identity, "send_failed");
+      //
+      // ACT-PAR-001: tautan ini saja. Mencabut semuanya akan ikut membunuh tautan WhatsApp yang
+      // baru saja berhasil dikirim, sehingga kegagalan surel justru meniadakan jalur yang jalan.
+      await this.links.revokeLive(input.identity, "send_failed", link.id);
       throw error;
     }
   }

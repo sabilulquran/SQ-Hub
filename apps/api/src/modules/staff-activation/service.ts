@@ -6,7 +6,7 @@ import {
   type IdentityManagement,
 } from "../identity-management/client.js";
 import type { LifecycleAuditWriter } from "../staff-lifecycle/audit.js";
-import type { ActivationIdentity, StaffActivationStore, StaffContact } from "./store.js";
+import type { ActivationChannel, ActivationIdentity, StaffActivationStore, StaffContact } from "./store.js";
 import { contactKey, normalizeWhatsapp, ORGAN_LINK_CLIENT } from "./store.js";
 
 /**
@@ -67,12 +67,22 @@ export type StaffActivationErrorCode =
   | "ACTIVATION_LINK_SUPERSEDED"
   | "ACTIVATION_LINK_EXPIRED"
   | "ACTIVATION_ALREADY_DONE"
+  // ACT-PAR-001: aktivasi sudah dipakai lewat pasangan tautan ini, dan kita tahu lewat yang mana.
+  | "ACTIVATION_DONE_VIA_WHATSAPP"
+  | "ACTIVATION_DONE_VIA_EMAIL"
   | "REFRESH_NEEDS_ONE_SUBJECT"
   | "CONTACT_EMAIL_TAKEN"
   | "CONTACT_EMAIL_NOT_ON_FILE"
   | "EMAIL_VERIFICATION_TOO_SOON"
   | "PASSWORD_REJECTED"
   | "ACTIVATION_UNAVAILABLE";
+
+/** Alamat yang boleh muncul di jawaban API dan di layar: cukup untuk dikenali pemiliknya. */
+export function samarkanSurel(address: string): string {
+  const [nama = "", domain = ""] = address.split("@");
+  const kepala = nama.slice(0, 2);
+  return `${kepala}${"•".repeat(Math.max(1, nama.length - 2))}@${domain}`;
+}
 
 /** Bagian pencatat kiriman surel yang dipakai jalur verifikasi; sengaja sekecil yang dipakai. */
 export interface VerificationMailLog {
@@ -128,12 +138,27 @@ export class StaffActivationError extends Error {
  * `email_link_used` berarti kata sandinya memang sudah dibuat, lewat tautan surel. Itu persis yang
  * sudah dikatakan `ACTIVATION_ALREADY_DONE`.
  *
+ * `paired_link_used` (ACT-PAR-001) sama artinya dari sisi pemegangnya: aktivasi dikirim lewat
+ * WhatsApp dan surel sekaligus, ia memakai yang satu, lalu membuka yang lain. Jawabannya harus
+ * "akunnya sudah aktif, silakan masuk", bukan tuduhan bahwa tautannya salah.
+ *
  * `send_failed` dan sebab lain tetap `ACTIVATION_LINK_INVALID`: tautannya tidak pernah sampai ke
  * tangan siapa pun, jadi yang memegangnya memang bukan pemiliknya.
  */
-export function penolakanTautanMati(revokedReason: string | null): StaffActivationError {
+export function penolakanTautanMati(
+  revokedReason: string | null,
+  usedChannel: ActivationChannel | null = null,
+): StaffActivationError {
   if (revokedReason === "superseded") return new StaffActivationError("ACTIVATION_LINK_SUPERSEDED", 410);
   if (revokedReason === "email_link_used") return new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+  // ACT-PAR-001: pasangannya yang dipakai lebih dulu. Orang ini memegang tautan yang benar, dikirim
+  // ke kontaknya yang benar; ia hanya membuka yang kedua. Menjawab "tautan tidak sah" di sini akan
+  // membuatnya mengira pengirimannya gagal, padahal akunnya sudah aktif dan ia tinggal masuk.
+  if (revokedReason === "paired_link_used") {
+    if (usedChannel === "whatsapp") return new StaffActivationError("ACTIVATION_DONE_VIA_WHATSAPP", 409);
+    if (usedChannel === "email") return new StaffActivationError("ACTIVATION_DONE_VIA_EMAIL", 409);
+    return new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
+  }
   return new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
 }
 
@@ -148,6 +173,22 @@ export interface ActivationLinkIssued {
   url: string;
   expiresAt: string;
   expiresInHours: number;
+  /**
+   * ACT-PAR-001: apa yang terjadi pada pasangan surelnya, supaya panel HC bisa mengatakannya
+   * alih-alih diam. `not_applicable` berarti akun ini memang tidak punya alamat surel.
+   */
+  email: { status: "sent" | "failed" | "not_applicable"; maskedEmail: string | null };
+}
+
+/** ACT-PAR-001: pengirim surel aktivasi, sekecil yang dipakai jalur ini. */
+export interface ParallelActivationMail {
+  sendActivationMail(input: {
+    identity: { issuer: string; subject: string };
+    username: string;
+    employeeRef: string | null;
+    email: string;
+    requestedByRef: string;
+  }): Promise<boolean>;
 }
 
 export interface ContactStatus {
@@ -189,6 +230,12 @@ export class StaffActivationService {
      * identity without an HCIS employee link is refused exactly as before.
      */
     private readonly organ?: OrganActivationPort,
+    /**
+     * ACT-PAR-001: dengan ini, satu permintaan tautan dari HCIS mengirimkan WhatsApp **dan** surel
+     * sekaligus. Tanpanya jalurnya tetap seperti dulu, WhatsApp saja -- jadi lingkungan yang belum
+     * memasangnya tidak berubah diam-diam.
+     */
+    private readonly parallelMail?: ParallelActivationMail,
   ) {}
 
   /**
@@ -276,7 +323,46 @@ export class StaffActivationService {
       url: `${this.linkOrigin}/aktivasi#t=${link.token}`,
       expiresAt: link.expiresAt.toISOString(),
       expiresInHours: this.ttlHours,
+      email: await this.kirimPasanganSurel(identity, parsed.employeeNumber, actor.ref),
     };
+  }
+
+  /**
+   * ACT-PAR-001 — pasangan surel dari tautan WhatsApp yang baru saja diterbitkan.
+   *
+   * Keputusan owner 24 Des 2026: keduanya berjalan paralel, dan yang dipakai lebih dulu mematikan
+   * pasangannya. Sebelumnya surel hanya berangkat bila WhatsApp gagal, sehingga pegawai yang
+   * nomornya salah ketik tidak punya jalan kedua sama sekali.
+   *
+   * Kegagalannya tidak pernah menggagalkan permintaan: tautan WhatsApp-nya sudah terbit dan akan
+   * dikirim HCIS. Yang terjadi dikembalikan apa adanya supaya panel HC bisa mengatakannya.
+   */
+  private async kirimPasanganSurel(
+    identity: ActivationIdentity,
+    employeeNumber: string,
+    requestedByRef: string,
+  ): Promise<ActivationLinkIssued["email"]> {
+    if (!this.parallelMail) return { status: "not_applicable", maskedEmail: null };
+    let current: { email: string | null; employeeId?: string | null } | null;
+    try {
+      current = await this.identityManagement.inspect(identity.subject);
+    } catch {
+      return { status: "failed", maskedEmail: null };
+    }
+    const address = current?.email?.trim().toLowerCase() ?? null;
+    if (!address) return { status: "not_applicable", maskedEmail: null };
+    try {
+      const sent = await this.parallelMail.sendActivationMail({
+        identity,
+        username: employeeNumber,
+        employeeRef: current?.employeeId ?? null,
+        email: address,
+        requestedByRef,
+      });
+      return { status: sent ? "sent" : "not_applicable", maskedEmail: samarkanSurel(address) };
+    } catch {
+      return { status: "failed", maskedEmail: samarkanSurel(address) };
+    }
   }
 
   /** What the activation page shows before the employee types anything. */
@@ -284,7 +370,14 @@ export class StaffActivationService {
     const parsed = previewSchema.parse(input);
     const row = await this.store.findLiveByToken(parsed.token);
     if (!row) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
-    if (row.revokedAt) throw penolakanTautanMati(row.revokedReason);
+    if (row.revokedAt) {
+      throw penolakanTautanMati(
+        row.revokedReason,
+        row.revokedReason === "paired_link_used"
+          ? await this.store.usedChannel({ issuer: row.identityIssuer, subject: row.identitySubject })
+          : null,
+      );
+    }
     if (row.consumedAt) throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
     if (row.expiresAt.getTime() <= Date.now()) {
       throw new StaffActivationError("ACTIVATION_LINK_EXPIRED", 410);
@@ -316,7 +409,14 @@ export class StaffActivationService {
     const parsed = completeSchema.parse(input);
     const row = await this.store.findLiveByToken(parsed.token);
     if (!row) throw new StaffActivationError("ACTIVATION_LINK_INVALID", 404);
-    if (row.revokedAt) throw penolakanTautanMati(row.revokedReason);
+    if (row.revokedAt) {
+      throw penolakanTautanMati(
+        row.revokedReason,
+        row.revokedReason === "paired_link_used"
+          ? await this.store.usedChannel({ issuer: row.identityIssuer, subject: row.identitySubject })
+          : null,
+      );
+    }
     if (row.consumedAt) throw new StaffActivationError("ACTIVATION_ALREADY_DONE", 409);
     if (row.expiresAt.getTime() <= Date.now()) {
       throw new StaffActivationError("ACTIVATION_LINK_EXPIRED", 410);

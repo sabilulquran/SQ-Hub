@@ -246,3 +246,92 @@ describe("HUB-IMPL-028 one live link per identity across both channels", () => {
     expect(row?.consumedAt).not.toBeNull();
   });
 });
+
+/**
+ * ACT-PAR-001 terhadap skema sungguhan. Aturannya hidup di dua tempat yang hanya PostgreSQL bisa
+ * membuktikannya: indeks parsial unik per saluran, dan transaksi di `consume` yang mematikan
+ * pasangan. Store tiruan di `staff-activation-link.test.ts` menulis ulang aturan itu dalam
+ * TypeScript, jadi ia tidak bisa menunjukkan keduanya.
+ */
+describe("ACT-PAR-001 pasangan tautan di PostgreSQL", () => {
+  async function hidup() {
+    const rows = await pool.query<{ channel: string; revoked_reason: string | null; consumed_at: Date | null }>(
+      `SELECT channel, revoked_reason, consumed_at FROM staff_activation_links
+        WHERE identity_issuer = $1 AND identity_subject = $2
+        ORDER BY channel`,
+      [IDENTITY.issuer, IDENTITY.subject],
+    );
+    return rows.rows;
+  }
+
+  it("membiarkan tautan WhatsApp dan surel hidup berdampingan", async () => {
+    // Inilah yang dulu mustahil: indeks lama unik atas (issuer, subject) selama tautan hidup,
+    // sehingga menerbitkan yang kedua akan mencabut yang pertama.
+    const wa = await issue("whatsapp");
+    const email = await issue("email");
+
+    const semua = await hidup();
+    expect(semua).toHaveLength(2);
+    expect(semua.every((row) => row.revoked_reason === null)).toBe(true);
+    expect(await store.findLiveByToken(wa.token)).not.toBeNull();
+    expect(await store.findLiveByToken(email.token)).not.toBeNull();
+  });
+
+  it("memakai satu tautan mematikan pasangannya, dan hanya pasangannya", async () => {
+    const wa = await issue("whatsapp");
+    const email = await issue("email");
+
+    expect(await store.consume(wa.id)).toBe(true);
+
+    const semua = await hidup();
+    const surel = semua.find((row) => row.channel === "email")!;
+    const whatsapp = semua.find((row) => row.channel === "whatsapp")!;
+    expect(surel.revoked_reason).toBe("paired_link_used");
+    // Yang dipakai tidak boleh ikut tercabut oleh pernyataannya sendiri.
+    expect(whatsapp.revoked_reason).toBeNull();
+    expect(whatsapp.consumed_at).not.toBeNull();
+    expect(await store.usedChannel(IDENTITY)).toBe("whatsapp");
+    void email;
+  });
+
+  it("kirim ulang di saluran yang sama hanya mencabut saluran itu", async () => {
+    await issue("whatsapp");
+    const email = await issue("email");
+    await issue("whatsapp");
+
+    const semua = await hidup();
+    // Dua WhatsApp: yang lama 'superseded', yang baru hidup. Surelnya tidak tersentuh.
+    expect(semua.filter((row) => row.channel === "whatsapp" && row.revoked_reason === "superseded")).toHaveLength(1);
+    expect(semua.filter((row) => row.channel === "whatsapp" && row.revoked_reason === null)).toHaveLength(1);
+    expect(await store.findLiveByToken(email.token)).not.toBeNull();
+  });
+
+  it("menolak tautan kedua yang hidup di saluran yang sama", async () => {
+    // Penjagaan ini tetap ada: indeks parsial unik kini per (issuer, subject, channel).
+    await issue("whatsapp");
+    await pool.query(
+      `INSERT INTO staff_activation_links (
+         id, identity_issuer, identity_subject, employee_number, token_hash,
+         channel, issued_by_ref, issued_by_client, expires_at
+       ) VALUES (gen_random_uuid(), $1, $2, '19870099', 'hash-sintetis-a',
+         'whatsapp', 'account:x', 'hcis-api', now() + interval '1 hour')`,
+      [IDENTITY.issuer, IDENTITY.subject],
+    ).then(
+      () => { throw new Error("indeks seharusnya menolak tautan WhatsApp kedua yang hidup"); },
+      (error: { code?: string }) => { expect(error.code).toBe("23505"); },
+    );
+  });
+
+  it("memakai tautan yang sudah dicabut tidak mengubah apa pun", async () => {
+    const wa = await issue("whatsapp");
+    await issue("email");
+    await store.consume(wa.id);
+    const surel = (await pool.query<{ id: string }>(
+      "SELECT id FROM staff_activation_links WHERE identity_issuer=$1 AND channel='email'",
+      [IDENTITY.issuer])).rows[0]!;
+
+    // Pasangannya sudah mati; mengklaimnya harus gagal, bukan membalik keadaan.
+    expect(await store.consume(surel.id)).toBe(false);
+    expect(await store.usedChannel(IDENTITY)).toBe("whatsapp");
+  });
+});

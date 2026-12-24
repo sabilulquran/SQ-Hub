@@ -153,8 +153,20 @@ export class OrganActivation {
   ) {}
 
   /**
-   * Sends the activation over the requested channel; WhatsApp falls back to e-mail. The caller has
-   * already proved from Hub's own record that Hub created this identity for an organ membership.
+   * ACT-PAR-001 — keduanya dikirim, bukan salah satu.
+   *
+   * Keputusan owner 24 Desember 2026: "keduanya jalan paralel aja. tapi link mana yg dipakai
+   * duluan, link yg lainnya expired." Owner juga menegaskan tidak pernah memutuskan bahwa surel
+   * hanya cadangan bila WhatsApp gagal -- yang justru dilakukan kode sebelumnya di sini: WhatsApp
+   * yang berhasil membuat surelnya tidak pernah berangkat, sehingga anggota yang nomornya salah
+   * ketik tidak punya jalan kedua.
+   *
+   * Jadi: setiap kontak yang diketahui dikirimi tautannya sendiri. Keduanya hidup berdampingan,
+   * dan yang dipakai lebih dulu mematikan pasangannya -- itu ditegakkan di `consume`, bukan di
+   * sini, supaya berlaku juga untuk tautan yang diterbitkan jalur lain.
+   *
+   * `channel` tidak lagi memilih saluran, hanya menyatakan saluran mana yang diminta secara
+   * khusus; ia dipakai untuk kata-kata dan urutan laporan saja.
    */
   async send(input: {
     identity: ManagedStaffIdentity;
@@ -169,24 +181,23 @@ export class OrganActivation {
       return [{ step: "activation_email", target: "akun-sq", status: "noop", message: "Akun SQ sudah diaktifkan pemiliknya; tidak ada tautan yang dikirim." }];
     }
     const steps: OrganActivationStep[] = [];
+    // Dijalankan berurutan, bukan serentak: keduanya menerbitkan baris tautan untuk orang yang
+    // sama, dan `issueLink` memegang kunci penasihat per identitas.
     try {
-      if (input.channel === "whatsapp") {
-        const whatsapp = await this.sendWhatsApp(input);
-        if (whatsapp.ok) return [whatsapp.step];
-        steps.push(whatsapp.step);
-      } else {
-        // An e-mail chosen on purpose replaces any WhatsApp link still alive, for example one sent
-        // to a mistyped number: "one link at a time" holds across channels.
-        await this.deps.links.revokeLive({ issuer: input.identity.issuer, subject: input.identity.subject }, "superseded");
-      }
-      steps.push(await this.sendEmail(input, input.channel === "whatsapp"));
+      const whatsapp = await this.sendWhatsApp(input);
+      steps.push(whatsapp.step);
     } catch {
-      // The membership already exists by now: report the step, never fail the whole save.
       steps.push({
-        step: input.channel === "whatsapp" && steps.length === 0 ? "activation_whatsapp" : "activation_email",
-        target: "akun-sq",
-        status: "failed",
-        message: "Tautan aktivasi belum terkirim karena gangguan sementara. Tekan Kirim ulang dari detail anggota.",
+        step: "activation_whatsapp", target: "akun-sq", status: "failed",
+        message: "Tautan WhatsApp belum terkirim karena gangguan sementara. Tekan Kirim ulang dari detail anggota.",
+      });
+    }
+    try {
+      steps.push(await this.sendEmail(input));
+    } catch {
+      steps.push({
+        step: "activation_email", target: "akun-sq", status: "failed",
+        message: "Surel aktivasi belum terkirim karena gangguan sementara. Tekan Kirim ulang dari detail anggota.",
       });
     }
     return steps;
@@ -270,27 +281,26 @@ export class OrganActivation {
 
   private async sendEmail(
     input: { identity: ManagedStaffIdentity; actor: ActorRef; reason: string },
-    fallback: boolean,
   ): Promise<OrganActivationStep> {
     const ref: IdentityRef = { issuer: input.identity.issuer, subject: input.identity.subject };
     if (!input.identity.email) {
       return { step: "activation_email", target: "akun-sq", status: "failed", message: "Akun SQ ini tidak punya alamat surel, jadi surel aktivasi tidak bisa dikirim." };
     }
-    if (this.deps.mail?.ownsActivationMail) return this.sendHubEmail(input, input.identity.email, fallback);
+    if (this.deps.mail?.ownsActivationMail) return this.sendHubEmail(input, input.identity.email);
     try {
       await this.deps.management.sendOrganActivation(input.identity.subject);
       await this.deps.audit({
         actor: input.actor, action: "organ_identity.activation_email", identity: ref, outcome: "succeeded",
-        payload: { requiredAction: "VERIFY_EMAIL+UPDATE_PASSWORD", reason: input.reason, fallback },
+        payload: { requiredAction: "UPDATE_PASSWORD", reason: input.reason, parallel: true },
       });
       return {
         step: "activation_email", target: "akun-sq", status: "succeeded",
-        message: `${fallback ? "Sebagai cadangan, " : ""}Akun SQ mengirim surel aktivasi (berlaku 12 jam). Statusnya "diserahkan ke server surel"; sampai atau tidaknya tidak terlihat dari sini.`,
+        message: `Akun SQ mengirim surel aktivasi (berlaku 12 jam). Statusnya "diserahkan ke server surel"; sampai atau tidaknya tidak terlihat dari sini.`,
       };
     } catch {
       await this.deps.audit({
         actor: input.actor, action: "organ_identity.activation_email", identity: ref, outcome: "failed",
-        payload: { reason: input.reason, state: "required_action_pending", fallback },
+        payload: { reason: input.reason, state: "required_action_pending", parallel: true },
       }).catch(() => undefined);
       return {
         step: "activation_email", target: "akun-sq", status: "failed",
@@ -303,7 +313,6 @@ export class OrganActivation {
   private async sendHubEmail(
     input: { identity: ManagedStaffIdentity; actor: ActorRef; reason: string },
     email: string,
-    fallback: boolean,
   ): Promise<OrganActivationStep> {
     const ref: IdentityRef = { issuer: input.identity.issuer, subject: input.identity.subject };
     const address = email.trim().toLowerCase();
@@ -313,7 +322,8 @@ export class OrganActivation {
       if (!known || known.value !== address) {
         await this.deps.links.recordContact({ identity: ref, channel: "email", value: address, verifiedAt: null, method: "activation_link_issued" });
       }
-      // Issuing it revokes any other live link of this person, WhatsApp included: one link at a time.
+      // ACT-PAR-001: menerbitkannya hanya mencabut tautan surel lama orang ini, bukan tautan
+      // WhatsApp-nya -- pasangannya memang harus hidup berdampingan.
       const link = await this.deps.links.issueLink({
         identity: ref,
         employeeNumber: input.identity.username,
@@ -330,7 +340,7 @@ export class OrganActivation {
           action: "organ_identity.activation_link_issued",
           identity: ref,
           outcome: "succeeded",
-          payload: { linkId: link.id, channel: "email", expiresAt: link.expiresAt.toISOString(), fallback, reason: input.reason },
+          payload: { linkId: link.id, channel: "email", expiresAt: link.expiresAt.toISOString(), parallel: true, reason: input.reason },
         });
         await this.deps.mail!.sendActivationLink({
           identity: ref,
@@ -349,14 +359,14 @@ export class OrganActivation {
       }
       return {
         step: "activation_email", target: "akun-sq", status: "succeeded",
-        message: `${fallback ? "Sebagai cadangan, " : ""}SQ Hub mengirim surel aktivasi (berlaku ${this.deps.ttlHours} jam) dan server surel menerimanya. Salinannya tersimpan di folder Sent tanpa tautan.`,
+        message: `SQ Hub mengirim surel aktivasi (berlaku ${this.deps.ttlHours} jam) dan server surel menerimanya. Salinannya tersimpan di folder Sent tanpa tautan.`,
       };
     } catch (error) {
       const refused = error instanceof StaffMailSendError;
       const code = refused ? error.serverCode ?? error.code : null;
       await this.deps.audit({
         actor: input.actor, action: "organ_identity.activation_email", identity: ref, outcome: "failed",
-        payload: { reason: input.reason, state: refused ? "smtp_not_sent" : "not_sent", fallback, ...(code ? { errorCode: code } : {}) },
+        payload: { reason: input.reason, state: refused ? "smtp_not_sent" : "not_sent", parallel: true, ...(code ? { errorCode: code } : {}) },
       }).catch(() => undefined);
       return {
         step: "activation_email", target: "akun-sq", status: "failed",
