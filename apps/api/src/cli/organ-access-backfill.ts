@@ -24,6 +24,7 @@ try {
     reason: "ORGAN-IMPL-003: akses ringkasan tata kelola untuk anggota organ aktif",
   });
   console.log(JSON.stringify({ mode: apply ? "apply" : "dry-run", rows }, null, 2));
+  if (rows.some((row) => row.outcome === "failed")) process.exitCode = 1;
 } finally {
   await pool.end();
 }

@@ -75,10 +75,12 @@ describe("ORGAN-IMPL-003 backfill of governance access", () => {
   ];
   const member = (id: string, subject: string) => ({ id, identity: { issuer: "i", subject } });
 
-  function deps(granted: Set<string>, effective: Set<string>, fail = false) {
+  function deps(granted: Set<string>, effective: Set<string>, fail = false, revoked = new Set<string>()) {
     const grants: string[] = [];
+    const reasons: string[] = [];
     return {
       grants,
+      reasons,
       deps: {
         memberships: {
           listActive: async () => [member("m1", "s1"), member("m2", "s2")] as never,
@@ -86,10 +88,13 @@ describe("ORGAN-IMPL-003 backfill of governance access", () => {
         },
         access: {
           listApplications: async () => apps as never,
-          getAccess: async (who: { subject: string }, key: string) => (granted.has(`${who.subject}:${key}`) ? { status: "active" } : null) as never,
+          getAccess: async (who: { subject: string }, key: string) => (
+            granted.has(`${who.subject}:${key}`) ? { status: "active" } : revoked.has(`${who.subject}:${key}`) ? { status: "revoked" } : null
+          ) as never,
           grant: async (input: { identity: { subject: string }; applicationKey: string }) => {
             if (fail) throw new Error("synthetic");
             grants.push(`${input.identity.subject}:${input.applicationKey}`);
+            reasons.push(`${input.applicationKey}:${(input as { reason: string }).reason}`);
             return {} as never;
           },
         },
@@ -113,5 +118,16 @@ describe("ORGAN-IMPL-003 backfill of governance access", () => {
     expect(rows.every((row) => row.outcome === "granted")).toBe(true);
     const failing = deps(new Set(), new Set(["s1"]), true);
     expect((await backfillGovernanceAccess(failing.deps, { ...options, apply: true })).map((row) => row.outcome)).toEqual(["failed", "failed", "failed"]);
+  });
+
+  it("leaves an access someone revoked on purpose, and marks what it grants", async () => {
+    const { deps: d, grants, reasons } = deps(new Set(["s1:organ"]), new Set(["s1"]), false, new Set(["s1:hcis"]));
+    const rows = await backfillGovernanceAccess(d, { ...options, apply: true });
+    expect(rows).toEqual([
+      { membershipId: "m1", applicationKey: "hcis", outcome: "kept_revoked" },
+      { membershipId: "m1", applicationKey: "aset-sq", outcome: "granted" },
+    ]);
+    expect(grants).toEqual(["s1:aset-sq"]);
+    expect(reasons).toEqual(["aset-sq:sintetis [ikut keanggotaan organ]"]);
   });
 });

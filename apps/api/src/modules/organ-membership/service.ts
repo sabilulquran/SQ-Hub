@@ -668,10 +668,6 @@ export class OrganMembershipService {
     // taken away here while the membership runs. Ending it is what removes access.
     if (parsed.applicationKeys !== undefined) await this.selectedApplications(parsed.applicationKeys);
     const applications = parsed.applicationKeys === undefined ? null : await this.membershipApplications();
-    // An employee's application access is their working access, granted for their job: this form
-    // only adds to it. Only a Path B account, whose every access came with the membership, loses
-    // what is unticked (ORGAN-IMPL-002 §4, DRAFT).
-    const mayRevoke = applications !== null && await this.isPathB(membership);
 
     const steps: OrganOperationStep[] = [];
     const terms = termsOf(parsed);
@@ -743,23 +739,16 @@ export class OrganMembershipService {
     }
 
     if (applications) {
-      const wanted = new Set(applications.map((application) => application.applicationKey));
-      for (const application of await this.governanceApplicationRecords()) {
-        if (application.applicationKey === this.organKey) continue;
+      // ORGAN-IMPL-003: restore only; nothing is taken away while the membership runs.
+      for (const application of applications) {
         try {
           const current = await this.applicationAccess.getAccess(membership.identity, application.applicationKey);
-          const active = current?.status === "active";
-          if (wanted.has(application.applicationKey) && !active) {
-            await this.applicationAccess.grant({
-              identity: membership.identity, applicationKey: application.applicationKey, reason: parsed.reason, actor,
-            });
-            steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi diberikan." });
-          } else if (mayRevoke && !wanted.has(application.applicationKey) && active) {
-            await this.applicationAccess.revoke({
-              identity: membership.identity, applicationKey: application.applicationKey, reason: parsed.reason, actor,
-            });
-            steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi dicabut." });
-          }
+          if (current?.status === "active") continue;
+          await this.applicationAccess.grant({
+            identity: membership.identity, applicationKey: application.applicationKey,
+            reason: membershipGrantReason(parsed.reason, application.applicationKey === this.organKey), actor,
+          });
+          steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi diberikan." });
         } catch {
           steps.push({
             step: "application_access", target: application.applicationKey, status: "failed",
@@ -879,12 +868,12 @@ export class OrganMembershipService {
         message: outcome === "deleted" ? "Akun SQ yang belum pernah dipakai dihapus." : "Akun SQ sudah tidak ada.",
       });
     }
-    const keys = check.path === "organ_identity"
-      ? (await this.applicationAccess.listApplications()).map((application) => application.applicationKey)
-      : [this.organKey];
+    const keys = (await this.applicationAccess.listApplications()).map((application) => application.applicationKey);
     for (const key of keys) {
       const current = await this.applicationAccess.getAccess(membership.identity, key);
       if (current?.status !== "active") continue;
+      // Path A: Portal Organ, and only what the membership granted (ORGAN-IMPL-003).
+      if (check.path !== "organ_identity" && key !== this.organKey && !isMembershipGrant(current.reason)) continue;
       await this.applicationAccess.revoke({ identity: membership.identity, applicationKey: key, reason: parsed.reason, actor });
       steps.push({ step: "application_access", target: key, status: "succeeded", message: "Akses aplikasi dicabut." });
     }
@@ -940,6 +929,8 @@ export class OrganMembershipService {
       // keeps every other application. The portal already refuses every request once the
       // membership has ended, so no session needs cutting.
       steps.push(await this.revokeOrganAccess(membership.identity, reason, actor));
+      // ORGAN-IMPL-003: what came with the membership goes with it; the employee's own access stays.
+      steps.push(...await this.revokeMembershipGrants(membership.identity, reason, actor));
       return {
         path: "existing_staff" as const,
         outcome: steps.some((step) => step.status === "failed") ? "partial_failure" as const : result.outcome,
@@ -1053,6 +1044,29 @@ export class OrganMembershipService {
     return { steps };
   }
 
+  /**
+   * ORGAN-IMPL-003, Path A: revokes the governance access the membership granted (its reason carries
+   * {@link MEMBERSHIP_GRANT_MARK}). Access the employee held for their job has no mark and stays.
+   */
+  private async revokeMembershipGrants(identity: IdentityRef, reason: string, actor: ActorRef): Promise<OrganOperationStep[]> {
+    const steps: OrganOperationStep[] = [];
+    for (const application of await this.governanceApplicationRecords()) {
+      if (application.applicationKey === this.organKey) continue;
+      try {
+        const current = await this.applicationAccess.getAccess(identity, application.applicationKey);
+        if (current?.status !== "active" || !isMembershipGrant(current.reason)) continue;
+        await this.applicationAccess.revoke({ identity, applicationKey: application.applicationKey, reason, actor });
+        steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses yang ikut keanggotaan dicabut." });
+      } catch {
+        steps.push({
+          step: "application_access", target: application.applicationKey, status: "failed",
+          message: "Akses yang ikut keanggotaan gagal dicabut; cabut lewat Akses aplikasi.",
+        });
+      }
+    }
+    return steps;
+  }
+
   private async revokeOrganAccess(identity: IdentityRef, reason: string, actor: ActorRef): Promise<OrganOperationStep> {
     try {
       const current = await this.applicationAccess.getAccess(identity, this.organKey);
@@ -1133,7 +1147,8 @@ export class OrganMembershipService {
           continue;
         }
         await this.applicationAccess.grant({
-          identity: input.identity, applicationKey: application.applicationKey, reason: input.reason, actor: input.actor,
+          identity: input.identity, applicationKey: application.applicationKey,
+          reason: membershipGrantReason(input.reason, application.applicationKey === this.organKey), actor: input.actor,
         });
         steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi diberikan." });
       } catch {
@@ -1219,6 +1234,20 @@ export class OrganMembershipService {
       return null;
     }
   }
+}
+
+/**
+ * ORGAN-IMPL-003: the mark a grant made because of an organ membership carries in its reason, so
+ * ending an employee's membership takes back only that, never their working access.
+ */
+export const MEMBERSHIP_GRANT_MARK = "[ikut keanggotaan organ]";
+
+export function membershipGrantReason(reason: string, organ = false): string {
+  return organ ? reason : `${reason.slice(0, 960)} ${MEMBERSHIP_GRANT_MARK}`;
+}
+
+export function isMembershipGrant(reason: string | null): boolean {
+  return reason?.includes(MEMBERSHIP_GRANT_MARK) ?? false;
 }
 
 function sortGovernance(applications: ApplicationRecord[]): ApplicationRecord[] {

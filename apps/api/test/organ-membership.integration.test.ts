@@ -160,8 +160,15 @@ async function addConfirmed(body: Record<string, unknown>) {
   return service.add({ ...body, expect: expected }, actor, admin);
 }
 
-async function addStaff(subject: string) {
+async function addStaff(subject: string, options: { workingHcis?: boolean } = {}) {
   const user = realm.users.get(subject) ?? realm.add({ subject, username: `nip-${subject}`, totp: true });
+  // An employee normally holds HCIS for the job already; that access is theirs, not the membership's.
+  if (options.workingHcis ?? true) {
+    const identity = { issuer, subject };
+    if ((await access.getAccess(identity, "hcis"))?.status !== "active") {
+      await access.grant({ identity, applicationKey: "hcis", reason: "Pegawai", actor });
+    }
+  }
   return addConfirmed(form({ email: user.email, whatsapp: null, organ: "pengurus" }));
 }
 
@@ -568,6 +575,27 @@ describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
     expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
   });
 
+  it("ending or deleting an employee's membership takes back only what came with it (ORGAN-IMPL-003)", async () => {
+    for (const finish of ["end", "delete"] as const) {
+      const subject = `staff-3${finish === "end" ? "0" : "1"}`;
+      realm.add({ subject, username: `1987013${finish === "end" ? "0" : "1"}`, totp: true });
+      const identity = { issuer, subject };
+      // HCIS is this employee's working access, granted for the job before any membership.
+      await access.grant({ identity, applicationKey: "hcis", reason: "Pegawai", actor });
+      const added = await addStaff(subject);
+      expect((await access.getAccess(identity, "aset"))?.reason).toContain("[ikut keanggotaan organ]");
+      expect((await access.getAccess(identity, "hcis"))?.reason).toBe("Pegawai");
+      if (finish === "end") {
+        await service.end(added.membership!.id, { reason: "Selesai", confirm: true }, actor, admin);
+      } else {
+        await service.remove(added.membership!.id, { reason: "Salah orang", confirm: true }, actor, admin);
+      }
+      expect((await access.getAccess(identity, "aset"))?.status).toBe("revoked");
+      expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
+      expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
+    }
+  });
+
   it("still refuses an application that publishes no governance summary", async () => {
     const added = await addConfirmed(form());
     await expect(service.change(added.membership!.id, { ...terms, organ: "pembina", reason: "x", applicationKeys: ["tidak-ada"] }, actor, admin))
@@ -590,9 +618,15 @@ describe("ORGAN-IMPL-002 §5 end, Path A (stage b)", () => {
     const added = await addStaff("staff-24");
     const ended = await service.end(added.membership!.id, { reason: "Selesai", confirm: true }, actor, admin);
     expect(ended.steps.map((step) => `${step.step}:${step.target}:${step.status}`))
-      .toEqual(["organ_membership:organ-membership:succeeded", "application_access:organ:succeeded"]);
+      .toEqual([
+        "organ_membership:organ-membership:succeeded",
+        "application_access:organ:succeeded",
+        // ORGAN-IMPL-003: what came with the membership goes with it.
+        "application_access:aset:succeeded",
+      ]);
     const identity = { issuer, subject: "staff-24" };
     expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
+    expect((await access.getAccess(identity, "aset"))?.status).toBe("revoked");
     expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
     expect(realm.users.get("staff-24")?.enabled).toBe(true);
   });

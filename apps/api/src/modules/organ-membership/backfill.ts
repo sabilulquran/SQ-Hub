@@ -1,6 +1,7 @@
 import type { ActorRef, ApplicationRecord, IdentityRef } from "../application-access/types.js";
 import type { ApplicationAccessService } from "../application-access/service.js";
 import type { OrganMembershipRecord } from "./repository.js";
+import { membershipGrantReason } from "./service.js";
 
 /**
  * ORGAN-IMPL-003 (DRAFT): grants an active Organ Yayasan member every application that publishes a
@@ -11,7 +12,8 @@ import type { OrganMembershipRecord } from "./repository.js";
 export interface GovernanceAccessBackfillRow {
   membershipId: string;
   applicationKey: string;
-  outcome: "missing" | "granted" | "failed";
+  /** `kept_revoked`: someone revoked it on purpose; the backfill leaves that decision alone. */
+  outcome: "missing" | "granted" | "failed" | "kept_revoked";
 }
 
 export async function backfillGovernanceAccess(deps: {
@@ -33,13 +35,18 @@ export async function backfillGovernanceAccess(deps: {
     for (const application of wanted) {
       const current = await deps.access.getAccess(membership.identity, application.applicationKey);
       if (current?.status === "active") continue;
+      if (current?.status === "revoked") {
+        rows.push({ membershipId: membership.id, applicationKey: application.applicationKey, outcome: "kept_revoked" });
+        continue;
+      }
       if (!options.apply) {
         rows.push({ membershipId: membership.id, applicationKey: application.applicationKey, outcome: "missing" });
         continue;
       }
       try {
         await deps.access.grant({
-          identity: membership.identity, applicationKey: application.applicationKey, reason: options.reason, actor: options.actor,
+          identity: membership.identity, applicationKey: application.applicationKey,
+          reason: membershipGrantReason(options.reason, application.applicationKey === deps.organKey), actor: options.actor,
         });
         rows.push({ membershipId: membership.id, applicationKey: application.applicationKey, outcome: "granted" });
       } catch {

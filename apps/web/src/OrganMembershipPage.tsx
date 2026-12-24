@@ -575,7 +575,7 @@ export function MembershipDetail({
   const [removeWhatsapp, setRemoveWhatsapp] = useState(false);
   // ORGAN-IMPL-003: access comes with the membership; the form only restores what is missing.
   const missingApps = detail.governanceApplications.filter((app) => app.access !== "active");
-  const [restoreApps, setRestoreApps] = useState(missingApps.length > 0);
+  const [restoreApps, setRestoreApps] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   // UX-FLOW-001 inside a dialog: ending or deleting the membership is its own step that replaces
