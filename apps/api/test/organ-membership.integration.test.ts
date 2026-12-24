@@ -386,8 +386,17 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
     const resend = { reason: "Pesan pertama terhapus", confirm: true };
     const viaWhatsApp = await service.resendActivation(id, { ...resend, channel: "whatsapp" }, actor, admin);
     expect(viaWhatsApp.steps.map((step) => `${step.step}:${step.status}`)).toEqual(["activation_whatsapp:succeeded"]);
-    const rows = await pool.query<{ revoked_reason: string | null }>("SELECT revoked_reason FROM staff_activation_links ORDER BY created_at");
-    expect(rows.rows.map((row) => row.revoked_reason)).toEqual(["superseded", null]);
+    // ACT-PAR-001: penambahan tadi menerbitkan dua tautan, satu per saluran. Kirim ulang lewat
+    // WhatsApp menggantikan tautan WhatsApp-nya saja; tautan surel yang mungkin sudah sampai
+    // dengan benar tidak ikut dibunuh hanya karena nomornya yang dibetulkan.
+    const rows = await pool.query<{ channel: string; revoked_reason: string | null }>(
+      "SELECT channel, revoked_reason FROM staff_activation_links ORDER BY created_at",
+    );
+    // Di blok ini pasangan surelnya adalah token Keycloak, bukan baris di tabel ini, jadi yang
+    // tercatat hanya saluran WhatsApp: yang lama tergantikan, yang baru hidup.
+    expect(rows.rows.map((row) => `${row.channel}:${row.revoked_reason ?? "hidup"}`)).toEqual([
+      "whatsapp:superseded", "whatsapp:hidup",
+    ]);
     const viaEmail = await service.resendActivation(id, { ...resend, channel: "email" }, actor, admin);
     expect(viaEmail.steps.map((step) => `${step.step}:${step.status}`)).toEqual(["activation_email:succeeded"]);
     // ACT-PAR-001: kirim ulang di satu saluran tidak lagi membunuh saluran yang lain. Yang
@@ -396,7 +405,7 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
       "SELECT channel, revoked_reason FROM staff_activation_links ORDER BY created_at",
     );
     const hidup = after.rows.filter((row) => row.revoked_reason === null);
-    expect(hidup.map((row) => row.channel).sort()).toEqual(["email", "whatsapp"]);
+    expect(hidup.map((row) => row.channel)).toEqual(["whatsapp"]);
   });
 
   it("reports a failed activation step instead of failing a save that already created the membership", async () => {
@@ -411,8 +420,18 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
     });
     const added = await addConfirmed(form());
     expect(added.membership).not.toBeNull();
-    expect(added.steps.at(-1)).toMatchObject({ step: "activation_whatsapp", status: "failed" });
-    expect(added.outcome).toBe("partial_failure");
+    // ACT-PAR-001: dua langkah sekarang, dan **keduanya** gagal karena yang rusak adalah
+    // penerbitan tautannya. Yang dijaga tetap sama: keanggotaannya tersimpan, kegagalannya
+    // dilaporkan sebagai langkah, bukan sebagai penyimpanan yang gagal.
+    const aktivasi = added.steps.filter((step) => step.step.startsWith("activation_"));
+    // Yang rusak hanya penerbitan tautan, jadi WhatsApp gagal sementara surel lewat Keycloak
+    // tetap berangkat -- dan itulah gunanya pengiriman paralel: satu jalan rusak, satu tetap ada.
+    expect(aktivasi.map((step) => `${step.step}:${step.status}`)).toEqual([
+      "activation_whatsapp:failed", "activation_email:succeeded",
+    ]);
+    // ACT-PAR-001: satu saluran yang gagal di samping satu yang berangkat bukan penyimpanan yang
+    // gagal -- orangnya tetap punya jalan masuk, dan kegagalannya tetap terbaca sebagai langkah.
+    expect(added.outcome).toBe("succeeded");
   });
 
   it("never sends account actions to a staff identity or a Path A membership", async () => {
@@ -474,7 +493,11 @@ describe("ORGAN-IMPL-002 §2 states", () => {
       whatsapp: { hint: "7890", verified: false },
     });
 
+    // ACT-PAR-001: sejak surel ikut berangkat, token surel Keycloak masih hidup 12 jam meski
+    // baris tautannya sudah lewat -- dan itu memang bukan "tautan kedaluwarsa". Supaya yang diuji
+    // tetap keadaan "semua jalan sudah mati", keduanya ditarik mundur.
     await pool.query("UPDATE staff_activation_links SET expires_at = now() - interval '1 minute'");
+    await pool.query("UPDATE platform_audit_events SET occurred_at = now() - interval '13 hours'");
     expect((await stateOf(id)).state).toBe("tautan_kedaluwarsa");
 
     const user = realm.users.get(subject)!;
@@ -573,13 +596,19 @@ describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
     expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
   });
 
-  it("an e-mail change kills the activation link that went to the old address", async () => {
+  it("an e-mail change kills the activation link that went to the old address, and only that one", async () => {
     const added = await addConfirmed(form());
-    const before = await pool.query("SELECT 1 FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL");
-    expect(before.rowCount).toBe(1);
+    const hidup = async () => (await pool.query<{ channel: string }>(
+      "SELECT channel FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL ORDER BY channel",
+    )).rows.map((row) => row.channel);
+    // Di blok ini SQ Hub belum memegang surelnya sendiri, jadi pasangan surelnya adalah token
+    // Keycloak, bukan baris di tabel ini. Yang tercatat tetap satu.
+    expect(await hidup()).toEqual(["whatsapp"]);
     await service.change(added.membership!.id, { ...terms, organ: "pembina", reason: "Salah ketik", email: "betul@example.test" }, actor, admin);
-    const live = await pool.query("SELECT 1 FROM staff_activation_links WHERE revoked_at IS NULL AND consumed_at IS NULL");
-    expect(live.rowCount).toBe(0);
+    // ACT-PAR-001: membetulkan satu salah ketik alamat tidak boleh ikut membunuh tautan WhatsApp
+    // yang menit lalu sampai dengan benar -- anggota yang menekannya akan dijawab "sudah ada
+    // tautan yang lebih baru", padahal tidak ada. Justru keadaan inilah yang hendak ditolong.
+    expect(await hidup()).toEqual(["whatsapp"]);
   });
 });
 
@@ -960,7 +989,9 @@ describe("ORGAN-IMPL-002 §3.6 delivery reader against the real tables", () => {
     const ident = { issuer, subject: "revoke-subject" };
     const older = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "email", contactHint: null, issuedByRef: "staff:a", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
     const newer = await links.issueLink({ identity: ident, employeeNumber: "r@example.test", channel: "whatsapp", contactHint: "1234", issuedByRef: "staff:b", issuedByClient: "sq-hub-organ", ttlMinutes: 720 });
-    expect(await links.revokeLive(ident, "send_failed", older.id)).toBe(0);
+    // ACT-PAR-001: `older` (surel) kini tetap hidup ketika `newer` (WhatsApp) terbit, jadi
+    // mencabutnya benar-benar mencabut satu baris -- dulu 0, karena sudah tercabut sendiri.
+    expect(await links.revokeLive(ident, "send_failed", older.id)).toBe(1);
     const live = await pool.query("SELECT id FROM staff_activation_links WHERE identity_subject = $1 AND revoked_at IS NULL", ["revoke-subject"]);
     expect(live.rows.map((row) => row.id)).toEqual([newer.id]);
   });

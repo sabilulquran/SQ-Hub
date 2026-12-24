@@ -173,7 +173,12 @@ export class OrganActivation {
     fullName: string;
     organ: Organ;
     positionLabel: string | null;
-    channel: OrganActivationChannel;
+    /**
+     * ACT-PAR-001: `"both"` pada penambahan -- keduanya dikirim sekaligus. Satu saluran hanya
+     * ketika HC memilihnya sendiri dari "Kirim ulang": ia tahu mana yang perlu diulang, dan
+     * mengirim ulang keduanya akan menggugurkan tautan di saluran yang justru sudah sampai.
+     */
+    channel: OrganActivationChannel | "both";
     actor: ActorRef;
     reason: string;
   }): Promise<OrganActivationStep[]> {
@@ -183,7 +188,7 @@ export class OrganActivation {
     const steps: OrganActivationStep[] = [];
     // Dijalankan berurutan, bukan serentak: keduanya menerbitkan baris tautan untuk orang yang
     // sama, dan `issueLink` memegang kunci penasihat per identitas.
-    try {
+    if (input.channel !== "email") try {
       const whatsapp = await this.sendWhatsApp(input);
       steps.push(whatsapp.step);
     } catch {
@@ -192,7 +197,7 @@ export class OrganActivation {
         message: "Tautan WhatsApp belum terkirim karena gangguan sementara. Tekan Kirim ulang dari detail anggota.",
       });
     }
-    try {
+    if (input.channel !== "whatsapp") try {
       steps.push(await this.sendEmail(input));
     } catch {
       steps.push({

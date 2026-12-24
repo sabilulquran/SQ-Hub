@@ -597,7 +597,8 @@ export class OrganMembershipService {
     if (activation) {
       steps.push(...(await activation.send({
         identity, fullName: input.fullName, organ: input.terms.organ, positionLabel: input.terms.positionLabel,
-        channel: "whatsapp", actor: input.actor, reason: input.reason,
+        // ACT-PAR-001: penambahan mengirim keduanya; yang dipakai lebih dulu mematikan pasangannya.
+        channel: "both", actor: input.actor, reason: input.reason,
       })));
     }
     return { ...completed, outcome: activationOutcome(steps), steps };
@@ -1268,9 +1269,19 @@ const ACTIVATION_TTL_MS = 12 * 60 * 60 * 1000;
  * A WhatsApp that failed is not a failed operation when the e-mail fallback then went out: the
  * person did receive an activation. The failed step stays in the list, so the screen says why.
  */
+/**
+ * ACT-PAR-001: satu saluran aktivasi yang gagal bukan penyimpanan yang gagal **selama saluran
+ * yang lain berangkat** -- orangnya tetap punya jalan masuk, dan kegagalannya tetap terbaca
+ * sebagai langkah di layar. Aturannya kini simetris: dulu hanya WhatsApp yang dimaafkan oleh
+ * surel, karena surel adalah cadangannya. Sejak keduanya berjalan paralel, surel yang gagal di
+ * samping WhatsApp yang berhasil berada dalam keadaan yang persis sama.
+ *
+ * Langkah lain yang gagal (akses aplikasi, TOTP) tetap menjadikannya `partial_failure`.
+ */
 function activationOutcome(steps: OrganOperationStep[]): "succeeded" | "partial_failure" {
-  const emailSent = steps.some((step) => step.step === "activation_email" && step.status === "succeeded");
-  const failed = steps.some((step) => step.status === "failed" && !(step.step === "activation_whatsapp" && emailSent));
+  const aktivasi = new Set(["activation_whatsapp", "activation_email"]);
+  const adaYangBerangkat = steps.some((step) => aktivasi.has(step.step) && step.status === "succeeded");
+  const failed = steps.some((step) => step.status === "failed" && !(aktivasi.has(step.step) && adaYangBerangkat));
   return failed ? "partial_failure" : "succeeded";
 }
 
