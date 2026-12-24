@@ -751,7 +751,7 @@ export function MembershipDetail({
             <span className="font-semibold">Laporan {app.name}</span>
             <span className="text-xs text-muted-foreground">
               {app.summary ? `Terakhir dibuka: ${summaryLabel(app.summary.outcome)}` : "Belum pernah dibuka"}
-              {app.access === "active" ? ` · Juga memakai ${app.name} sebagai pegawai` : ""}
+              {app.access === "active" ? ` · Juga punya akses memakai ${app.name}` : ""}
             </span>
           </li>
         ))}

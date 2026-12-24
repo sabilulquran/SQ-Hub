@@ -52,7 +52,7 @@ function harness(respond: (url: URL) => Response, options: { member?: boolean; a
   const exchanges: Array<{ audience: string; scope: string }> = [];
   const service = new GovernanceService({
     memberships: { getEffective: async () => ((options.member ?? true) ? { organ: "pengurus" as const, positionLabel: null } : null) },
-    applications: { listForIdentity: async () => options.applications ?? [hcis] },
+    applications: { listPublishing: async () => options.applications ?? [hcis] },
     userAccessToken: async () => "member-token",
     exchanger: {
       exchange: async (_subject, target) => {

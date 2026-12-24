@@ -112,7 +112,7 @@ const addUrl = "/admin/organ-memberships";
 const body = {
   fullName: "Synthetic Person", email: "19870021@example.test", whatsapp: "", organ: "pengurus",
   positionLabel: "Ketua", termStart: "2026-01-01", termEnd: "2030-12-31", reason: "SK Pengurus",
-  applicationKeys: ["hcis"], expect: { kind: "staff", subject: "staff-1" },
+  expect: { kind: "staff", subject: "staff-1" },
 };
 
 describe("Organ Yayasan admin routes (AC 3)", () => {
@@ -190,9 +190,10 @@ describe("Organ Yayasan admin routes (AC 3)", () => {
     const response = await app.inject({ method: "POST", url: addUrl, headers, payload: body });
     await app.close();
     expect(response.statusCode).toBe(201);
-    expect(response.json().steps.map((step: { step: string }) => step.step)).toEqual(["totp_requirement", "organ_membership", "application_access", "application_access"]);
+    expect(response.json().steps.map((step: { step: string }) => step.step)).toEqual(["totp_requirement", "organ_membership", "application_access"]);
     expect(store.audits).toEqual(["organ_membership.grant"]);
-    expect(grants).toEqual(["organ", "hcis"]);
+    // ORGAN-IMPL-003 rev. 2: the membership opens Portal Organ only.
+    expect(grants).toEqual(["organ"]);
   });
 
   it("reports adding as unavailable when identity management is not configured", async () => {

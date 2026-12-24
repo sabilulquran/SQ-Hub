@@ -98,6 +98,12 @@ export class GovernanceService {
     private readonly deps: {
       memberships: { getEffective(identity: IdentityRef): Promise<{ organ: Organ; positionLabel: string | null } | null> };
       applications: GovernanceApplicationSource;
+      /**
+       * ORGAN-IMPL-003 rev. 2: the member must also hold the Portal Organ door (Application Access to
+       * `organ`). Reports no longer need access to each application, so this is what an administrator
+       * revokes to stop one member reading them. Absent only in unit tests.
+       */
+      portalAccess?: (identity: IdentityRef) => Promise<boolean>;
       /** The user's current Hub access token (refreshed server-side; never sent to the browser). */
       userAccessToken: (cookies: HubBrowserCookies) => Promise<string>;
       exchanger: TokenExchanger;
@@ -114,6 +120,12 @@ export class GovernanceService {
     this.now = deps.now ?? Date.now;
   }
 
+  private async assertPortalAccess(identity: IdentityRef): Promise<void> {
+    if (!this.deps.portalAccess) return;
+    const allowed = await this.deps.portalAccess(identity).catch(() => false);
+    if (!allowed) throw new GovernanceForbiddenError("no Portal Organ access");
+  }
+
   async hasEffectiveMembership(identity: IdentityRef): Promise<boolean> {
     return Boolean(await this.deps.memberships.getEffective(identity));
   }
@@ -122,6 +134,7 @@ export class GovernanceService {
     const identity = { issuer: session.issuer, subject: session.subject };
     const membership = await this.deps.memberships.getEffective(identity);
     if (!membership) throw new GovernanceForbiddenError("no effective organ membership");
+    await this.assertPortalAccess(identity);
 
     let applications = await this.deps.applications.listPublishing();
     if (options.only) applications = applications.filter((application) => application.applicationKey === options.only);
@@ -173,6 +186,7 @@ export class GovernanceService {
   ): Promise<EmployeeList> {
     const identity = { issuer: session.issuer, subject: session.subject };
     if (!(await this.deps.memberships.getEffective(identity))) throw new GovernanceForbiddenError("no effective organ membership");
+    await this.assertPortalAccess(identity);
     const application = (await this.deps.applications.listPublishing())
       .find((item) => item.applicationKey === applicationKey);
     if (!application || !/\/summary$/.test(application.summaryPath)) throw new GovernanceNotFoundError();

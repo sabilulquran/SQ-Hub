@@ -28,7 +28,7 @@ Anggota baru tidak punya satu pun. Akibatnya semua kartu jatuh ke angka contoh t
    - Fakta = keanggotaan aktif dengan `term_start <= hari ini <= term_end` (WIB).
    - Aplikasi melayani laporan untuk anggota **tanpa mensyaratkan Application Access aplikasinya**. Sebaliknya, Application Access atau peran staf tidak membuka Portal Organ, karena Portal Organ hanya menerima anggota efektif.
    - Hub tidak terjangkau berarti 503, tidak pernah izin.
-4. **Portal Organ meminta laporan ke setiap aplikasi aktif yang menerbitkannya**, tanpa melihat Application Access. Aplikasinya yang memutuskan.
+4. **Portal Organ meminta laporan ke setiap aplikasi aktif yang menerbitkannya**, tanpa melihat Application Access ke aplikasi itu. Aplikasinya yang memutuskan. Pintu Portal Organ (Application Access ke `organ`) tetap disyaratkan di setiap permintaan laporan: itulah yang dicabut admin untuk menghentikan satu anggota membaca laporan. Halaman Keputusan tidak berubah: memutuskan tetap butuh akses dan peran di aplikasinya.
 5. **Pembersihan revisi 1.**
    - Akses yang sempat diberikan revisi 1 bertanda `[ikut keanggotaan organ]` di alasannya.
    - `npm run organ:access-cleanup` melaporkan akses bertanda yang masih aktif. `-- --apply` mencabutnya dengan aktor `system:organ-access-cleanup`.

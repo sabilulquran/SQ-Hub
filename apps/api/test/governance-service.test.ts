@@ -145,6 +145,23 @@ describe("Governance fetch layer (HUB-IMPL-021 §4)", () => {
     }
   });
 
+  it("refuses a member whose Portal Organ door was taken away, before any token is exchanged (ORGAN-IMPL-003 rev. 2)", async () => {
+    for (const portal of [async () => false, async () => { throw new Error("synthetic outage"); }]) {
+      const { exchanges, requests } = harness();
+      const service = new GovernanceService({
+        memberships: { getEffective: async () => ({ organ: "pengurus" as const, positionLabel: null }) },
+        applications: { listPublishing: async () => [app("hcis", 1)] },
+        portalAccess: portal,
+        userAccessToken: async () => "hub-user-access-token",
+        exchanger: { exchange: async () => { exchanges.push({ subject: "x", audience: "x", scope: "x" }); return "t"; } },
+      });
+      await expect(service.snapshot(session, "opaque")).rejects.toBeInstanceOf(GovernanceForbiddenError);
+      await expect(service.employees(session, "opaque", "hcis", {} as never)).rejects.toBeInstanceOf(GovernanceForbiddenError);
+      expect(exchanges).toEqual([]);
+      expect(requests).toEqual([]);
+    }
+  });
+
   it("asks every application that publishes a summary, and names the one that refuses (ORGAN-IMPL-003 rev. 2)", async () => {
     const { service, requests } = harness({ responders: { hcis: async () => json({ error: "FORBIDDEN" }, 403) } });
     const snapshot = await service.snapshot(session, "opaque");
