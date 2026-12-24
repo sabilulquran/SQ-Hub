@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { STATUS_LABEL, type SuiteApplication } from "@/organ-portal/catalog";
 import { headlineMetric, realSpark, sampleSpark, splitFigure } from "@/organ-portal/figures";
 import { parseFigure } from "@/organ-portal/panels";
-import { SourceMark } from "@/organ-portal/PanelView";
+import { SourceMark, WITHHELD_SHORT } from "@/organ-portal/PanelView";
 import { detailHref } from "@/organ-portal/routes";
 import type { GovernanceSummary } from "@/types";
 
@@ -19,13 +19,26 @@ const STATUS_DOT: Record<SuiteApplication["status"], string> = {
   rancangan: "bg-muted-foreground/50",
 };
 
-export function ApplicationRow({ application, summary }: { application: SuiteApplication; summary?: GovernanceSummary | undefined }) {
+export function ApplicationRow({
+  application,
+  summary,
+  withheld,
+}: {
+  application: SuiteApplication;
+  summary?: GovernanceSummary | undefined;
+  /** ORGAN-IMPL-003: it reports, but not to this member; no sample figure stands in for it. */
+  withheld?: "no_access" | "refused" | undefined;
+}) {
   const metric = summary ? headlineMetric(summary) : undefined;
   const real = summary !== undefined && metric !== undefined;
-  const figure = metric ? splitFigure(metric.value, metric.unit) : { value: application.head.value, label: application.head.label };
-  const spark = real
-    ? (metric ? realSpark(metric) : null)
-    : sampleSpark(application.key, parseFigure(application.head.value));
+  const figure = withheld
+    ? { value: "—", label: WITHHELD_SHORT[withheld] }
+    : metric ? splitFigure(metric.value, metric.unit) : { value: application.head.value, label: application.head.label };
+  const spark = withheld
+    ? null
+    : real
+      ? (metric ? realSpark(metric) : null)
+      : sampleSpark(application.key, parseFigure(application.head.value));
   return (
     <a
       href={detailHref(application.key)}
@@ -39,8 +52,8 @@ export function ApplicationRow({ application, summary }: { application: SuiteApp
         </span>
         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-muted-foreground">
           <strong className="font-semibold text-brand-heading">{figure.value}</strong>
-          {metric ? metric.label.toLowerCase() : figure.label}
-          <SourceMark source={real ? "nyata" : "contoh"} />
+          {metric && !withheld ? metric.label.toLowerCase() : figure.label}
+          {withheld ? null : <SourceMark source={real ? "nyata" : "contoh"} />}
         </span>
       </span>
       <span className="block h-[30px] w-[84px]">

@@ -394,7 +394,10 @@ export class OrganMembershipService {
     if (found.kind === "blocked" || found.kind !== parsed.expect.kind || foundSubject !== parsed.expect.subject) {
       throw new OrganMembershipError("ORGAN_LOOKUP_CHANGED", 409);
     }
-    const applications = await this.selectedApplications(parsed.applicationKeys);
+    // ORGAN-IMPL-003 (DRAFT): every governance application comes with the membership; a key sent is
+    // still validated, so a stale form naming something else is refused rather than ignored.
+    await this.selectedApplications(parsed.applicationKeys);
+    const applications = await this.membershipApplications();
     const terms = termsOf(parsed);
     this.assertTermEndNotPast(terms.termEnd);
 
@@ -661,7 +664,10 @@ export class OrganMembershipService {
     const currentWhatsapp = organAccount && whatsapp !== undefined
       ? (await links!.contactsFor(membership.identity)).find((contact) => contact.channel === "whatsapp")?.value ?? null
       : null;
-    const applications = parsed.applicationKeys === undefined ? null : await this.selectedApplications(parsed.applicationKeys);
+    // ORGAN-IMPL-003 (DRAFT): sending the field restores every governance application; none is
+    // taken away here while the membership runs. Ending it is what removes access.
+    if (parsed.applicationKeys !== undefined) await this.selectedApplications(parsed.applicationKeys);
+    const applications = parsed.applicationKeys === undefined ? null : await this.membershipApplications();
     // An employee's application access is their working access, granted for their job: this form
     // only adds to it. Only a Path B account, whose every access came with the membership, loses
     // what is unticked (ORGAN-IMPL-002 §4, DRAFT).
@@ -1190,6 +1196,11 @@ export class OrganMembershipService {
       throw new OrganMembershipError("NOT_GOVERNANCE_APPLICATION", 400);
     }
     return selected as ApplicationRecord[];
+  }
+
+  /** ORGAN-IMPL-003: Portal Organ plus every application that publishes a governance summary. */
+  private async membershipApplications(): Promise<ApplicationRecord[]> {
+    return this.selectedApplications((await this.governanceApplicationRecords()).map((application) => application.applicationKey));
   }
 
   private async requireMembership(id: string): Promise<OrganMembershipRecord> {

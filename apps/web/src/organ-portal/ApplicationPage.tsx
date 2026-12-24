@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { AttentionList, SectionStamp } from "@/organ-portal/attention";
 import { findApplication, STATUS_LABEL, type SuiteApplication } from "@/organ-portal/catalog";
 import { realSpark, splitFigure } from "@/organ-portal/figures";
-import { Figure, FigureRow, Panel, PanelChartView, SourceMark } from "@/organ-portal/PanelView";
+import { Figure, FigureRow, Panel, PanelChartView, SourceMark, withheldText } from "@/organ-portal/PanelView";
 import { panelFromGovernanceChart } from "@/organ-portal/panels";
 import { reportHref } from "@/organ-portal/routes";
 import type { GovernanceSummary } from "@/types";
@@ -25,6 +25,7 @@ export function ApplicationPage({
   applicationKey,
   summary,
   unreachable = false,
+  withheld,
   detail,
 }: {
   applicationKey: string;
@@ -35,6 +36,8 @@ export function ApplicationPage({
    * real figures — never filled in from the examples below, which measure nothing.
    */
   unreachable?: boolean;
+  /** ORGAN-IMPL-003: it reports, but not to this member. Said plainly, never filled with examples. */
+  withheld?: "no_access" | "refused" | undefined;
   detail?: ((applicationKey: string) => ReactNode) | undefined;
 }) {
   const catalog = findApplication(applicationKey);
@@ -59,6 +62,12 @@ export function ApplicationPage({
         </div>
         {catalog ? <p className="max-w-3xl text-[15px] leading-relaxed text-muted-foreground">{catalog.ket}</p> : null}
       </header>
+
+      {withheld ? (
+        <p className="mt-6 rounded-2xl border border-warning-ink/25 bg-warning-soft/20 px-5 py-4 text-sm text-brand-heading">
+          {withheldText(name, withheld)} Yang di bawah ini hanya contoh bentuk laporannya, bukan angka sungguhan.
+        </p>
+      ) : null}
 
       {unreachable ? (
         <p className="mt-6 rounded-2xl border border-border bg-surface-raised px-5 py-4 text-sm text-muted-foreground">

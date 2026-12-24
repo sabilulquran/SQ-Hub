@@ -105,6 +105,11 @@ export function buildApp(input: {
   organPortal?: Pick<OrganPortalModule, "register">;
   /** HUB-IMPL-022: source of POST /internal/v1/application-access/launcher (same rows as /api/workspace). */
   launcher?: { applications: HubWorkspaceApplicationSource; hubOrigin?: string };
+  /**
+   * ORGAN-IMPL-003: source of POST /internal/v1/organ-membership/check, the membership fact an
+   * application asks before applying its own "an organ member may read the summary" rule.
+   */
+  organMembershipFact?: (identity: { issuer: string; subject: string }) => Promise<{ organ: string } | null>;
 }) {
   const app = Fastify({ logger: input.logger || input.logStream ? {
     ...(input.logStream ? { stream: input.logStream } : {}),
@@ -171,6 +176,28 @@ export function buildApp(input: {
     );
     return reply.code(200).send(decision);
   });
+
+  const organMembershipFact = input.organMembershipFact;
+  if (organMembershipFact) {
+    // ORGAN-IMPL-003: whether an identity holds an effective Organ Yayasan membership today. A fact,
+    // not a permission: each application decides what an organ member may do there.
+    app.post("/internal/v1/organ-membership/check", async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      if (!(await machineAuthorized(request, reply))) return reply;
+
+      const parsed = launcherBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        request.log.warn(
+          { category: "internal_invalid_request", issues: invalidRequestIssues(parsed.error) },
+          "organ membership check body rejected",
+        );
+        return reply.code(400).send({ error: "INVALID_REQUEST", fields: invalidRequestFields(parsed.error) });
+      }
+
+      const membership = await organMembershipFact(parsed.data.identity);
+      return reply.code(200).send(membership ? { member: true, organ: membership.organ } : { member: false, organ: null });
+    });
+  }
 
   const launcher = input.launcher;
   if (launcher) {

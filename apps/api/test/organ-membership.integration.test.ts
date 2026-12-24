@@ -316,6 +316,8 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
       "organ_membership:organ-membership:succeeded",
       "application_access:organ:succeeded",
       "application_access:hcis:succeeded",
+      // ORGAN-IMPL-003: every governance application comes with the membership, whatever was ticked.
+      "application_access:aset:succeeded",
       "activation_whatsapp:akun-sq:succeeded",
     ]);
     const [created] = [...realm.users.values()];
@@ -544,23 +546,32 @@ describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
     expect((await store.getById(added.membership!.id))?.organ).toBe("pembina");
   });
 
-  it("grants and revokes governance applications, never Portal Organ", async () => {
+  it("restores missing governance applications and never takes one away while the membership runs (ORGAN-IMPL-003)", async () => {
     realm.add({ subject: "staff-23", username: "19870123", totp: true });
     const added = await addStaff("staff-23");
-    const changed = await service.change(added.membership!.id, { ...terms, reason: "Akses baru", applicationKeys: ["aset"] }, actor, admin);
-    // An employee's HCIS access is their working access: unticking it here never revokes it.
+    const identity = { issuer, subject: "staff-23" };
+    expect((await access.getAccess(identity, "aset"))?.status).toBe("active");
+    await access.revoke({ identity, applicationKey: "aset", reason: "Sintetis", actor });
+    const changed = await service.change(added.membership!.id, { ...terms, reason: "Pulihkan", applicationKeys: [] }, actor, admin);
     expect(changed.steps.filter((step) => step.step === "application_access").map((step) => `${step.target}:${step.message}`))
       .toEqual(["aset:Akses aplikasi diberikan."]);
-    const identity = { issuer, subject: "staff-23" };
     expect((await access.getAccess(identity, "organ"))?.status).toBe("active");
     expect((await access.getAccess(identity, "aset"))?.status).toBe("active");
     expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
 
     const organ = await addConfirmed(form());
     const subject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
+    // A stale form naming one application no longer takes the others away.
     await service.change(organ.membership!.id, { ...terms, organ: "pembina", reason: "Akses baru", applicationKeys: ["aset"] }, actor, admin);
-    expect((await access.getAccess({ issuer, subject }, "hcis"))?.status).toBe("revoked");
+    expect((await access.getAccess({ issuer, subject }, "hcis"))?.status).toBe("active");
+    expect((await access.getAccess({ issuer, subject }, "aset"))?.status).toBe("active");
     expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
+  });
+
+  it("still refuses an application that publishes no governance summary", async () => {
+    const added = await addConfirmed(form());
+    await expect(service.change(added.membership!.id, { ...terms, organ: "pembina", reason: "x", applicationKeys: ["tidak-ada"] }, actor, admin))
+      .rejects.toMatchObject({ code: "NOT_GOVERNANCE_APPLICATION" });
   });
 
   it("an e-mail change kills the activation link that went to the old address", async () => {
