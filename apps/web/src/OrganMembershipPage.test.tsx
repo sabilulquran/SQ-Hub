@@ -97,10 +97,12 @@ describe("Organ Yayasan member detail, stage b (ORGAN-IMPL-002 §4–§6)", () =
     />,
   );
 
-  it("offers e-mail, number and applications to change for an organ account", () => {
+  it("offers e-mail and number to change for an organ account, and no application access (ORGAN-IMPL-003 rev. 2)", () => {
     const html = render(detailOf(0, { contactsEditable: true, deletion: { allowed: true, reason: null } }));
     expect(html).toContain("Nomor WhatsApp baru");
-    expect(html).toContain("Akses aplikasi tata kelola");
+    expect(html).not.toContain("Akses aplikasi tata kelola");
+    expect(html).not.toContain("Pulihkan akses");
+    expect(html).toContain("Laporan ikut keanggotaan");
     expect(html).toContain("Hapus karena salah ketik atau batal");
   });
 

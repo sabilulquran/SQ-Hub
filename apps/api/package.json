@@ -14,7 +14,7 @@
     "access:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/access-admin.ts",
     "platform:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/platform-admin.ts",
     "directory:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/organization-directory.ts",
-    "organ:access-backfill": "node --env-file-if-exists=.env.local --import tsx src/cli/organ-access-backfill.ts",
+    "organ:access-cleanup": "node --env-file-if-exists=.env.local --import tsx src/cli/organ-access-cleanup.ts",
     "kirim:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/kirim-admin.ts",
     "kerja:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/kerja-admin.ts",
     "sekretariat:admin": "node --env-file-if-exists=.env.local --import tsx src/cli/sekretariat-admin.ts",

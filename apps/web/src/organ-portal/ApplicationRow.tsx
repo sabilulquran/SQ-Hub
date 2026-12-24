@@ -27,7 +27,7 @@ export function ApplicationRow({
   application: SuiteApplication;
   summary?: GovernanceSummary | undefined;
   /** ORGAN-IMPL-003: it reports, but not to this member; no sample figure stands in for it. */
-  withheld?: "no_access" | "refused" | undefined;
+  withheld?: "refused" | undefined;
 }) {
   const metric = summary ? headlineMetric(summary) : undefined;
   const real = summary !== undefined && metric !== undefined;

@@ -52,7 +52,6 @@ function harness(options: {
   member?: boolean;
   timeoutMs?: number;
   exchanger?: TokenExchanger;
-  publishing?: Array<{ applicationKey: string; name: string; order: number }>;
 } = {}) {
   let now = Date.parse("2026-10-17T03:00:00Z");
   let applications = options.applications ?? [app("hcis", 1), app("aset", 2)];
@@ -68,10 +67,7 @@ function harness(options: {
   };
   const service = new GovernanceService({
     memberships: { getEffective: async () => (member ? { organ: "pengurus" as const, positionLabel: "Ketua Pengurus" } : null) },
-    applications: {
-      listForIdentity: async () => applications,
-      ...(options.publishing ? { listPublishing: async () => options.publishing! } : {}),
-    },
+    applications: { listPublishing: async () => applications },
     userAccessToken: async () => "hub-user-access-token",
     exchanger: options.exchanger ?? {
       exchange: async (subject, { audience, scope }) => {
@@ -149,24 +145,30 @@ describe("Governance fetch layer (HUB-IMPL-021 §4)", () => {
     }
   });
 
-  it("names the applications that publish a summary but were never granted to this member (ORGAN-IMPL-003)", async () => {
-    const { service, requests } = harness({
-      applications: [app("hcis", 1)],
-      publishing: [
-        { applicationKey: "hcis", name: "HCIS", order: 1 },
-        { applicationKey: "aset", name: "Aset SQ", order: 2 },
-      ],
-      responders: { hcis: async () => json({ error: "FORBIDDEN" }, 403) },
-    });
+  it("refuses a member whose Portal Organ door was taken away, before any token is exchanged (ORGAN-IMPL-003 rev. 2)", async () => {
+    for (const portal of [async () => false, async () => { throw new Error("synthetic outage"); }]) {
+      const { exchanges, requests } = harness();
+      const service = new GovernanceService({
+        memberships: { getEffective: async () => ({ organ: "pengurus" as const, positionLabel: null }) },
+        applications: { listPublishing: async () => [app("hcis", 1)] },
+        portalAccess: portal,
+        userAccessToken: async () => "hub-user-access-token",
+        exchanger: { exchange: async () => { exchanges.push({ subject: "x", audience: "x", scope: "x" }); return "t"; } },
+      });
+      await expect(service.snapshot(session, "opaque")).rejects.toBeInstanceOf(GovernanceForbiddenError);
+      await expect(service.employees(session, "opaque", "hcis", {} as never)).rejects.toBeInstanceOf(GovernanceForbiddenError);
+      expect(exchanges).toEqual([]);
+      expect(requests).toEqual([]);
+    }
+  });
+
+  it("asks every application that publishes a summary, and names the one that refuses (ORGAN-IMPL-003 rev. 2)", async () => {
+    const { service, requests } = harness({ responders: { hcis: async () => json({ error: "FORBIDDEN" }, 403) } });
     const snapshot = await service.snapshot(session, "opaque");
-    expect(snapshot.cards).toEqual([
-      { applicationKey: "hcis", state: "withheld", name: "HCIS", reason: "refused" },
-      { applicationKey: "aset", state: "withheld", name: "Aset SQ", reason: "no_access" },
-    ]);
-    // Nothing is asked of an application the member was not granted.
-    expect(requests.every((request) => !request.url.includes("aset"))).toBe(true);
-    const only = await service.snapshot(session, "opaque", { only: "aset" });
-    expect(only.cards).toEqual([{ applicationKey: "aset", state: "withheld", name: "Aset SQ", reason: "no_access" }]);
+    expect(snapshot.cards.map((card) => `${card.applicationKey}:${card.state}`)).toEqual(["hcis:withheld", "aset:ready"]);
+    expect(snapshot.cards[0]).toEqual({ applicationKey: "hcis", state: "withheld", name: "HCIS", reason: "refused" });
+    // The member's report comes with the membership: no Application Access is consulted.
+    expect(requests.map((request) => new URL(request.url).hostname.split(".")[0]).sort()).toEqual(["aset", "hcis"]);
   });
 
   it("times out one slow application without delaying the others beyond the budget (AC 5)", async () => {

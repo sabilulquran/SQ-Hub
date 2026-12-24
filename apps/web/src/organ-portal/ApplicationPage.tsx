@@ -37,7 +37,7 @@ export function ApplicationPage({
    */
   unreachable?: boolean;
   /** ORGAN-IMPL-003: it reports, but not to this member. Said plainly, never filled with examples. */
-  withheld?: "no_access" | "refused" | undefined;
+  withheld?: "refused" | undefined;
   detail?: ((applicationKey: string) => ReactNode) | undefined;
 }) {
   const catalog = findApplication(applicationKey);
@@ -65,7 +65,7 @@ export function ApplicationPage({
 
       {withheld ? (
         <p className="mt-6 rounded-2xl border border-warning-ink/25 bg-warning-soft/20 px-5 py-4 text-sm text-brand-heading">
-          {withheldText(name, withheld)} Yang di bawah ini hanya contoh bentuk laporannya, bukan angka sungguhan.
+          {withheldText(name)} Yang di bawah ini hanya contoh bentuk laporannya, bukan angka sungguhan.
         </p>
       ) : null}
 

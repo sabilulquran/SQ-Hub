@@ -343,8 +343,8 @@ export interface GovernanceDecision {
 export type GovernanceCard =
   | { applicationKey: string; state: "ready"; summary: GovernanceSummary }
   | { applicationKey: string; state: "failed"; name: string }
-  /** ORGAN-IMPL-003: SQ Hub has not granted it (`no_access`) or the application said no (`refused`). */
-  | { applicationKey: string; state: "withheld"; name: string; reason: "no_access" | "refused" };
+  /** ORGAN-IMPL-003: the application said no to this member (`refused`). */
+  | { applicationKey: string; state: "withheld"; name: string; reason: "refused" };
 
 export interface GovernanceSnapshot {
   membership: { organ: Organ; positionLabel?: string };

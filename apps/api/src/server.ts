@@ -281,6 +281,7 @@ let governanceLog: (entry: { applicationKey: string; status: unknown; latencyMs:
 const governance = new GovernanceService({
   memberships: organMembershipStore,
   applications: new PgGovernanceApplicationSource(pool),
+  portalAccess: async (identity) => (await accessService.checkAccess(identity, organApplicationKey)).allowed,
   userAccessToken: async (cookies) => (await hubAuth.getAccountAccess(cookies)).accessToken,
   exchanger: new KeycloakTokenExchanger({
     issuer: config.keycloakIssuer,

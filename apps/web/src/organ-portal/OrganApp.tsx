@@ -36,7 +36,7 @@ type FailedCard = Extract<GovernanceCard, { state: "failed" }>;
 type WithheldCard = Extract<GovernanceCard, { state: "withheld" }>;
 
 /** ORGAN-IMPL-003: application key → why it reports nothing to this member. */
-function withheldMap(cards: GovernanceCard[]): Record<string, "no_access" | "refused"> {
+function withheldMap(cards: GovernanceCard[]): Record<string, "refused"> {
   return Object.fromEntries(
     cards.filter((card): card is WithheldCard => card.state === "withheld").map((card) => [card.applicationKey, card.reason]),
   );
@@ -240,7 +240,7 @@ function Overview({
         <ul className="mt-6 space-y-2" aria-label="Aplikasi yang angkanya belum tampil">
           {withheld.map((card) => (
             <li key={card.applicationKey} className="rounded-xl border border-warning-ink/25 bg-warning-soft/20 px-5 py-3 text-sm text-brand-heading">
-              {withheldText(card.name, card.reason)}
+              {withheldText(card.name)}
             </li>
           ))}
         </ul>

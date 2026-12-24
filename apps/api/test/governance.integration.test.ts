@@ -45,12 +45,11 @@ afterAll(async () => {
 });
 
 describe("Governance application selection (AC 4)", () => {
-  it("lists only active applications with a summary path and active access, in governance order", async () => {
+  it("lists every active application with a summary path, in governance order, whatever the access (ORGAN-IMPL-003 rev. 2)", async () => {
     const source = new PgGovernanceApplicationSource(pool);
-    expect((await source.listForIdentity(identity)).map((app) => app.applicationKey)).toEqual(["aset", "hcis"]);
+    expect((await source.listPublishing()).map((app) => app.applicationKey)).toEqual(["aset", "hcis"]);
     await access.revoke({ identity, applicationKey: "aset", reason: "uji", actor });
-    expect((await source.listForIdentity(identity)).map((app) => app.applicationKey)).toEqual(["hcis"]);
-    expect(await source.listForIdentity({ issuer, subject: "someone-else" })).toEqual([]);
+    expect((await source.listPublishing()).map((app) => app.applicationKey)).toEqual(["aset", "hcis"]);
   });
 });
 
