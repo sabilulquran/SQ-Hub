@@ -22,11 +22,10 @@ export type GovernanceCard =
   | { applicationKey: string; state: "ready"; summary: GovernanceSummaryV1 }
   | { applicationKey: string; state: "failed"; name: string }
   /**
-   * ORGAN-IMPL-003: the application publishes a summary but not for this member: `no_access` when
-   * SQ Hub has not granted the application, `refused` when the application itself said no. Never
-   * shown as sample figures.
+   * ORGAN-IMPL-003: the application publishes a summary but refused it to this member. Never shown
+   * as sample figures.
    */
-  | { applicationKey: string; state: "withheld"; name: string; reason: "no_access" | "refused" };
+  | { applicationKey: string; state: "withheld"; name: string; reason: "refused" };
 
 export interface GovernanceSnapshot {
   membership: { organ: Organ; positionLabel?: string };
@@ -42,10 +41,12 @@ type FetchOutcome =
   | { kind: "failed" };
 
 export interface GovernanceApplicationSource {
-  /** Active applications with a summary path and an active Application Access grant for the identity. */
-  listForIdentity(identity: IdentityRef): Promise<GovernanceApplication[]>;
-  /** ORGAN-IMPL-003: every active application that publishes a summary, granted or not. */
-  listPublishing?(): Promise<Array<{ applicationKey: string; name: string; order: number }>>;
+  /**
+   * ORGAN-IMPL-003 rev. 2: every active application that publishes a summary. A member's report
+   * comes with the membership, not with Application Access (which is about using the application as
+   * staff); each application decides for itself whether to answer.
+   */
+  listPublishing(): Promise<GovernanceApplication[]>;
 }
 
 export interface GovernanceObservationStore {
@@ -122,7 +123,7 @@ export class GovernanceService {
     const membership = await this.deps.memberships.getEffective(identity);
     if (!membership) throw new GovernanceForbiddenError("no effective organ membership");
 
-    let applications = await this.deps.applications.listForIdentity(identity);
+    let applications = await this.deps.applications.listPublishing();
     if (options.only) applications = applications.filter((application) => application.applicationKey === options.only);
 
     let tokenPromise: Promise<string> | null = null;
@@ -152,16 +153,6 @@ export class GovernanceService {
         cards.push({ applicationKey: application.applicationKey, state: "withheld", name: application.name, reason: "refused" });
       }
     }
-    // An application this member was never granted says so, rather than leaving its sample figures.
-    const granted = new Set(applications.map((application) => application.applicationKey));
-    const publishing = this.deps.applications.listPublishing
-      ? await this.deps.applications.listPublishing().catch(() => [])
-      : [];
-    for (const application of publishing) {
-      if (granted.has(application.applicationKey)) continue;
-      if (options.only && application.applicationKey !== options.only) continue;
-      cards.push({ applicationKey: application.applicationKey, state: "withheld", name: application.name, reason: "no_access" });
-    }
     return {
       membership: { organ: membership.organ, ...(membership.positionLabel ? { positionLabel: membership.positionLabel } : {}) },
       cards,
@@ -182,7 +173,7 @@ export class GovernanceService {
   ): Promise<EmployeeList> {
     const identity = { issuer: session.issuer, subject: session.subject };
     if (!(await this.deps.memberships.getEffective(identity))) throw new GovernanceForbiddenError("no effective organ membership");
-    const application = (await this.deps.applications.listForIdentity(identity))
+    const application = (await this.deps.applications.listPublishing())
       .find((item) => item.applicationKey === applicationKey);
     if (!application || !/\/summary$/.test(application.summaryPath)) throw new GovernanceNotFoundError();
 
@@ -365,17 +356,7 @@ async function readLimited(response: Response, limit: number): Promise<string> {
 export class PgGovernanceApplicationSource implements GovernanceApplicationSource {
   constructor(private readonly pool: Pool) {}
 
-  async listPublishing(): Promise<Array<{ applicationKey: string; name: string; order: number }>> {
-    const result = await this.pool.query<{ applicationKey: string; name: string; order: number }>(
-      `SELECT application_key AS "applicationKey", name, governance_order AS "order"
-         FROM applications
-        WHERE status = 'active' AND governance_summary_path IS NOT NULL AND governance_audience IS NOT NULL
-        ORDER BY governance_order, name, application_key`,
-    );
-    return result.rows;
-  }
-
-  async listForIdentity(identity: IdentityRef): Promise<GovernanceApplication[]> {
+  async listPublishing(): Promise<GovernanceApplication[]> {
     const result = await this.pool.query<GovernanceApplication>(
       `SELECT
          a.application_key AS "applicationKey",
@@ -385,12 +366,9 @@ export class PgGovernanceApplicationSource implements GovernanceApplicationSourc
          a.governance_audience AS "audience",
          a.governance_order AS "order"
        FROM applications a
-       JOIN application_access aa ON aa.application_id = a.id
-       WHERE aa.identity_issuer = $1 AND aa.identity_subject = $2
-         AND aa.status = 'active' AND a.status = 'active'
+       WHERE a.status = 'active'
          AND a.governance_summary_path IS NOT NULL AND a.governance_audience IS NOT NULL
        ORDER BY a.governance_order, a.name, a.application_key`,
-      [identity.issuer, identity.subject],
     );
     return result.rows;
   }

@@ -24,7 +24,6 @@ const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
 }, "invalid date");
 const reasonSchema = z.string().trim().min(1).max(1000);
 const subjectSchema = z.string().trim().min(1).max(512);
-const applicationKeysSchema = z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)).max(50).default([]);
 
 const termsShape = {
   organ: z.enum(["pembina", "pengurus", "pengawas"]),
@@ -65,7 +64,6 @@ export const addMemberSchema = z
     // K-1 (owner 22 Dec 2026): the end of the term is required for every new member.
     termEnd: dateSchema,
     reason: reasonSchema,
-    applicationKeys: applicationKeysSchema,
     /** What the administrator saw and confirmed; the server looks again and must find the same. */
     expect: z
       .object({ kind: z.enum(["staff", "organ_account", "new"]), subject: subjectSchema.nullable() })
@@ -82,8 +80,6 @@ export const changeMembershipSchema = z
     email: emailSchema.optional(),
     /** Left out = unchanged; empty = the member has no WhatsApp number any more. */
     whatsapp: z.string().trim().max(32).optional(),
-    /** The governance applications wanted; left out = unchanged. Portal Organ is never touched here. */
-    applicationKeys: z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)).max(50).optional(),
   })
   .strict()
   .superRefine(refineTerm);
@@ -394,10 +390,10 @@ export class OrganMembershipService {
     if (found.kind === "blocked" || found.kind !== parsed.expect.kind || foundSubject !== parsed.expect.subject) {
       throw new OrganMembershipError("ORGAN_LOOKUP_CHANGED", 409);
     }
-    // ORGAN-IMPL-003 (DRAFT): every governance application comes with the membership; a key sent is
-    // still validated, so a stale form naming something else is refused rather than ignored.
-    await this.selectedApplications(parsed.applicationKeys);
-    const applications = await this.membershipApplications();
+    // ORGAN-IMPL-003 rev. 2 (DRAFT): a membership opens Portal Organ only. Reading each application's
+    // report comes with the membership itself (the application asks Hub); using an application as
+    // staff is the employee's own Application Access, never granted here.
+    const applications = await this.selectedApplications([]);
     const terms = termsOf(parsed);
     this.assertTermEndNotPast(terms.termEnd);
 
@@ -664,10 +660,6 @@ export class OrganMembershipService {
     const currentWhatsapp = organAccount && whatsapp !== undefined
       ? (await links!.contactsFor(membership.identity)).find((contact) => contact.channel === "whatsapp")?.value ?? null
       : null;
-    // ORGAN-IMPL-003 (DRAFT): sending the field restores every governance application; none is
-    // taken away here while the membership runs. Ending it is what removes access.
-    if (parsed.applicationKeys !== undefined) await this.selectedApplications(parsed.applicationKeys);
-    const applications = parsed.applicationKeys === undefined ? null : await this.membershipApplications();
 
     const steps: OrganOperationStep[] = [];
     const terms = termsOf(parsed);
@@ -735,26 +727,6 @@ export class OrganMembershipService {
         });
       } catch {
         steps.push({ step: "identity", target: "whatsapp", status: "failed", message: "Nomor WhatsApp gagal diganti." });
-      }
-    }
-
-    if (applications) {
-      // ORGAN-IMPL-003: restore only; nothing is taken away while the membership runs.
-      for (const application of applications) {
-        try {
-          const current = await this.applicationAccess.getAccess(membership.identity, application.applicationKey);
-          if (current?.status === "active") continue;
-          await this.applicationAccess.grant({
-            identity: membership.identity, applicationKey: application.applicationKey,
-            reason: membershipGrantReason(parsed.reason, application.applicationKey === this.organKey), actor,
-          });
-          steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi diberikan." });
-        } catch {
-          steps.push({
-            step: "application_access", target: application.applicationKey, status: "failed",
-            message: "Akses aplikasi gagal diubah; aman untuk dicoba ulang.",
-          });
-        }
       }
     }
 
@@ -1153,7 +1125,7 @@ export class OrganMembershipService {
         }
         await this.applicationAccess.grant({
           identity: input.identity, applicationKey: application.applicationKey,
-          reason: membershipGrantReason(input.reason, application.applicationKey === this.organKey), actor: input.actor,
+          reason: input.reason, actor: input.actor,
         });
         steps.push({ step: "application_access", target: application.applicationKey, status: "succeeded", message: "Akses aplikasi diberikan." });
       } catch {
@@ -1218,11 +1190,6 @@ export class OrganMembershipService {
     return selected as ApplicationRecord[];
   }
 
-  /** ORGAN-IMPL-003: Portal Organ plus every application that publishes a governance summary. */
-  private async membershipApplications(): Promise<ApplicationRecord[]> {
-    return this.selectedApplications((await this.governanceApplicationRecords()).map((application) => application.applicationKey));
-  }
-
   private async requireMembership(id: string): Promise<OrganMembershipRecord> {
     const safeId = z.guid().safeParse(id);
     if (!safeId.success) throw new OrganMembershipError("ORGAN_MEMBERSHIP_NOT_FOUND", 404);
@@ -1242,8 +1209,9 @@ export class OrganMembershipService {
 }
 
 /**
- * ORGAN-IMPL-003: the mark a grant made because of an organ membership carries in its reason, so
- * ending an employee's membership takes back only that, never their working access.
+ * ORGAN-IMPL-003: the mark carried in the reason of a grant made because of an organ membership
+ * (24 Dec 2026, before rev. 2 stopped granting them). Ending an employee's membership takes back
+ * only those, never their working access; `organ:access-cleanup` revokes the rest.
  */
 export const MEMBERSHIP_GRANT_MARK = "[ikut keanggotaan organ]";
 

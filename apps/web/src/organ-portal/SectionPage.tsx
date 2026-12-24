@@ -21,7 +21,7 @@ export function SectionPage({
   section: SuiteSection;
   summaries: GovernanceSummary[];
   /** ORGAN-IMPL-003: applications that report, but not to this member, and why. */
-  withheld?: Record<string, "no_access" | "refused">;
+  withheld?: Record<string, "refused">;
 }) {
   const panels = sectionPanels(section, summaries);
   const applications = sectionApplications(section);

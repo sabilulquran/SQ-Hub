@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Landmark, RefreshCw, Send, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Landmark, RefreshCw, Send, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { answerStillWanted } from "@/admin-staff-dialog";
@@ -149,8 +149,8 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
   }, [load]);
 
   const applications = overview?.applications ?? [];
-  const requiredApps = applications.filter((app) => app.required).map((app) => app.key);
-  const appsToGrant = [...new Set([...requiredApps, ...applications.map((app) => app.key)])];
+  // ORGAN-IMPL-003 rev. 2: the applications whose report a member reads in Portal Organ.
+  const reportApps = applications.filter((app) => !app.required);
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -225,7 +225,6 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
           termStart: terms.termStart,
           termEnd: terms.termEnd,
           reason: terms.reason.trim(),
-          applicationKeys: appsToGrant,
           expect: { kind: found.kind, subject: found.kind === "new" ? null : found.subject },
         }),
       });
@@ -385,20 +384,7 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
                 <>
                   <FoundPerson found={found} person={person} />
                   <TermFields terms={terms} onChange={setTerms} requireEnd />
-                  {applications.length > 0 ? (
-                    <fieldset className="mt-4">
-                      <legend className="text-xs font-bold text-brand-heading">Akses aplikasi yang diberikan otomatis</legend>
-                      <ul className="mt-2 space-y-1.5">
-                        {applications.map((app) => (
-                          <li key={app.key} className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border px-3 text-sm">
-                            <Check className="h-4 w-4 text-success-ink" aria-hidden="true" />
-                            {app.name}{app.required ? <span className="text-xs text-muted-foreground">(pintu masuk anggota organ)</span> : null}
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="sq-admin-helper">Setiap anggota organ aktif bisa membaca ringkasan aplikasi-aplikasi ini di Portal Organ. Akses dicabut saat keanggotaannya berakhir.</p>
-                    </fieldset>
-                  ) : null}
+                  <MembershipReachNote reportApps={reportApps} staff={found.kind === "staff"} />
                   <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <button type="button" className={`${primary} mt-0 justify-center`} disabled={busy} onClick={toReview}>
                       Lanjutkan <ArrowRight className="h-4 w-4" />
@@ -419,7 +405,7 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
                     <ReviewRow label="Organ" value={`${organLabel(terms.organ)} · ${positionLabel}`} />
                     <ReviewRow label="Masa jabatan" value={formatTerm({ termStart: terms.termStart, termEnd: terms.termEnd })} />
                     <ReviewRow label="Alasan" value={terms.reason.trim()} />
-                    <ReviewRow label="Akses aplikasi" value={applications.filter((app) => appsToGrant.includes(app.key)).map((app) => app.name).join(", ") || "Tidak ada"} />
+                    <ReviewRow label="Yang ia dapat" value={reportApps.length > 0 ? `Portal Organ, berisi laporan ${reportApps.map((app) => app.name).join(", ")}` : "Portal Organ"} />
                   </dl>
                   <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <button type="button" className={`${primary} mt-0 justify-center`} disabled={busy} onClick={() => void submit()}>
@@ -491,6 +477,28 @@ export function OrganMembershipPage({ workspace, onLogout, onAuthorizationDenied
         </>
       ) : null}
     </AppShell>
+  );
+}
+
+/**
+ * ORGAN-IMPL-003 rev. 2: what a membership gives, in plain words. Reading reports comes with it;
+ * using an application as staff does not.
+ */
+function MembershipReachNote({ reportApps, staff }: { reportApps: Array<{ key: string; name: string }>; staff: boolean }) {
+  return (
+    <div className="mt-4 rounded-xl border border-border p-3 text-sm leading-6">
+      <p className="font-bold text-brand-heading">Yang ia dapat sebagai anggota organ</p>
+      <p>
+        Portal Organ Yayasan, berisi laporan ringkas{reportApps.length > 0 ? ` dari ${reportApps.map((app) => app.name).join(", ")}` : " setiap aplikasi"}.
+        Laporan ini ikut keanggotaan dan berhenti saat keanggotaannya berakhir.
+      </p>
+      <p className="text-xs text-muted-foreground">
+        Ini tidak membuka aplikasinya untuk dipakai dan tidak memberi peran apa pun di dalamnya. Rincian gaji per orang tidak termasuk.
+        {staff
+          ? " Orang ini juga pegawai: aplikasi yang ia pakai untuk bekerja tetap mengikuti akses pegawainya seperti biasa."
+          : " Bila ia juga perlu memakai sebuah aplikasi, misalnya HCIS sebagai pengurus yang digaji, itu diatur lewat data pegawainya dan Akses aplikasi di Admin SQ."}
+      </p>
+    </div>
   );
 }
 
@@ -573,9 +581,6 @@ export function MembershipDetail({
   const [email, setEmail] = useState(membership.email ?? "");
   const [whatsapp, setWhatsapp] = useState("");
   const [removeWhatsapp, setRemoveWhatsapp] = useState(false);
-  // ORGAN-IMPL-003: access comes with the membership; the form only restores what is missing.
-  const missingApps = detail.governanceApplications.filter((app) => app.access !== "active");
-  const [restoreApps, setRestoreApps] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   // UX-FLOW-001 inside a dialog: ending or deleting the membership is its own step that replaces
@@ -590,7 +595,6 @@ export function MembershipDetail({
   const refresh = async () => onChanged(await adminFetch<OrganMembershipDetail>(`/api/admin/organ-memberships/${membership.id}`));
   const positionLabel = terms.position === OTHER_POSITION ? terms.positionOther.trim() : terms.position;
 
-  const appsChanged = missingApps.length > 0 && restoreApps;
   const change = () => run(async () => {
     if (!terms.reason.trim()) throw new Error("INVALID_REQUEST");
     const emailChanged = detail.contactsEditable && email.trim().toLowerCase() !== (membership.email ?? "").toLowerCase();
@@ -604,7 +608,6 @@ export function MembershipDetail({
         reason: terms.reason.trim(),
         ...(emailChanged ? { email: email.trim() } : {}),
         ...(detail.contactsEditable && (whatsapp.trim() || removeWhatsapp) ? { whatsapp: removeWhatsapp ? "" : whatsapp.trim() } : {}),
-        ...(appsChanged ? { applicationKeys: [] } : {}),
       }),
     });
     if (outcome.membership.id !== membership.id) {
@@ -737,23 +740,26 @@ export function MembershipDetail({
         </section>
       ) : null}
 
-      <h3 className="mt-5 text-sm font-bold text-brand-heading">Akses aplikasi</h3>
+      <h3 className="mt-5 text-sm font-bold text-brand-heading">Portal Organ dan laporannya</h3>
       <ul className="mt-2 divide-y divide-border/70 rounded-xl border border-border">
         <li className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
           <span className="font-semibold">Portal Organ Yayasan</span>
-          <span className="text-xs text-muted-foreground">Akses aplikasi: {accessLabel(detail.organAccess)}</span>
+          <span className="text-xs text-muted-foreground">Pintu masuk: {accessLabel(detail.organAccess)}</span>
         </li>
         {detail.governanceApplications.map((app) => (
           <li key={app.key} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
-            <span className="font-semibold">{app.name}</span>
+            <span className="font-semibold">Laporan {app.name}</span>
             <span className="text-xs text-muted-foreground">
-              Akses aplikasi: {accessLabel(app.access)}
-              {app.summary ? ` · Ringkasan terakhir: ${summaryLabel(app.summary.outcome)}` : " · Ringkasan: belum pernah dibuka"}
+              {app.summary ? `Terakhir dibuka: ${summaryLabel(app.summary.outcome)}` : "Belum pernah dibuka"}
+              {app.access === "active" ? ` · Juga memakai ${app.name} sebagai pegawai` : ""}
             </span>
           </li>
         ))}
       </ul>
-      <p className="sq-admin-helper">Kartu sebuah aplikasi baru tampil setelah aplikasi itu memberi peran tata kelola, misalnya peran Yayasan di HCIS. SQ Hub tidak membuat atau mengubah peran tersebut.</p>
+      <p className="sq-admin-helper">
+        Laporan ikut keanggotaan: setiap anggota organ aktif bisa membacanya di Portal Organ, tanpa diberi akses ke aplikasinya.
+        Memakai aplikasi itu sendiri, misalnya HCIS untuk pengurus yang juga digaji sebagai pegawai, diatur lewat data pegawainya dan Akses aplikasi di Admin SQ, bukan di sini.
+      </p>
 
       {active ? (
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
@@ -774,19 +780,6 @@ export function MembershipDetail({
               </>
             ) : null}
             <TermFields terms={terms} onChange={setTerms} />
-            {detail.governanceApplications.length > 0 ? (
-              <fieldset className="mt-3">
-                <legend className="text-xs font-bold text-brand-heading">Akses aplikasi tata kelola</legend>
-                {missingApps.length > 0 ? (
-                  <label className="mt-1.5 flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={restoreApps} onChange={(event) => setRestoreApps(event.target.checked)} />
-                    Pulihkan akses yang belum ada: {missingApps.map((app) => app.name).join(", ")}
-                  </label>
-                ) : (
-                  <p className="mt-1.5 text-sm text-muted-foreground">Semua sudah diberikan: {detail.governanceApplications.map((app) => app.name).join(", ")}.</p>
-                )}
-              </fieldset>
-            ) : null}
             <button type="button" className={primary} disabled={busy} onClick={() => void change()}>Simpan perubahan</button>
           </div>
           <div>

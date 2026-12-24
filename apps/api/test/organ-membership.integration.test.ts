@@ -7,7 +7,7 @@ import { PgOrganMembershipRepository } from "../src/modules/organ-membership/rep
 import { StaffMailSendError } from "../src/modules/staff-mail/service.js";
 import { PgOrganDeliveryReader } from "../src/modules/organ-membership/deliveries.js";
 import { lifecycleTargetRef } from "../src/modules/staff-lifecycle/audit.js";
-import { OrganMembershipService } from "../src/modules/organ-membership/service.js";
+import { membershipGrantReason, OrganMembershipService } from "../src/modules/organ-membership/service.js";
 import { PgPlatformAdminRepository } from "../src/modules/platform-admin/repository.js";
 import { PlatformAdminService } from "../src/modules/platform-admin/service.js";
 import { PgLifecycleAuditWriter } from "../src/modules/staff-lifecycle/audit.js";
@@ -148,7 +148,6 @@ const form = (overrides: Record<string, unknown> = {}) => ({
   ...terms,
   organ: "pembina",
   reason: "SK Pembina 2026",
-  applicationKeys: ["hcis"],
   ...overrides,
 });
 
@@ -237,20 +236,21 @@ describe("ORGAN-IMPL-002 §3.2 lookup", () => {
 });
 
 describe("ORGAN-IMPL-002 §3 add, Path A (staff)", () => {
-  it("creates the membership, requires TOTP, and grants Portal Organ plus the chosen applications", async () => {
+  it("creates the membership, requires TOTP, and grants Portal Organ only (ORGAN-IMPL-003 rev. 2)", async () => {
     realm.add({ subject: "staff-1", username: "19870021", totp: false });
-    const result = await addConfirmed(form({ email: "19870021@example.test", whatsapp: null, organ: "pengurus", applicationKeys: ["hcis", "aset"] }));
+    const result = await addConfirmed(form({ email: "19870021@example.test", whatsapp: null, organ: "pengurus" }));
     expect(result.outcome).toBe("succeeded");
     expect(stepsOf(result)).toEqual([
       "totp_requirement:akun-sq:succeeded",
       "organ_membership:organ-membership:succeeded",
       "application_access:organ:succeeded",
-      "application_access:hcis:succeeded",
-      "application_access:aset:succeeded",
     ]);
     expect(realm.users.get("staff-1")?.requiredActions).toContain("CONFIGURE_TOTP");
+    // The report of each application comes with the membership; using it as staff does not.
+    expect((await access.getAccess({ issuer, subject: "staff-1" }, "hcis"))).toBeNull();
+    expect((await access.getAccess({ issuer, subject: "staff-1" }, "aset"))).toBeNull();
     // Portal Organ is a door, not a domain role: no reminder for it.
-    expect(result.domainRoleReminders.map((item) => item.key)).toEqual(["hcis", "aset"]);
+    expect(result.domainRoleReminders).toEqual([]);
     expect(realm.calls.filter((call) => call.startsWith("activation:"))).toEqual([]);
     expect(whatsapp.sent).toEqual([]);
     expect(await store.getEffective({ issuer, subject: "staff-1" }, "2026-10-17")).not.toBeNull();
@@ -266,15 +266,15 @@ describe("ORGAN-IMPL-002 §3 add, Path A (staff)", () => {
     expect(await store.listActive()).toEqual([]);
   });
 
-  it("requires the end of the term for a new member (K-1) and refuses applications outside the list", async () => {
+  it("requires the end of the term for a new member (K-1) and takes no application list", async () => {
     realm.add({ subject: "staff-2", username: "19870022", totp: true });
     const expect2 = { kind: "staff", subject: "staff-2" };
     await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, termEnd: undefined }), expect: expect2 }, actor, admin))
       .rejects.toBeTruthy();
     await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, termEnd: null }), expect: expect2 }, actor, admin))
       .rejects.toBeTruthy();
-    await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, applicationKeys: ["karir"] }), expect: expect2 }, actor, admin))
-      .rejects.toMatchObject({ code: "NOT_GOVERNANCE_APPLICATION" });
+    await expect(service.add({ ...form({ email: "19870022@example.test", whatsapp: null, applicationKeys: ["hcis"] }), expect: expect2 }, actor, admin))
+      .rejects.toBeTruthy();
     expect(await store.listActive()).toEqual([]);
     expect(await auditActions()).toEqual([]);
   });
@@ -322,9 +322,6 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
       "identity:akun-sq:succeeded",
       "organ_membership:organ-membership:succeeded",
       "application_access:organ:succeeded",
-      "application_access:hcis:succeeded",
-      // ORGAN-IMPL-003: every governance application comes with the membership, whatever was ticked.
-      "application_access:aset:succeeded",
       "activation_whatsapp:akun-sq:succeeded",
     ]);
     const [created] = [...realm.users.values()];
@@ -436,6 +433,8 @@ describe("ORGAN-IMPL-002 §3.4 add, Path B (new Akun SQ) and its activation", ()
   it("ending revokes Application Access and disables the identity through offboarding (AC 3b)", async () => {
     const added = await addConfirmed(form());
     const subject = [...realm.users.keys()][0]!;
+    // Access given the ordinary way (Admin SQ), not by the membership: offboarding still takes it.
+    await access.grant({ identity: { issuer, subject }, applicationKey: "hcis", reason: "Akses staf", actor });
     const preview = await service.endPreview(added.membership!.id);
     expect(preview.path).toBe("organ_identity");
     const ended = await service.end(added.membership!.id, { reason: "Masa jabatan selesai", confirm: true }, actor, admin);
@@ -553,26 +552,16 @@ describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
     expect((await store.getById(added.membership!.id))?.organ).toBe("pembina");
   });
 
-  it("restores missing governance applications and never takes one away while the membership runs (ORGAN-IMPL-003)", async () => {
+  it("an edit neither grants nor takes away an application, and takes no application list (ORGAN-IMPL-003 rev. 2)", async () => {
     realm.add({ subject: "staff-23", username: "19870123", totp: true });
     const added = await addStaff("staff-23");
     const identity = { issuer, subject: "staff-23" };
-    expect((await access.getAccess(identity, "aset"))?.status).toBe("active");
-    await access.revoke({ identity, applicationKey: "aset", reason: "Sintetis", actor });
-    const changed = await service.change(added.membership!.id, { ...terms, reason: "Pulihkan", applicationKeys: [] }, actor, admin);
-    expect(changed.steps.filter((step) => step.step === "application_access").map((step) => `${step.target}:${step.message}`))
-      .toEqual(["aset:Akses aplikasi diberikan."]);
+    const changed = await service.change(added.membership!.id, { ...terms, reason: "Ubah jabatan" }, actor, admin);
+    expect(changed.steps.filter((step) => step.step === "application_access")).toEqual([]);
     expect((await access.getAccess(identity, "organ"))?.status).toBe("active");
-    expect((await access.getAccess(identity, "aset"))?.status).toBe("active");
     expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
-
-    const organ = await addConfirmed(form());
-    const subject = [...realm.users.keys()].find((key) => !key.startsWith("staff-"))!;
-    // A stale form naming one application no longer takes the others away.
-    await service.change(organ.membership!.id, { ...terms, organ: "pembina", reason: "Akses baru", applicationKeys: ["aset"] }, actor, admin);
-    expect((await access.getAccess({ issuer, subject }, "hcis"))?.status).toBe("active");
-    expect((await access.getAccess({ issuer, subject }, "aset"))?.status).toBe("active");
-    expect((await access.getAccess({ issuer, subject }, "organ"))?.status).toBe("active");
+    expect(await access.getAccess(identity, "aset")).toBeNull();
+    await expect(service.change(added.membership!.id, { ...terms, reason: "x", applicationKeys: [] }, actor, admin)).rejects.toBeTruthy();
   });
 
   it("ending or deleting an employee's membership takes back only what came with it (ORGAN-IMPL-003)", async () => {
@@ -583,7 +572,8 @@ describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
       // HCIS is this employee's working access, granted for the job before any membership.
       await access.grant({ identity, applicationKey: "hcis", reason: "Pegawai", actor });
       const added = await addStaff(subject);
-      expect((await access.getAccess(identity, "aset"))?.reason).toContain("[ikut keanggotaan organ]");
+      // What the 24 Dec 2026 rule granted with the membership, marked as such.
+      await access.grant({ identity, applicationKey: "aset", reason: membershipGrantReason("SK"), actor });
       expect((await access.getAccess(identity, "hcis"))?.reason).toBe("Pegawai");
       if (finish === "end") {
         await service.end(added.membership!.id, { reason: "Selesai", confirm: true }, actor, admin);
@@ -594,12 +584,6 @@ describe("ORGAN-IMPL-002 §4 change (stage b)", () => {
       expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
       expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
     }
-  });
-
-  it("still refuses an application that publishes no governance summary", async () => {
-    const added = await addConfirmed(form());
-    await expect(service.change(added.membership!.id, { ...terms, organ: "pembina", reason: "x", applicationKeys: ["tidak-ada"] }, actor, admin))
-      .rejects.toMatchObject({ code: "NOT_GOVERNANCE_APPLICATION" });
   });
 
   it("an e-mail change kills the activation link that went to the old address", async () => {
@@ -620,13 +604,10 @@ describe("ORGAN-IMPL-002 §5 end, Path A (stage b)", () => {
     expect(ended.steps.map((step) => `${step.step}:${step.target}:${step.status}`))
       .toEqual([
         "organ_membership:organ-membership:succeeded",
-        // ORGAN-IMPL-003: what came with the membership goes with it, Portal Organ last.
-        "application_access:aset:succeeded",
         "application_access:organ:succeeded",
       ]);
     const identity = { issuer, subject: "staff-24" };
     expect((await access.getAccess(identity, "organ"))?.status).toBe("revoked");
-    expect((await access.getAccess(identity, "aset"))?.status).toBe("revoked");
     expect((await access.getAccess(identity, "hcis"))?.status).toBe("active");
     expect(realm.users.get("staff-24")?.enabled).toBe(true);
   });
@@ -794,6 +775,7 @@ describe("ORGAN-IMPL-002 §7 term end (stage c)", () => {
     realm.add({ subject: "staff-39", username: "19870139", totp: true });
     const staff = await addStaff("staff-39");
     const identity = { issuer, subject: "staff-39" };
+    await access.grant({ identity, applicationKey: "aset", reason: membershipGrantReason("SK"), actor });
     await pool.query("UPDATE organ_memberships SET term_end = '2026-10-16' WHERE id = $1", [staff.membership!.id]);
     const revoke = vi.spyOn(access, "revoke").mockRejectedValueOnce(new Error("synthetic outage"));
     expect(await service.expireTerms()).toEqual({ ended: 0, failed: 1, retried: 0 });
