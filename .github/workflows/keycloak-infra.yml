@@ -575,6 +575,7 @@ jobs:
 
           grep -Fq 'Lupa kata sandi?' /tmp/akun-sq-identity-ux.html
           grep -Fq 'Masuk dengan Google' /tmp/akun-sq-identity-ux.html
+          ! grep -Fq 'Masuk dengan Masuk dengan' /tmp/akun-sq-identity-ux.html
           ! grep -Fq "$GOOGLE_CLIENT_SECRET" /tmp/akun-sq-identity-ux.html
 
           first_flow="$({
