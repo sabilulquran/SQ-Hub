@@ -234,6 +234,9 @@ const staffActivation = identityManagement && config.staffActivationAllowedClien
           isOrganProvisionedIdentity: (identity) => organMemberships.isOrganProvisionedIdentity(identity),
           signInUrl: organPortalConfig ? `${organPortalConfig.publicOrigin}/api/auth/oidc/start` : null,
         },
+        // ACT-PAR-001: satu permintaan tautan dari HCIS mengirim WhatsApp dan surel sekaligus.
+        // Tanpa pengirim surel ini, jalurnya tetap WhatsApp saja seperti sebelumnya.
+        activationMail,
       ),
       ...(activationMail ? { mail: activationMail } : {}),
     }

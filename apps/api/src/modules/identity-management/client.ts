@@ -130,7 +130,13 @@ export class KeycloakIdentityManagement implements IdentityManagement {
         enabled: input.enabled,
         // Credential values are never accepted by this integration. Keycloak owns
         // password initialization through the required-action flow below.
-        requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD"],
+        //
+        // ACT-PAR-001: VERIFY_EMAIL sengaja tidak dipasang saat pembuatan. Aktivasi dikirim lewat
+        // WhatsApp dan surel sekaligus; pegawai yang mengaktifkan lewat WhatsApp -- justru karena
+        // surelnya tidak sampai -- tidak boleh dikurung oleh tuntutan memverifikasi surel itu pada
+        // login pertama. Surelnya diverifikasi belakangan dari halaman pengaturan akun, atau
+        // terbukti sendiri bila yang dipakai adalah tautan surel.
+        requiredActions: ["UPDATE_PASSWORD"],
         attributes: { hcisEmployeeId: [input.employeeId] },
       }),
     });
@@ -267,7 +273,14 @@ export class KeycloakIdentityManagement implements IdentityManagement {
         // No credential value is ever sent. Two-step verification is mandatory for organ members.
         // Hub's own provisioning record, not a Keycloak attribute, marks the identity as Path B:
         // the staff realm's declarative user profile drops unmanaged attributes.
-        requiredActions: ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+        //
+        // ACT-PAR-001: VERIFY_EMAIL sengaja tidak ada di sini. Aktivasi dikirim lewat WhatsApp dan
+        // surel sekaligus, dan anggota yang mengaktifkan lewat WhatsApp belum tentu bisa membuka
+        // surelnya; memaksanya memverifikasi surel pada login pertama akan mengurungnya di luar
+        // akunnya sendiri -- persis keadaan yang membuat jalur WhatsApp dibuat. Surel yang belum
+        // terbukti diverifikasi belakangan dari halaman pengaturan akun, dan aktivasi lewat tautan
+        // surel membuktikannya sendiri (lihat `provesEmail` di staff-activation/service.ts).
+        requiredActions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
       }),
     });
     if (response.status === 409) {

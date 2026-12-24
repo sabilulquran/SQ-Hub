@@ -48,6 +48,79 @@ status terverifikasi lewat perbandingan — tanpa trigger dan tanpa pekerjaan pe
 
 ## 4. Satu tautan terpakai, tautan lain kedaluwarsa
 
+### 4.0 ACT-PAR-001 — keduanya dikirim, bukan salah satu (24 Des 2026)
+
+Keputusan owner 24 Desember 2026: *"keduanya jalan paralel aja. tapi link mana yg dipakai duluan,
+link yg lainnya expired. nanti bikin link verifikasi lagi dari pengaturan akun. ... ini diterapkan
+untuk semua terkait aktivasi dan verifikasi akun."* Owner juga menegaskan **tidak pernah**
+memutuskan bahwa surel hanya cadangan bila WhatsApp gagal.
+
+Yang terjadi sebelumnya, dan itulah cacatnya: pada jalur organ, WhatsApp yang berhasil membuat
+surelnya tidak pernah berangkat. Anggota yang nomornya salah ketik karena itu tidak punya jalan
+kedua sama sekali — padahal alamat surelnya ada dan benar. Persis kebalikan dari alasan jalur
+WhatsApp dibuat.
+
+Berlaku untuk **semua** jalur aktivasi: pegawai dari panel HCIS, anggota organ dari SQ Hub, kiriman
+pertama maupun kiriman ulang.
+
+1. **Keduanya dikirim sekaligus**, masing-masing dengan tautannya sendiri. Bila hanya satu kontak
+   yang diketahui, yang ada saja yang dikirim.
+2. **Yang dipakai lebih dulu menang.** Ia mengaktifkan akunnya dan menandai kontak itu
+   terverifikasi; pasangannya dicabut dengan `revoked_reason = 'paired_link_used'` **dalam
+   transaksi yang sama** dengan klaimnya. Kalau pencabutan itu dipisah dan gagal, tautan kedua
+   tetap hidup padahal akunnya sudah aktif — pintu kedua yang justru hendak ditutup aturan ini.
+3. **Yang membuka tautan pasangan tidak melihat galat.** Jawabannya `ACTIVATION_DONE_VIA_WHATSAPP`
+   atau `ACTIVATION_DONE_VIA_EMAIL`, dan halamannya berbunyi "Akun ini sudah diaktifkan lewat
+   tautan yang dikirim ke WhatsApp/surel Anda. Silakan langsung masuk." Salurannya **dibaca** dari
+   tautan yang benar-benar dipakai (`usedChannel`), bukan ditebak.
+4. **Kontak yang belum terbukti diverifikasi belakangan** dari halaman pengaturan akun.
+   `VERIFY_EMAIL` karena itu **tidak lagi dipasang saat pembuatan akun**, pegawai maupun organ:
+   memaksa verifikasi surel pada login pertama akan mengurung orang yang mengaktifkan lewat
+   WhatsApp justru karena surelnya tidak sampai. Verifikasi dua langkah tetap wajib.
+
+Dua perubahan skema memungkinkannya (migrasi `0047_aktivasi_paralel.sql`):
+
+- `channel` menerima `'email'`, bukan `'whatsapp'` saja.
+- Indeks hidupnya menjadi unik per `(issuer, subject, channel)`, bukan per `(issuer, subject)`.
+  Jadi tetap **satu tautan hidup per saluran** — kirim ulang di saluran yang sama tetap mencabut
+  yang lama (`superseded`) — tetapi pasangan di saluran lain boleh hidup berdampingan.
+
+Kegagalan kirim mencabut **tautan yang gagal itu saja**, bukan semua tautan hidup orang itu:
+kegagalan surel tidak boleh meniadakan WhatsApp yang sudah jalan.
+
+Jam kirim WhatsApp tetap 06.00–21.00 WIB; surel tidak menunggu.
+
+**Asumsi `DRAFT`** (diambil sendiri karena belum ada keputusan owner; dilaporkan untuk dikoreksi):
+
+1. `revoked_reason = 'paired_link_used'` sebagai nama keadaan "mati karena pasangannya dipakai",
+   dibedakan dari `superseded` (kirim ulang) dan `send_failed` (tidak jadi berangkat), karena
+   ketiganya harus dijawab dengan kalimat yang berbeda kepada orangnya.
+2. Kirim ulang membatalkan tautan lama **di saluran itu saja**, bukan kedua-duanya. Kirim ulang
+   lewat WhatsApp berarti nomornya yang dibetulkan; membunuh surel yang sudah sampai dengan benar
+   hanya mengurangi jalan.
+3. Umur tautan surel sama dengan tautan WhatsApp, 12 jam.
+4. Pesan penolakan **menyebut salurannya** ("sudah diaktifkan lewat WhatsApp Anda") alih-alih
+   kalimat umum. Yang memegang tautan itu memang pemilik kontaknya, jadi yang diberitahukan bukan
+   hal baru baginya, dan tanpa saluran kalimatnya tidak menolong siapa pun.
+5. `sendPasswordInitialization` **tetap** mengirim `VERIFY_EMAIL` ke Keycloak. Itu jalur surel
+   milik Keycloak, yang tautannya memang membuktikan alamat; melepasnya akan menghilangkan cap
+   `emailVerified` Keycloak tanpa menggantinya dengan apa pun.
+6. Pada `AKUN_MAIL_MODE=keycloak`, aktivasi lewat WhatsApp tetap **mengosongkan alamat surel** di
+   Keycloak, karena token surel Keycloak tidak bisa dicabut dengan cara lain (§4.1). Sejak
+   pengiriman paralel hal itu terjadi setiap kali, bukan hanya ketika WhatsApp gagal. Alamatnya
+   tidak hilang: tersimpan di `staff_contacts` dan dipasang kembali dari laman Akun. Di production
+   SQ Hub memegang surelnya sendiri, jadi cabang ini mati di sana.
+7. Akun tanpa alamat surel menghasilkan langkah `noop`, bukan `failed`: tidak punya alamat adalah
+   keadaan yang sah (butir 1), dan melaporkannya sebagai gagal menandai seluruh penyimpanan
+   sebagai `partial_failure`.
+
+### 4.1 Ketika tautan surelnya milik Keycloak
+
+Bagian di bawah ini berlaku hanya selama `ownsActivationMail` mati, yaitu ketika tautan surelnya
+diterbitkan Keycloak dan karena itu tidak bisa dicabut SQ Hub. Di production SQ Hub mengirim
+surelnya sendiri, sehingga pasangan surel adalah baris `staff_activation_links` biasa dan §4.0 yang
+berlaku.
+
 Dua arah, keduanya wajib.
 
 **Tautan surel dipakai lebih dulu → tautan WhatsApp mati.** Dicek hidup-hidup ke Keycloak: bila
