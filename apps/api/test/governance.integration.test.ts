@@ -75,7 +75,9 @@ describe("Summary bodies are never persisted (AC 7)", () => {
       observations: new PgGovernanceObservationStore(pool),
     });
     const snapshot = await service.snapshot(session, "opaque");
-    expect(snapshot.cards.map((card) => card.applicationKey)).toEqual(["hcis"]);
+    // ORGAN-IMPL-003: the refusal is named on the card, never replaced by sample figures.
+    expect(snapshot.cards.map((card) => `${card.applicationKey}:${card.state}`).sort()).toEqual(["aset:withheld", "hcis:ready"]);
+    expect(snapshot.cards.find((card) => card.applicationKey === "aset")).toMatchObject({ reason: "refused" });
 
     const observations = await new PgGovernanceObservationStore(pool).list(identity);
     expect(observations.map((row) => `${row.applicationKey}:${row.outcome}`).sort()).toEqual(["aset:forbidden", "hcis:ready"]);

@@ -13,7 +13,16 @@ import type { GovernanceSummary } from "@/types";
  * panel beside them.
  */
 
-export function SectionPage({ section, summaries }: { section: SuiteSection; summaries: GovernanceSummary[] }) {
+export function SectionPage({
+  section,
+  summaries,
+  withheld = {},
+}: {
+  section: SuiteSection;
+  summaries: GovernanceSummary[];
+  /** ORGAN-IMPL-003: applications that report, but not to this member, and why. */
+  withheld?: Record<string, "no_access" | "refused">;
+}) {
   const panels = sectionPanels(section, summaries);
   const applications = sectionApplications(section);
   return (
@@ -51,6 +60,7 @@ export function SectionPage({ section, summaries }: { section: SuiteSection; sum
               key={application.key}
               application={application}
               summary={summaries.find((summary) => summary.applicationKey === application.key)}
+              withheld={withheld[application.key]}
             />
           ))}
         </div>

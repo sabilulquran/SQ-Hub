@@ -431,6 +431,10 @@ const app = buildApp({
   }),
   adminAllowedOrigin: hubOrigin,
   launcher: { applications: workspaceApplications, hubOrigin },
+  organMembershipFact: async (identity) => {
+    const membership = await organMemberships.getEffective(identity);
+    return membership ? { organ: membership.organ } : null;
+  },
   platformAdmin,
   platformAdministrators: platformAdmin,
   adminApplicationRegistry: accessService,

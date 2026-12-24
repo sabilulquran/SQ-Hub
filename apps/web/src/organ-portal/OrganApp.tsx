@@ -10,6 +10,7 @@ import { EmployeeList } from "@/organ-portal/EmployeeList";
 import { formatToday } from "@/organ-portal/format";
 import { OrganShell } from "@/organ-portal/OrganShell";
 import { OverviewPage } from "@/organ-portal/OverviewPage";
+import { withheldText } from "@/organ-portal/PanelView";
 import { ReportPage } from "@/organ-portal/ReportPage";
 import { resolveOrganRoute, type OrganRoute } from "@/organ-portal/routes";
 import { findSection } from "@/organ-portal/sections";
@@ -32,6 +33,14 @@ export type OrganViewState =
 
 type ReadyCard = Extract<GovernanceCard, { state: "ready" }>;
 type FailedCard = Extract<GovernanceCard, { state: "failed" }>;
+type WithheldCard = Extract<GovernanceCard, { state: "withheld" }>;
+
+/** ORGAN-IMPL-003: application key → why it reports nothing to this member. */
+function withheldMap(cards: GovernanceCard[]): Record<string, "no_access" | "refused"> {
+  return Object.fromEntries(
+    cards.filter((card): card is WithheldCard => card.state === "withheld").map((card) => [card.applicationKey, card.reason]),
+  );
+}
 
 function startupRefusal(): string | null {
   return new URLSearchParams(window.location.search).get("authError");
@@ -195,6 +204,7 @@ function Overview({
 }) {
   const ready = snapshot.cards.filter((card): card is ReadyCard => card.state === "ready");
   const failed = snapshot.cards.filter((card): card is FailedCard => card.state === "failed");
+  const withheld = snapshot.cards.filter((card): card is WithheldCard => card.state === "withheld");
   const decisions = collectDecisions(snapshot.cards);
   const role = `${organBadge(session.membership.organ)}${session.membership.positionLabel ? `, ${session.membership.positionLabel}` : ""}`;
   return (
@@ -226,6 +236,16 @@ function Overview({
         </ul>
       ) : null}
 
+      {withheld.length > 0 ? (
+        <ul className="mt-6 space-y-2" aria-label="Aplikasi yang angkanya belum tampil">
+          {withheld.map((card) => (
+            <li key={card.applicationKey} className="rounded-xl border border-warning-ink/25 bg-warning-soft/20 px-5 py-3 text-sm text-brand-heading">
+              {withheldText(card.name, card.reason)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       <OverviewPage summaries={ready.map((card) => card.summary)} />
     </>
   );
@@ -244,7 +264,7 @@ function SectionRoute({ sectionKey, snapshot }: { sectionKey: string; snapshot: 
     );
   }
   const ready = snapshot.cards.filter((card): card is ReadyCard => card.state === "ready");
-  return <SectionPage section={section} summaries={ready.map((card) => card.summary)} />;
+  return <SectionPage section={section} summaries={ready.map((card) => card.summary)} withheld={withheldMap(snapshot.cards)} />;
 }
 
 /**
@@ -284,6 +304,7 @@ function ApplicationRoute({
       applicationKey={applicationKey}
       summary={card?.state === "ready" ? card.summary : undefined}
       unreachable={card?.state === "failed"}
+      withheld={card?.state === "withheld" ? card.reason : undefined}
       detail={detail}
     />
   );

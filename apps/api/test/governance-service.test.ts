@@ -52,6 +52,7 @@ function harness(options: {
   member?: boolean;
   timeoutMs?: number;
   exchanger?: TokenExchanger;
+  publishing?: Array<{ applicationKey: string; name: string; order: number }>;
 } = {}) {
   let now = Date.parse("2026-10-17T03:00:00Z");
   let applications = options.applications ?? [app("hcis", 1), app("aset", 2)];
@@ -67,7 +68,10 @@ function harness(options: {
   };
   const service = new GovernanceService({
     memberships: { getEffective: async () => (member ? { organ: "pengurus" as const, positionLabel: "Ketua Pengurus" } : null) },
-    applications: { listForIdentity: async () => applications },
+    applications: {
+      listForIdentity: async () => applications,
+      ...(options.publishing ? { listPublishing: async () => options.publishing! } : {}),
+    },
     userAccessToken: async () => "hub-user-access-token",
     exchanger: options.exchanger ?? {
       exchange: async (subject, { audience, scope }) => {
@@ -127,7 +131,8 @@ describe("Governance fetch layer (HUB-IMPL-021 §4)", () => {
 
   it("hides cards on 403/404 and fails on 5xx or an invalid body (AC 5)", async () => {
     const cases: Array<[Responder, string | null, ObservationOutcome]> = [
-      [async () => json({ error: "FORBIDDEN" }, 403), null, "forbidden"],
+      // ORGAN-IMPL-003: a refusal is said, not hidden behind the sample figures.
+      [async () => json({ error: "FORBIDDEN" }, 403), "withheld", "forbidden"],
       [async () => json({ error: "NOT_FOUND" }, 404), null, "not_found"],
       [async () => json({ error: "BOOM" }, 503), "failed", "failed"],
       [async () => json({ contractVersion: 1 }), "failed", "failed"],
@@ -142,6 +147,26 @@ describe("Governance fetch layer (HUB-IMPL-021 §4)", () => {
       expect(snapshot.cards.find((item) => item.applicationKey === "aset")?.state).toBe("ready");
       expect(observations.find((item) => item.key === "hcis")?.outcome).toBe(outcome);
     }
+  });
+
+  it("names the applications that publish a summary but were never granted to this member (ORGAN-IMPL-003)", async () => {
+    const { service, requests } = harness({
+      applications: [app("hcis", 1)],
+      publishing: [
+        { applicationKey: "hcis", name: "HCIS", order: 1 },
+        { applicationKey: "aset", name: "Aset SQ", order: 2 },
+      ],
+      responders: { hcis: async () => json({ error: "FORBIDDEN" }, 403) },
+    });
+    const snapshot = await service.snapshot(session, "opaque");
+    expect(snapshot.cards).toEqual([
+      { applicationKey: "hcis", state: "withheld", name: "HCIS", reason: "refused" },
+      { applicationKey: "aset", state: "withheld", name: "Aset SQ", reason: "no_access" },
+    ]);
+    // Nothing is asked of an application the member was not granted.
+    expect(requests.every((request) => !request.url.includes("aset"))).toBe(true);
+    const only = await service.snapshot(session, "opaque", { only: "aset" });
+    expect(only.cards).toEqual([{ applicationKey: "aset", state: "withheld", name: "Aset SQ", reason: "no_access" }]);
   });
 
   it("times out one slow application without delaying the others beyond the budget (AC 5)", async () => {
