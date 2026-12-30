@@ -306,6 +306,9 @@ export class PgAksesDasarRepository {
         FROM application_access aa
         JOIN applications a ON a.id = aa.application_id
         WHERE aa.status = 'revoked' AND aa.sumber = 'otomatis' AND aa.revoked_at IS NOT NULL
+          -- Hanya yang ditutup penyelaras sendiri. Penarikan per aplikasi oleh administrator (§3.4)
+          -- juga meninggalkan baris 'otomatis' yang tercabut, tetapi orangnya tidak keluar.
+          AND aa.actor_ref = 'system:akses-dasar'
           AND NOT EXISTS (
             SELECT 1 FROM application_access lain
             WHERE lain.identity_issuer = aa.identity_issuer

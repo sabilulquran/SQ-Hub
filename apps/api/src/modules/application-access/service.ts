@@ -262,6 +262,24 @@ export class ApplicationAccessService {
     return this.repository.setelPenandaDasar(parsed);
   }
 
+  /** HUB-IMPL-030 §3.4: people who hold this application only because the reconciler gave it. */
+  hitungOtomatisAktif(applicationKey: string): Promise<number> {
+    return this.repository.hitungOtomatisAktif(applicationKeySchema.parse(applicationKey));
+  }
+
+  /** HUB-IMPL-030 §3.4: take back what the reconciler gave for an application that is no longer basic. */
+  tarikOtomatis(input: { applicationKey: string; alasan: string; actor: ActorRef }): Promise<number> {
+    const parsed = z
+      .object({
+        applicationKey: applicationKeySchema,
+        alasan: z.string().trim().min(1).max(900),
+        actor: actorSchema,
+      })
+      .strict()
+      .parse(input);
+    return this.repository.tarikOtomatis(parsed);
+  }
+
   /** HUB-IMPL-030 §4.3: the reconciler's own write path; see the repository for the rules it keeps. */
   setAccessOtomatis(input: {
     identity: IdentityRef;

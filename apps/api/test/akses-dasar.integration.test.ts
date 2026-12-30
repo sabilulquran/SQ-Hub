@@ -1,7 +1,7 @@
 import pg from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { PgApplicationAccessRepository } from "../src/modules/application-access/repository.js";
+import { AksesDasarMasihMenyalaError, PgApplicationAccessRepository } from "../src/modules/application-access/repository.js";
 import { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { PgAksesDasarRepository } from "../src/modules/akses-dasar/repository.js";
 import { PenyelarasAksesDasar } from "../src/modules/akses-dasar/service.js";
@@ -368,5 +368,83 @@ describe("penanda registry", () => {
     expect(putaran?.diberi).toBe(3);
     const keputusan = await akses.checkAccess({ issuer: ISSUER, subject: orang.aktif }, "kerja-sq");
     expect(keputusan.allowed).toBe(true);
+  });
+});
+
+// HUB-IMPL-030 §3.4: aplikasi berhenti menjadi akses dasar, dan administrator menarik kembali
+// yang sudah dibagikan penyelaras.
+describe("menarik akses otomatis satu aplikasi", () => {
+  const aktif = { issuer: ISSUER, subject: orang.aktif };
+  const kedua = { issuer: ISSUER, subject: orang.keluar };
+
+  async function siapkan() {
+    await pasangDirektori({ keduaAktif: true });
+    // Orang kedua memegang Kerja SQ karena seorang admin memberikannya, bukan karena penyelaras.
+    await akses.grant({ identity: kedua, applicationKey: "kerja-sq", reason: "diminta pimpinan", actor: manusia });
+    await penyelaras.jalankan({ dipicuOleh: "uji" });
+  }
+
+  it("ditolak selama penandanya masih menyala, tanpa mengubah satu baris pun", async () => {
+    await siapkan();
+    expect(await akses.hitungOtomatisAktif("kerja-sq")).toBe(1);
+    await expect(akses.tarikOtomatis({ applicationKey: "kerja-sq", alasan: "coba", actor: manusia }))
+      .rejects.toBeInstanceOf(AksesDasarMasihMenyalaError);
+    expect(await akses.hitungOtomatisAktif("kerja-sq")).toBe(1);
+    expect((await akses.checkAccess(aktif, "kerja-sq")).allowed).toBe(true);
+  });
+
+  it("menutup hanya baris otomatis aplikasi itu; akses tangan dan aplikasi lain tetap", async () => {
+    await siapkan();
+    await akses.setelPenandaDasar({ applicationKey: "kerja-sq", aksesDasar: false, cabutSaatKeluar: true, alasan: "belum waktunya", actor: manusia });
+    expect(await akses.tarikOtomatis({ applicationKey: "kerja-sq", alasan: "belum waktunya", actor: manusia })).toBe(1);
+
+    const milikAktif = await daftarAkses(orang.aktif);
+    expect(milikAktif.find((baris) => baris.kunci === "kerja-sq")).toMatchObject({ status: "revoked", sumber: "otomatis", actorRef: "test:operator" });
+    expect(milikAktif.filter((baris) => baris.status === "active").map((baris) => baris.kunci)).toEqual(["al-quran", "hcis"]);
+    // Yang diberikan manusia adalah milik manusia itu: tidak ikut ditarik.
+    expect((await daftarAkses(orang.keluar)).find((baris) => baris.kunci === "kerja-sq")).toMatchObject({ status: "active", sumber: "manual" });
+    expect((await akses.checkAccess(aktif, "kerja-sq")).allowed).toBe(false);
+    expect((await akses.checkAccess(kedua, "kerja-sq")).allowed).toBe(true);
+    expect(await akses.hitungOtomatisAktif("kerja-sq")).toBe(0);
+
+    const audit = await pool.query<{ action: string; payload: Record<string, unknown>; actorRef: string }>(
+      `SELECT action, payload, actor_ref AS "actorRef" FROM platform_audit_events
+        WHERE action IN ('application.akses_dasar_tarik', 'application_access.revoke')`,
+    );
+    expect(audit.rows.map((row) => row.action).sort()).toEqual(["application.akses_dasar_tarik", "application_access.revoke"]);
+    expect(audit.rows.find((row) => row.action === "application.akses_dasar_tarik")?.payload)
+      .toMatchObject({ applicationKey: "kerja-sq", ditarik: 1, reason: "belum waktunya" });
+    expect(audit.rows.find((row) => row.action === "application_access.revoke")?.payload)
+      .toMatchObject({ applicationKey: "kerja-sq", sumber: "otomatis", sebelumnya: "active" });
+    expect(new Set(audit.rows.map((row) => row.actorRef))).toEqual(new Set(["test:operator"]));
+  });
+
+  it("putaran berikutnya tidak membagikannya lagi, dan mengulang penarikan tidak menulis apa pun", async () => {
+    await siapkan();
+    await akses.setelPenandaDasar({ applicationKey: "kerja-sq", aksesDasar: false, cabutSaatKeluar: true, alasan: "belum waktunya", actor: manusia });
+    await akses.tarikOtomatis({ applicationKey: "kerja-sq", alasan: "belum waktunya", actor: manusia });
+
+    const putaran = await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect(putaran?.diberi).toBe(0);
+    expect((await akses.checkAccess(aktif, "kerja-sq")).allowed).toBe(false);
+    expect(await akses.tarikOtomatis({ applicationKey: "kerja-sq", alasan: "ulang", actor: manusia })).toBe(0);
+    // Orangnya tidak keluar, jadi ia tidak muncul di pengingat "akun masih hidup".
+    expect(await repository.daftarPengingat()).toEqual([]);
+  });
+
+  it("tidak lengket: begitu aplikasinya dijadikan akses dasar lagi, penyelaras mengembalikannya", async () => {
+    await siapkan();
+    await akses.setelPenandaDasar({ applicationKey: "kerja-sq", aksesDasar: false, cabutSaatKeluar: true, alasan: "belum waktunya", actor: manusia });
+    await akses.tarikOtomatis({ applicationKey: "kerja-sq", alasan: "belum waktunya", actor: manusia });
+    await akses.setelPenandaDasar({ applicationKey: "kerja-sq", aksesDasar: true, cabutSaatKeluar: true, alasan: "Kerja dibuka", actor: manusia });
+
+    const putaran = await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect(putaran?.diberi).toBe(1);
+    expect((await akses.checkAccess(aktif, "kerja-sq")).allowed).toBe(true);
+  });
+
+  it("aplikasi yang tidak dikenal ditolak", async () => {
+    await expect(akses.hitungOtomatisAktif("tidak-ada")).rejects.toThrow();
+    await expect(akses.tarikOtomatis({ applicationKey: "tidak-ada", alasan: "coba", actor: manusia })).rejects.toThrow();
   });
 });

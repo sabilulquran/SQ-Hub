@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
+import { KUNCI_PUTARAN } from "../akses-dasar/repository.js";
 import type {
   AccessDecision,
   AccessRecord,
@@ -144,6 +145,8 @@ export interface ApplicationAccessRepository {
     alasan: string;
     actor: ActorRef;
   }): Promise<ApplicationRecord>;
+  hitungOtomatisAktif(applicationKey: string): Promise<number>;
+  tarikOtomatis(input: { applicationKey: string; alasan: string; actor: ActorRef }): Promise<number>;
 }
 
 /**
@@ -620,6 +623,101 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
     }
   }
 
+  /** HUB-IMPL-030 §3.4: how many people hold this application only because the reconciler gave it. */
+  async hitungOtomatisAktif(applicationKey: string): Promise<number> {
+    const result = await this.pool.query<{ jumlah: number | null }>(
+      `
+        SELECT (
+          SELECT count(*)::int FROM application_access aa
+          WHERE aa.application_id = a.id AND aa.status = 'active' AND aa.sumber = 'otomatis'
+        ) AS "jumlah"
+        FROM applications a WHERE a.application_key = $1
+      `,
+      [applicationKey],
+    );
+    const row = result.rows[0];
+    if (!row) throw new UnknownApplicationError(applicationKey);
+    return row.jumlah ?? 0;
+  }
+
+  /**
+   * HUB-IMPL-030 §3.4: an administrator takes back what the reconciler handed out for one
+   * application that is no longer a basic one.
+   *
+   * Only open rows the reconciler owns are closed. A grant a person made is theirs and stays.
+   * The rows keep `sumber = 'otomatis'`, so this is not the sticky hand revocation of §9 B: the
+   * day the application is made basic again, the reconciler gives it back by itself.
+   *
+   * Refused while the flag is still on — the next round would hand everything straight back and
+   * the screen would have lied about what it did. The round lock is taken for the transaction, so
+   * a round that read the flag before it was switched off cannot write a grant after this.
+   */
+  async tarikOtomatis(input: { applicationKey: string; alasan: string; actor: ActorRef }): Promise<number> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL lock_timeout = '15s'");
+      await client.query("SELECT pg_advisory_xact_lock($1)", [KUNCI_PUTARAN]);
+      const app = await client.query<{ id: string; aksesDasar: boolean }>(
+        'SELECT id, akses_dasar AS "aksesDasar" FROM applications WHERE application_key = $1 FOR UPDATE',
+        [input.applicationKey],
+      );
+      const aplikasi = app.rows[0];
+      if (!aplikasi) throw new UnknownApplicationError(input.applicationKey);
+      if (aplikasi.aksesDasar) throw new AksesDasarMasihMenyalaError(input.applicationKey);
+
+      const alasan = `Aplikasi tidak lagi akses dasar; ditarik administrator: ${input.alasan}`;
+      const ditarik = await client.query<{ issuer: string; subject: string }>(
+        `
+          UPDATE application_access SET
+            status = 'revoked',
+            reason = $2,
+            actor_kind = $3,
+            actor_ref = $4,
+            granted_at = NULL,
+            revoked_at = now(),
+            updated_at = now()
+          WHERE application_id = $1 AND status = 'active' AND sumber = 'otomatis'
+          RETURNING identity_issuer AS "issuer", identity_subject AS "subject"
+        `,
+        [aplikasi.id, alasan, input.actor.kind, input.actor.ref],
+      );
+      for (const row of ditarik.rows) {
+        await this.insertAudit(client, {
+          actor: input.actor,
+          action: "application_access.revoke",
+          targetType: "application_access",
+          targetRef: makeAccessTargetRef({ issuer: row.issuer, subject: row.subject }, input.applicationKey),
+          outcome: "succeeded",
+          payload: {
+            applicationKey: input.applicationKey,
+            reason: alasan,
+            sumber: "otomatis",
+            sebelumnya: "active",
+            sumberSebelumnya: "otomatis",
+          },
+        });
+      }
+      // One row for the act itself, also when nobody held the application: "an administrator
+      // asked for this, and it touched nobody" is an answer the trail should be able to give.
+      await this.insertAudit(client, {
+        actor: input.actor,
+        action: "application.akses_dasar_tarik",
+        targetType: "application",
+        targetRef: input.applicationKey,
+        outcome: "succeeded",
+        payload: { applicationKey: input.applicationKey, reason: input.alasan, ditarik: ditarik.rows.length },
+      });
+      await client.query("COMMIT");
+      return ditarik.rows.length;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   private async insertAudit(
     client: PoolClient,
     input: {
@@ -655,6 +753,14 @@ export class UnknownApplicationError extends Error {
   constructor(public readonly applicationKey: string) {
     super(`Unknown application: ${applicationKey}`);
     this.name = "UnknownApplicationError";
+  }
+}
+
+/** HUB-IMPL-030 §3.4: taking automatic access back only makes sense once the flag is off. */
+export class AksesDasarMasihMenyalaError extends Error {
+  constructor(public readonly applicationKey: string) {
+    super(`Application is still a basic one: ${applicationKey}`);
+    this.name = "AksesDasarMasihMenyalaError";
   }
 }
 

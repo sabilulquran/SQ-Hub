@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
-import { MachineClientInUseError } from "../src/modules/application-access/repository.js";
+import { AksesDasarMasihMenyalaError, MachineClientInUseError } from "../src/modules/application-access/repository.js";
 import type { ApplicationAccessService } from "../src/modules/application-access/service.js";
 import { HubAuthError, type HubAuthRuntime } from "../src/modules/hub-auth/service.js";
 import type { IdentityDirectory } from "../src/modules/identity-directory/client.js";
@@ -102,6 +102,8 @@ function makeApp(input: {
   authorize?: () => Promise<void>;
   upsertApplication?: ApplicationAccessService["upsertApplication"];
   aksesDasar?: ReturnType<typeof fakeAksesDasar>["bagian"];
+  /** Extra registry methods for one test, e.g. the HUB-IMPL-030 §3.4 withdrawal. */
+  registry?: Record<string, unknown>;
 }) {
   const applications = [
     {
@@ -129,6 +131,7 @@ function makeApp(input: {
       authorize: input.authorize ?? (async () => undefined),
     },
     adminApplicationRegistry: {
+      ...(input.registry ?? {}),
       listApplications: async () => applications,
       upsertApplication:
         input.upsertApplication ??
@@ -658,5 +661,145 @@ describe("rute akses dasar (HUB-IMPL-030)", () => {
 
     expect(response.statusCode).toBe(200);
     expect(dasar.dipanggil).toEqual(['simpanSetelan:"tulis"']);
+  });
+});
+
+// HUB-IMPL-030 §3.4: menarik kembali akses yang sudah dibagikan penyelaras untuk satu aplikasi.
+describe("menarik akses otomatis satu aplikasi (HUB-IMPL-030 §3.4)", () => {
+  const aplikasi = {
+    id: "app-001", applicationKey: "kerja-sq", name: "Kerja SQ", canonicalUrl: "https://kerja.example.test",
+    status: "active" as const, governanceSummaryPath: null, governanceAudience: null, governanceOrder: 0,
+    decisionPath: null, decisionAudience: null, kind: "modul" as const, whatsappCapable: false,
+    machineClientId: null, aksesDasar: false, cabutSaatKeluar: true,
+  };
+  function fakeRegistry(ubah: Record<string, unknown> = {}) {
+    const dipanggil: string[] = [];
+    return {
+      dipanggil,
+      registry: {
+        setelPenandaDasar: async (payload: { aksesDasar: boolean }) => {
+          dipanggil.push(`penanda:${payload.aksesDasar}`);
+          return { ...aplikasi, aksesDasar: payload.aksesDasar };
+        },
+        tarikOtomatis: async (payload: { applicationKey: string; alasan: string; actor: { kind: string } }) => {
+          dipanggil.push(`tarik:${payload.applicationKey}:${payload.alasan}:${payload.actor.kind}`);
+          return 8;
+        },
+        hitungOtomatisAktif: async () => {
+          dipanggil.push("hitung");
+          return 0;
+        },
+        ...ubah,
+      },
+    };
+  }
+  const url = "/admin/applications/kerja-sq/akses-dasar";
+
+  it("mematikan penanda dulu, baru menarik, dan melaporkan jumlahnya", async () => {
+    const fake = fakeRegistry();
+    const app = makeApp({ registry: fake.registry });
+    const response = await app.inject({
+      method: "PUT", url, headers: mutationHeaders,
+      payload: { aksesDasar: false, cabutSaatKeluar: true, alasan: "belum waktunya", tarikOtomatis: true },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ditarik: 8, otomatisAktif: 0 });
+    expect(fake.dipanggil).toEqual(["penanda:false", "tarik:kerja-sq:belum waktunya:human", "hitung"]);
+  });
+
+  it("tanpa centang tarik, tidak ada akses yang ditarik", async () => {
+    const fake = fakeRegistry();
+    const app = makeApp({ registry: fake.registry });
+    const response = await app.inject({
+      method: "PUT", url, headers: mutationHeaders,
+      payload: { aksesDasar: false, cabutSaatKeluar: true, alasan: "belum waktunya" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ditarik: null });
+    expect(fake.dipanggil).toEqual(["penanda:false", "hitung"]);
+  });
+
+  it("menolak menarik sambil menyalakan penanda, sebelum menulis apa pun", async () => {
+    const fake = fakeRegistry();
+    const app = makeApp({ registry: fake.registry });
+    const response = await app.inject({
+      method: "PUT", url, headers: mutationHeaders,
+      payload: { aksesDasar: true, cabutSaatKeluar: true, alasan: "keliru", tarikOtomatis: true },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(400);
+    expect(fake.dipanggil).toEqual([]);
+  });
+
+  it("menolak menarik dari origin lain dan dari sesi yang bukan Platform Administrator", async () => {
+    const payload = { aksesDasar: false, cabutSaatKeluar: true, alasan: "uji", tarikOtomatis: true };
+    const asing = fakeRegistry();
+    const appAsing = makeApp({ registry: asing.registry });
+    const dariLuar = await appAsing.inject({
+      method: "PUT", url, headers: { ...mutationHeaders, origin: "https://penyerang.example.test" }, payload,
+    });
+    await appAsing.close();
+    expect(dariLuar.statusCode).toBe(403);
+    expect(asing.dipanggil).toEqual([]);
+
+    const bukanAdmin = fakeRegistry();
+    const appBukan = makeApp({
+      registry: bukanAdmin.registry,
+      authorize: async () => {
+        throw new PlatformAdminAuthorizationError("not an administrator");
+      },
+    });
+    const ditolak = await appBukan.inject({ method: "PUT", url, headers: mutationHeaders, payload });
+    const hitung = await appBukan.inject({ method: "GET", url, headers: { cookie: "sq_hub_session=opaque" } });
+    await appBukan.close();
+    expect(ditolak.statusCode).toBe(403);
+    expect(hitung.statusCode).toBe(403);
+    expect(bukanAdmin.dipanggil).toEqual([]);
+  });
+
+  it("menjawab 409 bila penandanya ternyata masih menyala saat ditarik", async () => {
+    const fake = fakeRegistry({
+      tarikOtomatis: async () => {
+        throw new AksesDasarMasihMenyalaError("kerja-sq");
+      },
+    });
+    const app = makeApp({ registry: fake.registry });
+    const response = await app.inject({
+      method: "PUT", url, headers: mutationHeaders,
+      payload: { aksesDasar: false, cabutSaatKeluar: true, alasan: "uji", tarikOtomatis: true },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: "AKSES_DASAR_MASIH_MENYALA" });
+  });
+
+  it("tidak mematikan penanda bila penarikan yang diminta tidak tersedia di instans ini", async () => {
+    const fake = fakeRegistry({ tarikOtomatis: undefined });
+    const app = makeApp({ registry: fake.registry });
+    const response = await app.inject({
+      method: "PUT", url, headers: mutationHeaders,
+      payload: { aksesDasar: false, cabutSaatKeluar: true, alasan: "uji", tarikOtomatis: true },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(404);
+    expect(fake.dipanggil).toEqual([]);
+  });
+
+  it("memberi tahu layar berapa orang memegang akses otomatis", async () => {
+    const fake = fakeRegistry({ hitungOtomatisAktif: async () => 8 });
+    const app = makeApp({ registry: fake.registry });
+    const response = await app.inject({ method: "GET", url, headers: { cookie: "sq_hub_session=opaque" } });
+    await app.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ otomatisAktif: 8 });
+    expect(response.headers["cache-control"]).toBe("no-store");
   });
 });

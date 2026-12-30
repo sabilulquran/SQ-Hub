@@ -29,6 +29,23 @@ Aplikasi yang diberikan otomatis **wajib** ikut dicabut otomatis. Aturan itu dip
 
 Kedua penanda diubah Platform Administrator dari layar Registry aplikasi, lewat `PUT /admin/applications/:key/akses-dasar` yang menuntut alasan dan same-origin. Ia terpisah dari simpan registry biasa supaya suntingan nama atau URL tidak pernah bisa menyalakan akses dasar tanpa disadari.
 
+### 3.4 Menarik kembali saat aplikasi berhenti menjadi akses dasar
+
+Ditambahkan 30 Des 2026 atas jawaban owner "Tarik juga": Kerja SQ baru dibuka sesuai jadwal, sedangkan delapan orang sudah terlanjur mendapatkannya pada putaran pertama.
+
+Mematikan `akses_dasar` hanya menghentikan pemberian baru; yang sudah dibagikan tetap terbuka. Untuk menariknya, pop-up aplikasi menampilkan pilihan **"Tarik juga dari N orang yang sudah mendapatkannya otomatis"** begitu centang "Berikan otomatis" dilepas dan N lebih dari nol. `PUT /admin/applications/:key/akses-dasar` menerima `tarikOtomatis: true` hanya bersama `aksesDasar: false`; `GET` pada alamat yang sama menjawab N.
+
+Aturannya:
+
+1. Yang ditutup hanya baris **aktif bersumber `otomatis`** pada aplikasi itu. Akses yang diberikan manusia tetap, begitu pula aplikasi lain.
+2. Baris yang ditarik tetap `sumber = 'otomatis'`, jadi ini **bukan** pencabutan tangan yang lengket (§9 B). Saat aplikasinya dijadikan akses dasar lagi, penyelaras mengembalikannya sendiri.
+3. Ditolak (`409 AKSES_DASAR_MASIH_MENYALA`) selama penandanya menyala: putaran berikutnya akan langsung membagikannya lagi.
+4. Penandanya dimatikan dan di-commit lebih dulu, baru aksesnya ditarik dalam satu transaksi yang memegang kunci putaran, supaya putaran yang sempat membaca penanda lama tidak menulis pemberian sesudahnya. Bila langkah kedua gagal, menyimpan ulang dengan centang yang sama aman: keduanya idempoten.
+5. Tidak dibatasi `batas_pencabutan` dan tidak mengecualikan Platform Administrator: ini tindakan seorang administrator yang melihat jumlahnya lebih dulu, bukan keputusan penyelaras.
+6. Jejak: satu baris `application_access.revoke` per orang dan satu `application.akses_dasar_tarik` berisi jumlahnya, semuanya atas nama administrator itu dengan alasannya.
+
+Orang yang aksesnya ditarik dengan cara ini tidak muncul di pengingat "akses sudah dicabut, akun masih hidup" (§8): pengingat itu hanya membaca pencabutan oleh penyelaras sendiri.
+
 ## 4. Penyelaras
 
 ### 4.1 Kapan berjalan
@@ -103,7 +120,7 @@ Bila laporan pertama sudah memuat pencabutan, mode tulis **tidak** dinyalakan sa
 
 ## 8. Layar
 
-- **Registry aplikasi**: lencana "Akses dasar pegawai" pada kartunya; dua kotak centang dan sebuah alasan di pop-up aplikasinya.
+- **Registry aplikasi**: lencana "Akses dasar pegawai" pada kartunya; dua kotak centang dan sebuah alasan di pop-up aplikasinya, ditambah pilihan menarik akses otomatis yang sudah dibagikan (§3.4) bila penandanya sedang dimatikan dan ada yang bisa ditarik.
 - **Akses aplikasi**: baris yang diatur penyelaras diberi lencana "Diatur otomatis", dengan satu kalimat yang mengatakan mencabutnya dengan tangan membuatnya tetap tercabut.
 - **Registry aplikasi, di bawah daftarnya**: satu kartu berisi mode, hasil putaran terakhir dengan kalimat awam, sebab bila tertahan (yang menyebut **berapa orang** akan kehilangan akses), tombol "Lanjutkan" bila tahanannya soal batas dan modenya `tulis`, saklar tiga pilihan dengan tombol "Jalankan sekarang", dan daftar pengingat orang yang aksesnya sudah dicabut otomatis tetapi akun loginnya masih hidup (dibaca dari Keycloak, dibatasi 25 orang; bila ada yang gagal diperiksa, jumlahnya dikatakan supaya daftar yang pendek tidak terbaca sebagai "tidak ada").
 - **Kerja SQ**: pegawai yang punya akses tetapi belum ada di ruang mana pun melihat penjelasan apa itu Kerja, siapa yang memasukkan orang ke ruang, dan tautan ke pintu permintaan **bila memang ada yang terbuka**.
@@ -128,6 +145,7 @@ Kelima butir di bawah mula-mula diambil sebagai asumsi `DRAFT`. Pada 30 Des 2026
 | --- | --- |
 | Putaran berikutnya harus berhenti | `npm run akses-dasar -- mode mati`, atau ubah modenya dari Admin SQ. Tidak perlu rilis. |
 | Akses yang sudah diberi harus ditarik | `npm run akses-dasar -- pulihkan` melaporkan setiap baris `sumber = 'otomatis'` yang masih aktif; `-- --apply` mencabutnya. Baris yang diberikan manusia tidak tersentuh. Perintah ini adalah jalan mundur, bukan putaran biasa: ia sengaja melewati batas pencabutan, kunci putaran, dan kekebalan Platform Administrator, dan ia juga mencabut baris yang lahir dari jalur provisioning. |
+| Satu aplikasi berhenti menjadi akses dasar dan yang sudah dibagikan harus ditarik | Dari pop-up aplikasinya di Admin SQ (§3.4). Tidak menyentuh aplikasi lain dan tidak lengket. |
 | Skema harus dibatalkan | Perintahnya ada di kepala `apps/api/migrations/0048_akses_dasar.sql`. Cabut dulu baris otomatisnya selagi kolom `sumber` masih ada. |
 | Satu orang keliru dicabut | Perbaiki statusnya di HCIS, atau matikan `cabut_saat_keluar` pada aplikasi itu. Memberikannya lagi dari Admin SQ **tidak** menahan putaran berikutnya: kelengketan hanya berlaku ke arah pemberian (asumsi A sengaja mencabut juga pemberian tangan saat orangnya keluar), jadi selama HCIS masih menyatakan orang itu tidak aktif, pemberian tangan akan dicabut lagi pada putaran berikutnya. |
 

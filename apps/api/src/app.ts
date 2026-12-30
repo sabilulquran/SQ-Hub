@@ -70,7 +70,8 @@ export function buildApp(input: {
   hubLogoutTokenVerifier?: VerifyLogoutToken;
   adminAllowedOrigin?: string;
   platformAdmin?: Pick<PlatformAdminService, "authorize">;
-  adminApplicationRegistry?: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">;
+  adminApplicationRegistry?: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">
+    & Partial<Pick<ApplicationAccessService, "hitungOtomatisAktif" | "tarikOtomatis">>;
   adminApplicationAccess?: Pick<
     ApplicationAccessService,
     "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit"

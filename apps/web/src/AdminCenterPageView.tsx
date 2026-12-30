@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { AksesDasarCard } from "@/AksesDasarCard";
+import { PilihanTarikOtomatis, pesanSimpanDasar } from "@/AksesDasarTarik";
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
@@ -151,6 +152,10 @@ export function AdminCenterPage({
   const [dasarAlasan, setDasarAlasan] = useState("");
   const [dasarSaving, setDasarSaving] = useState(false);
   const [dasarMessage, setDasarMessage] = useState<string | null>(null);
+  // HUB-IMPL-030 §3.4: berapa orang memegang aplikasi ini hanya karena penyelaras, dan apakah
+  // administrator memilih menariknya saat mematikan penanda.
+  const [dasarOtomatis, setDasarOtomatis] = useState<{ key: string; jumlah: number } | null>(null);
+  const [dasarTarik, setDasarTarik] = useState(false);
   const [auditQuery, setAuditQuery] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
   const [audit, setAudit] = useState<AdminAuditRecord[]>([]);
@@ -166,6 +171,7 @@ export function AdminCenterPage({
     setApplicationNotice(null);
     setDasarAlasan("");
     setDasarMessage(null);
+    setDasarTarik(false);
   }
   if (!applicationParam && applicationFormFor !== null) setApplicationFormFor(null);
   const applicationMissing =
@@ -332,6 +338,19 @@ export function AdminCenterPage({
     }
   };
 
+  // Angkanya dibaca saat pop-up sebuah aplikasi terdaftar dibuka. Gagal membacanya tidak
+  // menghalangi apa pun: pilihannya saja yang tidak muncul.
+  useEffect(() => {
+    if (previewApplications || !applicationFormFor || applicationFormFor === NEW_APPLICATION) return;
+    const key = applicationFormFor;
+    let batal = false;
+    void adminFetch<{ otomatisAktif: number }>(`/api/admin/applications/${encodeURIComponent(key)}/akses-dasar`)
+      .then((body) => { if (!batal) setDasarOtomatis({ key, jumlah: body.otomatisAktif }); })
+      .catch(() => { if (!batal) setDasarOtomatis(null); });
+    return () => { batal = true; };
+  }, [adminFetch, applicationFormFor, previewApplications]);
+  const jumlahOtomatis = dasarOtomatis && dasarOtomatis.key === applicationForm.key ? dasarOtomatis.jumlah : null;
+
   const saveAksesDasar = async () => {
     const key = applicationForm.key.trim();
     const alasan = dasarAlasan.trim();
@@ -346,7 +365,8 @@ export function AdminCenterPage({
     setDasarSaving(true);
     setDasarMessage(null);
     try {
-      const body = await adminFetch<{ application: AdminApplication }>(
+      const tarik = dasarTarik && !applicationForm.aksesDasar;
+      const body = await adminFetch<{ application: AdminApplication; ditarik?: number | null; otomatisAktif?: number | null }>(
         `/api/admin/applications/${encodeURIComponent(key)}/akses-dasar`,
         {
           method: "PUT",
@@ -354,6 +374,7 @@ export function AdminCenterPage({
             aksesDasar: Boolean(applicationForm.aksesDasar),
             cabutSaatKeluar: Boolean(applicationForm.cabutSaatKeluar),
             alasan,
+            ...(tarik ? { tarikOtomatis: true } : {}),
           }),
         },
       );
@@ -366,7 +387,9 @@ export function AdminCenterPage({
         : current);
       setApplicationForm({ ...body.application });
       setDasarAlasan("");
-      setDasarMessage("Penanda akses dasar disimpan.");
+      setDasarTarik(false);
+      if (typeof body.otomatisAktif === "number") setDasarOtomatis({ key, jumlah: body.otomatisAktif });
+      setDasarMessage(pesanSimpanDasar(tarik ? body.ditarik : null));
     } catch (error) {
       setDasarMessage(readableError(error, "Penanda akses dasar gagal disimpan."));
     } finally {
@@ -585,13 +608,14 @@ export function AdminCenterPage({
                         <p className="text-xs font-bold text-brand-heading">Akses dasar pegawai</p>
                         <p className="sq-admin-helper">Disimpan terpisah dari registry, karena ia mengubah siapa yang bisa masuk.</p>
                         <label className="mt-3 flex items-start gap-2.5">
-                          <input type="checkbox" checked={Boolean(applicationForm.aksesDasar)} onChange={(event) => setApplicationForm((current) => ({ ...current, aksesDasar: event.target.checked, cabutSaatKeluar: event.target.checked ? true : current.cabutSaatKeluar }))} className="mt-0.5 h-4 w-4" />
+                          <input type="checkbox" checked={Boolean(applicationForm.aksesDasar)} onChange={(event) => { if (event.target.checked) setDasarTarik(false); setApplicationForm((current) => ({ ...current, aksesDasar: event.target.checked, cabutSaatKeluar: event.target.checked ? true : current.cabutSaatKeluar })); }} className="mt-0.5 h-4 w-4" />
                           <span><span className="block text-xs font-bold text-brand-heading">Berikan otomatis ke semua pegawai aktif</span><span className="sq-admin-helper block">Setiap pegawai aktif yang sudah punya Akun SQ mendapat aplikasi ini tanpa diminta. Pegawai tanpa akun tidak dibuatkan akun.</span></span>
                         </label>
                         <label className="mt-3 flex items-start gap-2.5">
                           <input type="checkbox" checked={Boolean(applicationForm.cabutSaatKeluar)} disabled={Boolean(applicationForm.aksesDasar)} onChange={(event) => setApplicationForm((current) => ({ ...current, cabutSaatKeluar: event.target.checked }))} className="mt-0.5 h-4 w-4" />
                           <span><span className="block text-xs font-bold text-brand-heading">Cabut otomatis saat pegawai keluar</span><span className="sq-admin-helper block">Begitu HCIS menyatakan seseorang tidak lagi aktif, aksesnya ke aplikasi ini ditutup. Akun loginnya tidak ikut dimatikan.</span></span>
                         </label>
+                        <PilihanTarikOtomatis jumlah={jumlahOtomatis} aksesDasar={Boolean(applicationForm.aksesDasar)} checked={dasarTarik} onChange={setDasarTarik} />
                         <div className="mt-3"><Field label="Alasan perubahan" helper="Wajib diisi; tersimpan di jejak audit."><input value={dasarAlasan} onChange={(event) => setDasarAlasan(event.target.value)} placeholder="Contoh: keputusan owner 26 Desember 2026" className="sq-admin-input" /></Field></div>
                         {dasarMessage ? <InlineMessage>{dasarMessage}</InlineMessage> : null}
                         <button type="button" disabled={dasarSaving || Boolean(previewApplications)} onClick={() => void saveAksesDasar()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-brand-primary-deep disabled:cursor-not-allowed disabled:opacity-50">{dasarSaving ? "Menyimpan..." : "Simpan akses dasar"}</button>

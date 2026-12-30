@@ -7,7 +7,7 @@ import type { PgAksesDasarRepository } from "../akses-dasar/repository.js";
 import type { PenyelarasAksesDasar } from "../akses-dasar/service.js";
 import type { ModePenyelaras } from "../akses-dasar/types.js";
 
-import { MachineClientInUseError, UnknownApplicationError } from "../application-access/repository.js";
+import { AksesDasarMasihMenyalaError, MachineClientInUseError, UnknownApplicationError } from "../application-access/repository.js";
 import {
   applicationKeySchema,
   machineClientIdSchema,
@@ -71,9 +71,13 @@ const penandaDasarSchema = z
   .object({
     aksesDasar: z.boolean(),
     cabutSaatKeluar: z.boolean(),
-    alasan: z.string().trim().min(1).max(1000),
+    // 900, not 1000: the reason is carried inside the longer reason written on each closed row.
+    alasan: z.string().trim().min(1).max(900),
+    /** §3.4: also close the access the reconciler already handed out for this application. */
+    tarikOtomatis: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => !(value.tarikOtomatis && value.aksesDasar), { path: ["tarikOtomatis"] });
 
 const setelanDasarSchema = z
   .object({
@@ -100,12 +104,16 @@ class AdminOriginError extends Error {
   readonly code = "ADMIN_ORIGIN_FORBIDDEN";
 }
 
+/** The registry this instance was built with does not carry the capability the route needs. */
+class FiturTidakTersediaError extends Error {}
+
 export function registerPlatformAdminRoutes(
   app: FastifyInstance,
   input: {
     hubAuth: HubAuthRuntime;
     platformAdmin: Pick<PlatformAdminService, "authorize">;
-    applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">;
+    applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">
+      & Partial<Pick<ApplicationAccessService, "hitungOtomatisAktif" | "tarikOtomatis">>;
     allowedOrigin?: string;
     applicationAccess?: Pick<
       ApplicationAccessService,
@@ -206,14 +214,45 @@ export function registerPlatformAdminRoutes(
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
       const body = penandaDasarSchema.parse(request.body);
-      const application = await input.applicationRegistry.setelPenandaDasar({
+      const registry = input.applicationRegistry;
+      // Checked before the flag is written: a build without the withdrawal must not switch the
+      // flag off and then fail to do the half the administrator also asked for.
+      if (body.tarikOtomatis && !registry.tarikOtomatis) throw new FiturTidakTersediaError();
+      const application = await registry.setelPenandaDasar({
         applicationKey: params.applicationKey,
         aksesDasar: body.aksesDasar,
         cabutSaatKeluar: body.cabutSaatKeluar,
         alasan: body.alasan,
         actor: actorForSession(session),
       });
-      return reply.send({ application: toBrowserApplication(application) });
+      // The flag is off and committed first; only then is the handed-out access taken back. If
+      // this second step fails the administrator saves again with the same tick: both steps are
+      // idempotent, and the repository refuses the withdrawal while the flag is still on.
+      const ditarik = body.tarikOtomatis && registry.tarikOtomatis
+        ? await registry.tarikOtomatis({
+            applicationKey: params.applicationKey,
+            alasan: body.alasan,
+            actor: actorForSession(session),
+          })
+        : null;
+      const otomatisAktif = registry.hitungOtomatisAktif
+        ? await registry.hitungOtomatisAktif(params.applicationKey)
+        : null;
+      return reply.send({ application: toBrowserApplication(application), ditarik, otomatisAktif });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
+  // §3.4: how many people hold this application only because the reconciler gave it, so the
+  // screen can say the number before the administrator decides to take it back.
+  app.get("/admin/applications/:applicationKey/akses-dasar", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      await authorizeSession(request, input);
+      const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
+      if (!input.applicationRegistry.hitungOtomatisAktif) throw new FiturTidakTersediaError();
+      return reply.send({ otomatisAktif: await input.applicationRegistry.hitungOtomatisAktif(params.applicationKey) });
     } catch (error) {
       return sendAdminError(reply, error);
     }
@@ -606,6 +645,8 @@ function sendAdminError(
   if (error instanceof AdminOriginError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof z.ZodError) return reply.status(400).send({ error: "INVALID_REQUEST" });
   if (error instanceof UnknownApplicationError) return reply.status(404).send({ error: "UNKNOWN_APPLICATION" });
+  if (error instanceof AksesDasarMasihMenyalaError) return reply.status(409).send({ error: "AKSES_DASAR_MASIH_MENYALA" });
+  if (error instanceof FiturTidakTersediaError) return reply.status(404).send({ error: "NOT_FOUND" });
   if (error instanceof MachineClientInUseError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof IdentityDirectoryError) {
     return reply.status(503).send({ error: "IDENTITY_DIRECTORY_UNAVAILABLE" });

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AksesDasarView, kalimatPutaran } from "@/AksesDasarCard";
+import { PilihanTarikOtomatis, pesanSimpanDasar } from "@/AksesDasarTarik";
 import type { AksesDasarPutaran, AksesDasarRingkasan } from "@/types";
 
 function putaran(ubah: Partial<AksesDasarPutaran> = {}): AksesDasarPutaran {
@@ -103,5 +104,26 @@ describe("kartu akses dasar", () => {
   it("mengakui daftar pengingat yang belum tentu lengkap", () => {
     const html = renderToStaticMarkup(<AksesDasarView data={ringkasan({ pengingatGagal: 3 })} />);
     expect(html).toContain("3 akun tidak bisa diperiksa sekarang");
+  });
+});
+
+describe("menarik akses otomatis saat penanda dimatikan (HUB-IMPL-030 §3.4)", () => {
+  it("menyebut berapa orang yang akan kehilangan akses, dan bahwa akses tangan tidak disentuh", () => {
+    const html = renderToStaticMarkup(<PilihanTarikOtomatis jumlah={8} aksesDasar={false} checked={false} onChange={() => undefined} />);
+    expect(html).toContain("Tarik juga dari 8 orang");
+    expect(html).toContain("tidak disentuh");
+    expect(html).toContain("mendapatkannya kembali");
+  });
+
+  it("tidak muncul selama penandanya menyala, atau bila tidak ada yang bisa ditarik", () => {
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis jumlah={8} aksesDasar checked={false} onChange={() => undefined} />)).toBe("");
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis jumlah={0} aksesDasar={false} checked={false} onChange={() => undefined} />)).toBe("");
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis jumlah={null} aksesDasar={false} checked={false} onChange={() => undefined} />)).toBe("");
+  });
+
+  it("melaporkan jumlah yang benar-benar ditarik sesudah disimpan", () => {
+    expect(pesanSimpanDasar(null)).toBe("Penanda akses dasar disimpan.");
+    expect(pesanSimpanDasar(0)).toContain("Tidak ada akses otomatis");
+    expect(pesanSimpanDasar(8)).toContain("ditarik dari 8 orang");
   });
 });
