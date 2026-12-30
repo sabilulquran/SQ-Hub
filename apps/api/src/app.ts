@@ -70,7 +70,7 @@ export function buildApp(input: {
   hubLogoutTokenVerifier?: VerifyLogoutToken;
   adminAllowedOrigin?: string;
   platformAdmin?: Pick<PlatformAdminService, "authorize">;
-  adminApplicationRegistry?: Pick<ApplicationAccessService, "listApplications" | "upsertApplication">;
+  adminApplicationRegistry?: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">;
   adminApplicationAccess?: Pick<
     ApplicationAccessService,
     "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit"
@@ -94,6 +94,8 @@ export function buildApp(input: {
   /** Test seam: write request logs to this stream instead of stdout. */
   logStream?: NodeJS.WritableStream;
   organizationDirectory?: Parameters<typeof registerOrganizationDirectoryRoutes>[1];
+  /** HUB-IMPL-030: absent keeps the basic-access screens and routes out of the Admin Center. */
+  aksesDasar?: Parameters<typeof registerPlatformAdminRoutes>[1]["aksesDasar"];
   kirim?: Pick<KirimModule, "register">;
   /** KERJA-IMPL-001 §11: absent when KERJA_ENABLED is not true. */
   kerja?: Pick<KerjaModule, "register">;
@@ -260,6 +262,7 @@ export function buildApp(input: {
       ...(input.adminAllowedOrigin ? { allowedOrigin: input.adminAllowedOrigin } : {}),
       ...(input.adminApplicationAccess ? { applicationAccess: input.adminApplicationAccess } : {}),
       ...(input.identityDirectory ? { identityDirectory: input.identityDirectory } : {}),
+      ...(input.aksesDasar ? { aksesDasar: input.aksesDasar } : {}),
       capabilities: {
         hcisRoleAdministration: Boolean(input.roleAdministration?.configured && input.identityDirectory),
         platformAdministrators: Boolean(input.platformAdministrators && input.identityDirectory),

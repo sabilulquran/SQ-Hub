@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import type { ApplicationAccessRepository, ApplicationUpsertInput } from "./repository.js";
-import type { AccessDecision, AccessRecord, ActorRef, ApplicationRecord, AuditRecord } from "./types.js";
+import type { ApplicationAccessRepository, ApplicationUpsertInput, HasilOtomatis } from "./repository.js";
+import type { AccessDecision, AccessRecord, ActorRef, ApplicationRecord, AuditRecord, IdentityRef } from "./types.js";
 
 /**
  * Stays `.strict()` on purpose: an unknown field in `identity` means the caller is sending
@@ -229,6 +229,58 @@ export class ApplicationAccessService {
 
   async checkAccess(identity: { issuer: string; subject: string }, applicationKey: string): Promise<AccessDecision> {
     return this.repository.checkAccess(identityRefSchema.parse(identity), applicationKeySchema.parse(applicationKey));
+  }
+
+  /**
+   * HUB-IMPL-030 §3.3: the two registry flags of one application. Separate from `upsertApplication`
+   * on purpose — an ordinary registry edit must never be able to switch basic access on by
+   * forgetting a field, and this change carries a reason of its own into the audit trail.
+   */
+  async setelPenandaDasar(input: {
+    applicationKey: string;
+    aksesDasar: boolean;
+    cabutSaatKeluar: boolean;
+    alasan: string;
+    actor: ActorRef;
+  }): Promise<ApplicationRecord> {
+    const parsed = z
+      .object({
+        applicationKey: applicationKeySchema,
+        aksesDasar: z.boolean(),
+        cabutSaatKeluar: z.boolean(),
+        alasan: z.string().trim().min(1).max(1000),
+        actor: actorSchema,
+      })
+      .strict()
+      // Migration 0048 holds the same rule at the table: giving an application out automatically
+      // while never taking it back is the state the owner's decision set out to end.
+      .refine((value) => !value.aksesDasar || value.cabutSaatKeluar, {
+        message: "a basic application must also be revoked when the employment ends",
+        path: ["cabutSaatKeluar"],
+      })
+      .parse(input);
+    return this.repository.setelPenandaDasar(parsed);
+  }
+
+  /** HUB-IMPL-030 §4.3: the reconciler's own write path; see the repository for the rules it keeps. */
+  setAccessOtomatis(input: {
+    identity: IdentityRef;
+    applicationKey: string;
+    status: "active" | "revoked";
+    reason: string;
+    actor: ActorRef;
+  }): Promise<HasilOtomatis> {
+    const parsed = z
+      .object({
+        identity: identityRefSchema,
+        applicationKey: applicationKeySchema,
+        status: z.enum(["active", "revoked"]),
+        reason: z.string().trim().min(1).max(1000),
+        actor: actorSchema,
+      })
+      .strict()
+      .parse(input);
+    return this.repository.setAccessOtomatis(parsed);
   }
 
   listAudit(targetRef?: string, limit?: number): Promise<AuditRecord[]> {

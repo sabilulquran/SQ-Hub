@@ -11,6 +11,15 @@ import type { VerifiedEmployee, VerifyEmployee } from "./hcis-client.js";
 import { EmployeeVerificationError } from "./hcis-client.js";
 import type { LifecycleOperationStore } from "./operation-store.js";
 
+/** HUB-IMPL-030 §4.1: bagian penyelaras akses dasar yang dipakai jalur provisioning. */
+export interface AksesDasarPort {
+  beriSaatProvisioning(input: {
+    identity: IdentityRef;
+    aktor: ActorRef;
+    kunciHcis: string;
+  }): Promise<{ hcis: "granted" | "already_active" | "revoked"; diberi: string[] }>;
+}
+
 const reasonSchema = z.string().trim().min(1).max(1000);
 const subjectSchema = z.string().trim().min(1).max(512);
 const actorSchema = z.object({
@@ -123,6 +132,8 @@ export class StaffLifecycleService {
   private organMemberships?: OrganMembershipLifecyclePort;
   /** HUB-IMPL-028: tidak terpasang berarti modenya `keycloak`, persis seperti sebelum spesifikasi itu. */
   private activationMail?: ActivationMailPort;
+  /** HUB-IMPL-030: tidak terpasang berarti hanya `hcis` yang diberi, persis seperti sebelumnya. */
+  private aksesDasar?: AksesDasarPort;
 
   constructor(
     private readonly identityManagement: IdentityManagement,
@@ -142,6 +153,11 @@ export class StaffLifecycleService {
 
   attachActivationMail(port: ActivationMailPort) {
     this.activationMail = port;
+  }
+
+  /** HUB-IMPL-030 §4.1: akses dasar diberikan lewat penyelaras, bukan ditulis tangan di sini. */
+  attachAksesDasar(port: AksesDasarPort) {
+    this.aksesDasar = port;
   }
 
   /**
@@ -278,20 +294,33 @@ export class StaffLifecycleService {
     const identityRef = toRef(result.identity);
 
     let applicationAccess: "granted" | "already_active" | "revoked";
+    let aksesDasarDiberi: string[] = [];
     try {
-      const current = await this.applicationAccess.getAccess(identityRef, HCIS_APPLICATION_KEY);
-      if (current?.status === "active") {
-        applicationAccess = "already_active";
-      } else if (current?.status === "revoked") {
-        applicationAccess = "revoked";
-      } else {
-        await this.applicationAccess.grant({
+      if (this.aksesDasar) {
+        // HUB-IMPL-030 §4.1: setiap aplikasi yang ditandai dasar, bukan `hcis` saja. Akses yang
+        // pernah dicabut manusia tidak dikembalikan; itu aturan penyelarasnya, bukan aturan di sini.
+        const hasil = await this.aksesDasar.beriSaatProvisioning({
           identity: identityRef,
-          applicationKey: HCIS_APPLICATION_KEY,
-          reason: HCIS_INVITE_REASON,
-          actor,
+          aktor: actor,
+          kunciHcis: HCIS_APPLICATION_KEY,
         });
-        applicationAccess = "granted";
+        applicationAccess = hasil.hcis;
+        aksesDasarDiberi = hasil.diberi;
+      } else {
+        const current = await this.applicationAccess.getAccess(identityRef, HCIS_APPLICATION_KEY);
+        if (current?.status === "active") {
+          applicationAccess = "already_active";
+        } else if (current?.status === "revoked") {
+          applicationAccess = "revoked";
+        } else {
+          await this.applicationAccess.grant({
+            identity: identityRef,
+            applicationKey: HCIS_APPLICATION_KEY,
+            reason: HCIS_INVITE_REASON,
+            actor,
+          });
+          applicationAccess = "granted";
+        }
       }
     } catch (error) {
       await this.audit.write({
@@ -307,7 +336,11 @@ export class StaffLifecycleService {
       action: "staff_identity.hcis_invite",
       identity: identityRef,
       outcome: "succeeded",
-      payload: { credentialInitialization: result.credentialInitialization, applicationAccess },
+      payload: {
+        credentialInitialization: result.credentialInitialization,
+        applicationAccess,
+        ...(aksesDasarDiberi.length > 0 ? { aksesDasarDiberi: aksesDasarDiberi.join(",") } : {}),
+      },
     });
     return {
       identity: identityRef,

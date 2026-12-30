@@ -64,10 +64,44 @@ function fakeDirectory(): IdentityDirectory {
   };
 }
 
+const setelanDasar = {
+  mode: "laporan" as const,
+  batasPencabutan: 5,
+  lanjutkanSampai: null,
+  diperbaruiPada: "2026-12-30T00:00:00.000Z",
+  diperbaruiOleh: "uji",
+};
+
+/** Mencatat setiap panggilan, supaya uji bisa membuktikan rute yang ditolak tidak menulis apa pun. */
+function fakeAksesDasar() {
+  const dipanggil: string[] = [];
+  return {
+    dipanggil,
+    bagian: {
+      repository: {
+        bacaSetelan: async () => setelanDasar,
+        daftarPutaran: async () => [],
+        daftarPengingat: async () => [],
+        simpanSetelan: async (payload: Record<string, unknown>) => {
+          dipanggil.push(`simpanSetelan:${JSON.stringify(payload.mode ?? payload.batasPencabutan ?? "lanjutkan")}`);
+          return setelanDasar;
+        },
+      },
+      penyelaras: {
+        jalankan: async () => {
+          dipanggil.push("jalankan");
+          return null;
+        },
+      },
+    },
+  };
+}
+
 function makeApp(input: {
   hubAuth?: HubAuthRuntime;
   authorize?: () => Promise<void>;
   upsertApplication?: ApplicationAccessService["upsertApplication"];
+  aksesDasar?: ReturnType<typeof fakeAksesDasar>["bagian"];
 }) {
   const applications = [
     {
@@ -153,6 +187,7 @@ function makeApp(input: {
       ],
     },
     identityDirectory: fakeDirectory(),
+    ...(input.aksesDasar ? { aksesDasar: input.aksesDasar as never } : {}),
   });
 }
 
@@ -221,6 +256,7 @@ describe("SQ Admin Center routes", () => {
         applicationAccessAdministration: true,
         hcisRoleAdministration: false,
         platformAdministrators: false,
+        aksesDasar: false,
       },
     });
     expect(context.body).not.toContain("opaque-platform-admin");
@@ -233,6 +269,8 @@ describe("SQ Admin Center routes", () => {
           name: "HCIS",
           canonicalUrl: "https://hcis-staging.example.test",
           status: "active",
+          aksesDasar: false,
+          cabutSaatKeluar: true,
           governanceSummaryPath: null,
           governanceAudience: null,
           governanceOrder: 0,
@@ -511,5 +549,114 @@ describe("Registry: aplikasi luar and WhatsApp lewat Kirim", () => {
 
     expect(response.statusCode).toBe(409);
     expect(response.json()).toEqual({ error: "MACHINE_CLIENT_IN_USE" });
+  });
+});
+
+// HUB-IMPL-030 §3.3/§5: rute baru yang mengubah izin masuk. Yang diuji di sini bukan kebenaran
+// penyelarasnya (itu uji integrasi) melainkan pagarnya: sesi Platform Administrator dan origin
+// yang sama dengan layarnya, dan bahwa penolakan tidak menulis apa pun.
+describe("rute akses dasar (HUB-IMPL-030)", () => {
+  const mutasi = [
+    { url: "/admin/akses-dasar/setelan", payload: { mode: "tulis", alasan: "uji" } },
+    { url: "/admin/akses-dasar/lanjutkan", payload: { alasan: "uji" } },
+    { url: "/admin/akses-dasar/jalankan", payload: {} },
+    { url: "/admin/applications/hcis/akses-dasar", payload: { aksesDasar: true, cabutSaatKeluar: true, alasan: "uji" }, method: "PUT" as const },
+  ];
+
+  for (const entry of mutasi) {
+    it(`menolak ${entry.url} dari origin lain tanpa menulis apa pun`, async () => {
+      const dasar = fakeAksesDasar();
+      const app = makeApp({ aksesDasar: dasar.bagian });
+      const response = await app.inject({
+        method: entry.method ?? "POST",
+        url: entry.url,
+        headers: { ...mutationHeaders, origin: "https://penyerang.example.test" },
+        payload: entry.payload,
+      });
+      await app.close();
+
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toEqual({ error: "ADMIN_ORIGIN_FORBIDDEN" });
+      expect(dasar.dipanggil).toEqual([]);
+    });
+
+    it(`menolak ${entry.url} dari sesi yang bukan Platform Administrator`, async () => {
+      const dasar = fakeAksesDasar();
+      const app = makeApp({
+        aksesDasar: dasar.bagian,
+        authorize: async () => {
+          throw new PlatformAdminAuthorizationError("not an administrator");
+        },
+      });
+      const response = await app.inject({
+        method: entry.method ?? "POST",
+        url: entry.url,
+        headers: mutationHeaders,
+        payload: entry.payload,
+      });
+      await app.close();
+
+      expect(response.statusCode).toBe(403);
+      expect(dasar.dipanggil).toEqual([]);
+    });
+  }
+
+  it("menolak membaca kartu tanpa sesi yang berwenang", async () => {
+    const dasar = fakeAksesDasar();
+    const app = makeApp({
+      aksesDasar: dasar.bagian,
+      authorize: async () => {
+        throw new PlatformAdminAuthorizationError("not an administrator");
+      },
+    });
+    const response = await app.inject({ method: "GET", url: "/admin/akses-dasar", headers: { cookie: "sq_hub_session=opaque" } });
+    await app.close();
+
+    expect(response.statusCode).toBe(403);
+  });
+
+  it("menolak mode yang tidak dikenal, sebelum menyentuh setelan", async () => {
+    const dasar = fakeAksesDasar();
+    const app = makeApp({ aksesDasar: dasar.bagian });
+    const response = await app.inject({
+      method: "POST",
+      url: "/admin/akses-dasar/setelan",
+      headers: mutationHeaders,
+      payload: { mode: "nyala-terus", alasan: "uji" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(400);
+    expect(dasar.dipanggil).toEqual([]);
+  });
+
+  it("menolak perubahan saklar tanpa alasan", async () => {
+    const dasar = fakeAksesDasar();
+    const app = makeApp({ aksesDasar: dasar.bagian });
+    const response = await app.inject({
+      method: "POST",
+      url: "/admin/akses-dasar/setelan",
+      headers: mutationHeaders,
+      payload: { mode: "tulis" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(400);
+    expect(dasar.dipanggil).toEqual([]);
+  });
+
+  it("menyalakan mode tulis hanya lewat sesi dan origin yang benar", async () => {
+    const dasar = fakeAksesDasar();
+    const app = makeApp({ aksesDasar: dasar.bagian });
+    const response = await app.inject({
+      method: "POST",
+      url: "/admin/akses-dasar/setelan",
+      headers: mutationHeaders,
+      payload: { mode: "tulis", alasan: "rilis HUB-IMPL-030" },
+    });
+    await app.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(dasar.dipanggil).toEqual(['simpanSetelan:"tulis"']);
   });
 });

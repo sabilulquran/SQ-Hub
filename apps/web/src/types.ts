@@ -156,6 +156,10 @@ export interface AdminApplication {
   whatsappCapable?: boolean;
   /** Keycloak machine client (service account) the application calls SQ Hub with; required with WhatsApp. */
   machineClientId?: string | null;
+  /** HUB-IMPL-030: diberikan otomatis kepada setiap pegawai aktif yang punya Akun SQ. */
+  aksesDasar?: boolean;
+  /** HUB-IMPL-030: dicabut otomatis saat status kepegawaian berakhir. */
+  cabutSaatKeluar?: boolean;
 }
 
 export interface AdminStaff {
@@ -177,6 +181,8 @@ export interface AdminStaffAccess {
   application: AdminApplication;
   status: "active" | "revoked" | "none";
   reason: string | null;
+  /** HUB-IMPL-030: `otomatis` berarti baris ini dibuat penyelaras akses dasar, bukan seseorang. */
+  sumber?: "manual" | "otomatis" | null;
   grantedAt: string | null;
   revokedAt: string | null;
   updatedAt: string | null;
@@ -190,6 +196,46 @@ export interface AdminAuditRecord {
   outcome: "succeeded" | "failed" | "noop";
   payload: Record<string, unknown>;
   occurredAt: string;
+}
+
+/** HUB-IMPL-030 §6: saklar penyelaras akses dasar dan hasil putaran terakhirnya. */
+export interface AksesDasarSetelan {
+  mode: "mati" | "laporan" | "tulis";
+  batasPencabutan: number;
+  lanjutkanSampai: string | null;
+  diperbaruiPada: string;
+  diperbaruiOleh: string;
+}
+
+export interface AksesDasarPutaran {
+  id: string;
+  selesaiPada: string;
+  mode: "mati" | "laporan" | "tulis";
+  hasil: "selesai" | "tertahan" | "dilewati" | "gagal";
+  sebab: string | null;
+  diberi: number;
+  dicabut: number;
+  dilewati: number;
+  akanDicabut: number;
+  pegawaiAktif: number;
+  rincian: Record<string, unknown>;
+}
+
+export interface AksesDasarPengingat {
+  displayName: string;
+  username: string;
+  dicabutPada: string;
+  aplikasi: string[];
+}
+
+export interface AksesDasarRingkasan {
+  setelan: AksesDasarSetelan;
+  putaran: AksesDasarPutaran[];
+  pengingat: AksesDasarPengingat[];
+  pengingatTersedia: boolean;
+  /** Berapa akun gagal diperiksa di Keycloak; daftar pengingat belum tentu lengkap. */
+  pengingatGagal?: number;
+  pengingatTotal?: number;
 }
 
 export type Organ = "pembina" | "pengurus" | "pengawas";
