@@ -372,6 +372,10 @@ Aset SQ wajib menyimpan stable `unitId/personId` pada record domainnya. Aset SQ 
 
 Perubahan directory tidak otomatis memindahkan custody/ownership asset yang sudah tercatat. Offboarding merupakan trigger/input untuk workflow Aset SQ, bukan silent reassignment.
 
+## Konsumen di dalam proses Hub
+
+[HUB-IMPL-030](HUB-IMPL-030-akses-dasar-pegawai-aktif.md) membaca proyeksi ini untuk akses dasar pegawai aktif: `person.active` dan pemetaan identitas §4 menentukan siapa diberi dan siapa dicabut, dan satu putaran penyelaras berjalan setelah tiap sinkron yang berhasil. Penyelaras itu hanya membaca; ia tidak menulis ke directory dan tidak menunda sinkron. Metadata kesegaran §11 adalah pengamannya: sinkron gagal, proyeksi basi, kosong, atau menyusut tak wajar menahan seluruh pencabutan pada putaran itu.
+
 ## Rollout
 
 1. Merge/review contract Hub dan ORG-006 producer contract HCIS.

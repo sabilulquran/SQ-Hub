@@ -45,6 +45,8 @@ import { loadDirectoryConfig } from "./modules/organization-directory/config.js"
 import { createDirectoryPull } from "./modules/organization-directory/client.js";
 import { PgOrganizationDirectory } from "./modules/organization-directory/repository.js";
 import { startDirectoryScheduler } from "./modules/organization-directory/scheduler.js";
+import { PgAksesDasarRepository } from "./modules/akses-dasar/repository.js";
+import { PenyelarasAksesDasar } from "./modules/akses-dasar/service.js";
 import { PgLifecycleAuditWriter } from "./modules/staff-lifecycle/audit.js";
 import { StaffLifecycleService } from "./modules/staff-lifecycle/service.js";
 import { PgStaffActivationStore } from "./modules/staff-activation/store.js";
@@ -69,6 +71,18 @@ const quranConfig = loadQuranConfig();
 const directory = new PgOrganizationDirectory(pool);
 const repository = new PgApplicationAccessRepository(pool);
 const accessService = new ApplicationAccessService(repository);
+// HUB-IMPL-030: akses dasar pegawai aktif. Saklarnya ada di basis data, bukan di env: owner
+// mengubahnya dari Admin SQ, dan rilis tidak boleh diam-diam menyalakan mode tulis.
+const aksesDasarRepository = new PgAksesDasarRepository(pool);
+// Wadah kecil: pencatat baru ada setelah `app` dibuat di bawah, dan penyelaras sudah berdiri di sini.
+const aksesDasarLog: { tulis?: (entry: Record<string, unknown>, message: string) => void } = {};
+const penyelarasAksesDasar = new PenyelarasAksesDasar({
+  repository: aksesDasarRepository,
+  akses: accessService,
+  direktori: directory,
+  kunci: () => pool.connect(),
+  log: (entry, message) => aksesDasarLog.tulis?.(entry, message),
+});
 const organMembershipStore = new PgOrganMembershipRepository(pool);
 const governanceObservations = new PgGovernanceObservationStore(pool);
 const platformAdmin = new PlatformAdminService(
@@ -115,6 +129,7 @@ const staffLifecycle = identityManagement
       new PgLifecycleOperationStore(pool),
     )
   : undefined;
+staffLifecycle?.attachAksesDasar(penyelarasAksesDasar);
 const activationLinkStore = new PgStaffActivationStore(pool);
 // ORGAN-IMPL-002 §3.5: Kirim SQ is built further down; the sender is bound to it once it exists.
 let organWhatsApp: OrganWhatsAppSender | undefined;
@@ -440,6 +455,7 @@ const app = buildApp({
   platformAdministrators: platformAdmin,
   adminApplicationRegistry: accessService,
   adminApplicationAccess: accessService,
+  aksesDasar: { repository: aksesDasarRepository, penyelaras: penyelarasAksesDasar },
   identityDirectory,
   accountSelfService,
   ...(staffLifecycle ? { staffLifecycle } : {}),
@@ -464,6 +480,7 @@ gateLog = (entry) => app.log.info(entry, "sq gate");
 organLog = (entry) => app.log.info({ event: "organ.summary", ...entry }, "organ portal summary request");
 kirimLog = (entry, message) => app.log.info(entry, message);
 kerjaLog = (entry, message) => app.log.info(entry, message);
+aksesDasarLog.tulis = (entry, message) => app.log.info(entry, message);
 sekretariatLog = (entry, message) => app.log.info(entry, message);
 quranLog = (entry, message) => app.log.info(entry, message);
 
@@ -509,7 +526,19 @@ try {
     });
   }
   if (pullDirectory) stopDirectory = startDirectoryScheduler({
-    reconcile: (asOf) => directory.synchronize(asOf, pullDirectory),
+    // HUB-IMPL-030 §4.1: setiap sinkron yang selesai menjalankan satu putaran penyelaras. Putaran
+    // yang gagal tidak boleh menghentikan sinkron berikutnya, jadi galatnya ditelan dan dicatat.
+    reconcile: async (asOf) => {
+      const attempt = await directory.synchronize(asOf, pullDirectory);
+      if (attempt) {
+        try {
+          await penyelarasAksesDasar.jalankan({ dipicuOleh: "scheduler:organization-directory", sinkron: attempt });
+        } catch (error) {
+          app.log.error({ event: "akses_dasar.putaran_gagal", errorType: error instanceof Error ? error.name : "unknown" }, "akses dasar round failed");
+        }
+      }
+      return attempt;
+    },
     report: (attempt) => app.log.info(attempt, "organization directory synchronization"),
   });
 } catch (error) {

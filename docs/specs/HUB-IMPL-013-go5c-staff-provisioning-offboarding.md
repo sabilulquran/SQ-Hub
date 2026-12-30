@@ -4,6 +4,7 @@
 **Environment amendment:** Product Owner first directed controlled production UAT instead of staging UAT, then made UAT optional on 2026-10-02. UAT is recorded as WAIVED, never PASS, when not executed. Security and deployment verification gates below still apply.
 **Product:** SQ Hub / Administrasi SQ
 **Depends on:** Admin Center Foundation, HUB-IMPL-007/009/018, ADR-0003/0005/0007, Staff Authentication Policy, Security Baseline
+**Amendment 2026-12-30 (HUB-IMPL-030):** the sentence below that an employment-status change "never implicitly changes Hub access" no longer holds for the applications a Platform Administrator has flagged `akses_dasar`. Those are granted to active employees and revoked when the employment ends, by the penyelaras in [HUB-IMPL-030](HUB-IMPL-030-akses-dasar-pegawai-aktif.md), under that document's guardrails and audit. Everything else in this contract is unchanged: unit and position changes still grant nothing, domain permissions stay with each domain app, Hub still never edits HCIS records, and disabling the login account remains the manual offboarding operation described here.
 
 ## Outcome and ownership
 

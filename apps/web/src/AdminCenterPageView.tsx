@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
+import { AksesDasarCard } from "@/AksesDasarCard";
 import { useStaffDialog } from "@/admin-staff-dialog";
 import { AppShell } from "@/components/AppShell";
 import { DetailDialog } from "@/components/DetailDialog";
@@ -90,6 +91,8 @@ const emptyApplication: AdminApplication = {
   kind: "modul",
   whatsappCapable: false,
   machineClientId: null,
+  aksesDasar: false,
+  cabutSaatKeluar: true,
 };
 
 /** Migration 0013 `applications_machine_client_check`: a Keycloak client id. */
@@ -143,6 +146,11 @@ export function AdminCenterPage({
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessReason, setAccessReason] = useState("");
   const [accessMessage, setAccessMessage] = useState<string | null>(null);
+  // HUB-IMPL-030 §3.3: penanda akses dasar disimpan sendiri, dengan alasannya, bukan ikut tombol
+  // "Simpan registry" — supaya suntingan biasa tidak pernah bisa menyalakannya tanpa disadari.
+  const [dasarAlasan, setDasarAlasan] = useState("");
+  const [dasarSaving, setDasarSaving] = useState(false);
+  const [dasarMessage, setDasarMessage] = useState<string | null>(null);
   const [auditQuery, setAuditQuery] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
   const [audit, setAudit] = useState<AdminAuditRecord[]>([]);
@@ -156,6 +164,8 @@ export function AdminCenterPage({
     setApplicationForm(existing ? { ...existing } : emptyApplication);
     setApplicationMessage(null);
     setApplicationNotice(null);
+    setDasarAlasan("");
+    setDasarMessage(null);
   }
   if (!applicationParam && applicationFormFor !== null) setApplicationFormFor(null);
   const applicationMissing =
@@ -322,6 +332,48 @@ export function AdminCenterPage({
     }
   };
 
+  const saveAksesDasar = async () => {
+    const key = applicationForm.key.trim();
+    const alasan = dasarAlasan.trim();
+    if (!alasan) {
+      setDasarMessage("Isi alasan perubahan dulu.");
+      return;
+    }
+    if (applicationForm.aksesDasar && !applicationForm.cabutSaatKeluar) {
+      setDasarMessage("Aplikasi yang diberikan otomatis harus ikut dicabut saat pegawai keluar.");
+      return;
+    }
+    setDasarSaving(true);
+    setDasarMessage(null);
+    try {
+      const body = await adminFetch<{ application: AdminApplication }>(
+        `/api/admin/applications/${encodeURIComponent(key)}/akses-dasar`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            aksesDasar: Boolean(applicationForm.aksesDasar),
+            cabutSaatKeluar: Boolean(applicationForm.cabutSaatKeluar),
+            alasan,
+          }),
+        },
+      );
+      setState((current) => current.status === "ready"
+        ? {
+            status: "ready",
+            applications: current.applications.map((application) =>
+              application.key === body.application.key ? body.application : application),
+          }
+        : current);
+      setApplicationForm({ ...body.application });
+      setDasarAlasan("");
+      setDasarMessage("Penanda akses dasar disimpan.");
+    } catch (error) {
+      setDasarMessage(readableError(error, "Penanda akses dasar gagal disimpan."));
+    } finally {
+      setDasarSaving(false);
+    }
+  };
+
   const searchStaff = async () => {
     const query = staffQuery.trim();
     if (query.length < 2) {
@@ -466,6 +518,7 @@ export function AdminCenterPage({
           {state.status === "ready" ? (
             <>
               {!previewApplications ? <OrganTermReminderCard /> : null}
+              {!previewApplications && section === "applications" ? <AksesDasarCard /> : null}
               {section === "applications" ? (
                 <section className="mt-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -483,6 +536,7 @@ export function AdminCenterPage({
                         <p className="mt-3 truncate text-xs text-muted-foreground">{application.canonicalUrl}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {application.kind === "luar" ? <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">Aplikasi luar</span> : null}
+                          {application.aksesDasar ? <span className="inline-flex rounded-full bg-brand-primary-pale px-2 py-0.5 text-[10px] font-bold text-brand-primary-deep">Akses dasar pegawai</span> : null}
                           {application.whatsappCapable ? <span className="inline-flex rounded-full bg-brand-primary-pale px-2 py-0.5 text-[10px] font-bold text-brand-primary-deep">WhatsApp lewat Kirim</span> : null}
                           {application.governanceSummaryPath ? <span className="inline-flex rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-bold text-info-ink">Ringkasan tata kelola</span> : null}
                         </div>
@@ -526,6 +580,23 @@ export function AdminCenterPage({
                     </div>
                     {applicationMessage ? <InlineMessage>{applicationMessage}</InlineMessage> : null}
                     <button type="button" disabled={applicationSaving || Boolean(previewApplications)} onClick={() => void saveApplication()} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-foreground shadow-[var(--shadow-button)] disabled:cursor-not-allowed disabled:opacity-50"><Save className="h-4 w-4" />{applicationSaving ? "Menyimpan..." : "Simpan registry"}</button>
+                    {editingExisting ? (
+                      <div className="mt-5 rounded-xl border border-border/70 bg-surface p-3.5">
+                        <p className="text-xs font-bold text-brand-heading">Akses dasar pegawai</p>
+                        <p className="sq-admin-helper">Disimpan terpisah dari registry, karena ia mengubah siapa yang bisa masuk.</p>
+                        <label className="mt-3 flex items-start gap-2.5">
+                          <input type="checkbox" checked={Boolean(applicationForm.aksesDasar)} onChange={(event) => setApplicationForm((current) => ({ ...current, aksesDasar: event.target.checked, cabutSaatKeluar: event.target.checked ? true : current.cabutSaatKeluar }))} className="mt-0.5 h-4 w-4" />
+                          <span><span className="block text-xs font-bold text-brand-heading">Berikan otomatis ke semua pegawai aktif</span><span className="sq-admin-helper block">Setiap pegawai aktif yang sudah punya Akun SQ mendapat aplikasi ini tanpa diminta. Pegawai tanpa akun tidak dibuatkan akun.</span></span>
+                        </label>
+                        <label className="mt-3 flex items-start gap-2.5">
+                          <input type="checkbox" checked={Boolean(applicationForm.cabutSaatKeluar)} disabled={Boolean(applicationForm.aksesDasar)} onChange={(event) => setApplicationForm((current) => ({ ...current, cabutSaatKeluar: event.target.checked }))} className="mt-0.5 h-4 w-4" />
+                          <span><span className="block text-xs font-bold text-brand-heading">Cabut otomatis saat pegawai keluar</span><span className="sq-admin-helper block">Begitu HCIS menyatakan seseorang tidak lagi aktif, aksesnya ke aplikasi ini ditutup. Akun loginnya tidak ikut dimatikan.</span></span>
+                        </label>
+                        <div className="mt-3"><Field label="Alasan perubahan" helper="Wajib diisi; tersimpan di jejak audit."><input value={dasarAlasan} onChange={(event) => setDasarAlasan(event.target.value)} placeholder="Contoh: keputusan owner 26 Desember 2026" className="sq-admin-input" /></Field></div>
+                        {dasarMessage ? <InlineMessage>{dasarMessage}</InlineMessage> : null}
+                        <button type="button" disabled={dasarSaving || Boolean(previewApplications)} onClick={() => void saveAksesDasar()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-brand-primary-deep disabled:cursor-not-allowed disabled:opacity-50">{dasarSaving ? "Menyimpan..." : "Simpan akses dasar"}</button>
+                      </div>
+                    ) : null}
                   </DetailDialog>
                 )
               ) : null}
@@ -565,7 +636,16 @@ export function AdminCenterPage({
                         <div className="mt-4 divide-y divide-border/60 rounded-xl border border-border/70">
                           {staffAccess.map((item) => (
                             <div key={item.application.key} className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="font-bold text-brand-heading">{item.application.name}</p><StatusPill active={item.status === "active"} activeLabel="Akses aktif" inactiveLabel={item.status === "revoked" ? "Dicabut" : "Belum diberi"} /></div><p className="mt-1 max-w-2xl text-xs text-muted-foreground">{item.reason ?? "Belum ada alasan perubahan akses."}</p></div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="font-bold text-brand-heading">{item.application.name}</p>
+                                  <StatusPill active={item.status === "active"} activeLabel="Akses aktif" inactiveLabel={item.status === "revoked" ? "Dicabut" : "Belum diberi"} />
+                                  {/* HUB-IMPL-030 §8: baris yang diatur penyelaras, dikatakan dengan kata-kata biasa. */}
+                                  {item.sumber === "otomatis" ? <span className="inline-flex rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-bold text-info-ink">Diatur otomatis</span> : null}
+                                </div>
+                                <p className="mt-1 max-w-2xl text-xs text-muted-foreground">{item.reason ?? "Belum ada alasan perubahan akses."}</p>
+                                {item.sumber === "otomatis" && item.status === "active" ? <p className="mt-1 max-w-2xl text-xs text-muted-foreground">Diberikan karena orang ini tercatat sebagai pegawai aktif. Bila Anda mencabutnya di sini, ia tidak akan dikembalikan otomatis.</p> : null}
+                              </div>
                               <AksesTombol item={item} alasan={accessReason} onUbah={mutateAccess} />
                             </div>
                           ))}

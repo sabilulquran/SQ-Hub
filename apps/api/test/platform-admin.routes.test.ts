@@ -221,6 +221,7 @@ describe("SQ Admin Center routes", () => {
         applicationAccessAdministration: true,
         hcisRoleAdministration: false,
         platformAdministrators: false,
+        aksesDasar: false,
       },
     });
     expect(context.body).not.toContain("opaque-platform-admin");
@@ -233,6 +234,8 @@ describe("SQ Admin Center routes", () => {
           name: "HCIS",
           canonicalUrl: "https://hcis-staging.example.test",
           status: "active",
+          aksesDasar: false,
+          cabutSaatKeluar: true,
           governanceSummaryPath: null,
           governanceAudience: null,
           governanceOrder: 0,

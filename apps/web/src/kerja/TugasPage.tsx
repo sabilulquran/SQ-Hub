@@ -2,7 +2,7 @@ import { CheckSquare, FolderKanban, ListChecks, Megaphone, MessageSquare, Paperc
 import { useEffect, useState } from "react";
 
 import { CardDialog, CardLink } from "@/kerja/CardDialog";
-import { kerjaFetch, type DaftarTampilan, type RuangRingkas, type TugasSaya } from "@/kerja/api";
+import { kerjaFetch, type DaftarTampilan, type PintuTerbuka, type RuangRingkas, type TugasSaya } from "@/kerja/api";
 import { formatTanggal, JENIS_SELESAI, PERAN, relatifTenggat } from "@/kerja/format";
 import { BilahMassal, FlashNote, PilihKotak, PilihToggle, usePilihan, type Pilihan } from "@/kerja/massal";
 import { BilahTampilan } from "@/kerja/Tampilan";
@@ -91,7 +91,11 @@ export function TugasPage({ preview, tampilan }: { preview?: TugasData; tampilan
       ) : null}
       {state.status === "loading" ? <StateCard kind="loading" title="Memuat tugas" /> : null}
       {state.status === "error" ? <StateCard kind="error" title="Tugas belum dapat dimuat" body={state.message} /> : null}
-      {data && items.length === 0 ? (
+      {/* HUB-IMPL-030 §9: akses Kerja kini diberikan ke semua pegawai aktif, jadi layar pertama
+          sering dilihat orang yang belum ada di ruang mana pun. Menyuruhnya "buka salah satu
+          ruang Anda" akan menyesatkan: ia belum punya satu pun. */}
+      {data && items.length === 0 && data.ruang.length === 0 ? <BelumPunyaRuang /> : null}
+      {data && items.length === 0 && data.ruang.length > 0 ? (
         <StateCard
           kind="empty"
           title={status === "terbuka" ? "Tidak ada tugas yang menunggu Anda" : "Belum ada tugas di sini"}
@@ -199,6 +203,37 @@ export function CardCounters({ ceklis, komentar, lampiran }: { ceklis: { selesai
   );
 }
 
+/**
+ * Layar pertama orang yang punya akses Kerja tetapi belum ada di ruang mana pun — sejak
+ * HUB-IMPL-030 itu setiap pegawai aktif. Ia menjelaskan apa itu Kerja, siapa yang memasukkan
+ * orang ke ruang, dan menawarkan pintu permintaan hanya bila memang ada yang terbuka.
+ */
+export function BelumPunyaRuang({ preview }: { preview?: { pintu: PintuTerbuka[] } }) {
+  const [pintu, setPintu] = useState<PintuTerbuka[] | null>(preview?.pintu ?? null);
+  useEffect(() => {
+    if (preview) return;
+    let batal = false;
+    void kerjaFetch<{ pintu: PintuTerbuka[] }>("/permintaan/pintu")
+      .then((hasil) => { if (!batal) setPintu(hasil.pintu); })
+      .catch(() => { if (!batal) setPintu([]); });
+    return () => { batal = true; };
+  }, [preview]);
+  return (
+    <StateCard
+      kind="empty"
+      title="Anda belum ada di ruang mana pun"
+      body={"Kerja adalah tempat unit menyimpan pekerjaannya: papan, kartu tugas, tenggat, program, dan berkasnya. "
+        + "Ruang unit dibuat Kepala HCM, lalu penanggung jawab ruang memasukkan anggotanya. "
+        + "Hubungi kepala unit Anda bila seharusnya Anda sudah ada di sebuah ruang."}
+      action={(pintu?.length ?? 0) > 0 ? (
+        <Link href="/ajukan" className="inline-flex min-h-10 items-center rounded-xl border border-border px-3 text-sm font-semibold text-brand-primary-deep">
+          Ajukan permintaan ke unit lain
+        </Link>
+      ) : undefined}
+    />
+  );
+}
+
 export type RuangData = { items: RuangRingkas[] };
 
 /** §8 Daftar ruang: permanent and committee rooms apart; rooms ending within 30 days marked. */
@@ -215,9 +250,7 @@ export function RuangListPage({ preview }: { preview?: RuangData }) {
   return (
     <>
       <PageHeader icon={FolderKanban} title="Ruang" />
-      {state.data.items.length === 0 ? (
-        <StateCard kind="empty" title="Anda belum menjadi anggota ruang mana pun" body="Ruang unit dibuat oleh Kepala HCM, lalu penanggung jawab ruang menambahkan anggotanya. Hubungi kepala unit Anda bila seharusnya Anda sudah ada di sebuah ruang." />
-      ) : null}
+      {state.data.items.length === 0 ? <BelumPunyaRuang /> : null}
       {groups.filter((group) => group.items.length > 0).map((group) => (
         <section key={group.title} className="mb-6">
           <h2 className="mb-3 text-sm font-semibold text-brand-heading">{group.title}</h2>

@@ -6,6 +6,7 @@ import type {
   AccessDecision,
   AccessRecord,
   AccessStatus,
+  AccessSumber,
   ActorRef,
   ApplicationKind,
   ApplicationRecord,
@@ -28,6 +29,8 @@ interface ApplicationRow {
   kind: ApplicationKind;
   whatsappCapable: boolean;
   machineClientId: string | null;
+  aksesDasar: boolean;
+  cabutSaatKeluar: boolean;
 }
 
 /** `applications.machine_client_id` is unique: one Keycloak client sends as one application. */
@@ -82,7 +85,9 @@ const APPLICATION_COLUMNS = `
   decision_audience AS "decisionAudience",
   kind,
   whatsapp_capable AS "whatsappCapable",
-  machine_client_id AS "machineClientId"
+  machine_client_id AS "machineClientId",
+  akses_dasar AS "aksesDasar",
+  cabut_saat_keluar AS "cabutSaatKeluar"
 `;
 
 interface AccessRow {
@@ -92,6 +97,7 @@ interface AccessRow {
   applicationKey: string;
   status: AccessStatus;
   reason: string | null;
+  sumber: AccessSumber;
   actorKind: ActorRef["kind"];
   actorRef: string;
   grantedAt: Date | null;
@@ -124,7 +130,28 @@ export interface ApplicationAccessRepository {
   getAccess(identity: IdentityRef, applicationKey: string): Promise<AccessRecord | null>;
   checkAccess(identity: IdentityRef, applicationKey: string): Promise<AccessDecision>;
   listAudit(targetRef?: string, limit?: number): Promise<AuditRecord[]>;
+  setAccessOtomatis(input: {
+    identity: IdentityRef;
+    applicationKey: string;
+    status: AccessStatus;
+    reason: string;
+    actor: ActorRef;
+  }): Promise<HasilOtomatis>;
+  setelPenandaDasar(input: {
+    applicationKey: string;
+    aksesDasar: boolean;
+    cabutSaatKeluar: boolean;
+    alasan: string;
+    actor: ActorRef;
+  }): Promise<ApplicationRecord>;
 }
+
+/**
+ * HUB-IMPL-030 §4.3. The reconciler never overwrites a row a person owns, so the rule travels in
+ * the WHERE clause of the UPSERT rather than only in the planner: between planning and applying,
+ * an administrator may have revoked by hand, and the plan must lose that race.
+ */
+export type HasilOtomatis = "diterapkan" | "dilewati";
 
 export class PgApplicationAccessRepository implements ApplicationAccessRepository {
   constructor(private readonly pool: Pool) {}
@@ -263,8 +290,9 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
             actor_ref,
             granted_at,
             revoked_at,
-            updated_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+            updated_at,
+            sumber
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), 'manual')
           ON CONFLICT (identity_issuer, identity_subject, application_id) DO UPDATE SET
             status = EXCLUDED.status,
             reason = EXCLUDED.reason,
@@ -272,7 +300,10 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
             actor_ref = EXCLUDED.actor_ref,
             granted_at = EXCLUDED.granted_at,
             revoked_at = EXCLUDED.revoked_at,
-            updated_at = now()
+            updated_at = now(),
+            -- A person touching the row takes it over: a hand revocation then stays revoked, and
+            -- a hand grant is no longer the reconciler's to undo on its next round.
+            sumber = 'manual'
           RETURNING
             id,
             identity_issuer AS "identityIssuer",
@@ -280,6 +311,7 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
             $11::text AS "applicationKey",
             status,
             reason,
+            sumber,
             actor_kind AS "actorKind",
             actor_ref AS "actorRef",
             granted_at AS "grantedAt",
@@ -333,6 +365,7 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
           a.application_key AS "applicationKey",
           aa.status,
           aa.reason,
+          aa.sumber,
           aa.actor_kind AS "actorKind",
           aa.actor_ref AS "actorRef",
           aa.granted_at AS "grantedAt",
@@ -436,6 +469,155 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
     }));
   }
 
+  /**
+   * HUB-IMPL-030 §4.3: one grant or revocation from the reconciler, conditional at the table.
+   *
+   * A grant never touches a row a person owns — neither an active one (its reason and actor stay
+   * theirs) nor one a person revoked (DRAFT B: a hand revocation is sticky). A revocation only
+   * ever closes a row that is open, so re-running a round writes nothing the second time.
+   */
+  async setAccessOtomatis(input: {
+    identity: IdentityRef;
+    applicationKey: string;
+    status: AccessStatus;
+    reason: string;
+    actor: ActorRef;
+  }): Promise<HasilOtomatis> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const app = await client.query<{ id: string }>(
+        "SELECT id FROM applications WHERE application_key = $1",
+        [input.applicationKey],
+      );
+      const applicationId = app.rows[0]?.id;
+      if (!applicationId) throw new UnknownApplicationError(input.applicationKey);
+
+      const now = new Date();
+      const result = await client.query<{ id: string; sebelumnya: AccessStatus | null; sumberSebelumnya: AccessSumber | null }>(
+        `
+          WITH sebelum AS (
+            SELECT status, sumber FROM application_access
+            WHERE identity_issuer = $2 AND identity_subject = $3 AND application_id = $4
+          )
+          INSERT INTO application_access (
+            id, identity_issuer, identity_subject, application_id, status, reason,
+            actor_kind, actor_ref, granted_at, revoked_at, updated_at, sumber
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), 'otomatis')
+          ON CONFLICT (identity_issuer, identity_subject, application_id) DO UPDATE SET
+            status = EXCLUDED.status,
+            reason = EXCLUDED.reason,
+            actor_kind = EXCLUDED.actor_kind,
+            actor_ref = EXCLUDED.actor_ref,
+            granted_at = EXCLUDED.granted_at,
+            revoked_at = EXCLUDED.revoked_at,
+            updated_at = now(),
+            sumber = 'otomatis'
+          WHERE CASE WHEN $5 = 'active'
+            THEN application_access.status <> 'active' AND application_access.sumber <> 'manual'
+            ELSE application_access.status = 'active' END
+          RETURNING
+            application_access.id,
+            (SELECT status FROM sebelum) AS "sebelumnya",
+            (SELECT sumber FROM sebelum) AS "sumberSebelumnya"
+        `,
+        [
+          randomUUID(),
+          input.identity.issuer,
+          input.identity.subject,
+          applicationId,
+          input.status,
+          input.reason,
+          input.actor.kind,
+          input.actor.ref,
+          input.status === "active" ? now : null,
+          input.status === "revoked" ? now : null,
+        ],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return "dilewati";
+      }
+
+      await this.insertAudit(client, {
+        actor: input.actor,
+        action: input.status === "active" ? "application_access.grant" : "application_access.revoke",
+        targetType: "application_access",
+        targetRef: makeAccessTargetRef(input.identity, input.applicationKey),
+        outcome: "succeeded",
+        payload: {
+          applicationKey: input.applicationKey,
+          reason: input.reason,
+          sumber: "otomatis",
+          // What the row looked like before, so a rollback can tell an automatic grant apart from
+          // an automatic revocation that closed a grant a person had made.
+          sebelumnya: row.sebelumnya,
+          sumberSebelumnya: row.sumberSebelumnya,
+        },
+      });
+      await client.query("COMMIT");
+      return "diterapkan";
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** HUB-IMPL-030 §3.3: the two registry flags, with a reason, as their own audited change. */
+  async setelPenandaDasar(input: {
+    applicationKey: string;
+    aksesDasar: boolean;
+    cabutSaatKeluar: boolean;
+    alasan: string;
+    actor: ActorRef;
+  }): Promise<ApplicationRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const sebelum = await client.query<{ aksesDasar: boolean; cabutSaatKeluar: boolean }>(
+        'SELECT akses_dasar AS "aksesDasar", cabut_saat_keluar AS "cabutSaatKeluar" FROM applications WHERE application_key = $1',
+        [input.applicationKey],
+      );
+      if (!sebelum.rows[0]) throw new UnknownApplicationError(input.applicationKey);
+      const result = await client.query<ApplicationRow>(
+        `
+          UPDATE applications
+          SET akses_dasar = $2, cabut_saat_keluar = $3, updated_at = now()
+          WHERE application_key = $1
+          RETURNING ${APPLICATION_COLUMNS}
+        `,
+        [input.applicationKey, input.aksesDasar, input.cabutSaatKeluar],
+      );
+      const row = result.rows[0];
+      if (!row) throw new UnknownApplicationError(input.applicationKey);
+      await this.insertAudit(client, {
+        actor: input.actor,
+        action: "application.akses_dasar",
+        targetType: "application",
+        targetRef: input.applicationKey,
+        outcome: "succeeded",
+        payload: {
+          applicationKey: input.applicationKey,
+          reason: input.alasan,
+          aksesDasar: String(input.aksesDasar),
+          cabutSaatKeluar: String(input.cabutSaatKeluar),
+          aksesDasarSebelumnya: String(sebelum.rows[0].aksesDasar),
+          cabutSaatKeluarSebelumnya: String(sebelum.rows[0].cabutSaatKeluar),
+        },
+      });
+      await client.query("COMMIT");
+      return row;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   private async insertAudit(
     client: PoolClient,
     input: {
@@ -485,6 +667,7 @@ function toAccessRecord(row: AccessRow): AccessRecord {
     applicationKey: row.applicationKey,
     status: row.status,
     reason: row.reason,
+    sumber: row.sumber,
     actor: { kind: row.actorKind, ref: row.actorRef },
     grantedAt: row.grantedAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,

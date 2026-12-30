@@ -23,7 +23,7 @@ import { ProgramDetailPage, ProgramListPage } from "@/kerja/ProgramPage";
 import { KerjaShell } from "@/kerja/KerjaShell";
 import { PersetujuanPage, VersiPage, VersiPanel } from "@/kerja/VersiPage";
 import { CardRows } from "@/kerja/RuangPages";
-import { RuangListPage, TugasPage } from "@/kerja/TugasPage";
+import { BelumPunyaRuang, RuangListPage, TugasPage } from "@/kerja/TugasPage";
 import { primaryButton, secondaryButton } from "@/kerja/ui";
 
 const ID = "22222222-2222-4222-8222-222222222222";
@@ -158,9 +158,23 @@ describe("Kerja shell and pages", () => {
     ] }} />);
     expect(html.indexOf("Lewat tenggat")).toBeLessThan(html.indexOf("Nanti"));
     expect(html).toContain("Bagian saya");
-    const empty = renderToStaticMarkup(<TugasPage preview={{ ruang: [], items: [] }} />);
-    expect(empty).toContain("buat kartu pertama");
-    expect(renderToStaticMarkup(<RuangListPage preview={{ items: [] }} />)).toContain("Anda belum menjadi anggota ruang mana pun");
+    // HUB-IMPL-030: dengan ruang, nasihatnya "buat kartu pertama"; tanpa ruang, penjelasan apa itu Kerja.
+    const adaRuang = renderToStaticMarkup(<TugasPage preview={{ ruang: [{ id: "r", nama: "Ruang HCM" }], items: [] }} />);
+    expect(adaRuang).toContain("buat kartu pertama");
+    const tanpaRuang = renderToStaticMarkup(<TugasPage preview={{ ruang: [], items: [] }} />);
+    expect(tanpaRuang).toContain("Anda belum ada di ruang mana pun");
+    expect(tanpaRuang).not.toContain("buat kartu pertama");
+    expect(renderToStaticMarkup(<RuangListPage preview={{ items: [] }} />)).toContain("Anda belum ada di ruang mana pun");
+  });
+
+  it("menawarkan pintu permintaan hanya bila ada yang terbuka", () => {
+    const tanpa = renderToStaticMarkup(<BelumPunyaRuang preview={{ pintu: [] }} />);
+    expect(tanpa).not.toContain("Ajukan permintaan ke unit lain");
+    const ada = renderToStaticMarkup(
+      <BelumPunyaRuang preview={{ pintu: [{ id: "p", nama: "Perbaikan sarana", ruangNama: "Umum", keterangan: null, isian: [] } as never] }} />,
+    );
+    expect(ada).toContain("Ajukan permintaan ke unit lain");
+    expect(ada).toContain("/ajukan");
   });
 
   it("lets pj and anggota add cards but keeps the board read-only for a reviewer", () => {

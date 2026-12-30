@@ -3,6 +3,10 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
+import type { PgAksesDasarRepository } from "../akses-dasar/repository.js";
+import type { PenyelarasAksesDasar } from "../akses-dasar/service.js";
+import type { ModePenyelaras } from "../akses-dasar/types.js";
+
 import { MachineClientInUseError, UnknownApplicationError } from "../application-access/repository.js";
 import {
   applicationKeySchema,
@@ -62,11 +66,34 @@ const accessMutationSchema = z
   })
   .strict();
 
+// HUB-IMPL-030 §3.3: the two registry flags travel together, with a reason of their own.
+const penandaDasarSchema = z
+  .object({
+    aksesDasar: z.boolean(),
+    cabutSaatKeluar: z.boolean(),
+    alasan: z.string().trim().min(1).max(1000),
+  })
+  .strict();
+
+const setelanDasarSchema = z
+  .object({
+    mode: z.enum(["mati", "laporan", "tulis"]).optional(),
+    batasPencabutan: z.number().int().min(0).max(10000).optional(),
+    alasan: z.string().trim().min(1).max(1000),
+  })
+  .strict()
+  .refine((body) => body.mode !== undefined || body.batasPencabutan !== undefined, {
+    message: "nothing to change",
+  });
+
 const staffQuerySchema = z.object({ q: z.string().trim().min(2).max(120) });
 const auditQuerySchema = z.object({
   q: z.string().trim().max(120).optional().default(""),
   limit: z.coerce.number().int().min(1).max(200).optional().default(100),
 });
+
+/** DRAFT: how long a "continue" permission lasts before it lapses unused. */
+export const LANJUTKAN_TTL_MS = 30 * 60 * 1000;
 
 class AdminOriginError extends Error {
   readonly statusCode = 403;
@@ -78,13 +105,21 @@ export function registerPlatformAdminRoutes(
   input: {
     hubAuth: HubAuthRuntime;
     platformAdmin: Pick<PlatformAdminService, "authorize">;
-    applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication">;
+    applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">;
     allowedOrigin?: string;
     applicationAccess?: Pick<
       ApplicationAccessService,
       "listApplications" | "getAccess" | "grant" | "revoke" | "listAudit"
     >;
     identityDirectory?: IdentityDirectory;
+    /** HUB-IMPL-030: absent keeps the basic-access screens out of the Admin Center entirely. */
+    aksesDasar?: {
+      repository: Pick<
+        PgAksesDasarRepository,
+        "bacaSetelan" | "simpanSetelan" | "daftarPutaran" | "daftarPengingat"
+      >;
+      penyelaras: Pick<PenyelarasAksesDasar, "jalankan">;
+    };
     capabilities?: { hcisRoleAdministration: boolean; platformAdministrators: boolean };
   },
 ) {
@@ -100,6 +135,7 @@ export function registerPlatformAdminRoutes(
           applicationAccessAdministration: Boolean(input.applicationAccess && input.identityDirectory),
           hcisRoleAdministration: input.capabilities?.hcisRoleAdministration ?? false,
           platformAdministrators: input.capabilities?.platformAdministrators ?? false,
+          aksesDasar: Boolean(input.aksesDasar),
         },
       });
     } catch (error) {
@@ -161,6 +197,123 @@ export function registerPlatformAdminRoutes(
     }
   });
 
+  // HUB-IMPL-030 §3.3: the basic-access flags of one application, with a reason, apart from the
+  // ordinary registry save so an unrelated edit can never switch basic access on by accident.
+  app.put("/admin/applications/:applicationKey/akses-dasar", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await authorizeSession(request, input);
+      requireSameOrigin(request.headers.origin, input.allowedOrigin);
+      const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
+      const body = penandaDasarSchema.parse(request.body);
+      const application = await input.applicationRegistry.setelPenandaDasar({
+        applicationKey: params.applicationKey,
+        aksesDasar: body.aksesDasar,
+        cabutSaatKeluar: body.cabutSaatKeluar,
+        alasan: body.alasan,
+        actor: actorForSession(session),
+      });
+      return reply.send({ application: toBrowserApplication(application) });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
+  // §6: the switch, the last rounds, and the people whose access the platform closed while their
+  // Akun SQ is still open. Read-only; every mutation below needs the same origin as the screen.
+  app.get("/admin/akses-dasar", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      await authorizeSession(request, input);
+      const dasar = requireAksesDasar(input.aksesDasar);
+      const [setelan, putaran, pengingat] = await Promise.all([
+        dasar.repository.bacaSetelan(),
+        dasar.repository.daftarPutaran(10),
+        dasar.repository.daftarPengingat(50),
+      ]);
+      // Whether the login itself is still open is Keycloak's answer, not the database's. An
+      // identity the directory no longer knows is left out rather than reported as still open.
+      const directory = input.identityDirectory;
+      const akunMasihHidup: Array<{ displayName: string; username: string; dicabutPada: string; aplikasi: string[] }> = [];
+      if (directory) {
+        for (const entry of pengingat.slice(0, 25)) {
+          try {
+            const staff = await directory.inspect(entry.identitas.subject);
+            if (staff?.enabled) {
+              akunMasihHidup.push({
+                displayName: staff.displayName,
+                username: staff.username,
+                dicabutPada: entry.dicabutPada,
+                aplikasi: entry.aplikasi,
+              });
+            }
+          } catch {
+            // One unreachable lookup must not empty the whole card.
+          }
+        }
+      }
+      return reply.send({
+        setelan,
+        putaran,
+        pengingat: akunMasihHidup,
+        pengingatTersedia: Boolean(directory),
+      });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
+  app.post("/admin/akses-dasar/setelan", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await authorizeSession(request, input);
+      requireSameOrigin(request.headers.origin, input.allowedOrigin);
+      const dasar = requireAksesDasar(input.aksesDasar);
+      const body = setelanDasarSchema.parse(request.body);
+      const setelan = await dasar.repository.simpanSetelan({
+        ...(body.mode ? { mode: body.mode as ModePenyelaras } : {}),
+        ...(body.batasPencabutan !== undefined ? { batasPencabutan: body.batasPencabutan } : {}),
+        oleh: `${actorForSession(session).ref}: ${body.alasan}`,
+      });
+      return reply.send({ setelan });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
+  // The "continue" button of a held round: a permission that lasts half an hour and is spent by
+  // the first round that needs it, never a standing exemption from the limit.
+  app.post("/admin/akses-dasar/lanjutkan", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await authorizeSession(request, input);
+      requireSameOrigin(request.headers.origin, input.allowedOrigin);
+      const dasar = requireAksesDasar(input.aksesDasar);
+      const alasan = z.object({ alasan: z.string().trim().min(1).max(1000) }).strict().parse(request.body).alasan;
+      const setelan = await dasar.repository.simpanSetelan({
+        lanjutkanSampai: new Date(Date.now() + LANJUTKAN_TTL_MS),
+        oleh: `${actorForSession(session).ref}: lanjutkan — ${alasan}`,
+      });
+      const putaran = await dasar.penyelaras.jalankan({ dipicuOleh: `admin:${actorForSession(session).ref}` });
+      return reply.send({ setelan, putaran });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
+  app.post("/admin/akses-dasar/jalankan", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const session = await authorizeSession(request, input);
+      requireSameOrigin(request.headers.origin, input.allowedOrigin);
+      const dasar = requireAksesDasar(input.aksesDasar);
+      const putaran = await dasar.penyelaras.jalankan({ dipicuOleh: `admin:${actorForSession(session).ref}` });
+      return reply.send({ putaran });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
   app.get("/admin/staff", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
@@ -202,6 +355,8 @@ export function registerPlatformAdminRoutes(
             application: toBrowserApplication(application),
             status: record?.status ?? "none",
             reason: record?.reason ?? null,
+            // HUB-IMPL-030 §8: so the screen can say, in words, which rows the platform gave itself.
+            sumber: record?.sumber ?? null,
             grantedAt: record?.grantedAt ?? null,
             revokedAt: record?.revokedAt ?? null,
             updatedAt: record?.updatedAt ?? null,
@@ -307,6 +462,11 @@ function actorForSession(session: { issuer: string; subject: string }) {
   return { kind: "human" as const, ref: `staff:${digest}` };
 }
 
+function requireAksesDasar<T>(dasar: T | undefined): T {
+  if (!dasar) throw new Error("Basic access administration is unavailable");
+  return dasar;
+}
+
 function requireDirectory(directory: IdentityDirectory | undefined): IdentityDirectory {
   if (!directory) throw new IdentityDirectoryError("Identity directory is unavailable");
   return directory;
@@ -334,6 +494,8 @@ function toBrowserApplication(application: {
   kind?: "modul" | "luar";
   whatsappCapable?: boolean;
   machineClientId?: string | null;
+  aksesDasar?: boolean;
+  cabutSaatKeluar?: boolean;
 }) {
   return {
     key: application.applicationKey,
@@ -348,6 +510,8 @@ function toBrowserApplication(application: {
     kind: application.kind ?? "modul",
     whatsappCapable: application.whatsappCapable ?? false,
     machineClientId: application.machineClientId ?? null,
+    aksesDasar: application.aksesDasar ?? false,
+    cabutSaatKeluar: application.cabutSaatKeluar ?? true,
   };
 }
 
@@ -381,6 +545,12 @@ function toBrowserAudit(record: AuditRecord) {
     "kind",
     "whatsappCapable",
     "machineClientId",
+    // HUB-IMPL-030: registry flag changes and the reconciler's own grants and revocations.
+    "aksesDasar",
+    "cabutSaatKeluar",
+    "aksesDasarSebelumnya",
+    "cabutSaatKeluarSebelumnya",
+    "sumber",
     "organ",
     "positionLabel",
     "termStart",

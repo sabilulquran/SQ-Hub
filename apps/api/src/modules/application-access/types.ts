@@ -34,9 +34,16 @@ export interface ApplicationRecord {
   whatsappCapable: boolean;
   /** The Keycloak machine client (service account) the application calls SQ Hub with; required with `whatsappCapable`. */
   machineClientId: string | null;
+  /** HUB-IMPL-030 §3.1: given automatically to every active employee who has an Akun SQ. */
+  aksesDasar: boolean;
+  /** HUB-IMPL-030 §3.2: revoked automatically when the employment ends. Implied by `aksesDasar`. */
+  cabutSaatKeluar: boolean;
 }
 
 export type ApplicationKind = "modul" | "luar";
+
+/** HUB-IMPL-030 §3.4: who put this row in its current state — a person, or the reconciler. */
+export type AccessSumber = "manual" | "otomatis";
 
 export interface AccessRecord {
   id: string;
@@ -44,6 +51,7 @@ export interface AccessRecord {
   applicationKey: string;
   status: AccessStatus;
   reason: string | null;
+  sumber: AccessSumber;
   actor: ActorRef;
   grantedAt: string | null;
   revokedAt: string | null;
