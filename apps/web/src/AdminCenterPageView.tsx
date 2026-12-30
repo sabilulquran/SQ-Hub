@@ -105,6 +105,8 @@ const knownErrors: Record<string, string> = {
   MACHINE_CLIENT_IN_USE: "Client ID Keycloak ini sudah dipakai aplikasi lain. Satu client hanya untuk satu aplikasi.",
   IDENTITY_DIRECTORY_UNAVAILABLE: "Direktori Staff sedang tidak tersedia. Coba lagi beberapa saat.",
   ADMIN_VERIFICATION_UNAVAILABLE: "Verifikasi administrasi sedang tidak tersedia. Coba lagi beberapa saat.",
+  AKSES_DASAR_SIBUK: "Pembagian akses otomatis sedang berjalan. Tidak ada yang diubah; simpan lagi sebentar lagi.",
+  TARIK_TIDAK_BERLAKU: "Akses otomatis aplikasi ini tidak bisa ditarik sekaligus. Tidak ada yang diubah.",
 };
 
 function readableError(error: unknown, fallback: string) {
@@ -152,7 +154,7 @@ export function AdminCenterPage({
   const [dasarAlasan, setDasarAlasan] = useState("");
   const [dasarSaving, setDasarSaving] = useState(false);
   const [dasarMessage, setDasarMessage] = useState<string | null>(null);
-  // HUB-IMPL-030 §3.4: berapa orang memegang aplikasi ini hanya karena penyelaras, dan apakah
+  // HUB-IMPL-030 §3.5: berapa orang memegang aplikasi ini hanya karena penyelaras, dan apakah
   // administrator memilih menariknya saat mematikan penanda.
   const [dasarOtomatis, setDasarOtomatis] = useState<{ key: string; jumlah: number } | null>(null);
   const [dasarTarik, setDasarTarik] = useState(false);
@@ -349,7 +351,12 @@ export function AdminCenterPage({
       .catch(() => { if (!batal) setDasarOtomatis(null); });
     return () => { batal = true; };
   }, [adminFetch, applicationFormFor, previewApplications]);
-  const jumlahOtomatis = dasarOtomatis && dasarOtomatis.key === applicationForm.key ? dasarOtomatis.jumlah : null;
+  // Hanya untuk aplikasi yang memang sedang dibuka: formulir "Daftarkan aplikasi" yang kebetulan
+  // diketik dengan kunci aplikasi yang tadi dibuka tidak boleh menawarkan angka lama.
+  const jumlahOtomatis =
+    dasarOtomatis && applicationFormFor !== NEW_APPLICATION && dasarOtomatis.key === applicationFormFor && applicationForm.key === applicationFormFor
+      ? dasarOtomatis.jumlah
+      : null;
 
   const saveAksesDasar = async () => {
     const key = applicationForm.key.trim();
@@ -615,7 +622,7 @@ export function AdminCenterPage({
                           <input type="checkbox" checked={Boolean(applicationForm.cabutSaatKeluar)} disabled={Boolean(applicationForm.aksesDasar)} onChange={(event) => setApplicationForm((current) => ({ ...current, cabutSaatKeluar: event.target.checked }))} className="mt-0.5 h-4 w-4" />
                           <span><span className="block text-xs font-bold text-brand-heading">Cabut otomatis saat pegawai keluar</span><span className="sq-admin-helper block">Begitu HCIS menyatakan seseorang tidak lagi aktif, aksesnya ke aplikasi ini ditutup. Akun loginnya tidak ikut dimatikan.</span></span>
                         </label>
-                        <PilihanTarikOtomatis jumlah={jumlahOtomatis} aksesDasar={Boolean(applicationForm.aksesDasar)} checked={dasarTarik} onChange={setDasarTarik} />
+                        <PilihanTarikOtomatis kunci={applicationForm.key} jumlah={jumlahOtomatis} aksesDasar={Boolean(applicationForm.aksesDasar)} checked={dasarTarik} onChange={setDasarTarik} />
                         <div className="mt-3"><Field label="Alasan perubahan" helper="Wajib diisi; tersimpan di jejak audit."><input value={dasarAlasan} onChange={(event) => setDasarAlasan(event.target.value)} placeholder="Contoh: keputusan owner 26 Desember 2026" className="sq-admin-input" /></Field></div>
                         {dasarMessage ? <InlineMessage>{dasarMessage}</InlineMessage> : null}
                         <button type="button" disabled={dasarSaving || Boolean(previewApplications)} onClick={() => void saveAksesDasar()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-brand-primary-deep disabled:cursor-not-allowed disabled:opacity-50">{dasarSaving ? "Menyimpan..." : "Simpan akses dasar"}</button>

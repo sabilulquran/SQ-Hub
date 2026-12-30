@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { TarikTidakBerlakuError } from "./repository.js";
 import type { ApplicationAccessRepository, ApplicationUpsertInput, HasilOtomatis } from "./repository.js";
 import type { AccessDecision, AccessRecord, ActorRef, ApplicationRecord, AuditRecord, IdentityRef } from "./types.js";
 
@@ -92,6 +93,9 @@ export function governanceSummaryUrl(canonicalUrl: string, summaryPath: string):
   if (target.origin !== base.origin) throw new Error("governance summary path leaves the application origin");
   return target;
 }
+
+/** HUB-IMPL-030 §3.5: the one application whose automatic access is never withdrawn in bulk. */
+export const KUNCI_TANPA_TARIK = "hcis";
 
 export class ApplicationAccessService {
   constructor(private readonly repository: ApplicationAccessRepository) {}
@@ -262,21 +266,35 @@ export class ApplicationAccessService {
     return this.repository.setelPenandaDasar(parsed);
   }
 
-  /** HUB-IMPL-030 §3.4: people who hold this application only because the reconciler gave it. */
+  /** HUB-IMPL-030 §3.5: people who hold this application only because the reconciler gave it. */
   hitungOtomatisAktif(applicationKey: string): Promise<number> {
     return this.repository.hitungOtomatisAktif(applicationKeySchema.parse(applicationKey));
   }
 
-  /** HUB-IMPL-030 §3.4: take back what the reconciler gave for an application that is no longer basic. */
-  tarikOtomatis(input: { applicationKey: string; alasan: string; actor: ActorRef }): Promise<number> {
+  /**
+   * HUB-IMPL-030 §3.5: make an application stop being a basic one and take back what the
+   * reconciler gave for it, as one act.
+   *
+   * `hcis` is refused. Every invitation writes its `hcis` grant as an automatic row whatever the
+   * flag says (§9 E), so here "what the reconciler gave" would be nearly every employee's way
+   * into HCIS, and nothing would hand it back while the flag stays off.
+   */
+  tarikOtomatis(input: {
+    applicationKey: string;
+    cabutSaatKeluar: boolean;
+    alasan: string;
+    actor: ActorRef;
+  }): Promise<{ application: ApplicationRecord; ditarik: number }> {
     const parsed = z
       .object({
         applicationKey: applicationKeySchema,
-        alasan: z.string().trim().min(1).max(900),
+        cabutSaatKeluar: z.boolean(),
+        alasan: z.string().trim().min(1).max(1000),
         actor: actorSchema,
       })
       .strict()
       .parse(input);
+    if (parsed.applicationKey === KUNCI_TANPA_TARIK) throw new TarikTidakBerlakuError(parsed.applicationKey);
     return this.repository.tarikOtomatis(parsed);
   }
 

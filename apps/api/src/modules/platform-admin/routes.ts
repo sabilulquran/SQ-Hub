@@ -7,13 +7,18 @@ import type { PgAksesDasarRepository } from "../akses-dasar/repository.js";
 import type { PenyelarasAksesDasar } from "../akses-dasar/service.js";
 import type { ModePenyelaras } from "../akses-dasar/types.js";
 
-import { AksesDasarMasihMenyalaError, MachineClientInUseError, UnknownApplicationError } from "../application-access/repository.js";
+import {
+  MachineClientInUseError,
+  PenyelarasSedangBerjalanError,
+  TarikTidakBerlakuError,
+  UnknownApplicationError,
+} from "../application-access/repository.js";
 import {
   applicationKeySchema,
   machineClientIdSchema,
   type ApplicationAccessService,
 } from "../application-access/service.js";
-import type { AuditRecord } from "../application-access/types.js";
+import type { ApplicationRecord, AuditRecord } from "../application-access/types.js";
 import {
   hubRequestCookies,
   type HubCookieRequest,
@@ -71,9 +76,8 @@ const penandaDasarSchema = z
   .object({
     aksesDasar: z.boolean(),
     cabutSaatKeluar: z.boolean(),
-    // 900, not 1000: the reason is carried inside the longer reason written on each closed row.
-    alasan: z.string().trim().min(1).max(900),
-    /** §3.4: also close the access the reconciler already handed out for this application. */
+    alasan: z.string().trim().min(1).max(1000),
+    /** §3.5: also close the access the reconciler already handed out for this application. */
     tarikOtomatis: z.boolean().optional(),
   })
   .strict()
@@ -215,36 +219,47 @@ export function registerPlatformAdminRoutes(
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
       const body = penandaDasarSchema.parse(request.body);
       const registry = input.applicationRegistry;
-      // Checked before the flag is written: a build without the withdrawal must not switch the
-      // flag off and then fail to do the half the administrator also asked for.
-      if (body.tarikOtomatis && !registry.tarikOtomatis) throw new FiturTidakTersediaError();
-      const application = await registry.setelPenandaDasar({
-        applicationKey: params.applicationKey,
-        aksesDasar: body.aksesDasar,
-        cabutSaatKeluar: body.cabutSaatKeluar,
-        alasan: body.alasan,
-        actor: actorForSession(session),
-      });
-      // The flag is off and committed first; only then is the handed-out access taken back. If
-      // this second step fails the administrator saves again with the same tick: both steps are
-      // idempotent, and the repository refuses the withdrawal while the flag is still on.
-      const ditarik = body.tarikOtomatis && registry.tarikOtomatis
-        ? await registry.tarikOtomatis({
-            applicationKey: params.applicationKey,
-            alasan: body.alasan,
-            actor: actorForSession(session),
-          })
-        : null;
-      const otomatisAktif = registry.hitungOtomatisAktif
-        ? await registry.hitungOtomatisAktif(params.applicationKey)
-        : null;
+      const actor = actorForSession(session);
+      let application: ApplicationRecord;
+      let ditarik: number | null = null;
+      if (body.tarikOtomatis) {
+        // §3.5: the flag goes off and the handed-out access comes back in one transaction, so a
+        // failure here leaves both exactly as they were and the screen's "gagal" stays true.
+        if (!registry.tarikOtomatis) throw new FiturTidakTersediaError();
+        const hasil = await registry.tarikOtomatis({
+          applicationKey: params.applicationKey,
+          cabutSaatKeluar: body.cabutSaatKeluar,
+          alasan: body.alasan,
+          actor,
+        });
+        application = hasil.application;
+        ditarik = hasil.ditarik;
+      } else {
+        application = await registry.setelPenandaDasar({
+          applicationKey: params.applicationKey,
+          aksesDasar: body.aksesDasar,
+          cabutSaatKeluar: body.cabutSaatKeluar,
+          alasan: body.alasan,
+          actor,
+        });
+      }
+      // The number is for the screen only; failing to read it must not turn a saved change into
+      // an error the administrator would answer by saving again.
+      let otomatisAktif: number | null = null;
+      if (registry.hitungOtomatisAktif) {
+        try {
+          otomatisAktif = await registry.hitungOtomatisAktif(params.applicationKey);
+        } catch {
+          otomatisAktif = null;
+        }
+      }
       return reply.send({ application: toBrowserApplication(application), ditarik, otomatisAktif });
     } catch (error) {
       return sendAdminError(reply, error);
     }
   });
 
-  // §3.4: how many people hold this application only because the reconciler gave it, so the
+  // §3.5: how many people hold this application only because the reconciler gave it, so the
   // screen can say the number before the administrator decides to take it back.
   app.get("/admin/applications/:applicationKey/akses-dasar", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -599,6 +614,8 @@ function toBrowserAudit(record: AuditRecord) {
     "aksesDasarSebelumnya",
     "cabutSaatKeluarSebelumnya",
     "sumber",
+    // §3.5: berapa orang yang akses otomatisnya ditarik administrator.
+    "ditarik",
     // Perubahan saklar penyelaras (akses_dasar.setelan).
     "mode",
     "modeSebelumnya",
@@ -645,7 +662,8 @@ function sendAdminError(
   if (error instanceof AdminOriginError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof z.ZodError) return reply.status(400).send({ error: "INVALID_REQUEST" });
   if (error instanceof UnknownApplicationError) return reply.status(404).send({ error: "UNKNOWN_APPLICATION" });
-  if (error instanceof AksesDasarMasihMenyalaError) return reply.status(409).send({ error: "AKSES_DASAR_MASIH_MENYALA" });
+  if (error instanceof PenyelarasSedangBerjalanError) return reply.status(409).send({ error: "AKSES_DASAR_SIBUK" });
+  if (error instanceof TarikTidakBerlakuError) return reply.status(409).send({ error: "TARIK_TIDAK_BERLAKU" });
   if (error instanceof FiturTidakTersediaError) return reply.status(404).send({ error: "NOT_FOUND" });
   if (error instanceof MachineClientInUseError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof IdentityDirectoryError) {

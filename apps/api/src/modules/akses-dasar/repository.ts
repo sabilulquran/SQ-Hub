@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
 import type { ActorRef, IdentityRef } from "../application-access/types.js";
+import { AKTOR_PENYELARAS } from "./types.js";
 import type {
   AplikasiDasar,
   BarisAkses,
@@ -306,9 +307,9 @@ export class PgAksesDasarRepository {
         FROM application_access aa
         JOIN applications a ON a.id = aa.application_id
         WHERE aa.status = 'revoked' AND aa.sumber = 'otomatis' AND aa.revoked_at IS NOT NULL
-          -- Hanya yang ditutup penyelaras sendiri. Penarikan per aplikasi oleh administrator (§3.4)
+          -- Hanya yang ditutup penyelaras sendiri. Penarikan per aplikasi oleh administrator (§3.5)
           -- juga meninggalkan baris 'otomatis' yang tercabut, tetapi orangnya tidak keluar.
-          AND aa.actor_ref = 'system:akses-dasar'
+          AND aa.actor_ref = $2
           AND NOT EXISTS (
             SELECT 1 FROM application_access lain
             WHERE lain.identity_issuer = aa.identity_issuer
@@ -319,7 +320,7 @@ export class PgAksesDasarRepository {
         ORDER BY max(aa.revoked_at) DESC
         LIMIT $1
       `,
-      [Math.max(1, Math.min(limit, 200))],
+      [Math.max(1, Math.min(limit, 200)), AKTOR_PENYELARAS.ref],
     );
     return result.rows.map((row) => ({
       identitas: { issuer: row.issuer, subject: row.subject },
