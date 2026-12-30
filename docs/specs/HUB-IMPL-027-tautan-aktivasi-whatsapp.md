@@ -76,7 +76,11 @@ pertama maupun kiriman ulang.
 4. **Kontak yang belum terbukti diverifikasi belakangan** dari halaman pengaturan akun.
    `VERIFY_EMAIL` karena itu **tidak lagi dipasang saat pembuatan akun**, pegawai maupun organ:
    memaksa verifikasi surel pada login pertama akan mengurung orang yang mengaktifkan lewat
-   WhatsApp justru karena surelnya tidak sampai. Verifikasi dua langkah tetap wajib.
+   WhatsApp justru karena surelnya tidak sampai.
+
+   Butir ini **belum lengkap**: jalan bagi pemilik akun untuk membuktikan alamatnya sendiri adalah
+   pekerjaan lanjutan, bukan sesuatu yang sudah ada. Timbangannya ada di runbook hardening
+   `sq-core-ops` (repository privat).
 
 Dua perubahan skema memungkinkannya (migrasi `0047_aktivasi_paralel.sql`):
 
