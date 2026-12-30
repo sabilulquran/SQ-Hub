@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
+import { KUNCI_PUTARAN } from "../akses-dasar/repository.js";
 import type {
   AccessDecision,
   AccessRecord,
@@ -144,6 +145,13 @@ export interface ApplicationAccessRepository {
     alasan: string;
     actor: ActorRef;
   }): Promise<ApplicationRecord>;
+  hitungOtomatisAktif(applicationKey: string): Promise<number>;
+  tarikOtomatis(input: {
+    applicationKey: string;
+    cabutSaatKeluar: boolean;
+    alasan: string;
+    actor: ActorRef;
+  }): Promise<{ application: ApplicationRecord; ditarik: number }>;
 }
 
 /**
@@ -154,7 +162,11 @@ export interface ApplicationAccessRepository {
 export type HasilOtomatis = "diterapkan" | "dilewati";
 
 export class PgApplicationAccessRepository implements ApplicationAccessRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    /** How long the withdrawal of §3.5 waits for a running reconciler round before giving up. */
+    private readonly tungguKunciMs = 15_000,
+  ) {}
 
   async listApplications(): Promise<ApplicationRecord[]> {
     const result = await this.pool.query<ApplicationRow>(`
@@ -579,39 +591,157 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const sebelum = await client.query<{ aksesDasar: boolean; cabutSaatKeluar: boolean }>(
-        'SELECT akses_dasar AS "aksesDasar", cabut_saat_keluar AS "cabutSaatKeluar" FROM applications WHERE application_key = $1',
-        [input.applicationKey],
-      );
-      if (!sebelum.rows[0]) throw new UnknownApplicationError(input.applicationKey);
-      const result = await client.query<ApplicationRow>(
+      const row = await this.tulisPenandaDasar(client, input);
+      await client.query("COMMIT");
+      return row;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** The flag write and its audit row, inside the caller's transaction. */
+  private async tulisPenandaDasar(
+    client: PoolClient,
+    input: { applicationKey: string; aksesDasar: boolean; cabutSaatKeluar: boolean; alasan: string; actor: ActorRef },
+  ): Promise<ApplicationRow> {
+    const sebelum = await client.query<{ aksesDasar: boolean; cabutSaatKeluar: boolean }>(
+      'SELECT akses_dasar AS "aksesDasar", cabut_saat_keluar AS "cabutSaatKeluar" FROM applications WHERE application_key = $1',
+      [input.applicationKey],
+    );
+    if (!sebelum.rows[0]) throw new UnknownApplicationError(input.applicationKey);
+    const result = await client.query<ApplicationRow>(
+      `
+        UPDATE applications
+        SET akses_dasar = $2, cabut_saat_keluar = $3, updated_at = now()
+        WHERE application_key = $1
+        RETURNING ${APPLICATION_COLUMNS}
+      `,
+      [input.applicationKey, input.aksesDasar, input.cabutSaatKeluar],
+    );
+    const row = result.rows[0];
+    if (!row) throw new UnknownApplicationError(input.applicationKey);
+    await this.insertAudit(client, {
+      actor: input.actor,
+      action: "application.akses_dasar",
+      targetType: "application",
+      targetRef: input.applicationKey,
+      outcome: "succeeded",
+      payload: {
+        applicationKey: input.applicationKey,
+        reason: input.alasan,
+        aksesDasar: String(input.aksesDasar),
+        cabutSaatKeluar: String(input.cabutSaatKeluar),
+        aksesDasarSebelumnya: String(sebelum.rows[0].aksesDasar),
+        cabutSaatKeluarSebelumnya: String(sebelum.rows[0].cabutSaatKeluar),
+      },
+    });
+    return row;
+  }
+
+  /** HUB-IMPL-030 §3.5: how many people hold this application only because the reconciler gave it. */
+  async hitungOtomatisAktif(applicationKey: string): Promise<number> {
+    const result = await this.pool.query<{ jumlah: number | null }>(
+      `
+        SELECT (
+          SELECT count(*)::int FROM application_access aa
+          WHERE aa.application_id = a.id AND aa.status = 'active' AND aa.sumber = 'otomatis'
+        ) AS "jumlah"
+        FROM applications a WHERE a.application_key = $1
+      `,
+      [applicationKey],
+    );
+    const row = result.rows[0];
+    if (!row) throw new UnknownApplicationError(applicationKey);
+    return row.jumlah ?? 0;
+  }
+
+  /**
+   * HUB-IMPL-030 §3.5: an administrator makes one application stop being a basic one and takes
+   * back what the reconciler handed out for it, in a single transaction.
+   *
+   * Only open rows the reconciler owns are closed. A grant a person made is theirs and stays.
+   * The rows keep `sumber = 'otomatis'`, so this is not the sticky hand revocation of §9 B: the
+   * day the application is made basic again, the reconciler gives it back by itself.
+   *
+   * The flag goes off in the same transaction — never before it, so there is no state in which
+   * the flag is off and the access still out, and never left on, because the next round would
+   * hand everything straight back. The round lock is held for the transaction: a round that read
+   * the flag while it was still on has finished writing before this starts, and none starts
+   * until this is committed. A round that does not let go in time fails this whole, unchanged.
+   */
+  async tarikOtomatis(input: {
+    applicationKey: string;
+    cabutSaatKeluar: boolean;
+    alasan: string;
+    actor: ActorRef;
+  }): Promise<{ application: ApplicationRecord; ditarik: number }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL lock_timeout = '${Math.max(1, Math.trunc(this.tungguKunciMs))}ms'`);
+      try {
+        await client.query("SELECT pg_advisory_xact_lock($1)", [KUNCI_PUTARAN]);
+      } catch (error) {
+        // 55P03 lock_not_available: the reconciler is in the middle of a round.
+        if ((error as { code?: string }).code === "55P03") throw new PenyelarasSedangBerjalanError();
+        throw error;
+      }
+      const application = await this.tulisPenandaDasar(client, {
+        applicationKey: input.applicationKey,
+        aksesDasar: false,
+        cabutSaatKeluar: input.cabutSaatKeluar,
+        alasan: input.alasan,
+        actor: input.actor,
+      });
+
+      const alasan = `Aplikasi tidak lagi akses dasar; ditarik administrator: ${input.alasan}`;
+      const ditarik = await client.query<{ issuer: string; subject: string }>(
         `
-          UPDATE applications
-          SET akses_dasar = $2, cabut_saat_keluar = $3, updated_at = now()
-          WHERE application_key = $1
-          RETURNING ${APPLICATION_COLUMNS}
+          UPDATE application_access SET
+            status = 'revoked',
+            reason = $2,
+            actor_kind = $3,
+            actor_ref = $4,
+            granted_at = NULL,
+            revoked_at = now(),
+            updated_at = now()
+          WHERE application_id = $1 AND status = 'active' AND sumber = 'otomatis'
+          RETURNING identity_issuer AS "issuer", identity_subject AS "subject"
         `,
-        [input.applicationKey, input.aksesDasar, input.cabutSaatKeluar],
+        [application.id, alasan, input.actor.kind, input.actor.ref],
       );
-      const row = result.rows[0];
-      if (!row) throw new UnknownApplicationError(input.applicationKey);
+      for (const row of ditarik.rows) {
+        await this.insertAudit(client, {
+          actor: input.actor,
+          action: "application_access.revoke",
+          targetType: "application_access",
+          targetRef: makeAccessTargetRef({ issuer: row.issuer, subject: row.subject }, input.applicationKey),
+          outcome: "succeeded",
+          payload: {
+            applicationKey: input.applicationKey,
+            reason: alasan,
+            sumber: "otomatis",
+            sebelumnya: "active",
+            sumberSebelumnya: "otomatis",
+          },
+        });
+      }
+      // One row for the act itself, also when nobody held the application: "an administrator
+      // asked for this, and it touched nobody" is an answer the trail should be able to give.
+      // A string, like the flags above: the Admin Center's audit screen passes on strings only.
       await this.insertAudit(client, {
         actor: input.actor,
-        action: "application.akses_dasar",
+        action: "application.akses_dasar_tarik",
         targetType: "application",
         targetRef: input.applicationKey,
         outcome: "succeeded",
-        payload: {
-          applicationKey: input.applicationKey,
-          reason: input.alasan,
-          aksesDasar: String(input.aksesDasar),
-          cabutSaatKeluar: String(input.cabutSaatKeluar),
-          aksesDasarSebelumnya: String(sebelum.rows[0].aksesDasar),
-          cabutSaatKeluarSebelumnya: String(sebelum.rows[0].cabutSaatKeluar),
-        },
+        payload: { applicationKey: input.applicationKey, reason: input.alasan, ditarik: String(ditarik.rows.length) },
       });
       await client.query("COMMIT");
-      return row;
+      return { application, ditarik: ditarik.rows.length };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -655,6 +785,22 @@ export class UnknownApplicationError extends Error {
   constructor(public readonly applicationKey: string) {
     super(`Unknown application: ${applicationKey}`);
     this.name = "UnknownApplicationError";
+  }
+}
+
+/** HUB-IMPL-030 §3.5: a reconciler round held its lock for longer than the withdrawal waits. */
+export class PenyelarasSedangBerjalanError extends Error {
+  constructor() {
+    super("The basic-access reconciler is in the middle of a round");
+    this.name = "PenyelarasSedangBerjalanError";
+  }
+}
+
+/** HUB-IMPL-030 §3.5: this application's automatic access is never taken back in bulk. */
+export class TarikTidakBerlakuError extends Error {
+  constructor(public readonly applicationKey: string) {
+    super(`Automatic access to ${applicationKey} is not withdrawn in bulk`);
+    this.name = "TarikTidakBerlakuError";
   }
 }
 

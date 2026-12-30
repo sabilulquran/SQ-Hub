@@ -7,13 +7,18 @@ import type { PgAksesDasarRepository } from "../akses-dasar/repository.js";
 import type { PenyelarasAksesDasar } from "../akses-dasar/service.js";
 import type { ModePenyelaras } from "../akses-dasar/types.js";
 
-import { MachineClientInUseError, UnknownApplicationError } from "../application-access/repository.js";
+import {
+  MachineClientInUseError,
+  PenyelarasSedangBerjalanError,
+  TarikTidakBerlakuError,
+  UnknownApplicationError,
+} from "../application-access/repository.js";
 import {
   applicationKeySchema,
   machineClientIdSchema,
   type ApplicationAccessService,
 } from "../application-access/service.js";
-import type { AuditRecord } from "../application-access/types.js";
+import type { ApplicationRecord, AuditRecord } from "../application-access/types.js";
 import {
   hubRequestCookies,
   type HubCookieRequest,
@@ -72,8 +77,11 @@ const penandaDasarSchema = z
     aksesDasar: z.boolean(),
     cabutSaatKeluar: z.boolean(),
     alasan: z.string().trim().min(1).max(1000),
+    /** §3.5: also close the access the reconciler already handed out for this application. */
+    tarikOtomatis: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => !(value.tarikOtomatis && value.aksesDasar), { path: ["tarikOtomatis"] });
 
 const setelanDasarSchema = z
   .object({
@@ -100,12 +108,16 @@ class AdminOriginError extends Error {
   readonly code = "ADMIN_ORIGIN_FORBIDDEN";
 }
 
+/** The registry this instance was built with does not carry the capability the route needs. */
+class FiturTidakTersediaError extends Error {}
+
 export function registerPlatformAdminRoutes(
   app: FastifyInstance,
   input: {
     hubAuth: HubAuthRuntime;
     platformAdmin: Pick<PlatformAdminService, "authorize">;
-    applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">;
+    applicationRegistry: Pick<ApplicationAccessService, "listApplications" | "upsertApplication" | "setelPenandaDasar">
+      & Partial<Pick<ApplicationAccessService, "hitungOtomatisAktif" | "tarikOtomatis">>;
     allowedOrigin?: string;
     applicationAccess?: Pick<
       ApplicationAccessService,
@@ -206,14 +218,56 @@ export function registerPlatformAdminRoutes(
       requireSameOrigin(request.headers.origin, input.allowedOrigin);
       const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
       const body = penandaDasarSchema.parse(request.body);
-      const application = await input.applicationRegistry.setelPenandaDasar({
-        applicationKey: params.applicationKey,
-        aksesDasar: body.aksesDasar,
-        cabutSaatKeluar: body.cabutSaatKeluar,
-        alasan: body.alasan,
-        actor: actorForSession(session),
-      });
-      return reply.send({ application: toBrowserApplication(application) });
+      const registry = input.applicationRegistry;
+      const actor = actorForSession(session);
+      let application: ApplicationRecord;
+      let ditarik: number | null = null;
+      if (body.tarikOtomatis) {
+        // §3.5: the flag goes off and the handed-out access comes back in one transaction, so a
+        // failure here leaves both exactly as they were and the screen's "gagal" stays true.
+        if (!registry.tarikOtomatis) throw new FiturTidakTersediaError();
+        const hasil = await registry.tarikOtomatis({
+          applicationKey: params.applicationKey,
+          cabutSaatKeluar: body.cabutSaatKeluar,
+          alasan: body.alasan,
+          actor,
+        });
+        application = hasil.application;
+        ditarik = hasil.ditarik;
+      } else {
+        application = await registry.setelPenandaDasar({
+          applicationKey: params.applicationKey,
+          aksesDasar: body.aksesDasar,
+          cabutSaatKeluar: body.cabutSaatKeluar,
+          alasan: body.alasan,
+          actor,
+        });
+      }
+      // The number is for the screen only; failing to read it must not turn a saved change into
+      // an error the administrator would answer by saving again.
+      let otomatisAktif: number | null = null;
+      if (registry.hitungOtomatisAktif) {
+        try {
+          otomatisAktif = await registry.hitungOtomatisAktif(params.applicationKey);
+        } catch {
+          otomatisAktif = null;
+        }
+      }
+      return reply.send({ application: toBrowserApplication(application), ditarik, otomatisAktif });
+    } catch (error) {
+      return sendAdminError(reply, error);
+    }
+  });
+
+  // §3.5: how many people hold this application only because the reconciler gave it, so the
+  // screen can say the number before the administrator decides to take it back.
+  app.get("/admin/applications/:applicationKey/akses-dasar", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      await authorizeSession(request, input);
+      const params = z.object({ applicationKey: applicationKeySchema }).parse(request.params);
+      if (!input.applicationRegistry.hitungOtomatisAktif) throw new FiturTidakTersediaError();
+      return reply.send({ otomatisAktif: await input.applicationRegistry.hitungOtomatisAktif(params.applicationKey) });
     } catch (error) {
       return sendAdminError(reply, error);
     }
@@ -560,6 +614,8 @@ function toBrowserAudit(record: AuditRecord) {
     "aksesDasarSebelumnya",
     "cabutSaatKeluarSebelumnya",
     "sumber",
+    // §3.5: berapa orang yang akses otomatisnya ditarik administrator.
+    "ditarik",
     // Perubahan saklar penyelaras (akses_dasar.setelan).
     "mode",
     "modeSebelumnya",
@@ -606,6 +662,9 @@ function sendAdminError(
   if (error instanceof AdminOriginError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof z.ZodError) return reply.status(400).send({ error: "INVALID_REQUEST" });
   if (error instanceof UnknownApplicationError) return reply.status(404).send({ error: "UNKNOWN_APPLICATION" });
+  if (error instanceof PenyelarasSedangBerjalanError) return reply.status(409).send({ error: "AKSES_DASAR_SIBUK" });
+  if (error instanceof TarikTidakBerlakuError) return reply.status(409).send({ error: "TARIK_TIDAK_BERLAKU" });
+  if (error instanceof FiturTidakTersediaError) return reply.status(404).send({ error: "NOT_FOUND" });
   if (error instanceof MachineClientInUseError) return reply.status(error.statusCode).send({ error: error.code });
   if (error instanceof IdentityDirectoryError) {
     return reply.status(503).send({ error: "IDENTITY_DIRECTORY_UNAVAILABLE" });

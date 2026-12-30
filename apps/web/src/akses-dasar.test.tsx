@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AksesDasarView, kalimatPutaran } from "@/AksesDasarCard";
+import { PilihanTarikOtomatis, pesanSimpanDasar } from "@/AksesDasarTarik";
 import type { AksesDasarPutaran, AksesDasarRingkasan } from "@/types";
 
 function putaran(ubah: Partial<AksesDasarPutaran> = {}): AksesDasarPutaran {
@@ -103,5 +104,30 @@ describe("kartu akses dasar", () => {
   it("mengakui daftar pengingat yang belum tentu lengkap", () => {
     const html = renderToStaticMarkup(<AksesDasarView data={ringkasan({ pengingatGagal: 3 })} />);
     expect(html).toContain("3 akun tidak bisa diperiksa sekarang");
+  });
+});
+
+describe("menarik akses otomatis saat penanda dimatikan (HUB-IMPL-030 §3.5)", () => {
+  it("menyebut berapa orang yang akan kehilangan akses, dan bahwa akses tangan tidak disentuh", () => {
+    const html = renderToStaticMarkup(<PilihanTarikOtomatis kunci="kerja-sq" jumlah={8} aksesDasar={false} checked={false} onChange={() => undefined} />);
+    expect(html).toContain("Tarik juga dari 8 orang");
+    expect(html).toContain("tidak disentuh");
+    expect(html).toContain("mendapatkannya kembali");
+  });
+
+  it("tidak muncul selama penandanya menyala, atau bila tidak ada yang bisa ditarik", () => {
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis kunci="kerja-sq" jumlah={8} aksesDasar checked={false} onChange={() => undefined} />)).toBe("");
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis kunci="kerja-sq" jumlah={0} aksesDasar={false} checked={false} onChange={() => undefined} />)).toBe("");
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis kunci="kerja-sq" jumlah={null} aksesDasar={false} checked={false} onChange={() => undefined} />)).toBe("");
+  });
+
+  it("tidak ditawarkan untuk HCIS, yang akses otomatisnya adalah pintu masuk hampir semua pegawai", () => {
+    expect(renderToStaticMarkup(<PilihanTarikOtomatis kunci="hcis" jumlah={14} aksesDasar={false} checked={false} onChange={() => undefined} />)).toBe("");
+  });
+
+  it("melaporkan jumlah yang benar-benar ditarik sesudah disimpan", () => {
+    expect(pesanSimpanDasar(null)).toBe("Penanda akses dasar disimpan.");
+    expect(pesanSimpanDasar(0)).toContain("Tidak ada akses otomatis");
+    expect(pesanSimpanDasar(8)).toContain("ditarik dari 8 orang");
   });
 });
