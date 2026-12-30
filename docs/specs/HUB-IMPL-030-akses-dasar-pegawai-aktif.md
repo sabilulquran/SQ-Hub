@@ -1,6 +1,6 @@
 # HUB-IMPL-030 — Akses dasar pegawai aktif
 
-**Status:** `DRAFT` (30 Des 2026). Dibangun atas keputusan owner 26 Des 2026 ("Setuju.") bahwa bagan dan status pegawai menjadi sumber akses, dan jawaban owner 30 Des 2026 "Ya, semua pegawai" atas pertanyaan "Kerja diberikan ke semua pegawai aktif?".
+**Status:** `ACCEPTED` (30 Des 2026): terpasang di production sebagai `hub-da0a1064-20261230`, dan owner menerima kelima asumsi di §9 pada hari yang sama ("Ya, pakai semua"). Dibangun atas keputusan owner 26 Des 2026 ("Setuju.") bahwa bagan dan status pegawai menjadi sumber akses, dan jawaban owner 30 Des 2026 "Ya, semua pegawai" atas pertanyaan "Kerja diberikan ke semua pegawai aktif?".
 **Mengubah:** baris "Staff changes" pada [roadmap dan decision register](../product/roadmap-and-decision-register.md), yang sampai hari ini melarang perubahan status pegawai memberi atau mencabut Application Access.
 **Terkait:** HUB-IMPL-002 (registry dan Application Access), HUB-IMPL-013 (Identity Lifecycle), HUB-IMPL-018 (Organization Directory), HUB-IMPL-024 (aktivasi diminta HCIS), ORGAN-IMPL-002 dan ORGAN-IMPL-003 (keanggotaan organ), KERJA-IMPL-001 §7.2 dan QURAN-IMPL-001 §8.3 (dua aplikasi yang memeriksa akses).
 
@@ -64,8 +64,8 @@ Masing-masing punya uji sendiri. Empat yang pertama menutup **pencabutan** pada 
 1. Sinkron Directory yang memicu putaran ini gagal → `sinkron_gagal`.
 2. Proyeksi lebih tua dari 15 menit → `direktori_basi` (aturan kesegaran yang sama dengan HUB-IMPL-018 §11). Yang diukur adalah waktu **tarik** (`synchronized_at`), bukan `snapshot.asOf`: ekspor HCIS yang membeku dan selalu mengirim snapshot lama yang sama tidak akan tertangkap pengaman ini. `asOf` dicatat di `rincian` setiap putaran supaya keadaan itu terlihat; ambang untuk `asOf` sendiri masih `TBD` sampai semantiknya di HCIS dipastikan.
 3. Daftar orang kosong → `direktori_kosong`.
-4. Jumlah pegawai aktif turun di bawah 90% jumlah pada putaran tercatat terakhir → `penyusutan_tidak_wajar` (`DRAFT`).
-5. Rencana hendak mencabut lebih banyak dari `batas_pencabutan` (`DRAFT`: 5) → putaran berhenti **sebelum mencabut siapa pun**, hasilnya `tertahan`, sebabnya `batas_pencabutan`, dan administrator melihat tombol "Lanjutkan". Tombol itu memberi izin sekali pakai berlaku 30 menit; putaran berikut menghitung ulang dari awal, bukan menerapkan rencana lama.
+4. Jumlah pegawai aktif turun di bawah 90% jumlah pada putaran tercatat terakhir → `penyusutan_tidak_wajar` (ambang diterima owner, §9 D).
+5. Rencana hendak mencabut lebih banyak dari `batas_pencabutan` (nilai awal 5, diterima owner, §9 D) → putaran berhenti **sebelum mencabut siapa pun**, hasilnya `tertahan`, sebabnya `batas_pencabutan`, dan administrator melihat tombol "Lanjutkan". Tombol itu memberi izin sekali pakai berlaku 30 menit; putaran berikut menghitung ulang dari awal, bukan menerapkan rencana lama.
 6. Platform Administrator tidak pernah dicabut otomatis, dan keanggotaan adminnya tidak disentuh.
 
 ### 4.5 Idempotensi dan putaran berbarengan
@@ -108,7 +108,9 @@ Bila laporan pertama sudah memuat pencabutan, mode tulis **tidak** dinyalakan sa
 - **Registry aplikasi, di bawah daftarnya**: satu kartu berisi mode, hasil putaran terakhir dengan kalimat awam, sebab bila tertahan (yang menyebut **berapa orang** akan kehilangan akses), tombol "Lanjutkan" bila tahanannya soal batas dan modenya `tulis`, saklar tiga pilihan dengan tombol "Jalankan sekarang", dan daftar pengingat orang yang aksesnya sudah dicabut otomatis tetapi akun loginnya masih hidup (dibaca dari Keycloak, dibatasi 25 orang; bila ada yang gagal diperiksa, jumlahnya dikatakan supaya daftar yang pendek tidak terbaca sebagai "tidak ada").
 - **Kerja SQ**: pegawai yang punya akses tetapi belum ada di ruang mana pun melihat penjelasan apa itu Kerja, siapa yang memasukkan orang ke ruang, dan tautan ke pintu permintaan **bila memang ada yang terbuka**.
 
-## 9. Asumsi `DRAFT` yang diambil atas nama owner
+## 9. Keputusan owner atas lima asumsi awal
+
+Kelima butir di bawah mula-mula diambil sebagai asumsi `DRAFT`. Pada 30 Des 2026 semuanya disajikan kepada owner sebagai tabel A-E dengan pertanyaan "Lima asumsi akses dasar dipakai apa adanya?", dan dijawab **"Ya, pakai semua"**. Sejak itu kelimanya adalah aturan, bukan asumsi. Angka di butir D tetap bisa diubah Platform Administrator dari Admin SQ tanpa keputusan baru.
 
 - **A.** Saat pegawai keluar, semua akses aplikasinya dicabut otomatis (kecuali yang penandanya dimatikan); mematikan akun login tetap dengan tangan, dengan daftar pengingat.
 - **B.** Akses yang pernah dicabut dengan tangan tidak dikembalikan otomatis.
