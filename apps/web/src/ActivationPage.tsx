@@ -220,7 +220,7 @@ export function ActivationPage() {
  * The control is the page's, not the browser's: Edge draws a reveal button of its own on password
  * inputs, Safari on iOS draws none, so a page that relies on the browser has an eye on a laptop and
  * nothing on an iPhone. Edge's is switched off here so there is never two. The text is 16px on a
- * phone because iOS zooms the page when a smaller input takes focus.
+ * phone, upright or turned sideways, because iOS zooms the page when a smaller input takes focus.
  */
 export function PasswordInput({
   id,
@@ -228,23 +228,28 @@ export function PasswordInput({
   onChange,
   disabled,
   minLength,
+  defaultShown = false,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   minLength?: number;
+  /** Starts revealed. The page never passes it; the test does, having no way to press the button. */
+  defaultShown?: boolean;
 }) {
-  const [wanted, setWanted] = useState(false);
-  // Masked again the moment the form is sent, so the password is never left readable on a screen
-  // that is waiting, and a password manager still sees a password field at submit.
+  const [wanted, setWanted] = useState(defaultShown);
+  // Sending the form masks the field and forgets the choice: a password is not left readable on a
+  // screen that is waiting, and when Akun SQ turns it down the field comes back masked rather than
+  // opening by itself. Whoever wants to look again presses the eye again.
+  if (disabled && wanted) setWanted(false);
   const shown = wanted && !disabled;
   const Icon = shown ? EyeOff : Eye;
   return (
     <div className="relative mt-1.5">
       <input
         id={id}
-        className="w-full rounded-xl border border-border/80 bg-surface py-2.5 pl-3 pr-12 text-base sm:text-sm [&::-ms-clear]:hidden [&::-ms-reveal]:hidden"
+        className="w-full rounded-xl border border-border/80 bg-surface py-2.5 pl-3 pr-12 text-base lg:text-sm [&::-ms-clear]:hidden [&::-ms-reveal]:hidden"
         type={shown ? "text" : "password"}
         autoComplete="new-password"
         // Shown as plain text, a phone keyboard would otherwise capitalise and "correct" the password.
@@ -260,9 +265,12 @@ export function PasswordInput({
       <button
         type="button"
         className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-muted-foreground hover:text-brand-heading focus-visible:text-brand-heading focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-primary disabled:opacity-60"
+        // The label says what a press does and changes with it. No aria-pressed beside it: the two
+        // together read out as "Sembunyikan kata sandi, dipilih" while the password is in plain sight.
         aria-label={shown ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
-        aria-pressed={shown}
         aria-controls={id}
+        // Keeps the focus, and so the phone keyboard, on the field while the eye is pressed.
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => setWanted((current) => !current)}
         disabled={disabled}
       >

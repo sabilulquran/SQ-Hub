@@ -28,11 +28,26 @@ describe("the activation page's password fields", () => {
     const html = renderToStaticMarkup(<PasswordInput id="activation-password" value="" onChange={() => undefined} minLength={12} />);
     expect(html).toContain('type="password"');
     expect(html).toContain('aria-label="Tampilkan kata sandi"');
-    expect(html).toContain('aria-pressed="false"');
+    expect(html).not.toContain("aria-pressed");
     expect(html).toContain('aria-controls="activation-password"');
     // A control that submitted the form would send a half-typed password.
     expect(html).toContain('<button type="button"');
     expect(html).toContain('autoComplete="new-password"');
+  });
+
+  it("show the password when asked, and say what the next press does", () => {
+    const html = renderToStaticMarkup(<PasswordInput id="activation-password" value="" onChange={() => undefined} defaultShown />);
+    expect(html).toContain('type="text"');
+    expect(html).toContain('aria-label="Sembunyikan kata sandi"');
+    // Readable, a phone keyboard would otherwise capitalise and "correct" it.
+    expect(html).toContain('autoCapitalize="none"');
+    expect(html).toContain('autoCorrect="off"');
+  });
+
+  it("mask the password again while the form is being sent, whatever was chosen", () => {
+    const html = renderToStaticMarkup(<PasswordInput id="activation-password" value="" onChange={() => undefined} defaultShown disabled />);
+    expect(html).toContain('type="password"');
+    expect(html).toContain('aria-label="Tampilkan kata sandi"');
   });
 
   it("switch Edge's built-in reveal off so there is never a second eye", () => {
