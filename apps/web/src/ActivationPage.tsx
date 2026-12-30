@@ -1,4 +1,4 @@
-import { CheckCircle2, LoaderCircle, ShieldAlert } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, LoaderCircle, ShieldAlert } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { BrandLockup } from "@/components/BrandLockup";
@@ -171,15 +171,11 @@ export function ActivationPage() {
               <label className="mt-5 block text-sm font-semibold text-brand-heading" htmlFor="activation-password">
                 Kata sandi baru
               </label>
-              <input
+              <PasswordInput
                 id="activation-password"
-                className="mt-1.5 w-full rounded-xl border border-border/80 bg-surface px-3 py-2.5 text-sm"
-                type="password"
-                autoComplete="new-password"
                 minLength={MIN_PASSWORD}
-                required
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={setPassword}
                 disabled={stage.name === "saving"}
               />
               <p className="mt-1.5 text-xs text-muted-foreground">Minimal {MIN_PASSWORD} karakter.</p>
@@ -187,14 +183,10 @@ export function ActivationPage() {
               <label className="mt-4 block text-sm font-semibold text-brand-heading" htmlFor="activation-confirm">
                 Ulangi kata sandi
               </label>
-              <input
+              <PasswordInput
                 id="activation-confirm"
-                className="mt-1.5 w-full rounded-xl border border-border/80 bg-surface px-3 py-2.5 text-sm"
-                type="password"
-                autoComplete="new-password"
-                required
                 value={confirm}
-                onChange={(event) => setConfirm(event.target.value)}
+                onChange={setConfirm}
                 disabled={stage.name === "saving"}
               />
 
@@ -219,6 +211,64 @@ export function ActivationPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+/**
+ * A password field with its own show/hide control. Exported for the page test.
+ *
+ * The control is the page's, not the browser's: Edge draws a reveal button of its own on password
+ * inputs, Safari on iOS draws none, so a page that relies on the browser has an eye on a laptop and
+ * nothing on an iPhone. Edge's is switched off here so there is never two. The text is 16px on a
+ * phone because iOS zooms the page when a smaller input takes focus.
+ */
+export function PasswordInput({
+  id,
+  value,
+  onChange,
+  disabled,
+  minLength,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  minLength?: number;
+}) {
+  const [wanted, setWanted] = useState(false);
+  // Masked again the moment the form is sent, so the password is never left readable on a screen
+  // that is waiting, and a password manager still sees a password field at submit.
+  const shown = wanted && !disabled;
+  const Icon = shown ? EyeOff : Eye;
+  return (
+    <div className="relative mt-1.5">
+      <input
+        id={id}
+        className="w-full rounded-xl border border-border/80 bg-surface py-2.5 pl-3 pr-12 text-base sm:text-sm [&::-ms-clear]:hidden [&::-ms-reveal]:hidden"
+        type={shown ? "text" : "password"}
+        autoComplete="new-password"
+        // Shown as plain text, a phone keyboard would otherwise capitalise and "correct" the password.
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        minLength={minLength}
+        required
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+      />
+      <button
+        type="button"
+        className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-muted-foreground hover:text-brand-heading focus-visible:text-brand-heading focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-primary disabled:opacity-60"
+        aria-label={shown ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+        aria-pressed={shown}
+        aria-controls={id}
+        onClick={() => setWanted((current) => !current)}
+        disabled={disabled}
+      >
+        <Icon className="h-5 w-5" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
