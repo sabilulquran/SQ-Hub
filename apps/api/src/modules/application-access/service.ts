@@ -267,7 +267,7 @@ export class ApplicationAccessService {
   }
 
   /** HUB-IMPL-030 §3.5: people who hold this application only because the reconciler gave it. */
-  hitungOtomatisAktif(applicationKey: string): Promise<number> {
+  async hitungOtomatisAktif(applicationKey: string): Promise<number> {
     return this.repository.hitungOtomatisAktif(applicationKeySchema.parse(applicationKey));
   }
 
@@ -279,7 +279,7 @@ export class ApplicationAccessService {
    * flag says (§9 E), so here "what the reconciler gave" would be nearly every employee's way
    * into HCIS, and nothing would hand it back while the flag stays off.
    */
-  tarikOtomatis(input: {
+  async tarikOtomatis(input: {
     applicationKey: string;
     cabutSaatKeluar: boolean;
     alasan: string;
