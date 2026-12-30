@@ -17,6 +17,9 @@ import { PgOrganizationDirectory } from "../modules/organization-directory/repos
  *   lanjutkan               izin sekali pakai untuk melewati batas, berlaku 30 menit
  *   pulihkan [--apply]      cabut kembali setiap akses yang diberi penyelaras ini
  *
+ * `pulihkan --apply` sengaja melewati batas pencabutan, kunci putaran, dan kekebalan Platform
+ * Administrator: ia adalah jalan mundur, bukan putaran biasa (§11).
+ *
  * Yang dicetak hanya angka, kunci aplikasi, dan delapan karakter pertama sebuah subject —
  * tidak pernah nama, NIP, nomor, atau alamat surel (§10).
  */
@@ -28,6 +31,7 @@ const penyelaras = new PenyelarasAksesDasar({
   repository,
   akses,
   direktori: new PgOrganizationDirectory(pool),
+  issuerHub: config.keycloakIssuer,
   kunci: () => pool.connect(),
   log: (entry, message) => console.log(message, JSON.stringify(entry)),
 });
@@ -35,6 +39,8 @@ const penyelaras = new PenyelarasAksesDasar({
 const [perintah = "keadaan", ...sisa] = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 const bendera = new Set(process.argv.slice(2).filter((arg) => arg.startsWith("--")));
 const oleh = `cli:${process.env.USER ?? process.env.USERNAME ?? "operator"}`;
+const aktorCli = { kind: "system", ref: oleh } as const;
+const alasanCli = sisa.slice(1).join(" ").trim() || "perubahan dari CLI";
 
 function potong(subject: string): string {
   return `${subject.slice(0, 8)}…`;
@@ -72,18 +78,18 @@ try {
     case "mode": {
       const mode = sisa[0];
       if (mode !== "mati" && mode !== "laporan" && mode !== "tulis") throw new Error("mode harus mati, laporan, atau tulis");
-      console.log(JSON.stringify(await repository.simpanSetelan({ mode: mode as ModePenyelaras, oleh })));
+      console.log(JSON.stringify(await repository.simpanSetelan({ mode: mode as ModePenyelaras, actor: aktorCli, alasan: alasanCli })));
       break;
     }
     case "batas": {
       const batas = Number(sisa[0]);
       if (!Number.isInteger(batas) || batas < 0 || batas > 10000) throw new Error("batas harus bilangan bulat 0..10000");
-      console.log(JSON.stringify(await repository.simpanSetelan({ batasPencabutan: batas, oleh })));
+      console.log(JSON.stringify(await repository.simpanSetelan({ batasPencabutan: batas, actor: aktorCli, alasan: alasanCli })));
       break;
     }
     case "lanjutkan": {
       const sampai = new Date(Date.now() + 30 * 60 * 1000);
-      console.log(JSON.stringify(await repository.simpanSetelan({ lanjutkanSampai: sampai, oleh })));
+      console.log(JSON.stringify(await repository.simpanSetelan({ lanjutkanSampai: sampai, actor: aktorCli, alasan: `lanjutkan — ${alasanCli}` })));
       break;
     }
     case "pulihkan": {

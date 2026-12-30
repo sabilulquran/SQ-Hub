@@ -18,12 +18,14 @@ const repository = new PgAksesDasarRepository(pool);
 const ISSUER = "https://identity.example.test/realms/demo";
 const orang = { aktif: "opaque-demo-subject", keluar: "opaque-demo-subject-2" };
 const manusia = { kind: "human" as const, ref: "test:operator" };
+const AKTOR_UJI = { kind: "human" as const, ref: "test:operator" };
 
 let sekarang = new Date("2026-12-30T04:00:00.000Z");
 const penyelaras = new PenyelarasAksesDasar({
   repository,
   akses,
   direktori: { read: () => bacaProyeksi() },
+  issuerHub: ISSUER,
   kunci: () => pool.connect(),
   now: () => sekarang,
 });
@@ -185,7 +187,7 @@ describe("penyelaras akses dasar", () => {
     expect(tertahan?.akanDicabut).toBe(1);
     expect(tertahan?.dicabut).toBe(0);
 
-    await repository.simpanSetelan({ lanjutkanSampai: new Date(sekarang.getTime() + 60_000), oleh: "uji" });
+    await repository.simpanSetelan({ lanjutkanSampai: new Date(sekarang.getTime() + 60_000), actor: AKTOR_UJI, alasan: "uji" });
     const lanjut = await penyelaras.jalankan({ dipicuOleh: "uji" });
     expect(lanjut?.dicabut).toBe(1);
     // Izinnya sekali pakai.
@@ -306,5 +308,65 @@ describe("penanda registry", () => {
     });
     const aplikasi = (await akses.listApplications()).find((entry) => entry.applicationKey === "hcis");
     expect(aplikasi?.aksesDasar).toBe(true);
+  });
+
+  // Temuan review: putaran yang ditahan karena datanya mencurigakan tidak boleh menjadikan angka
+  // buruk itu patokan baru, karena putaran berikutnya dengan data cacat yang sama akan lolos.
+  it("data pegawai yang menyusut tidak menjadi patokan baru pada putaran berikutnya", async () => {
+    await pasangDirektori({ keduaAktif: true });
+    const sehat = await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect(sehat?.pegawaiAktif).toBe(2);
+
+    // Snapshot cacat: separuh pegawai hilang dari feed. Angka 1 harus tidak boleh menjadi
+    // patokan baru, karena tanpa itu putaran berikutnya menghitung 1 >= 1*0,9 dan lolos.
+    await pasangDirektori({ keduaAktif: true });
+    await pool.query(
+      "UPDATE organization_directory_projection SET snapshot = jsonb_set(snapshot, '{people}', (snapshot->'people') - 1) WHERE source = 'hcis'",
+    );
+    const pertama = await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect(pertama?.sebab).toBe("penyusutan_tidak_wajar");
+    expect(pertama?.pegawaiAktif).toBe(1);
+
+    const kedua = await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect(kedua?.sebab).toBe("penyusutan_tidak_wajar");
+    expect(kedua?.dicabut).toBe(0);
+  });
+
+  it("izin lanjutkan tidak habis pada mode laporan, karena tidak ada akses yang berubah", async () => {
+    await pool.query("UPDATE akses_dasar_setelan SET mode = 'laporan', batas_pencabutan = 0 WHERE tunggal");
+    await pasangDirektori();
+    await akses.grant({ identity: { issuer: ISSUER, subject: orang.keluar }, applicationKey: "aset-sq", reason: "lama", actor: manusia });
+    await repository.simpanSetelan({ lanjutkanSampai: new Date(sekarang.getTime() + 60_000), actor: AKTOR_UJI, alasan: "uji" });
+
+    await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect((await repository.bacaSetelan()).lanjutkanSampai).not.toBeNull();
+  });
+
+  it("perubahan saklar meninggalkan baris audit dengan nilai sebelumnya", async () => {
+    await repository.simpanSetelan({ mode: "mati", actor: AKTOR_UJI, alasan: "uji mematikan" });
+    const audit = await pool.query<{ action: string; actorRef: string; payload: Record<string, unknown> }>(
+      "SELECT action, actor_ref AS \"actorRef\", payload FROM platform_audit_events WHERE action = 'akses_dasar.setelan' ORDER BY occurred_at DESC LIMIT 1",
+    );
+    expect(audit.rows[0]?.actorRef).toBe(AKTOR_UJI.ref);
+    expect(audit.rows[0]?.payload).toMatchObject({ mode: "mati", modeSebelumnya: "tulis", alasan: "uji mematikan" });
+  });
+
+  // Temuan review: pemeriksaan akses mencocokkan issuer huruf demi huruf. Baris yang ditulis
+  // dengan bentuk issuer dari feed HCIS bisa tercatat tetapi tidak pernah berlaku.
+  it("akses yang diberikan benar-benar berlaku walau HCIS mengirim issuer bergaris miring", async () => {
+    const snapshot = changed((s) => {
+      s.people = [{ ...s.people[0]!, active: true, identityRefs: [{ issuer: `${ISSUER}/`, subject: orang.aktif }] }];
+    });
+    await pool.query(
+      `INSERT INTO organization_directory_projection (source, snapshot, tombstones, synchronized_at)
+       VALUES ('hcis', $1, $2, $3)
+       ON CONFLICT (source) DO UPDATE SET snapshot = EXCLUDED.snapshot, tombstones = EXCLUDED.tombstones, synchronized_at = EXCLUDED.synchronized_at`,
+      [snapshot, { units: [], positions: [], people: [] }, sekarang],
+    );
+
+    const putaran = await penyelaras.jalankan({ dipicuOleh: "uji" });
+    expect(putaran?.diberi).toBe(3);
+    const keputusan = await akses.checkAccess({ issuer: ISSUER, subject: orang.aktif }, "kerja-sq");
+    expect(keputusan.allowed).toBe(true);
   });
 });

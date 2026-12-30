@@ -301,8 +301,10 @@ export class PgApplicationAccessRepository implements ApplicationAccessRepositor
             granted_at = EXCLUDED.granted_at,
             revoked_at = EXCLUDED.revoked_at,
             updated_at = now(),
-            -- A person touching the row takes it over: a hand revocation then stays revoked, and
-            -- a hand grant is no longer the reconciler's to undo on its next round.
+            -- A person touching the row takes it over. That makes a hand revocation stick: the
+            -- reconciler never reopens it. A hand grant is NOT protected the same way — when the
+            -- employment has ended, HUB-IMPL-030 assumption A revokes every access of that person,
+            -- the ones an administrator gave included.
             sumber = 'manual'
           RETURNING
             id,

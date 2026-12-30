@@ -25,6 +25,8 @@ export interface DepsPenyelaras {
   repository: PgAksesDasarRepository;
   akses: Pick<ApplicationAccessService, "setAccessOtomatis" | "getAccess">;
   direktori: { read(): Promise<Projection | null> };
+  /** Issuer SQ Hub sendiri; baris akses baru ditulis dengan bentuk ini (§4.3). */
+  issuerHub: string;
   /** Holds the round's advisory lock; released when the round ends. */
   kunci(): Promise<PoolClient>;
   now?: () => Date;
@@ -98,6 +100,7 @@ export class PenyelarasAksesDasar {
 
       const rencana = hitungRencana({
         aplikasi, orang, akses, adminPlatform, bolehCabut: sebabTahan === null,
+        issuerHub: this.deps.issuerHub,
       });
 
       // DRAFT D: a round that would take access from more people than the limit stops before
@@ -110,11 +113,13 @@ export class PenyelarasAksesDasar {
       if (lewatBatas) {
         rencana.lewat.pencabutan_ditahan += rencana.cabut.length;
         rencana.cabut = [];
-      } else if (rencana.cabut.length > 0 && lanjutkanBerlaku) {
-        await this.deps.repository.pakaiLanjutkan();
       }
-
       const menulis = mode === "tulis";
+      // Izinnya sekali pakai, jadi ia hanya boleh habis ketika pencabutan benar-benar ditulis.
+      // Putaran mode `laporan` dan `--laporan` tidak menghabiskannya: admin yang menekan
+      // "Lanjutkan" pada tahap laporan tidak kehilangan izinnya tanpa satu pun akses berubah.
+      const memakaiLanjutkan = menulis && lanjutkanBerlaku && rencana.cabut.length > 0;
+      if (memakaiLanjutkan) await this.deps.repository.pakaiLanjutkan();
       let diberi = 0;
       let dicabut = 0;
       let gagal = 0;
@@ -163,6 +168,7 @@ export class PenyelarasAksesDasar {
           // Counts and application keys only: no name, NIP, telephone, e-mail or OIDC subject (§10).
           akanDiberi: rencana.beri.length,
           ditulis: menulis,
+          lanjutkanDipakai: memakaiLanjutkan,
           gagal,
           lewat: rencana.lewat,
           perAplikasi: perAplikasi(rencana.beri, rencana.cabut),
@@ -173,10 +179,13 @@ export class PenyelarasAksesDasar {
         dipicuOleh: permintaan.dipicuOleh,
       }, perlu);
     } finally {
+      let lepasGagal: unknown = null;
       if (terkunci) {
-        try { await client.query("SELECT pg_advisory_unlock($1)", [KUNCI_PUTARAN]); } catch { /* the session ends anyway */ }
+        // Gagal melepas berarti koneksi ini masih memegang kunci. Mengembalikannya ke pool akan
+        // memblokir setiap putaran berikutnya selama koneksi itu hidup, jadi ia dibuang.
+        try { await client.query("SELECT pg_advisory_unlock($1)", [KUNCI_PUTARAN]); } catch (error) { lepasGagal = error; }
       }
-      client.release();
+      client.release(lepasGagal instanceof Error ? lepasGagal : undefined);
     }
   }
 
@@ -197,9 +206,11 @@ export class PenyelarasAksesDasar {
   }): Promise<{ hcis: "granted" | "already_active" | "revoked"; diberi: string[] }> {
     const setelan = await this.deps.repository.bacaSetelan();
     const aplikasi = await this.deps.repository.bacaAplikasi();
-    const dasar = setelan.mode === "mati"
-      ? aplikasi.filter((entry) => entry.kunci === input.kunciHcis && entry.aktif)
-      : aplikasi.filter((entry) => entry.aktif && entry.aksesDasar);
+    // `hcis` selalu ikut: undangan HUB-IMPL-024 memang memberinya, dan mematikan penanda
+    // `akses_dasar` pada `hcis` tidak boleh diam-diam menghentikan pemberian itu.
+    const dasar = aplikasi.filter(
+      (entry) => entry.aktif && (entry.kunci === input.kunciHcis || (setelan.mode !== "mati" && entry.aksesDasar)),
+    );
 
     const diberi: string[] = [];
     for (const entry of dasar) {
@@ -216,7 +227,6 @@ export class PenyelarasAksesDasar {
     // HUB-IMPL-024 §4 keeps its three answers about `hcis` alone. "dilewati" means either the
     // access was already open or a person had closed it, and only the row itself tells which.
     if (diberi.includes(input.kunciHcis)) return { hcis: "granted", diberi };
-    if (!dasar.some((entry) => entry.kunci === input.kunciHcis)) return { hcis: "revoked", diberi };
     const terkini = await this.deps.akses.getAccess(input.identity, input.kunciHcis);
     return { hcis: terkini?.status === "active" ? "already_active" : "revoked", diberi };
   }
@@ -230,7 +240,9 @@ export class PenyelarasAksesDasar {
     if (!perlu) {
       const [terakhir] = await this.deps.repository.daftarPutaran(1);
       const baru = !terakhir || this.now.getTime() - Date.parse(terakhir.selesaiPada) >= DETAK_MS;
-      if (!baru) return { id: terakhir.id, ...lengkap };
+      // Angka yang dikembalikan tetap angka putaran ini, tetapi `tersimpan: false` mengatakan
+      // dengan jujur bahwa tidak ada baris baru yang ditulis dan id itu milik putaran sebelumnya.
+      if (!baru) return { ...lengkap, id: terakhir.id, rincian: { ...lengkap.rincian, tersimpan: false } };
     }
     const disimpan = await this.deps.repository.catatPutaran(lengkap);
     this.deps.log?.({ event: "akses_dasar.putaran", ...ringkas(disimpan) }, "akses dasar round");

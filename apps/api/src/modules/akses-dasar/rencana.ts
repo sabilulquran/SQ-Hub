@@ -18,15 +18,24 @@ export interface MasukanRencana {
   adminPlatform: IdentityRef[];
   /** Pengaman putaran: false berarti tidak ada pencabutan sama sekali pada putaran ini. */
   bolehCabut: boolean;
+  /**
+   * Bentuk issuer milik SQ Hub sendiri (`KEYCLOAK_ISSUER` sesudah dinormalkan oleh config).
+   * Baris akses baru ditulis dengan bentuk ini, bukan dengan bentuk apa adanya dari snapshot
+   * HCIS: pemeriksaan akses mencocokkan issuer persis huruf demi huruf, jadi satu garis miring
+   * penutup di feed HCIS sudah cukup membuat ratusan pemberian tercatat tetapi tidak berlaku.
+   */
+  issuerHub: string;
 }
 
 /**
  * Issuer dibandingkan tanpa garis miring penutup, seperti `KerjaDirectory` membandingkannya.
- * Penulisan tetap memakai bentuk yang sudah tersimpan bila barisnya ada, supaya satu identitas
- * tidak pernah berakhir sebagai dua baris yang hanya beda garis miring.
  */
 export function kunciIdentitas(identity: IdentityRef): string {
-  return `${identity.issuer.replace(/\/$/, "")}\n${identity.subject}`;
+  return `${normalkan(identity.issuer)}\n${identity.subject}`;
+}
+
+function normalkan(issuer: string): string {
+  return issuer.replace(/\/+$/, "");
 }
 
 function kunciBaris(identity: IdentityRef, aplikasi: string): string {
@@ -34,14 +43,18 @@ function kunciBaris(identity: IdentityRef, aplikasi: string): string {
 }
 
 export function hitungRencana(masukan: MasukanRencana): Rencana {
-  const barisPer = new Map<string, BarisAkses>();
-  // Bentuk issuer yang sudah dipakai identitas ini di basis data, supaya penulisan memakai yang sama.
-  const issuerTersimpan = new Map<string, string>();
+  // Semua baris yang cocok, bukan hanya yang terakhir: satu identitas bisa punya dua baris untuk
+  // aplikasi yang sama bila issuer-nya pernah tersimpan dengan dan tanpa garis miring penutup.
+  // Membuang salah satunya berarti mencabut separuh dan mengira sudah selesai.
+  const barisPer = new Map<string, BarisAkses[]>();
   for (const baris of masukan.akses) {
-    barisPer.set(kunciBaris(baris.identitas, baris.kunci), baris);
-    issuerTersimpan.set(kunciIdentitas(baris.identitas), baris.identitas.issuer);
+    const kunci = kunciBaris(baris.identitas, baris.kunci);
+    const daftar = barisPer.get(kunci);
+    if (daftar) daftar.push(baris);
+    else barisPer.set(kunci, [baris]);
   }
 
+  const issuerHub = normalkan(masukan.issuerHub);
   const admin = new Set(masukan.adminPlatform.map(kunciIdentitas));
   const dasar = masukan.aplikasi.filter((a) => a.aktif && a.aksesDasar);
   // Aplikasi nonaktif tetap ikut dicabut: statusnya bisa dinyalakan lagi kapan saja, dan baris
@@ -60,8 +73,11 @@ export function hitungRencana(masukan: MasukanRencana): Rencana {
   let pegawaiAktifBerakun = 0;
 
   for (const orang of masukan.orang) {
+    // Baris baru ditulis dengan issuer Hub sendiri bila yang datang dari HCIS memang issuer yang
+    // sama; issuer asing (tidak seharusnya ada) dibiarkan apa adanya supaya tidak diam-diam
+    // dipindahkan ke realm Hub.
     const identitas = orang.identitas.map((ref) => ({
-      issuer: issuerTersimpan.get(kunciIdentitas(ref)) ?? ref.issuer,
+      issuer: normalkan(ref.issuer) === issuerHub ? masukan.issuerHub : ref.issuer,
       subject: ref.subject,
     }));
 
@@ -75,14 +91,17 @@ export function hitungRencana(masukan: MasukanRencana): Rencana {
       pegawaiAktifBerakun += 1;
       for (const ref of identitas) {
         for (const aplikasi of dasar) {
-          const baris = barisPer.get(kunciBaris(ref, aplikasi.kunci));
-          if (baris?.status === "active") continue;
-          if (baris?.status === "revoked" && baris.sumber === "manual") {
+          const baris = barisPer.get(kunciBaris(ref, aplikasi.kunci)) ?? [];
+          if (baris.some((entry) => entry.status === "active")) continue;
+          if (baris.some((entry) => entry.status === "revoked" && entry.sumber === "manual")) {
             // DRAFT B: pencabutan tangan lengket. Hanya manusia yang bisa mengembalikannya.
             lewat.dicabut_manual += 1;
             continue;
           }
-          beri.push({ identitas: ref, kunci: aplikasi.kunci });
+          // Baris yang sudah ada ditulis ulang pada bentuk issuer-nya sendiri, supaya `ON CONFLICT`
+          // kena dan tidak lahir baris kedua di sebelahnya.
+          const adaBaris = baris[0];
+          beri.push({ identitas: adaBaris ? adaBaris.identitas : ref, kunci: aplikasi.kunci });
         }
       }
       continue;
@@ -96,13 +115,17 @@ export function hitungRencana(masukan: MasukanRencana): Rencana {
         continue;
       }
       for (const aplikasi of cabutSaatKeluar) {
-        const baris = barisPer.get(kunciBaris(ref, aplikasi.kunci));
-        if (baris?.status !== "active") continue;
-        if (!masukan.bolehCabut) {
-          lewat.pencabutan_ditahan += 1;
-          continue;
+        const baris = barisPer.get(kunciBaris(ref, aplikasi.kunci)) ?? [];
+        for (const entry of baris) {
+          if (entry.status !== "active") continue;
+          if (!masukan.bolehCabut) {
+            lewat.pencabutan_ditahan += 1;
+            continue;
+          }
+          // Bentuk issuer baris itu sendiri, bukan bentuk yang dinormalkan: pencabutan harus kena
+          // baris yang benar-benar ada, bukan membuat baris `revoked` kedua di sebelahnya.
+          cabut.push({ identitas: entry.identitas, kunci: aplikasi.kunci });
         }
-        cabut.push({ identitas: ref, kunci: aplikasi.kunci });
       }
     }
   }

@@ -43,6 +43,10 @@ Kedua penanda diubah Platform Administrator dari layar Registry aplikasi, lewat 
 - **Dicabut:** identitas yang tertaut ke pegawai yang kini dinyatakan tidak aktif oleh HCIS, untuk setiap aplikasi bertanda `cabut_saat_keluar` (termasuk aplikasi yang statusnya nonaktif: statusnya bisa dinyalakan lagi kapan saja).
 - **Tidak disentuh sama sekali:** identitas yang tidak pernah tertaut ke seorang pegawai — akun organ yayasan, akun luar, akun uji. Perhitungan selalu berangkat dari daftar orang di Directory, jadi identitas itu tidak pernah masuk perulangannya.
 
+**Titik buta yang diketahui.** Yang dibaca hanya `snapshot.people`. Pegawai yang **hilang** dari feed HCIS — bukan dikirim dengan `active: false` melainkan lenyap dan menjadi tombstone — tidak pernah dicabut, karena tombstone HUB-IMPL-018 tidak membawa `identityRefs`. Arah kegagalannya adalah "akses tertinggal", bukan "akses hilang", jadi ia ditutup dengan daftar pengingat di §8, bukan oleh penyelaras ini.
+
+**Bentuk issuer.** Baris akses baru ditulis dengan issuer SQ Hub sendiri (`KEYCLOAK_ISSUER`), bukan dengan bentuk apa adanya dari snapshot HCIS: pemeriksaan akses mencocokkan issuer huruf demi huruf, jadi satu garis miring penutup di feed akan membuat ratusan pemberian tercatat tanpa satu pun berlaku. Baris yang sudah ada ditulis ulang pada bentuk issuer-nya sendiri, dan pencabutan mengenai **setiap** baris yang cocok, bukan satu saja.
+
 ### 4.3 Cara menulis
 
 Satu fungsi murni (`hitungRencana`) menghitung selisih; satu pelaksana menerapkannya. Pemberian dan pencabutan memakai alasan tetap ("Akses dasar pegawai aktif (otomatis)" dan "Pegawai tidak lagi aktif di HCIS (otomatis)") dan aktor `system:akses-dasar`, kecuali pada jalur provisioning yang memakai aktor pemanggilnya supaya jejaknya tetap menyebut siapa yang meminta.
@@ -58,7 +62,7 @@ Aturan kelengketan dipegang di klausa `WHERE` upsert-nya, bukan hanya di perenca
 Masing-masing punya uji sendiri. Empat yang pertama menutup **pencabutan** pada putaran itu; pemberian tetap jalan, karena menahannya tidak membuat siapa pun lebih aman.
 
 1. Sinkron Directory yang memicu putaran ini gagal → `sinkron_gagal`.
-2. Proyeksi lebih tua dari 15 menit → `direktori_basi` (aturan kesegaran yang sama dengan HUB-IMPL-018 §11).
+2. Proyeksi lebih tua dari 15 menit → `direktori_basi` (aturan kesegaran yang sama dengan HUB-IMPL-018 §11). Yang diukur adalah waktu **tarik** (`synchronized_at`), bukan `snapshot.asOf`: ekspor HCIS yang membeku dan selalu mengirim snapshot lama yang sama tidak akan tertangkap pengaman ini. `asOf` dicatat di `rincian` setiap putaran supaya keadaan itu terlihat; ambang untuk `asOf` sendiri masih `TBD` sampai semantiknya di HCIS dipastikan.
 3. Daftar orang kosong → `direktori_kosong`.
 4. Jumlah pegawai aktif turun di bawah 90% jumlah pada putaran tercatat terakhir → `penyusutan_tidak_wajar` (`DRAFT`).
 5. Rencana hendak mencabut lebih banyak dari `batas_pencabutan` (`DRAFT`: 5) → putaran berhenti **sebelum mencabut siapa pun**, hasilnya `tertahan`, sebabnya `batas_pencabutan`, dan administrator melihat tombol "Lanjutkan". Tombol itu memberi izin sekali pakai berlaku 30 menit; putaran berikut menghitung ulang dari awal, bukan menerapkan rencana lama.
@@ -78,7 +82,9 @@ Satu putaran memegang `pg_try_advisory_lock(77241030)`. Putaran kedua yang menem
 | `batas_pencabutan` | §4.4 nomor 5. |
 | `lanjutkan_sampai` | izin sekali pakai dari tombol "Lanjutkan". |
 
-Saklarnya ada di basis data, bukan di env, supaya rilis tidak pernah diam-diam menyalakan mode tulis dan owner bisa mematikannya dari layar tanpa menunggu rilis.
+Saklarnya ada di basis data, bukan di env, supaya rilis tidak pernah diam-diam menyalakan mode tulis dan owner bisa mematikannya dari layar tanpa menunggu rilis. Setiap perubahannya menulis baris audit `akses_dasar.setelan` dengan nilai sebelum dan sesudah serta alasannya: kolom `diperbarui_oleh` hanya menyimpan yang terakhir, sedangkan pertanyaan "siapa yang pernah menyalakannya" dijawab audit.
+
+Izin "Lanjutkan" hanya habis ketika sebuah putaran benar-benar menulis pencabutan. Pada mode `laporan` tombolnya tidak ditawarkan sama sekali, karena izin yang habis tanpa satu pun akses berubah hanyalah jebakan.
 
 ## 6. Catatan putaran
 
@@ -89,8 +95,9 @@ Saklarnya ada di basis data, bukan di env, supaya rilis tidak pernah diam-diam m
 ## 7. Urutan menyalakan di production
 
 1. Rilis dengan `mode = 'laporan'` (nilai migrasi).
-2. Jalankan satu putaran, baca angkanya.
-3. Bila laporannya bersih, `npm run akses-dasar -- mode tulis`, lalu jalankan putaran dan buktikan dari basis data.
+2. **Buktikan penandanya benar-benar menyala**: `UPDATE` pada migrasi tidak berbuat apa-apa untuk aplikasi yang belum terdaftar di `applications`, jadi periksa `hcis`, `kerja-sq`, dan `al-quran` di basis data. Periksa juga `ORGAN_APPLICATION_KEY` di production: pengecualian DRAFT C ditulis untuk kunci `organ`, dan kunci lain akan membuat akses organ ikut dicabut.
+3. Jalankan satu putaran, baca angkanya.
+4. Bila laporannya bersih, nyalakan mode `tulis` dari kartu Admin SQ atau `npm run akses-dasar -- mode tulis`, lalu jalankan putaran dan buktikan dari basis data.
 
 Bila laporan pertama sudah memuat pencabutan, mode tulis **tidak** dinyalakan sampai sebabnya dijelaskan kepada owner.
 
@@ -98,7 +105,7 @@ Bila laporan pertama sudah memuat pencabutan, mode tulis **tidak** dinyalakan sa
 
 - **Registry aplikasi**: lencana "Akses dasar pegawai" pada kartunya; dua kotak centang dan sebuah alasan di pop-up aplikasinya.
 - **Akses aplikasi**: baris yang diatur penyelaras diberi lencana "Diatur otomatis", dengan satu kalimat yang mengatakan mencabutnya dengan tangan membuatnya tetap tercabut.
-- **Administrasi platform**: satu kartu berisi mode, hasil putaran terakhir dengan kalimat awam, sebab bila tertahan, tombol "Lanjutkan" bila tahanannya soal batas, dan daftar pengingat orang yang aksesnya sudah dicabut otomatis tetapi akun loginnya masih hidup (dibaca dari Keycloak, dibatasi 25 orang).
+- **Registry aplikasi, di bawah daftarnya**: satu kartu berisi mode, hasil putaran terakhir dengan kalimat awam, sebab bila tertahan (yang menyebut **berapa orang** akan kehilangan akses), tombol "Lanjutkan" bila tahanannya soal batas dan modenya `tulis`, saklar tiga pilihan dengan tombol "Jalankan sekarang", dan daftar pengingat orang yang aksesnya sudah dicabut otomatis tetapi akun loginnya masih hidup (dibaca dari Keycloak, dibatasi 25 orang; bila ada yang gagal diperiksa, jumlahnya dikatakan supaya daftar yang pendek tidak terbaca sebagai "tidak ada").
 - **Kerja SQ**: pegawai yang punya akses tetapi belum ada di ruang mana pun melihat penjelasan apa itu Kerja, siapa yang memasukkan orang ke ruang, dan tautan ke pintu permintaan **bila memang ada yang terbuka**.
 
 ## 9. Asumsi `DRAFT` yang diambil atas nama owner
@@ -107,7 +114,7 @@ Bila laporan pertama sudah memuat pencabutan, mode tulis **tidak** dinyalakan sa
 - **B.** Akses yang pernah dicabut dengan tangan tidak dikembalikan otomatis.
 - **C.** Akses `organ` tidak ikut dicabut saat status kepegawaian berakhir, karena keanggotaan organ diatur ORGAN-IMPL-002. Ini setelan per aplikasi, bukan nama yang ditulis di kode.
 - **D.** Batas pencabutan 5 orang per putaran, dan ambang penyusutan 10%.
-- **E.** Provisioning memberi seluruh set dasar walaupun saklarnya masih `laporan`. Mode laporan ada untuk melihat akibat **borongan** sebelum ia terjadi; pemberian satu orang saat aktivasi adalah tindakan admin yang disengaja dan jumlahnya kecil. Dengan saklar `mati` jalur itu kembali memberi `hcis` saja.
+- **E.** Provisioning memberi seluruh set dasar walaupun saklarnya masih `laporan`, dan `hcis` selalu ikut diberikan di jalur itu apa pun penandanya, supaya kontrak HUB-IMPL-024 tidak berubah diam-diam. Mode laporan ada untuk melihat akibat **borongan** sebelum ia terjadi; pemberian satu orang saat aktivasi adalah tindakan admin yang disengaja dan jumlahnya kecil. Dengan saklar `mati` jalur itu kembali memberi `hcis` saja.
 
 ## 10. Data pribadi
 
@@ -118,12 +125,13 @@ Bila laporan pertama sudah memuat pencabutan, mode tulis **tidak** dinyalakan sa
 | Keadaan | Tindakan |
 | --- | --- |
 | Putaran berikutnya harus berhenti | `npm run akses-dasar -- mode mati`, atau ubah modenya dari Admin SQ. Tidak perlu rilis. |
-| Akses yang sudah diberi harus ditarik | `npm run akses-dasar -- pulihkan` melaporkan setiap baris `sumber = 'otomatis'` yang masih aktif; `-- --apply` mencabutnya. Baris yang diberikan manusia tidak tersentuh. |
+| Akses yang sudah diberi harus ditarik | `npm run akses-dasar -- pulihkan` melaporkan setiap baris `sumber = 'otomatis'` yang masih aktif; `-- --apply` mencabutnya. Baris yang diberikan manusia tidak tersentuh. Perintah ini adalah jalan mundur, bukan putaran biasa: ia sengaja melewati batas pencabutan, kunci putaran, dan kekebalan Platform Administrator, dan ia juga mencabut baris yang lahir dari jalur provisioning. |
 | Skema harus dibatalkan | Perintahnya ada di kepala `apps/api/migrations/0048_akses_dasar.sql`. Cabut dulu baris otomatisnya selagi kolom `sumber` masih ada. |
-| Satu orang keliru dicabut | Berikan lagi dari Admin SQ seperti biasa. Baris itu menjadi `manual` dan tidak akan disentuh penyelaras lagi. |
+| Satu orang keliru dicabut | Perbaiki statusnya di HCIS, atau matikan `cabut_saat_keluar` pada aplikasi itu. Memberikannya lagi dari Admin SQ **tidak** menahan putaran berikutnya: kelengketan hanya berlaku ke arah pemberian (asumsi A sengaja mencabut juga pemberian tangan saat orangnya keluar), jadi selama HCIS masih menyatakan orang itu tidak aktif, pemberian tangan akan dicabut lagi pada putaran berikutnya. |
 
 ## 12. Uji wajib
 
 - Perencana murni: pemberian, pegawai tanpa akun, kelengketan pencabutan manual, pencabutan saat keluar, pengecualian `organ` dan Platform Administrator, identitas yang tidak tertaut pegawai, penyamaan issuer bergaris miring.
-- Terhadap PostgreSQL: putaran penuh, pengulangan tanpa tulis kedua, mode `laporan`, saklar `mati`, keempat pengaman, batas dan "Lanjutkan", audit beraktor sistem, jalur provisioning (termasuk saklar mati dan hcis yang dicabut admin), daftar pengingat, jalan pulih, dan penanda registry.
+- Terhadap PostgreSQL: putaran penuh, pengulangan tanpa tulis kedua, mode `laporan`, saklar `mati`, keempat pengaman, batas dan "Lanjutkan", audit beraktor sistem, audit perubahan saklar, patokan penyusutan yang tidak teracuni putaran tertahan, izin "Lanjutkan" yang tidak habis pada mode laporan, akses yang benar-benar berlaku walau feed mengirim issuer bergaris miring, jalur provisioning (termasuk saklar mati dan hcis yang dicabut admin), daftar pengingat, jalan pulih, dan penanda registry.
+- Rute admin: keempat rute mutasi menolak origin lain dan sesi yang bukan Platform Administrator, menolak mode yang tidak dikenal dan perubahan tanpa alasan, dan penolakan itu tidak menyentuh setelan.
 - Layar: kalimat mode laporan, putaran tertahan dengan dan tanpa tombol, daftar pengingat, dan layar kosong Kerja dengan serta tanpa ruang.

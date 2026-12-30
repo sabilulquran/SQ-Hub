@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool } from "pg";
 
-import type { IdentityRef } from "../application-access/types.js";
+import type { ActorRef, IdentityRef } from "../application-access/types.js";
 import type {
   AplikasiDasar,
   BarisAkses,
@@ -60,30 +60,78 @@ export class PgAksesDasarRepository {
     };
   }
 
+  /**
+   * HUB-IMPL-030 §5. Menyalakan `mode = tulis` adalah tindakan paling berdampak di fitur ini,
+   * jadi perubahannya menulis baris audit sendiri dengan nilai sebelum dan sesudah. Kolom
+   * `diperbarui_oleh` pada tabel satu baris hanya menyimpan yang terakhir; audit menyimpan
+   * seluruh riwayatnya, termasuk siapa yang pernah menyalakan lalu mematikannya lagi.
+   */
   async simpanSetelan(input: {
     mode?: ModePenyelaras;
     batasPencabutan?: number;
     lanjutkanSampai?: Date | null;
-    oleh: string;
+    actor: ActorRef;
+    alasan: string;
   }): Promise<SetelanAksesDasar> {
-    await this.pool.query(
-      `
-        UPDATE akses_dasar_setelan SET
-          mode = COALESCE($1, mode),
-          batas_pencabutan = COALESCE($2, batas_pencabutan),
-          lanjutkan_sampai = CASE WHEN $3 THEN $4 ELSE lanjutkan_sampai END,
-          diperbarui_pada = now(),
-          diperbarui_oleh = $5
-        WHERE tunggal
-      `,
-      [
-        input.mode ?? null,
-        input.batasPencabutan ?? null,
-        input.lanjutkanSampai !== undefined,
-        input.lanjutkanSampai ?? null,
-        input.oleh,
-      ],
-    );
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const sebelum = await client.query<{ mode: ModePenyelaras; batasPencabutan: number; lanjutkanSampai: Date | null }>(
+        `
+          SELECT mode, batas_pencabutan AS "batasPencabutan", lanjutkan_sampai AS "lanjutkanSampai"
+          FROM akses_dasar_setelan WHERE tunggal FOR UPDATE
+        `,
+      );
+      const lama = sebelum.rows[0] ?? null;
+      const sesudah = await client.query<{ mode: ModePenyelaras; batasPencabutan: number; lanjutkanSampai: Date | null }>(
+        `
+          UPDATE akses_dasar_setelan SET
+            mode = COALESCE($1, mode),
+            batas_pencabutan = COALESCE($2, batas_pencabutan),
+            lanjutkan_sampai = CASE WHEN $3 THEN $4 ELSE lanjutkan_sampai END,
+            diperbarui_pada = now(),
+            diperbarui_oleh = $5
+          WHERE tunggal
+          RETURNING mode, batas_pencabutan AS "batasPencabutan", lanjutkan_sampai AS "lanjutkanSampai"
+        `,
+        [
+          input.mode ?? null,
+          input.batasPencabutan ?? null,
+          input.lanjutkanSampai !== undefined,
+          input.lanjutkanSampai ?? null,
+          `${input.actor.ref}: ${input.alasan}`,
+        ],
+      );
+      const baru = sesudah.rows[0] ?? null;
+      await client.query(
+        `
+          INSERT INTO platform_audit_events (
+            id, actor_kind, actor_ref, action, target_type, target_ref, outcome, payload
+          ) VALUES ($1, $2, $3, 'akses_dasar.setelan', 'akses_dasar', 'setelan', 'succeeded', $4::jsonb)
+        `,
+        [
+          randomUUID(),
+          input.actor.kind,
+          input.actor.ref,
+          JSON.stringify({
+            alasan: input.alasan,
+            mode: baru?.mode ?? null,
+            modeSebelumnya: lama?.mode ?? null,
+            batasPencabutan: baru?.batasPencabutan ?? null,
+            batasPencabutanSebelumnya: lama?.batasPencabutan ?? null,
+            // Hanya ada atau tidaknya izin "lanjutkan" yang dicatat, bukan jam persisnya.
+            lanjutkan: Boolean(baru?.lanjutkanSampai),
+            lanjutkanSebelumnya: Boolean(lama?.lanjutkanSampai),
+          }),
+        ],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
     return this.bacaSetelan();
   }
 
@@ -170,6 +218,10 @@ export class PgAksesDasarRepository {
         hasil.dipicuOleh,
       ],
     );
+    // Retensi: pada kadens penjadwal 5 menit, mode `laporan` menulis ratusan baris sehari karena
+    // rencananya tidak pernah kosong. Riwayat 90 hari cukup untuk menjawab "apa yang terjadi
+    // minggu lalu" tanpa membiarkan tabelnya tumbuh tanpa batas.
+    await this.pool.query("DELETE FROM akses_dasar_putaran WHERE selesai_pada < now() - $1::interval", ["90 days"]);
     return { id, ...hasil };
   }
 
@@ -215,11 +267,19 @@ export class PgAksesDasarRepository {
    * The active-employee count of the last round that actually saw the Directory, for the
    * shrink guard (§4.4 nomor 4). Rounds that were skipped before reading it are ignored.
    */
+  /**
+   * Patokan pengaman penyusutan (§4.4 nomor 4). Hanya putaran yang datanya dipercaya yang boleh
+   * menjadi patokan: sebuah putaran yang ditahan justru karena proyeksinya basi, kosong, atau
+   * menyusut tak wajar akan menjadikan angka buruk itu patokan baru, dan putaran berikutnya
+   * dengan data cacat yang sama akan lolos.
+   */
   async pegawaiAktifTerakhir(): Promise<number | null> {
     const result = await this.pool.query<{ pegawaiAktif: number }>(`
       SELECT pegawai_aktif AS "pegawaiAktif"
       FROM akses_dasar_putaran
-      WHERE hasil IN ('selesai', 'tertahan') AND pegawai_aktif > 0
+      WHERE hasil IN ('selesai', 'tertahan')
+        AND pegawai_aktif > 0
+        AND (sebab IS NULL OR sebab = 'batas_pencabutan')
       ORDER BY selesai_pada DESC
       LIMIT 1
     `);

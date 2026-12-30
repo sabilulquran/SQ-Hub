@@ -80,6 +80,7 @@ const penyelarasAksesDasar = new PenyelarasAksesDasar({
   repository: aksesDasarRepository,
   akses: accessService,
   direktori: directory,
+  issuerHub: config.keycloakIssuer,
   kunci: () => pool.connect(),
   log: (entry, message) => aksesDasarLog.tulis?.(entry, message),
 });

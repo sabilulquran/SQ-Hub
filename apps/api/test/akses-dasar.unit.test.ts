@@ -21,7 +21,7 @@ function baris(subject: string, kunci: string, status: "active" | "revoked", sum
   return { identitas: { issuer: ISSUER, subject }, kunci, status, sumber };
 }
 
-const kosong = { aplikasi, orang: [], akses: [], adminPlatform: [], bolehCabut: true };
+const kosong = { aplikasi, orang: [], akses: [], adminPlatform: [], bolehCabut: true, issuerHub: ISSUER };
 
 describe("rencana akses dasar", () => {
   it("memberi setiap aplikasi dasar yang aktif kepada pegawai aktif berakun", () => {
@@ -135,5 +135,36 @@ describe("rencana akses dasar", () => {
   it("tidak memberi aplikasi dasar yang statusnya nonaktif", () => {
     const rencana = hitungRencana({ ...kosong, orang: [orang("a", true, ["sub-a"])] });
     expect(rencana.beri.map((langkah) => langkah.kunci)).not.toContain("tidur");
+  });
+
+  it("menulis baris baru dengan bentuk issuer Hub, bukan bentuk apa adanya dari HCIS", () => {
+    // Pemeriksaan akses mencocokkan issuer huruf demi huruf: satu garis miring penutup dari feed
+    // HCIS akan membuat pemberian tercatat tetapi tidak pernah berlaku bagi pegawainya.
+    const rencana = hitungRencana({
+      ...kosong,
+      orang: [{ id: "hcis:employee:a", aktif: true, identitas: [{ issuer: `${ISSUER}/`, subject: "sub-baru" }] }],
+    });
+    expect(rencana.beri.every((langkah) => langkah.identitas.issuer === ISSUER)).toBe(true);
+  });
+
+  it("tidak memindahkan identitas dari issuer asing ke realm Hub", () => {
+    const asing = "https://idp-lain.example.test/realms/x";
+    const rencana = hitungRencana({
+      ...kosong,
+      orang: [{ id: "hcis:employee:a", aktif: true, identitas: [{ issuer: asing, subject: "sub-asing" }] }],
+    });
+    expect(rencana.beri.every((langkah) => langkah.identitas.issuer === asing)).toBe(true);
+  });
+
+  it("mencabut setiap baris kembar, masing-masing dengan bentuk issuer-nya sendiri", () => {
+    const rencana = hitungRencana({
+      ...kosong,
+      orang: [orang("a", false, ["sub-a"])],
+      akses: [
+        baris("sub-a", "hcis", "active", "manual"),
+        { identitas: { issuer: `${ISSUER}/`, subject: "sub-a" }, kunci: "hcis", status: "active" as const, sumber: "otomatis" as const },
+      ],
+    });
+    expect(rencana.cabut.map((langkah) => langkah.identitas.issuer).sort()).toEqual([ISSUER, `${ISSUER}/`]);
   });
 });

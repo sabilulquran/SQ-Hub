@@ -233,6 +233,9 @@ export interface AksesDasarRingkasan {
   putaran: AksesDasarPutaran[];
   pengingat: AksesDasarPengingat[];
   pengingatTersedia: boolean;
+  /** Berapa akun gagal diperiksa di Keycloak; daftar pengingat belum tentu lengkap. */
+  pengingatGagal?: number;
+  pengingatTotal?: number;
 }
 
 export type Organ = "pembina" | "pengurus" | "pengawas";

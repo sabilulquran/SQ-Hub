@@ -72,4 +72,36 @@ describe("kartu akses dasar", () => {
   it("kalimat putaran menyebut nol dengan jujur ketika belum ada putaran", () => {
     expect(kalimatPutaran(undefined)).toContain("Belum ada putaran");
   });
+
+  it("menyebut berapa orang yang akan kehilangan akses sebelum tombol lanjutkan ditekan", () => {
+    const html = renderToStaticMarkup(<AksesDasarView
+      data={ringkasan({ putaran: [putaran({ hasil: "tertahan", sebab: "batas_pencabutan", dicabut: 0, akanDicabut: 40 })] })}
+      onLanjutkan={() => undefined}
+    />);
+    expect(html).toContain("mencabut akses 40 orang");
+    expect(html).toContain("Lanjutkan pencabutan 40 orang");
+  });
+
+  it("tidak menawarkan lanjutkan pada mode laporan, karena izinnya tidak akan mengubah apa pun", () => {
+    const html = renderToStaticMarkup(<AksesDasarView
+      data={ringkasan({
+        setelan: { mode: "laporan", batasPencabutan: 5, lanjutkanSampai: null, diperbaruiPada: "", diperbaruiOleh: "" },
+        putaran: [putaran({ mode: "laporan", hasil: "tertahan", sebab: "batas_pencabutan", dicabut: 0, akanDicabut: 40 })],
+      })}
+      onLanjutkan={() => undefined}
+    />);
+    expect(html).not.toContain("Lanjutkan pencabutan");
+  });
+
+  it("menyediakan saklar mati tanpa menunggu rilis", () => {
+    const html = renderToStaticMarkup(<AksesDasarView data={ringkasan()} onUbahMode={() => undefined} onJalankan={() => undefined} />);
+    expect(html).toContain("Saklar");
+    expect(html).toContain("Mati");
+    expect(html).toContain("Jalankan sekarang");
+  });
+
+  it("mengakui daftar pengingat yang belum tentu lengkap", () => {
+    const html = renderToStaticMarkup(<AksesDasarView data={ringkasan({ pengingatGagal: 3 })} />);
+    expect(html).toContain("3 akun tidak bisa diperiksa sekarang");
+  });
 });

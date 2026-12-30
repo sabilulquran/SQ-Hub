@@ -235,8 +235,10 @@ export function registerPlatformAdminRoutes(
       // identity the directory no longer knows is left out rather than reported as still open.
       const directory = input.identityDirectory;
       const akunMasihHidup: Array<{ displayName: string; username: string; dicabutPada: string; aplikasi: string[] }> = [];
+      const diperiksa = pengingat.slice(0, 25);
+      let pengingatGagal = 0;
       if (directory) {
-        for (const entry of pengingat.slice(0, 25)) {
+        for (const entry of diperiksa) {
           try {
             const staff = await directory.inspect(entry.identitas.subject);
             if (staff?.enabled) {
@@ -248,7 +250,9 @@ export function registerPlatformAdminRoutes(
               });
             }
           } catch {
-            // One unreachable lookup must not empty the whole card.
+            // One unreachable lookup must not empty the whole card — but a shortened list must
+            // never read as "nobody left to close": the count goes to the screen.
+            pengingatGagal += 1;
           }
         }
       }
@@ -257,6 +261,9 @@ export function registerPlatformAdminRoutes(
         putaran,
         pengingat: akunMasihHidup,
         pengingatTersedia: Boolean(directory),
+        pengingatGagal,
+        // Orang yang aksesnya ditutup penyelaras dan belum tentu semuanya sempat diperiksa.
+        pengingatTotal: pengingat.length,
       });
     } catch (error) {
       return sendAdminError(reply, error);
@@ -273,7 +280,8 @@ export function registerPlatformAdminRoutes(
       const setelan = await dasar.repository.simpanSetelan({
         ...(body.mode ? { mode: body.mode as ModePenyelaras } : {}),
         ...(body.batasPencabutan !== undefined ? { batasPencabutan: body.batasPencabutan } : {}),
-        oleh: `${actorForSession(session).ref}: ${body.alasan}`,
+        actor: actorForSession(session),
+        alasan: body.alasan,
       });
       return reply.send({ setelan });
     } catch (error) {
@@ -292,7 +300,8 @@ export function registerPlatformAdminRoutes(
       const alasan = z.object({ alasan: z.string().trim().min(1).max(1000) }).strict().parse(request.body).alasan;
       const setelan = await dasar.repository.simpanSetelan({
         lanjutkanSampai: new Date(Date.now() + LANJUTKAN_TTL_MS),
-        oleh: `${actorForSession(session).ref}: lanjutkan — ${alasan}`,
+        actor: actorForSession(session),
+        alasan: `lanjutkan — ${alasan}`,
       });
       const putaran = await dasar.penyelaras.jalankan({ dipicuOleh: `admin:${actorForSession(session).ref}` });
       return reply.send({ setelan, putaran });
@@ -551,6 +560,14 @@ function toBrowserAudit(record: AuditRecord) {
     "aksesDasarSebelumnya",
     "cabutSaatKeluarSebelumnya",
     "sumber",
+    // Perubahan saklar penyelaras (akses_dasar.setelan).
+    "mode",
+    "modeSebelumnya",
+    "batasPencabutan",
+    "batasPencabutanSebelumnya",
+    "lanjutkan",
+    "lanjutkanSebelumnya",
+    "alasan",
     "organ",
     "positionLabel",
     "termStart",
